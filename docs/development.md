@@ -126,7 +126,19 @@ gradle :app:bundleRelease     # -> app/build/outputs/bundle/release/app-release.
 
 ## Automatic Verified Releases (GitHub Actions)
 
-Every push to `main` that passes `Static Checks`, `Build APK & Unit Tests`, the VM daemon tests, and `End-to-End Android Instrumented Tests` automatically publishes a new versioned GitHub Release (`v0.3.<run_number>-<short_sha>`) with auto-generated release notes, incrementing Android `versionCode` / `versionName`, and both `AgentsTerm-debug.apk` and `AgentsTerm-v0.3.<run_number>-<short_sha>-debug.apk` attached alongside the `x86_64` and `aarch64` daemon binaries and SHA-256 checksums.
+Every push to `main` that passes `Static Checks`, `Build APK & Unit Tests`, the VM daemon tests, and `End-to-End Android Instrumented Tests` automatically publishes a new versioned GitHub Release (`v0.3.<run_number>-<short_sha>`) with auto-generated release notes, incrementing Android `versionCode` / `versionName`, and both `AgentsTerm-debug.apk` and `AgentsTerm-v0.3.<run_number>-<short_sha>-debug.apk` attached alongside the `x86_64` and `aarch64` daemon binaries, SHA-256 checksums, and Ed25519 `.sha256.sig` signatures.
+
+### Release Signing Key (`release-signing` Environment)
+
+The `publish-apk` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `scripts/ci/publish_versioned_releases.sh` verifies that the private key derives the exact public key committed in `daemon-rs/src/release_signing.pub` (and mirrored in `daemon-rs/install.sh`) before signing and uploading `.sha256.sig` assets.
+
+To generate or rotate the signing keypair:
+
+```bash
+python3 scripts/release_signing.py keygen --out /tmp/agentsterm-release-signing.pem --pub-out daemon-rs/src/release_signing.pub
+# Store /tmp/agentsterm-release-signing.pem in the main-only `release-signing` GitHub Environment secret `DAEMON_RELEASE_SIGNING_KEY`,
+# update DEFAULT_RELEASE_SIGNING_PUBKEY in daemon-rs/install.sh to match, then securely delete /tmp/agentsterm-release-signing.pem.
+```
 
 Each official release pins `BuildConfig.DAEMON_RELEASE_BASE_URL` to its own GitHub Release tag so every released APK bootstraps the exact daemon binary built from the same commit.
 

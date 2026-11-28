@@ -13,8 +13,12 @@ MERGE_GROUP_BASE_SHA="${MERGE_GROUP_BASE_SHA:-}"
 PUSH_BEFORE_SHA="${PUSH_BEFORE_SHA:-}"
 FORCE_DAEMON_TESTS="${FORCE_DAEMON_TESTS:-false}"
 DAEMON_BUILD_HASH_SCRIPT="${DAEMON_BUILD_HASH_SCRIPT:-scripts/daemon-build-hash.py}"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+RELEASE_SIGNING_SCRIPT="${RELEASE_SIGNING_SCRIPT:-${REPO_ROOT}/scripts/release_signing.py}"
+RELEASE_SIGNING_PUBKEY_FILE="${RELEASE_SIGNING_PUBKEY_FILE:-${REPO_ROOT}/daemon-rs/src/release_signing.pub}"
 
 EXPECTED_HASH="$(python3 "${DAEMON_BUILD_HASH_SCRIPT}")"
+EXPECTED_MARKER="AGENTSTERM_BUILD_HASH_V1:${EXPECTED_HASH}:END"
 echo "Expected daemon build hash: ${EXPECTED_HASH}"
 
 BINARY_CHANGED="true"
@@ -26,17 +30,24 @@ if gh release download latest \
   --pattern "agentsterm-daemon-linux-*" >/dev/null 2>&1; then
   if [ -f dist-daemon/agentsterm-daemon-linux-x86_64 ] \
     && [ -f dist-daemon/agentsterm-daemon-linux-x86_64.sha256 ] \
+    && [ -f dist-daemon/agentsterm-daemon-linux-x86_64.sha256.sig ] \
     && [ -f dist-daemon/agentsterm-daemon-linux-aarch64 ] \
-    && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256 ]; then
-    if (cd dist-daemon \
-      && sha256sum -c agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
-      && sha256sum -c agentsterm-daemon-linux-aarch64.sha256 >/dev/null); then
-      chmod 755 dist-daemon/agentsterm-daemon-linux-x86_64 dist-daemon/agentsterm-daemon-linux-aarch64
-      PUBLISHED_HASH="$(./dist-daemon/agentsterm-daemon-linux-x86_64 version --hash-only || true)"
-      echo "Published latest release build hash: ${PUBLISHED_HASH}"
-      if [ "${PUBLISHED_HASH}" = "${EXPECTED_HASH}" ]; then
-        BINARY_CHANGED="false"
-      fi
+    && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256 ] \
+    && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256.sig ]; then
+    if python3 "${RELEASE_SIGNING_SCRIPT}" verify \
+        --pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
+        dist-daemon/agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
+      && python3 "${RELEASE_SIGNING_SCRIPT}" verify \
+        --pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
+        dist-daemon/agentsterm-daemon-linux-aarch64.sha256 >/dev/null \
+      && (cd dist-daemon \
+        && sha256sum -c agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
+        && sha256sum -c agentsterm-daemon-linux-aarch64.sha256 >/dev/null) \
+      && LC_ALL=C grep -Fq -- "${EXPECTED_MARKER}" dist-daemon/agentsterm-daemon-linux-x86_64 \
+      && LC_ALL=C grep -Fq -- "${EXPECTED_MARKER}" dist-daemon/agentsterm-daemon-linux-aarch64; then
+      PUBLISHED_HASH="${EXPECTED_HASH}"
+      echo "Verified signed latest release binaries match build hash: ${PUBLISHED_HASH}"
+      BINARY_CHANGED="false"
     fi
   fi
 fi

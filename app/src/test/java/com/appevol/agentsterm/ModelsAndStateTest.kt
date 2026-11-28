@@ -209,7 +209,12 @@ class ModelsAndStateTest {
 
     @Test
     fun buildDaemonBootstrapCommandDownloadsVerifiesAndInstallsStaticBinary() {
-        val cmd = buildDaemonBootstrapCommand(daemonPort = 7600, releaseBaseUrl = "https://example.invalid/releases")
+        val expectedHash = "a".repeat(40)
+        val cmd = buildDaemonBootstrapCommand(
+            daemonPort = 7600,
+            releaseBaseUrl = "https://example.invalid/releases",
+            expectedBuildHash = expectedHash,
+        )
         assertTrue(cmd.startsWith("printf '%s' '"))
         assertTrue(cmd.endsWith("' | base64 -d | sh -s"))
 
@@ -218,6 +223,10 @@ class ModelsAndStateTest {
         assertTrue(script.contains("https://example.invalid/releases"))
         assertTrue(script.contains("agentsterm-daemon-linux-"))
         assertTrue(script.contains(".sha256"))
+        assertTrue(script.contains(".sig"))
+        assertTrue(script.contains("--proto =https"))
+        assertTrue(script.contains("AGENTSTERM_BUILD_HASH_V1:"))
+        assertTrue(script.contains(expectedHash))
         assertTrue(script.contains("exec \"\$BIN_PATH\" install --port 7600"))
         assertFalse(script.contains("agy --dangerously-skip-permissions"))
         assertFalse(script.contains("git clone"))
@@ -226,10 +235,54 @@ class ModelsAndStateTest {
 
     @Test
     fun bootstrapRejectsUnsafeReleaseUrlAndTreatsNonZeroExitAsFailure() {
-        for (bad in listOf("https://a; rm -rf ~", "\$(whoami)", "a b", "x'y", "")) {
-            assertTrue(runCatching { buildDaemonBootstrapCommand(releaseBaseUrl = bad) }.isFailure)
+        for (bad in listOf(
+            "https://a; rm -rf ~",
+            "\$(whoami)",
+            "a b",
+            "x'y",
+            "",
+            "http://127.0.0.1:18080/releases/v0.3.1",
+            "http://example.com/releases",
+            "file:///tmp/releases",
+            "https://user@evil.example/releases",
+        )) {
+            assertTrue(
+                "Expected URL '$bad' to be rejected by default",
+                runCatching { buildDaemonBootstrapCommand(releaseBaseUrl = bad) }.isFailure,
+            )
         }
-        buildDaemonBootstrapCommand(releaseBaseUrl = "http://127.0.0.1:18080/releases/v0.3.1")
+        // Non-loopback HTTP and userinfo tricks remain rejected even with test opt-in.
+        for (badLoopback in listOf(
+            "http://example.com/releases",
+            "http://127.0.0.1:80@evil.example/releases",
+            "http://127.0.0.1.evil.example/releases",
+            "file:///tmp/releases",
+        )) {
+            assertTrue(
+                "Expected URL '$badLoopback' to be rejected even with test opt-in",
+                runCatching {
+                    buildDaemonBootstrapCommand(releaseBaseUrl = badLoopback, allowInsecureHttpForTests = true)
+                }.isFailure,
+            )
+        }
+        // Loopback HTTP is allowed only when allowInsecureHttpForTests = true.
+        buildDaemonBootstrapCommand(
+            releaseBaseUrl = "http://127.0.0.1:18080/releases/v0.3.1",
+            allowInsecureHttpForTests = true,
+        )
+        buildDaemonBootstrapCommand(
+            releaseBaseUrl = "http://[::1]:18080/releases/v0.3.1",
+            allowInsecureHttpForTests = true,
+        )
+        // Invalid expected build hash is rejected.
+        assertTrue(
+            runCatching {
+                buildDaemonBootstrapCommand(
+                    releaseBaseUrl = "https://example.invalid/releases",
+                    expectedBuildHash = "not-a-hash",
+                )
+            }.isFailure,
+        )
 
         assertFalse(com.appevol.agentsterm.data.bootstrapExitIsFailure(0))
         assertFalse(com.appevol.agentsterm.data.bootstrapExitIsFailure(-1)) // dropped connection: handled separately

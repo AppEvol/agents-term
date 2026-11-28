@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.server
 import os
@@ -9,13 +10,16 @@ import platform
 import shutil
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from typing import Any
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
+SIGNING_SCRIPT = REPO_ROOT / "scripts" / "release_signing.py"
 
 
 def _host_arch() -> str:
@@ -51,6 +55,23 @@ class InstallScriptTest(unittest.TestCase):
         self.release_dir.mkdir()
         self.asset_name = f"agentsterm-daemon-linux-{_host_arch()}"
 
+        self.signing_key_path = self.tmp / "signing.pem"
+        pub_proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "release_signing.py"),
+                "keygen",
+                "--out",
+                str(self.signing_key_path),
+                "--format",
+                "spki-b64",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.signing_pubkey = pub_proc.stdout.strip()
+
         handler_cls = type(
             "ReleaseHandler",
             (_QuietHandler,),
@@ -58,7 +79,7 @@ class InstallScriptTest(unittest.TestCase):
         )
         self.handler_cls = handler_cls
 
-        def make_handler(*args, **kwargs):
+        def make_handler(*args: Any, **kwargs: Any) -> Any:
             return handler_cls(*args, directory=str(self.release_dir), **kwargs)
 
         self.httpd = socketserver.TCPServer(("127.0.0.1", 0), make_handler)
@@ -70,6 +91,8 @@ class InstallScriptTest(unittest.TestCase):
             **{k: v for k, v in os.environ.items() if not k.startswith("AGENTSTERM_")},
             "HOME": str(self.home),
             "AGENTSTERM_RELEASE_BASE_URL": f"http://127.0.0.1:{self.http_port}",
+            "AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE": "1",
+            "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY": self.signing_pubkey,
         }
 
     def tearDown(self) -> None:
@@ -77,21 +100,62 @@ class InstallScriptTest(unittest.TestCase):
         self.httpd.server_close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def publish_fake_binary(self, label: str, exit_code: int = 0, bad_sha: bool = False) -> None:
+    def publish_fake_binary(
+        self,
+        label: str,
+        *,
+        exit_code: int = 0,
+        bad_sha: bool = False,
+        bad_sig: bool = False,
+        omit_sig: bool = False,
+        build_hash: str = "a" * 40,
+        sentinel_path: Path | None = None,
+    ) -> None:
+        sentinel_line = f'touch "{sentinel_path}"\n' if sentinel_path else ""
         body = (
             "#!/usr/bin/env sh\n"
+            f"# AGENTSTERM_BUILD_HASH_V1:{build_hash}:END\n"
+            f"{sentinel_line}"
             f'echo ">>> fake-daemon {label} args: $*"\n'
             f'if [ "{exit_code}" -ne 0 ]; then exit {exit_code}; fi\n'
             f'echo "herdr://connect?host=127.0.0.1&port=$3&token=tok_{label}"\n'
         ).encode()
         (self.release_dir / self.asset_name).write_bytes(body)
         sha = "0" * 64 if bad_sha else hashlib.sha256(body).hexdigest()
-        (self.release_dir / f"{self.asset_name}.sha256").write_text(f"{sha}  {self.asset_name}\n")
+        sha_path = self.release_dir / f"{self.asset_name}.sha256"
+        sig_path = self.release_dir / f"{self.asset_name}.sha256.sig"
+        sha_path.write_text(f"{sha}  {self.asset_name}\n", encoding="utf-8")
+        if omit_sig:
+            if sig_path.exists():
+                sig_path.unlink()
+        elif bad_sig:
+            sig_path.write_text(base64.b64encode(b"\x00" * 64).decode("ascii") + "\n", encoding="utf-8")
+        else:
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(SIGNING_SCRIPT),
+                    "sign",
+                    "--key-file",
+                    str(self.signing_key_path),
+                    str(sha_path),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
 
-    def run_install(self, *args: str) -> subprocess.CompletedProcess:
+    def run_install(self, *args: str, env_override: dict[str, str | None] | None = None) -> subprocess.CompletedProcess:
+        env = dict(self.env)
+        if env_override:
+            for k, v in env_override.items():
+                if v is None:
+                    env.pop(k, None)
+                else:
+                    env[k] = v
         return subprocess.run(
             ["sh", str(INSTALL_SCRIPT), "--port", "7591", *args],
-            env=self.env,
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -118,7 +182,7 @@ class InstallScriptTest(unittest.TestCase):
         self.assertEqual(self.handler_cls.downloads, 2)
         self.assertIn("fake-daemon v2 args: install --port 7591 --force-restart", r3.stdout)
 
-    def test_checksum_mismatch_rejected_without_overwriting_existing_binary(self) -> None:
+    def test_checksum_and_signature_mismatch_rejected_without_overwriting(self) -> None:
         self.publish_fake_binary("good")
         self.assertEqual(self.run_install().returncode, 0)
         installed = self.home / ".agents-term" / "bin" / "agentsterm-daemon"
@@ -132,16 +196,53 @@ class InstallScriptTest(unittest.TestCase):
         self.assertIn("SHA-256 mismatch", bad.stderr)
         self.assertEqual(installed.read_bytes(), before)
 
+        if shutil.which("openssl"):
+            self.publish_fake_binary("forged", bad_sig=True)
+            bad_sig = self.run_install()
+            self.assertEqual(bad_sig.returncode, 3)
+            self.assertIn("Ed25519 signature verification failed", bad_sig.stderr)
+            self.assertEqual(installed.read_bytes(), before)
+
+            self.publish_fake_binary("unsigned", omit_sig=True)
+            no_sig = self.run_install()
+            self.assertEqual(no_sig.returncode, 3)
+            self.assertEqual(installed.read_bytes(), before)
+
+    def test_enforces_https_and_expected_build_hash_before_execution(self) -> None:
+        self.publish_fake_binary("v1", build_hash="1" * 40)
+
+        # Plain HTTP rejected without explicit test opt-in.
+        no_opt = self.run_install(env_override={"AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE": None})
+        self.assertEqual(no_opt.returncode, 3)
+        self.assertIn("HTTPS is required", no_opt.stderr)
+
+        # Non-loopback HTTP and userinfo tricks rejected even with opt-in.
+        for bad_url in (
+            "http://example.com/releases",
+            "http://127.0.0.1:80@evil.example/releases",
+            "http://127.0.0.1.evil.example/releases",
+            "file:///tmp/releases",
+        ):
+            res = self.run_install(env_override={"AGENTSTERM_RELEASE_BASE_URL": bad_url})
+            self.assertEqual(res.returncode, 3, f"expected {bad_url} to fail")
+
+        # Expected build hash mismatch rejects BEFORE executing the downloaded binary.
+        sentinel = self.tmp / "pwned"
+        self.publish_fake_binary("wrong-hash", build_hash="2" * 40, sentinel_path=sentinel)
+        mismatch = self.run_install(env_override={"AGENTSTERM_EXPECTED_BUILD_HASH": "1" * 40})
+        self.assertEqual(mismatch.returncode, 3)
+        self.assertIn("build hash marker did not match", mismatch.stderr)
+        self.assertFalse(sentinel.exists(), "untrusted binary must never execute on hash mismatch")
+
+        # Matching expected build hash succeeds.
+        ok = self.run_install(env_override={"AGENTSTERM_EXPECTED_BUILD_HASH": "2" * 40})
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertTrue(sentinel.exists())
+
     def test_respects_agentsterm_home_override(self) -> None:
         self.publish_fake_binary("custom")
         custom_home = self.tmp / "custom-agents-term"
-        res = subprocess.run(
-            ["sh", str(INSTALL_SCRIPT), "--port", "7591"],
-            env={**self.env, "AGENTSTERM_HOME": str(custom_home)},
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        res = self.run_install(env_override={"AGENTSTERM_HOME": str(custom_home)})
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue((custom_home / "bin" / "agentsterm-daemon").is_file())
         self.assertFalse((self.home / ".agents-term").exists())

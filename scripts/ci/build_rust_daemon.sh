@@ -36,6 +36,15 @@ if [ "${EXPECTED_HASH}" != "${BUILT_HASH}" ]; then
   echo "ERROR: scripts/daemon-build-hash.py (${EXPECTED_HASH}) != binary hash (${BUILT_HASH})" >&2
   exit 1
 fi
+MARKER="AGENTSTERM_BUILD_HASH_V1:${EXPECTED_HASH}:END"
+for bin in \
+  "${DIST_DIR}/agentsterm-daemon-linux-x86_64" \
+  "${DIST_DIR}/agentsterm-daemon-linux-aarch64"; do
+  if ! LC_ALL=C grep -Fq -- "${MARKER}" "${bin}"; then
+    echo "ERROR: embedded build hash marker ${MARKER} missing from ${bin}" >&2
+    exit 1
+  fi
+done
 
 file "${DIST_DIR}/agentsterm-daemon-linux-x86_64" "${DIST_DIR}/agentsterm-daemon-linux-aarch64"
 ls -lh "${DIST_DIR}"

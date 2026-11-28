@@ -41,6 +41,22 @@ class DaemonChangeCheckTest(unittest.TestCase):
         self.fake_bin.mkdir()
         self.hash_script = self.tmp / "fake-hash.py"
         self.hash_script.write_text(f"print({EXPECTED_HASH!r})\n", encoding="utf-8")
+        self.signing_key_path = self.tmp / "release-signing.pem"
+        self.signing_pub_path = self.tmp / "release-signing.pub"
+        subprocess.run(
+            [
+                "python3",
+                str(REPO_ROOT / "scripts" / "release_signing.py"),
+                "keygen",
+                "--out",
+                str(self.signing_key_path),
+                "--pub-out",
+                str(self.signing_pub_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
         self._git("init", "-q")
         self._git("config", "user.name", "Test User")
@@ -85,35 +101,66 @@ class DaemonChangeCheckTest(unittest.TestCase):
         self,
         *,
         published_hash: Optional[str] = EXPECTED_HASH,
+        arm_hash: Optional[str] = None,
         fail_download: bool = False,
         bad_sha256: bool = False,
+        bad_sig: bool = False,
+        omit_sig: bool = False,
+        sentinel_path: Optional[Path] = None,
     ) -> None:
         if fail_download:
             _write_executable(self.fake_bin / "gh", "#!/usr/bin/env bash\nexit 1\n")
             return
 
         assert published_hash is not None
+        effective_arm_hash = arm_hash or published_hash
+        sentinel_line = f'touch "{sentinel_path}"\n' if sentinel_path else ""
         x86_bytes = (
             "#!/usr/bin/env bash\n"
+            f"# AGENTSTERM_BUILD_HASH_V1:{published_hash}:END\n"
+            f"{sentinel_line}"
             f'if [ "${{1:-}}" = "version" ] && [ "${{2:-}}" = "--hash-only" ]; then echo "{published_hash}"; fi\n'
         ).encode()
-        arm_bytes = b"#!/usr/bin/env bash\necho arm64\n"
+        arm_bytes = (f"#!/usr/bin/env bash\n# AGENTSTERM_BUILD_HASH_V1:{effective_arm_hash}:END\necho arm64\n").encode()
 
         x86_sha = "0" * 64 if bad_sha256 else hashlib.sha256(x86_bytes).hexdigest()
         arm_sha = hashlib.sha256(arm_bytes).hexdigest()
 
         assets_dir = self.tmp / "release-assets"
+        if assets_dir.exists():
+            shutil.rmtree(assets_dir)
         assets_dir.mkdir(exist_ok=True)
         (assets_dir / "agentsterm-daemon-linux-x86_64").write_bytes(x86_bytes)
-        (assets_dir / "agentsterm-daemon-linux-x86_64.sha256").write_text(
+        x86_sha_file = assets_dir / "agentsterm-daemon-linux-x86_64.sha256"
+        x86_sha_file.write_text(
             f"{x86_sha}  agentsterm-daemon-linux-x86_64\n",
             encoding="utf-8",
         )
         (assets_dir / "agentsterm-daemon-linux-aarch64").write_bytes(arm_bytes)
-        (assets_dir / "agentsterm-daemon-linux-aarch64.sha256").write_text(
+        arm_sha_file = assets_dir / "agentsterm-daemon-linux-aarch64.sha256"
+        arm_sha_file.write_text(
             f"{arm_sha}  agentsterm-daemon-linux-aarch64\n",
             encoding="utf-8",
         )
+        if not omit_sig:
+            if bad_sig:
+                (assets_dir / "agentsterm-daemon-linux-x86_64.sha256.sig").write_text("AAAA\n", encoding="utf-8")
+                (assets_dir / "agentsterm-daemon-linux-aarch64.sha256.sig").write_text("AAAA\n", encoding="utf-8")
+            else:
+                subprocess.run(
+                    [
+                        "python3",
+                        str(REPO_ROOT / "scripts" / "release_signing.py"),
+                        "sign",
+                        "--key-file",
+                        str(self.signing_key_path),
+                        str(x86_sha_file),
+                        str(arm_sha_file),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
 
         _write_executable(
             self.fake_bin / "gh",
@@ -148,6 +195,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
             "GITHUB_OUTPUT": str(output_file),
             "GITHUB_STEP_SUMMARY": str(summary_file),
             "DAEMON_BUILD_HASH_SCRIPT": str(self.hash_script),
+            "RELEASE_SIGNING_PUBKEY_FILE": str(self.signing_pub_path),
             **extra_env,
         }
         proc = subprocess.run(
@@ -195,6 +243,27 @@ class DaemonChangeCheckTest(unittest.TestCase):
         outputs, _ = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
         self.assertEqual(outputs["binary_changed"], "true")
         self.assertFalse((self.repo / "dist-daemon").exists())
+
+    def test_bad_sig_missing_sig_or_arm64_mismatch_triggers_rebuild_without_executing(self) -> None:
+        sentinel = self.tmp / "ci-executed-sentinel"
+        cases = (
+            ("bad_sig", None, True, False),
+            ("omit_sig", None, False, True),
+            ("arm64_mismatch", "c" * 40, False, False),
+        )
+        for label, arm_hash, bad_sig, omit_sig in cases:
+            with self.subTest(case=label):
+                self._install_fake_gh(
+                    published_hash=EXPECTED_HASH,
+                    arm_hash=arm_hash,
+                    bad_sig=bad_sig,
+                    omit_sig=omit_sig,
+                    sentinel_path=sentinel,
+                )
+                outputs, _ = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
+                self.assertEqual(outputs["binary_changed"], "true")
+                self.assertFalse((self.repo / "dist-daemon").exists())
+                self.assertFalse(sentinel.exists(), "daemon_change_check must never execute downloaded binaries")
 
     def test_missing_release_triggers_rebuild(self) -> None:
         self._install_fake_gh(fail_download=True)

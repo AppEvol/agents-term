@@ -12,6 +12,7 @@ path = "src/main.rs"
 axum = { version = "0.8", features = ["ws", "json"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 futures-util = "0.3"
 libc = "0.2"
 rand = "0.8"
