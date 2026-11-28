@@ -21,8 +21,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::config::{
-    acquire_daemon_lock, daemon_commit, detect_tailscale_ip, load_or_create_config, pairing_uri,
-    rotate_token, save_config, BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
+    acquire_daemon_lock, daemon_commit, detect_tailscale_ip, is_wildcard_host,
+    load_config_if_exists, load_or_create_config, pairing_uri, rotate_token, save_config,
+    BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
 
 const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app] [options]\n\
@@ -40,16 +41,36 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
 Options:\n\
   --host HOST       bind/advertise address\n\
   --port PORT       TCP port (default: $AGENT_TERMINAL_PORT or 7501)\n\
-  --no-auth         disable bearer authentication (serve only)\n\
   --force-restart   restart even if running build hash matches (install only)\n";
 
-fn default_port() -> u16 {
-    env::var("AGENT_TERMINAL_PORT")
-        .or_else(|_| env::var("HERDR_PORT"))
-        .ok()
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|&p| p >= 1)
-        .unwrap_or(7501)
+fn parse_port_value(source: &str, raw: &str) -> Result<u16, String> {
+    match raw.trim().parse::<u16>() {
+        Ok(p) if p >= 1 => Ok(p),
+        _ => Err(format!(
+            "Invalid {source} value '{raw}' (expected 1..=65535)"
+        )),
+    }
+}
+
+fn default_port() -> Result<u16, String> {
+    for var in ["AGENT_TERMINAL_PORT", "HERDR_PORT"] {
+        if let Ok(raw) = env::var(var) {
+            if !raw.trim().is_empty() {
+                return parse_port_value(var, &raw);
+            }
+        }
+    }
+    Ok(7501)
+}
+
+fn resolve_default_port_or_exit() -> Result<u16, ExitCode> {
+    match default_port() {
+        Ok(p) => Ok(p),
+        Err(err) => {
+            eprintln!("ERROR: {err}");
+            Err(ExitCode::from(2))
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -81,20 +102,31 @@ fn main() -> ExitCode {
             return ExitCode::from(app_cli::run_app_cli("agentsterm-daemon app", &argv[1..]) as u8);
         }
         if first == "update" {
-            return ExitCode::from(update::run_update_cli(&argv[1..], default_port()) as u8);
+            let dp = match resolve_default_port_or_exit() {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            return ExitCode::from(update::run_update_cli(&argv[1..], dp) as u8);
         }
         if first == "rollback" {
-            return ExitCode::from(update::run_rollback_cli(&argv[1..], default_port()) as u8);
+            let dp = match resolve_default_port_or_exit() {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            return ExitCode::from(update::run_rollback_cli(&argv[1..], dp) as u8);
         }
         if first == "rollback-watch" {
-            return ExitCode::from(update::run_rollback_watch_cli(&argv[1..], default_port()) as u8);
+            let dp = match resolve_default_port_or_exit() {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            return ExitCode::from(update::run_rollback_watch_cli(&argv[1..], dp) as u8);
         }
     }
 
     let mut command = "serve".to_string();
     let mut host: Option<String> = None;
-    let mut port: u16 = default_port();
-    let mut no_auth = false;
+    let mut port_arg: Option<u16> = None;
     let mut force_restart = false;
     let mut hash_only = false;
 
@@ -108,29 +140,72 @@ fn main() -> ExitCode {
 
     while i < argv.len() {
         let arg = &argv[i];
-        if arg == "--port" && i + 1 < argv.len() {
+        if arg == "--port" {
+            if i + 1 >= argv.len() {
+                eprintln!("ERROR: --port requires a value");
+                return ExitCode::from(2);
+            }
             i += 1;
-            port = argv[i].parse::<u16>().unwrap_or(7501);
+            match parse_port_value("--port", &argv[i]) {
+                Ok(p) => port_arg = Some(p),
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    return ExitCode::from(2);
+                }
+            }
         } else if let Some(v) = arg.strip_prefix("--port=") {
-            port = v.parse::<u16>().unwrap_or(7501);
-        } else if arg == "--host" && i + 1 < argv.len() {
+            match parse_port_value("--port", v) {
+                Ok(p) => port_arg = Some(p),
+                Err(err) => {
+                    eprintln!("ERROR: {err}");
+                    return ExitCode::from(2);
+                }
+            }
+        } else if arg == "--host" {
+            if i + 1 >= argv.len() {
+                eprintln!("ERROR: --host requires a value");
+                return ExitCode::from(2);
+            }
             i += 1;
-            host = Some(argv[i].clone());
-        } else if let Some(v) = arg.strip_prefix("--host=") {
+            let v = argv[i].trim();
+            if v.is_empty() {
+                eprintln!("ERROR: --host value must not be empty");
+                return ExitCode::from(2);
+            }
             host = Some(v.to_string());
-        } else if arg == "--no-auth" {
-            no_auth = true;
+        } else if let Some(v) = arg.strip_prefix("--host=") {
+            let v = v.trim();
+            if v.is_empty() {
+                eprintln!("ERROR: --host value must not be empty");
+                return ExitCode::from(2);
+            }
+            host = Some(v.to_string());
         } else if arg == "--force-restart" {
             force_restart = true;
         } else if arg == "--hash-only" {
             hash_only = true;
         } else if arg == "-h" || arg == "--help" {
             command = "help".to_string();
+        } else {
+            eprintln!("ERROR: Unknown argument: {arg}\n\n{USAGE}");
+            return ExitCode::from(2);
         }
         i += 1;
     }
-    if port == 0 {
-        port = 7501;
+
+    if command != "help" {
+        if force_restart && command != "install" {
+            eprintln!("ERROR: --force-restart is only supported by 'install'");
+            return ExitCode::from(2);
+        }
+        if hash_only && command != "version" {
+            eprintln!("ERROR: --hash-only is only supported by 'version'");
+            return ExitCode::from(2);
+        }
+        if command == "version" && (host.is_some() || port_arg.is_some()) {
+            eprintln!("ERROR: 'version' does not accept --host or --port");
+            return ExitCode::from(2);
+        }
     }
 
     match command.as_str() {
@@ -147,25 +222,48 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "install" => ExitCode::from(install::run_install(host, port, force_restart) as u8),
-        "ensure-running" => ExitCode::from(install::run_ensure_running(host, port) as u8),
+        "install" => {
+            let port = match port_arg {
+                Some(p) => p,
+                None => match resolve_default_port_or_exit() {
+                    Ok(p) => p,
+                    Err(code) => return code,
+                },
+            };
+            ExitCode::from(install::run_install(host, port, force_restart) as u8)
+        }
+        "ensure-running" => {
+            let port = match port_arg {
+                Some(p) => p,
+                None => match resolve_default_port_or_exit() {
+                    Ok(p) => p,
+                    Err(code) => return code,
+                },
+            };
+            ExitCode::from(install::run_ensure_running(host, port) as u8)
+        }
         "pairing" | "rotate-token" => {
+            let existing = load_config_if_exists();
+            let Some(resolved_host) = host
+                .or_else(|| existing.as_ref().and_then(|c| c.host.clone()))
+                .or_else(|| detect_tailscale_ip(false))
+            else {
+                eprintln!(
+                    "ERROR: Tailscale has no IPv4 address (or tailscale CLI not found); run 'sudo tailscale up' and retry, or pass --host."
+                );
+                return ExitCode::from(3);
+            };
+            let resolved_port = match port_arg.or_else(|| existing.as_ref().and_then(|c| c.port)) {
+                Some(p) => p,
+                None => match resolve_default_port_or_exit() {
+                    Ok(p) => p,
+                    Err(code) => return code,
+                },
+            };
             let cfg = if command == "rotate-token" {
                 rotate_token()
             } else {
                 load_or_create_config()
-            };
-            let resolved_host = host
-                .or(cfg.host)
-                .or_else(|| detect_tailscale_ip(false))
-                .unwrap_or_else(|| "127.0.0.1".to_string());
-            let resolved_port = if argv
-                .iter()
-                .any(|a| a == "--port" || a.starts_with("--port="))
-            {
-                port
-            } else {
-                cfg.port.unwrap_or(port)
             };
             let uri = pairing_uri(&resolved_host, resolved_port, &cfg.token);
             if command == "pairing" {
@@ -180,6 +278,29 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "serve" => {
+            let port = match port_arg {
+                Some(p) => p,
+                None => match resolve_default_port_or_exit() {
+                    Ok(p) => p,
+                    Err(code) => return code,
+                },
+            };
+            let Some(bind_host) = host
+                .or_else(|| {
+                    env::var("AGENTSTERM_HOST")
+                        .or_else(|_| env::var("AGENT_TERMINAL_HOST"))
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| detect_tailscale_ip(false))
+            else {
+                eprintln!(
+                    "ERROR: Tailscale has no IPv4 address (or tailscale CLI not found); run 'sudo tailscale up' and retry, or pass --host."
+                );
+                return ExitCode::from(3);
+            };
+
             let daemon_lock = match acquire_daemon_lock() {
                 Ok(lock) => lock,
                 Err(err) => {
@@ -188,30 +309,24 @@ fn main() -> ExitCode {
                 }
             };
             let mut cfg = load_or_create_config();
-            let bind_host = host
-                .or_else(|| {
-                    env::var("AGENT_TERMINAL_HOST")
-                        .ok()
-                        .filter(|s| !s.is_empty())
-                })
-                .or_else(|| detect_tailscale_ip(false))
-                .unwrap_or_else(|| "0.0.0.0".to_string());
-            if cfg.host.as_deref() != Some(bind_host.as_str()) || cfg.port != Some(port) {
-                cfg.host = Some(bind_host.clone());
+            let next_host = if is_wildcard_host(&bind_host) {
+                cfg.host.clone()
+            } else {
+                Some(bind_host.clone())
+            };
+            if cfg.host != next_host || cfg.port != Some(port) {
+                cfg.host = next_host;
                 cfg.port = Some(port);
                 let _ = save_config(&cfg);
             }
 
-            let mut serve_args = vec![
+            let serve_args = vec![
                 "serve".to_string(),
                 "--host".to_string(),
                 bind_host.clone(),
                 "--port".to_string(),
                 port.to_string(),
             ];
-            if no_auth {
-                serve_args.push("--no-auth".to_string());
-            }
 
             match update::check_startup_crash_loop_guard(&serve_args) {
                 Ok(Some(plan)) => {
@@ -232,12 +347,7 @@ fn main() -> ExitCode {
                 .enable_all()
                 .build()
                 .expect("failed to build tokio runtime");
-            let run_result = rt.block_on(server::run_daemon(
-                bind_host.clone(),
-                port,
-                cfg.token,
-                no_auth,
-            ));
+            let run_result = rt.block_on(server::run_daemon(bind_host.clone(), port, cfg.token));
             drop(rt);
             drop(daemon_lock);
 

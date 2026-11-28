@@ -174,3 +174,173 @@ fn app_cli_reports_exit_2_when_daemon_unreachable_and_supports_symlink() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+fn write_executable_script(path: &std::path::Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallback() {
+    let home = make_temp_dir("agentsterm-fail-closed");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+
+    // Fake `tailscale` that exits non-zero (Tailscale down/unavailable).
+    write_executable_script(
+        &fake_bin.join("tailscale"),
+        "#!/bin/sh\necho 'Tailscale is stopped.' >&2\nexit 1\n",
+    );
+    // Fake `ip` that outputs a non-Tailscale CGNAT interface AND even a tailscale0 interface;
+    // neither must be used when `tailscale ip -4` fails.
+    write_executable_script(
+        &fake_bin.join("ip"),
+        "#!/bin/sh\nprintf '2: eth0    inet 100.64.9.10/24 scope global eth0\\n3: tailscale0 inet 100.64.9.11/32 scope global tailscale0\\n'\n",
+    );
+
+    let custom_home = home.join("state");
+
+    // 1. `serve` must exit 3 and never create/persist 0.0.0.0 in config.json.
+    let serve = Command::new(bin_path())
+        .arg("serve")
+        .env("HOME", &home)
+        .env("AGENTSTERM_HOME", &custom_home)
+        .env("PATH", &fake_bin)
+        .env_remove("AGENTSTERM_HOST")
+        .env_remove("AGENT_TERMINAL_HOST")
+        .output()
+        .unwrap();
+    assert_eq!(
+        serve.status.code(),
+        Some(3),
+        "serve should exit 3 without Tailscale: {}",
+        String::from_utf8_lossy(&serve.stderr)
+    );
+    assert!(
+        !custom_home.join("config.json").exists(),
+        "failed serve must not create or poison config.json"
+    );
+
+    // 2. `pairing`, `rotate-token`, `ensure-running`, and `rollback-watch` must also exit 3.
+    for args in [
+        &["pairing"][..],
+        &["rotate-token"][..],
+        &["ensure-running"][..],
+        &["rollback-watch", "--target-hash", "deadbeef"][..],
+    ] {
+        let out = Command::new(bin_path())
+            .args(args)
+            .env("HOME", &home)
+            .env("AGENTSTERM_HOME", &custom_home)
+            .env("PATH", &fake_bin)
+            .env_remove("AGENTSTERM_HOST")
+            .env_remove("AGENT_TERMINAL_HOST")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{args:?} should exit 3 without host/Tailscale: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 3. A legacy poisoned config.json containing "host": "0.0.0.0" is ignored on load.
+    fs::create_dir_all(&custom_home).unwrap();
+    fs::write(
+        custom_home.join("config.json"),
+        r#"{"token":"legacy-token-1234567890","host":"0.0.0.0","port":7599}"#,
+    )
+    .unwrap();
+    let poisoned_pairing = Command::new(bin_path())
+        .arg("pairing")
+        .env("HOME", &home)
+        .env("AGENTSTERM_HOME", &custom_home)
+        .env("PATH", &fake_bin)
+        .output()
+        .unwrap();
+    assert_eq!(
+        poisoned_pairing.status.code(),
+        Some(3),
+        "legacy 0.0.0.0 in config.json must not be reused"
+    );
+
+    // Once `tailscale ip -4` works, pairing resolves the real Tailscale IP instead of 0.0.0.0.
+    write_executable_script(
+        &fake_bin.join("tailscale"),
+        "#!/bin/sh\necho '100.77.88.99'\n",
+    );
+    let healed_pairing = Command::new(bin_path())
+        .arg("pairing")
+        .env("HOME", &home)
+        .env("AGENTSTERM_HOME", &custom_home)
+        .env("PATH", &fake_bin)
+        .output()
+        .unwrap();
+    assert!(
+        healed_pairing.status.success(),
+        "pairing should succeed once tailscale ip -4 returns an IP: {}",
+        String::from_utf8_lossy(&healed_pairing.stderr)
+    );
+    let healed_out = String::from_utf8_lossy(&healed_pairing.stdout);
+    assert!(
+        healed_out
+            .contains("herdr://connect?host=100.77.88.99&port=7599&token=legacy-token-1234567890"),
+        "unexpected pairing output: {healed_out}"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn cli_rejects_no_auth_unknown_flags_and_invalid_ports() {
+    let home = make_temp_dir("agentsterm-strict-cli");
+
+    let bad_invocations: &[&[&str]] = &[
+        &["serve", "--host", "127.0.0.1", "--no-auth"],
+        &["serve", "--bind", "127.0.0.1"],
+        &["serve", "--unknown-flag"],
+        &["serve", "--host", "127.0.0.1", "--port", "notaport"],
+        &["serve", "--host", "127.0.0.1", "--port=0"],
+        &["serve", "--host", "127.0.0.1", "--port", "70000"],
+        &["serve", "--host", "127.0.0.1", "--port"],
+        &["serve", "--host"],
+        &["serve", "--host="],
+        &["serve", "--host", "127.0.0.1", "--force-restart"],
+        &["serve", "--host", "127.0.0.1", "--hash-only"],
+        &["version", "--port", "7501"],
+        &["rollback-watch", "--target-hash", "abc", "--no-auth"],
+        &["rollback-watch", "--target-hash", "abc", "--port", "0"],
+        &["rollback-watch", "--target-hash", "abc", "--timeout", "bad"],
+        &["rollback-watch", "--target-hash", "abc", "--bogus"],
+    ];
+
+    for args in bad_invocations {
+        let out = Command::new(bin_path())
+            .args(*args)
+            .env("HOME", &home)
+            .env("AGENTSTERM_HOME", home.join("state"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?} (stdout={}, stderr={})",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    // Invalid AGENT_TERMINAL_PORT env var must exit 2 instead of silently falling back to 7501.
+    let bad_env_port = Command::new(bin_path())
+        .args(["serve", "--host", "127.0.0.1"])
+        .env("HOME", &home)
+        .env("AGENTSTERM_HOME", home.join("state"))
+        .env("AGENT_TERMINAL_PORT", "notaport")
+        .output()
+        .unwrap();
+    assert_eq!(bad_env_port.status.code(), Some(2));
+
+    let _ = fs::remove_dir_all(&home);
+}

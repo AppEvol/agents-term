@@ -1,12 +1,12 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use rand::RngCore;
-use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::net::Ipv4Addr;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -315,26 +315,42 @@ impl DaemonConfig {
     }
 }
 
+pub fn is_wildcard_host(host: &str) -> bool {
+    matches!(host.trim(), "0.0.0.0" | "::" | "[::]")
+}
+
+pub fn load_config_if_exists() -> Option<DaemonConfig> {
+    let path = config_path();
+    let raw = fs::read_to_string(&path).ok()?;
+    let Value::Object(obj) = serde_json::from_str::<Value>(&raw).ok()? else {
+        return None;
+    };
+    let token = obj.get("token").and_then(Value::as_str).map(str::trim)?;
+    if token.is_empty() {
+        return None;
+    }
+    let host = obj
+        .get("host")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_wildcard_host(s))
+        .map(str::to_string);
+    let port = obj
+        .get("port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p >= 1);
+    Some(DaemonConfig {
+        token: token.to_string(),
+        host,
+        port,
+    })
+}
+
 pub fn load_or_create_config() -> DaemonConfig {
     let _ = ensure_config_dir();
-    let path = config_path();
-    if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) {
-            if let Some(token) = obj.get("token").and_then(Value::as_str).map(str::trim) {
-                if !token.is_empty() {
-                    let host = obj.get("host").and_then(Value::as_str).map(str::to_string);
-                    let port = obj
-                        .get("port")
-                        .and_then(Value::as_u64)
-                        .and_then(|p| u16::try_from(p).ok());
-                    return DaemonConfig {
-                        token: token.to_string(),
-                        host,
-                        port,
-                    };
-                }
-            }
-        }
+    if let Some(cfg) = load_config_if_exists() {
+        return cfg;
     }
     let cfg = DaemonConfig {
         token: generate_token(),
@@ -375,21 +391,6 @@ pub fn hostname() -> String {
     env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string())
 }
 
-fn ipv4_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\d+\.\d+\.\d+\.\d+$").unwrap())
-}
-
-fn ip_addr_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/").unwrap())
-}
-
-fn is_cgnat(ip: &str) -> bool {
-    let parts: Vec<u8> = ip.split('.').filter_map(|p| p.parse::<u8>().ok()).collect();
-    parts.len() == 4 && parts[0] == 100 && (64..=127).contains(&parts[1])
-}
-
 struct TailscaleCache {
     at: Option<Instant>,
     ip: Option<String>,
@@ -424,28 +425,8 @@ fn detect_tailscale_ip_uncached() -> Option<String> {
             let stdout = String::from_utf8_lossy(&out.stdout);
             for line in stdout.lines() {
                 let trimmed = line.trim();
-                if ipv4_re().is_match(trimmed) {
+                if trimmed.parse::<Ipv4Addr>().is_ok() {
                     return Some(trimmed.to_string());
-                }
-            }
-        }
-    }
-    if let Ok(out) = Command::new("ip")
-        .args(["-4", "-o", "addr", "show"])
-        .output()
-    {
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            for line in stdout.lines() {
-                if let Some(caps) = ip_addr_re().captures(line) {
-                    let name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                    let addr = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                    if addr.starts_with("127.") {
-                        continue;
-                    }
-                    if name.contains("tailscale") || is_cgnat(addr) {
-                        return Some(addr.to_string());
-                    }
                 }
             }
         }
@@ -559,7 +540,7 @@ pub fn detect_available_agents() -> Vec<Value> {
 pub fn build_server_info(bind_host: Option<&str>) -> Value {
     let tailscale_ip = detect_tailscale_ip(true).or_else(|| {
         bind_host
-            .filter(|h| !h.is_empty() && *h != "0.0.0.0")
+            .filter(|h| !h.is_empty() && !is_wildcard_host(h))
             .map(str::to_string)
     });
     let commit = daemon_commit();

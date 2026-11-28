@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use crate::config::{
     bin_dir, daemon_commit, daemon_log_path, daemon_pid_path, detect_tailscale_ip,
-    ensure_config_dir, ensure_debugging_docs, home_dir, load_or_create_config, next_atomic_seq,
-    pairing_uri, save_config, write_atomic_file, BUILD_HASH, SERVER_VERSION,
+    ensure_config_dir, ensure_debugging_docs, home_dir, is_wildcard_host, load_or_create_config,
+    next_atomic_seq, pairing_uri, save_config, write_atomic_file, BUILD_HASH, SERVER_VERSION,
 };
 use crate::http_client::http_request;
 
@@ -456,8 +456,13 @@ pub fn run_install(host_arg: Option<String>, port: u16, force_restart: bool) -> 
     ensure_app_cli_symlinks(&exe);
 
     let mut cfg = load_or_create_config();
-    if cfg.host.as_deref() != Some(host.as_str()) || cfg.port != Some(port) {
-        cfg.host = Some(host.clone());
+    let next_host = if is_wildcard_host(&host) {
+        cfg.host.clone()
+    } else {
+        Some(host.clone())
+    };
+    if cfg.host != next_host || cfg.port != Some(port) {
+        cfg.host = next_host;
         cfg.port = Some(port);
         let _ = save_config(&cfg);
     }
@@ -670,11 +675,16 @@ WantedBy=default.target\n",
 
 pub fn run_ensure_running(host_arg: Option<String>, port: u16) -> i32 {
     let cfg = load_or_create_config();
-    let host = host_arg
+    let Some(host) = host_arg
         .filter(|s| !s.trim().is_empty())
         .or_else(|| cfg.host.clone())
         .or_else(|| detect_tailscale_ip(false))
-        .unwrap_or_else(|| "127.0.0.1".to_string());
+    else {
+        return die(
+            3,
+            "Tailscale has no IPv4 address (or tailscale CLI not found); run 'sudo tailscale up' and retry, or pass --host.",
+        );
+    };
 
     // Wait up to 60s for the bind interface (e.g. tailscale0 after reboot) or an existing daemon.
     let deadline = Instant::now() + Duration::from_secs(60);

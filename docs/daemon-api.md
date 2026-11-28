@@ -4,7 +4,7 @@ AgentsTerm communicates with `agentsterm-daemon` over HTTP and WebSocket inside 
 
 ## Authentication
 
-When bearer authentication is enabled (the default unless the daemon is started with `--no-auth`):
+Bearer authentication is always enabled:
 
 - REST endpoints require `Authorization: Bearer <token>`.
 - The WebSocket endpoint (`/ws`) accepts `Authorization: Bearer <token>` or `?token=<token>`.
