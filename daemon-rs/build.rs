@@ -24,6 +24,8 @@ fn main() {
     println!("cargo:rerun-if-changed=Cargo.lock");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=../rust-toolchain.toml");
+    println!("cargo:rerun-if-changed=../scripts/ci/build_rust_daemon.sh");
     println!("cargo:rerun-if-changed=../docs/live-debugging.md");
     println!("cargo:rerun-if-changed=../docs/agents_debugging_tips.md");
 
@@ -41,6 +43,8 @@ fn main() {
         "Cargo.toml",
         "Cargo.lock",
         "build.rs",
+        "../rust-toolchain.toml",
+        "../scripts/ci/build_rust_daemon.sh",
         "../docs/live-debugging.md",
         "../docs/agents_debugging_tips.md",
     ] {

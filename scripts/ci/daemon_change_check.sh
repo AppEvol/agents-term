@@ -8,6 +8,7 @@ set -euo pipefail
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 
 EVENT_NAME="${EVENT_NAME:-}"
+GITHUB_REF="${GITHUB_REF:-}"
 PR_BASE_SHA="${PR_BASE_SHA:-}"
 MERGE_GROUP_BASE_SHA="${MERGE_GROUP_BASE_SHA:-}"
 PUSH_BEFORE_SHA="${PUSH_BEFORE_SHA:-}"
@@ -21,33 +22,50 @@ EXPECTED_HASH="$(python3 "${DAEMON_BUILD_HASH_SCRIPT}")"
 EXPECTED_MARKER="AGENTSTERM_BUILD_HASH_V1:${EXPECTED_HASH}:END"
 echo "Expected daemon build hash: ${EXPECTED_HASH}"
 
+# Official main releases must always compile fresh x86_64 and aarch64 daemon
+# binaries directly from the checked-out commit rather than copying binaries
+# forward from the mutable `latest` release. Reuse signed `latest` binaries
+# only on non-publishing runs (PRs, merge queue, non-main manual dispatches).
+REQUIRE_FRESH_DAEMON_BUILD="false"
+if [ "${GITHUB_REF}" = "refs/heads/main" ] \
+  && { [ "${EVENT_NAME}" = "push" ] || [ "${EVENT_NAME}" = "workflow_dispatch" ]; }; then
+  REQUIRE_FRESH_DAEMON_BUILD="true"
+elif [ "${EVENT_NAME}" = "push" ] && [ -z "${GITHUB_REF}" ]; then
+  REQUIRE_FRESH_DAEMON_BUILD="true"
+fi
+
 BINARY_CHANGED="true"
 PUBLISHED_HASH="none"
-mkdir -p dist-daemon
-if gh release download latest \
-  --repo "${GITHUB_REPOSITORY}" \
-  --dir dist-daemon \
-  --pattern "agentsterm-daemon-linux-*" >/dev/null 2>&1; then
-  if [ -f dist-daemon/agentsterm-daemon-linux-x86_64 ] \
-    && [ -f dist-daemon/agentsterm-daemon-linux-x86_64.sha256 ] \
-    && [ -f dist-daemon/agentsterm-daemon-linux-x86_64.sha256.sig ] \
-    && [ -f dist-daemon/agentsterm-daemon-linux-aarch64 ] \
-    && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256 ] \
-    && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256.sig ]; then
-    if python3 "${RELEASE_SIGNING_SCRIPT}" verify \
-        --pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
-        dist-daemon/agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
-      && python3 "${RELEASE_SIGNING_SCRIPT}" verify \
-        --pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
-        dist-daemon/agentsterm-daemon-linux-aarch64.sha256 >/dev/null \
-      && (cd dist-daemon \
-        && sha256sum -c agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
-        && sha256sum -c agentsterm-daemon-linux-aarch64.sha256 >/dev/null) \
-      && LC_ALL=C grep -Fq -- "${EXPECTED_MARKER}" dist-daemon/agentsterm-daemon-linux-x86_64 \
-      && LC_ALL=C grep -Fq -- "${EXPECTED_MARKER}" dist-daemon/agentsterm-daemon-linux-aarch64; then
-      PUBLISHED_HASH="${EXPECTED_HASH}"
-      echo "Verified signed latest release binaries match build hash: ${PUBLISHED_HASH}"
-      BINARY_CHANGED="false"
+if [ "${REQUIRE_FRESH_DAEMON_BUILD}" = "true" ]; then
+  PUBLISHED_HASH="skipped (fresh main release build)"
+  echo "Official main release run: skipping latest release reuse and compiling fresh daemon binaries."
+else
+  mkdir -p dist-daemon
+  if gh release download latest \
+    --repo "${GITHUB_REPOSITORY}" \
+    --dir dist-daemon \
+    --pattern "agentsterm-daemon-linux-*" >/dev/null 2>&1; then
+    if [ -f dist-daemon/agentsterm-daemon-linux-x86_64 ] \
+      && [ -f dist-daemon/agentsterm-daemon-linux-x86_64.sha256 ] \
+      && [ -f dist-daemon/agentsterm-daemon-linux-x86_64.sha256.sig ] \
+      && [ -f dist-daemon/agentsterm-daemon-linux-aarch64 ] \
+      && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256 ] \
+      && [ -f dist-daemon/agentsterm-daemon-linux-aarch64.sha256.sig ]; then
+      if python3 "${RELEASE_SIGNING_SCRIPT}" verify \
+          --pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
+          dist-daemon/agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
+        && python3 "${RELEASE_SIGNING_SCRIPT}" verify \
+          --pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
+          dist-daemon/agentsterm-daemon-linux-aarch64.sha256 >/dev/null \
+        && (cd dist-daemon \
+          && sha256sum -c agentsterm-daemon-linux-x86_64.sha256 >/dev/null \
+          && sha256sum -c agentsterm-daemon-linux-aarch64.sha256 >/dev/null) \
+        && LC_ALL=C grep -Fq -- "${EXPECTED_MARKER}" dist-daemon/agentsterm-daemon-linux-x86_64 \
+        && LC_ALL=C grep -Fq -- "${EXPECTED_MARKER}" dist-daemon/agentsterm-daemon-linux-aarch64; then
+        PUBLISHED_HASH="${EXPECTED_HASH}"
+        echo "Verified signed latest release binaries match build hash: ${PUBLISHED_HASH}"
+        BINARY_CHANGED="false"
+      fi
     fi
   fi
 fi

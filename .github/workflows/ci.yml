@@ -22,6 +22,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 env:
   APP_MAJOR_MINOR: "0.3"
 
@@ -140,6 +143,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
@@ -266,7 +270,6 @@ jobs:
           APP_VERSION_CODE: ${{ github.run_number }}
           GITHUB_SHA_FULL: ${{ github.sha }}
           PUBLISH_RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-          PUBLISH_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: scripts/ci/build_and_unit_test.sh
 
@@ -647,54 +650,6 @@ jobs:
           RUN_ANDROID_BUILD: ${{ needs.daemon-change-check.outputs.run_android_build }}
         run: scripts/ci/ci_gate.sh
 
-  publish-branch-prerelease:
-    name: Publish Branch Pre-Release (APK + Rust Daemon Binaries)
-    runs-on: ubuntu-latest
-    needs: [static-checks, script-tests, daemon-change-check, rust-daemon-build-and-test, build-and-unit-test, e2e-tests, installer-tests, docker-vm-e2e, allure-report]
-    if: >-
-      always() &&
-      !cancelled() &&
-      needs.static-checks.result == 'success' &&
-      needs.script-tests.result == 'success' &&
-      needs.daemon-change-check.result == 'success' &&
-      needs.build-and-unit-test.result == 'success' &&
-      needs.e2e-tests.result == 'success' &&
-      needs.allure-report.result == 'success' &&
-      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped') &&
-      (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') &&
-      (needs.docker-vm-e2e.result == 'success' || needs.docker-vm-e2e.result == 'skipped') &&
-      github.event_name == 'workflow_dispatch' &&
-      github.ref != 'refs/heads/main'
-    permissions:
-      contents: write
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download verified debug APK
-        uses: actions/download-artifact@v4
-        with:
-          name: app-debug-apk
-          path: dist
-
-      - name: Download static Rust daemon binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: daemon-binaries
-          path: dist
-
-      - name: Publish pre-release without touching latest
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: scripts/ci/publish_branch_prerelease.sh
-
   publish-apk:
     name: Publish Verified APK & Static Daemon Release
     runs-on: ubuntu-latest
@@ -705,12 +660,12 @@ jobs:
       needs.static-checks.result == 'success' &&
       needs.script-tests.result == 'success' &&
       needs.daemon-change-check.result == 'success' &&
+      needs.rust-daemon-build-and-test.result == 'success' &&
       needs.build-and-unit-test.result == 'success' &&
+      needs.installer-tests.result == 'success' &&
+      needs.docker-vm-e2e.result == 'success' &&
       needs.e2e-tests.result == 'success' &&
       needs.allure-report.result == 'success' &&
-      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped') &&
-      (needs.installer-tests.result == 'success' || needs.installer-tests.result == 'skipped') &&
-      (needs.docker-vm-e2e.result == 'success' || needs.docker-vm-e2e.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:

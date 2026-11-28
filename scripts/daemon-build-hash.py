@@ -17,6 +17,8 @@ STATIC_FILES = (
     "Cargo.toml",
     "Cargo.lock",
     "build.rs",
+    "../rust-toolchain.toml",
+    "../scripts/ci/build_rust_daemon.sh",
     "../docs/live-debugging.md",
     "../docs/agents_debugging_tips.md",
 )

@@ -1,0 +1,4 @@
+- **CI/CD Release Security Hardening** ([#203](https://github.com/AppEvol/agents-term/issues/203)):
+  - Removed the `publish-branch-prerelease` CI job (`scripts/ci/publish_branch_prerelease.sh` and `PUBLISH_PRERELEASE` wiring) and set explicit top-level `permissions: contents: read` in `.github/workflows/ci.yml` so unreviewed non-`main` branches cannot obtain `contents: write` on GitHub Releases (branch builds remain downloadable as read-only workflow artifacts).
+  - Updated `scripts/ci/daemon_change_check.sh` and `publish-apk` so official `main` releases (`push` and `workflow_dispatch` on `refs/heads/main`) always compile and verify fresh `x86_64` and `aarch64` daemon binaries from the checked-out `main` commit instead of copying binaries forward from `latest`.
+  - Added `rust-toolchain.toml` and `scripts/ci/build_rust_daemon.sh` to the synchronized `AGENTSTERM_BUILD_HASH` inputs in `daemon-rs/build.rs`, `scripts/daemon-build-hash.py`, and `app/build.gradle.kts`.

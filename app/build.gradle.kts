@@ -55,6 +55,8 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
             listOf("Cargo.toml"),
             listOf("Cargo.lock"),
             listOf("build.rs"),
+            listOf("..", "rust-toolchain.toml"),
+            listOf("..", "scripts", "ci", "build_rust_daemon.sh"),
             listOf("..", "docs", "live-debugging.md"),
             listOf("..", "docs", "agents_debugging_tips.md"),
         )
