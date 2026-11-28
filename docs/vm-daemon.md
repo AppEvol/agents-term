@@ -51,7 +51,7 @@ The installer:
 
 Other subcommands:
 
-- `serve [--host HOST] [--port PORT] [--no-auth]` — run the daemon in the foreground (default subcommand; binds Tailscale IPv4 unless `--host` is given; port defaults to `$AGENT_TERMINAL_PORT` or `7501`).
+- `serve [--host HOST] [--port PORT]` — run the daemon in the foreground (default subcommand; binds Tailscale IPv4 unless `--host` or `$AGENTSTERM_HOST` is given, and exits `3` if Tailscale is unavailable; port defaults to `$AGENT_TERMINAL_PORT` or `7501`).
 - `install [--host HOST] [--port PORT] [--force-restart]` — configure/restart the user service or detached daemon and verify health.
 - `ensure-running [--host HOST] [--port PORT]` — start the daemon if not already running (used by `@reboot` crontab).
 - `update [<version>] [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]` — download a validated release tag (or `latest`) over HTTPS, verify its Ed25519 `.sha256.sig` signature, `.sha256` checksum, and embedded build hash marker as raw bytes before marking executable, back up the current healthy binary to `~/.agents-term/bin/agentsterm-daemon.prev`, atomically install, and run `install` with automatic rollback on failure. Set `AGENTSTERM_DISABLE_SELF_UPDATE=1` to disable self-update.

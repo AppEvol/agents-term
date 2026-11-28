@@ -1,0 +1,5 @@
+- **Fail-closed daemon startup & remove `--no-auth`** ([#205](https://github.com/AppEvol/agents-term/issues/205)):
+  - Removed host fallbacks (`0.0.0.0` / `127.0.0.1`) in `serve`, `ensure-running`, `pairing`, `rotate-token`, and `rollback-watch`: all now exit `3` if no `--host` / configured host / Tailscale IPv4 is available, and never persist wildcard hosts (`0.0.0.0`, `::`) to `config.json` (and ignore legacy wildcard hosts on load).
+  - Removed the `--no-auth` flag and empty-token auth bypass so bearer authentication is always enforced.
+  - Removed the `ip -4 -o addr show` / CGNAT fallback in Tailscale IP detection so only `tailscale ip -4` is trusted.
+  - Made daemon CLI flag and port parsing strict, exiting `2` on unknown flags, missing flag values, invalid or zero ports, and subcommand flag mismatches.

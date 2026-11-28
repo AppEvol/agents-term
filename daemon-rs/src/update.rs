@@ -19,10 +19,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::{
-    bin_dir, daemon_commit, daemon_lock_path, daemon_log_path, daemon_pid_path, ensure_config_dir,
-    installed_daemon_path, load_or_create_config, next_atomic_seq, prev_daemon_path,
-    staged_daemon_path, tmp_dir, update_last_error_path, update_pending_path,
-    update_prev_meta_path, write_atomic_file, BUILD_HASH, SERVER_VERSION,
+    bin_dir, daemon_commit, daemon_lock_path, daemon_log_path, daemon_pid_path,
+    detect_tailscale_ip, ensure_config_dir, installed_daemon_path, load_or_create_config,
+    next_atomic_seq, prev_daemon_path, staged_daemon_path, tmp_dir, update_last_error_path,
+    update_pending_path, update_prev_meta_path, write_atomic_file, BUILD_HASH, SERVER_VERSION,
 };
 use crate::install::{
     cmd_exists, ensure_app_cli_symlinks, env_is_one, kill_pid_gracefully, probe_info,
@@ -1100,7 +1100,7 @@ fn open_watchdog_log_stdio() -> (Stdio, Stdio) {
     (Stdio::null(), Stdio::null())
 }
 
-fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str, no_auth: bool) {
+fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str) {
     let prev = prev_daemon_path();
     if !is_executable_file(&prev) {
         log_warn("Cannot spawn rollback-watch: no executable agentsterm-daemon.prev backup");
@@ -1123,9 +1123,6 @@ fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str, no_auth: bo
     ];
     if use_systemd {
         watch_args.push("--systemd".to_string());
-    }
-    if no_auth {
-        watch_args.push("--no-auth".to_string());
     }
 
     if use_systemd && cmd_exists("systemd-run") {
@@ -1266,53 +1263,12 @@ fn stop_stuck_daemon_for_this_home() {
     }
 }
 
-fn spawn_detached_daemon_with_auth(
-    exe: &Path,
-    host: &str,
-    port: u16,
-    no_auth: bool,
-) -> Result<u32, String> {
-    if !no_auth {
-        return spawn_detached_daemon(exe, host, port);
-    }
-    ensure_config_dir().map_err(|e| format!("Failed to create config dir: {e}"))?;
-    let (out_io, err_io) = open_watchdog_log_stdio();
-    let mut cmd = Command::new(exe);
-    cmd.args([
-        "serve",
-        "--host",
-        host,
-        "--port",
-        &port.to_string(),
-        "--no-auth",
-    ])
-    .env_remove("AGENTSTERM_DAEMON_COMMIT")
-    .stdin(Stdio::null())
-    .stdout(out_io)
-    .stderr(err_io);
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn {}: {e}", exe.display()))?;
-    let pid = child.id();
-    let _ = write_atomic_file(&daemon_pid_path(), format!("{pid}\n").as_bytes(), 0o600);
-    Ok(pid)
-}
-
 fn run_rollback_watch(
     host: String,
     port: u16,
     target_hash: String,
     timeout_secs: u64,
     use_systemd: bool,
-    no_auth: bool,
 ) -> i32 {
     env::remove_var("AGENTSTERM_DAEMON_COMMIT");
     let cfg = load_or_create_config();
@@ -1394,7 +1350,7 @@ fn run_rollback_watch(
                 log_warn(&format!(
                     "rollback-watch systemctl restart failed ({other:?}); falling back to detached spawn"
                 ));
-                if let Err(err) = spawn_detached_daemon_with_auth(&restored, &host, port, no_auth) {
+                if let Err(err) = spawn_detached_daemon(&restored, &host, port) {
                     log_error(&format!(
                         "rollback-watch failed to spawn restored daemon: {err}"
                     ));
@@ -1402,7 +1358,7 @@ fn run_rollback_watch(
                 }
             }
         }
-    } else if let Err(err) = spawn_detached_daemon_with_auth(&restored, &host, port, no_auth) {
+    } else if let Err(err) = spawn_detached_daemon(&restored, &host, port) {
         log_error(&format!(
             "rollback-watch failed to spawn restored daemon: {err}"
         ));
@@ -1645,43 +1601,95 @@ pub fn run_rollback_watch_cli(args: &[String], default_port: u16) -> i32 {
     let mut target_hash: Option<String> = None;
     let mut timeout_secs: u64 = rollback_watch_timeout_secs();
     let mut use_systemd = false;
-    let mut no_auth = false;
 
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
-        if arg == "--host" && i + 1 < args.len() {
+        if arg == "--host" {
+            if i + 1 >= args.len() {
+                eprintln!("ERROR: --host requires a value");
+                return 2;
+            }
             i += 1;
-            host = Some(args[i].clone());
-        } else if let Some(v) = arg.strip_prefix("--host=") {
+            let v = args[i].trim();
+            if v.is_empty() {
+                eprintln!("ERROR: --host value must not be empty");
+                return 2;
+            }
             host = Some(v.to_string());
-        } else if arg == "--port" && i + 1 < args.len() {
+        } else if let Some(v) = arg.strip_prefix("--host=") {
+            let v = v.trim();
+            if v.is_empty() {
+                eprintln!("ERROR: --host value must not be empty");
+                return 2;
+            }
+            host = Some(v.to_string());
+        } else if arg == "--port" {
+            if i + 1 >= args.len() {
+                eprintln!("ERROR: --port requires a value");
+                return 2;
+            }
             i += 1;
-            port = args[i].parse::<u16>().unwrap_or(default_port);
+            match args[i].parse::<u16>() {
+                Ok(p) if p >= 1 => port = p,
+                _ => {
+                    eprintln!("ERROR: Invalid --port value '{}'", args[i]);
+                    return 2;
+                }
+            }
         } else if let Some(v) = arg.strip_prefix("--port=") {
-            port = v.parse::<u16>().unwrap_or(default_port);
-        } else if arg == "--target-hash" && i + 1 < args.len() {
+            match v.parse::<u16>() {
+                Ok(p) if p >= 1 => port = p,
+                _ => {
+                    eprintln!("ERROR: Invalid --port value '{v}'");
+                    return 2;
+                }
+            }
+        } else if arg == "--target-hash" {
+            if i + 1 >= args.len() {
+                eprintln!("ERROR: --target-hash requires a value");
+                return 2;
+            }
             i += 1;
-            target_hash = Some(args[i].clone());
-        } else if let Some(v) = arg.strip_prefix("--target-hash=") {
+            let v = args[i].trim();
+            if v.is_empty() {
+                eprintln!("ERROR: --target-hash value must not be empty");
+                return 2;
+            }
             target_hash = Some(v.to_string());
-        } else if arg == "--timeout" && i + 1 < args.len() {
+        } else if let Some(v) = arg.strip_prefix("--target-hash=") {
+            let v = v.trim();
+            if v.is_empty() {
+                eprintln!("ERROR: --target-hash value must not be empty");
+                return 2;
+            }
+            target_hash = Some(v.to_string());
+        } else if arg == "--timeout" {
+            if i + 1 >= args.len() {
+                eprintln!("ERROR: --timeout requires a value");
+                return 2;
+            }
             i += 1;
-            if let Ok(t) = args[i].parse::<u64>() {
-                if t >= 1 {
-                    timeout_secs = t;
+            match args[i].parse::<u64>() {
+                Ok(t) if t >= 1 => timeout_secs = t,
+                _ => {
+                    eprintln!("ERROR: Invalid --timeout value '{}'", args[i]);
+                    return 2;
                 }
             }
         } else if let Some(v) = arg.strip_prefix("--timeout=") {
-            if let Ok(t) = v.parse::<u64>() {
-                if t >= 1 {
-                    timeout_secs = t;
+            match v.parse::<u64>() {
+                Ok(t) if t >= 1 => timeout_secs = t,
+                _ => {
+                    eprintln!("ERROR: Invalid --timeout value '{v}'");
+                    return 2;
                 }
             }
         } else if arg == "--systemd" {
             use_systemd = true;
-        } else if arg == "--no-auth" {
-            no_auth = true;
+        } else {
+            eprintln!("ERROR: Unknown argument for rollback-watch: {arg}");
+            return 2;
         }
         i += 1;
     }
@@ -1690,17 +1698,14 @@ pub fn run_rollback_watch_cli(args: &[String], default_port: u16) -> i32 {
         eprintln!("ERROR: rollback-watch requires --target-hash");
         return 2;
     };
-    let resolved_host = host
+    let Some(resolved_host) = host
         .or_else(|| load_or_create_config().host)
-        .unwrap_or_else(|| "127.0.0.1".to_string());
-    run_rollback_watch(
-        resolved_host,
-        port,
-        target,
-        timeout_secs,
-        use_systemd,
-        no_auth,
-    )
+        .or_else(|| detect_tailscale_ip(false))
+    else {
+        eprintln!("ERROR: rollback-watch requires --host or an active Tailscale IPv4 address");
+        return 3;
+    };
+    run_rollback_watch(resolved_host, port, target, timeout_secs, use_systemd)
 }
 
 fn run_install_child(bin: &Path, host: Option<&str>, port: u16, force_restart: bool) -> bool {
@@ -1756,7 +1761,6 @@ impl UpdateStateInner {
 pub struct UpdateManager {
     host: String,
     port: u16,
-    no_auth: bool,
     runner: AgentRunner,
     broadcast: Arc<dyn Fn(Value) + Send + Sync>,
     restart_tx: Mutex<Option<tokio::sync::oneshot::Sender<RestartPlan>>>,
@@ -1767,7 +1771,6 @@ impl UpdateManager {
     pub fn new(
         host: String,
         port: u16,
-        no_auth: bool,
         runner: AgentRunner,
         broadcast: Arc<dyn Fn(Value) + Send + Sync>,
         restart_tx: tokio::sync::oneshot::Sender<RestartPlan>,
@@ -1775,7 +1778,6 @@ impl UpdateManager {
         Arc::new(Self {
             host,
             port,
-            no_auth,
             runner,
             broadcast,
             restart_tx: Mutex::new(Some(restart_tx)),
@@ -1784,17 +1786,13 @@ impl UpdateManager {
     }
 
     fn serve_args(&self) -> Vec<String> {
-        let mut args = vec![
+        vec![
             "serve".to_string(),
             "--host".to_string(),
             self.host.clone(),
             "--port".to_string(),
             self.port.to_string(),
-        ];
-        if self.no_auth {
-            args.push("--no-auth".to_string());
-        }
-        args
+        ]
     }
 
     fn status_from_locked(&self, inner: &UpdateStateInner) -> Value {
@@ -1862,7 +1860,7 @@ impl UpdateManager {
                 log_warn(&format!("Failed to write update-pending.json: {err}"));
             }
 
-            spawn_rollback_watchdog(&mgr.host, mgr.port, &target_hash, mgr.no_auth);
+            spawn_rollback_watchdog(&mgr.host, mgr.port, &target_hash);
 
             let plan = RestartPlan {
                 binary_path: installed,

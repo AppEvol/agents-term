@@ -366,7 +366,6 @@ pub fn list_directories(requested: Option<&str>) -> Value {
 struct AppState {
     host: String,
     token: String,
-    no_auth: bool,
     store: StateStore,
     app_state: AppStateBroker,
     runner: AgentRunner,
@@ -376,6 +375,23 @@ struct AppState {
     ws_clients: Mutex<HashMap<u64, mpsc::UnboundedSender<String>>>,
 }
 
+fn is_authorized_request(
+    expected_token: &str,
+    headers: &HeaderMap,
+    query_token: Option<&str>,
+    allow_query: bool,
+) -> bool {
+    if expected_token.is_empty() {
+        return false;
+    }
+    if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+        if auth == format!("Bearer {expected_token}") {
+            return true;
+        }
+    }
+    allow_query && query_token == Some(expected_token)
+}
+
 impl AppState {
     fn authorized(
         &self,
@@ -383,15 +399,7 @@ impl AppState {
         query_token: Option<&str>,
         allow_query: bool,
     ) -> bool {
-        if self.no_auth || self.token.is_empty() {
-            return true;
-        }
-        if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-            if auth == format!("Bearer {}", self.token) {
-                return true;
-            }
-        }
-        allow_query && query_token == Some(self.token.as_str())
+        is_authorized_request(&self.token, headers, query_token, allow_query)
     }
 
     fn broadcast_raw(&self, raw: String) {
@@ -1616,8 +1624,10 @@ pub async fn run_daemon(
     host: String,
     port: u16,
     token: String,
-    no_auth: bool,
 ) -> Result<Option<RestartPlan>, String> {
+    if token.trim().is_empty() {
+        return Err("Bearer token must not be empty".to_string());
+    }
     ensure_debugging_docs();
     warm_agent_models_cache();
 
@@ -1640,12 +1650,10 @@ pub async fn run_daemon(
             .unwrap()
             .take()
             .expect("restart_tx already taken");
-        let update_manager =
-            UpdateManager::new(host.clone(), port, no_auth, runner.clone(), broadcast, tx);
+        let update_manager = UpdateManager::new(host.clone(), port, runner.clone(), broadcast, tx);
         AppState {
             host: host.clone(),
             token: token.clone(),
-            no_auth,
             store: store.clone(),
             app_state: app_state.clone(),
             runner,
@@ -1720,9 +1728,8 @@ pub async fn run_daemon(
 
     let commit = daemon_commit();
     let short_commit: String = commit.chars().take(12).collect();
-    let auth = if no_auth { "disabled" } else { "bearer" };
     log_info(&format!(
-        "AgentsTerm daemon v{SERVER_VERSION} (rust, commit {short_commit}, pid {}) listening on http://{host}:{port} (auth={auth})",
+        "AgentsTerm daemon v{SERVER_VERSION} (rust, commit {short_commit}, pid {}) listening on http://{host}:{port} (auth=bearer)",
         std::process::id()
     ));
 
@@ -1778,4 +1785,55 @@ pub async fn run_daemon(
         log_info("AgentsTerm daemon stopped");
     }
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn empty_token_never_authorizes_requests() {
+        let mut headers = HeaderMap::new();
+        assert!(!is_authorized_request("", &headers, None, false));
+        assert!(!is_authorized_request("", &headers, Some(""), true));
+
+        headers.insert("authorization", HeaderValue::from_static("Bearer "));
+        assert!(!is_authorized_request("", &headers, None, false));
+    }
+
+    #[test]
+    fn bearer_and_optional_query_token_auth() {
+        let mut headers = HeaderMap::new();
+        assert!(!is_authorized_request("secret", &headers, None, false));
+        assert!(!is_authorized_request(
+            "secret",
+            &headers,
+            Some("secret"),
+            false
+        ));
+        assert!(is_authorized_request(
+            "secret",
+            &headers,
+            Some("secret"),
+            true
+        ));
+        assert!(!is_authorized_request(
+            "secret",
+            &headers,
+            Some("wrong"),
+            true
+        ));
+
+        headers.insert("authorization", HeaderValue::from_static("Bearer secret"));
+        assert!(is_authorized_request("secret", &headers, None, false));
+    }
+
+    #[tokio::test]
+    async fn run_daemon_rejects_empty_token() {
+        let err = run_daemon("127.0.0.1".to_string(), 7599, "   ".to_string())
+            .await
+            .expect_err("empty token should be rejected");
+        assert!(err.contains("Bearer token"), "unexpected error: {err}");
+    }
 }

@@ -141,7 +141,7 @@ Implementation lives in [`daemon-rs/src/pty.rs`](../daemon-rs/src/pty.rs), wired
 
 Endpoint: `WS /api/tabs/:id/pty`
 
-Authentication uses `Authorization: Bearer <token>` (preferred by the Android client) or `?token=<token>` (unless `--no-auth` is enabled). Requests fail before WebSocket upgrade with HTTP `401` (unauthorized), `404` (tab missing), or `400` (tab is not `shellMode: "pty"`).
+Authentication uses `Authorization: Bearer <token>` (preferred by the Android client) or `?token=<token>`. Requests fail before WebSocket upgrade with HTTP `401` (unauthorized), `404` (tab missing), or `400` (tab is not `shellMode: "pty"`).
 
 | Query Param | Default | Description |
 | :--- | :--- | :--- |
