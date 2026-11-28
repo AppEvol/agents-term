@@ -115,14 +115,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = repo.state.value.activeMessages,
         )
 
-    private val _showConnectScreen = MutableStateFlow(!settings.loadConnection().isValid)
-    val showConnectScreen: StateFlow<Boolean> = _showConnectScreen.asStateFlow()
-
-    private val _preferSshModeForConnect = MutableStateFlow(false)
-    val preferSshModeForConnect: StateFlow<Boolean> = _preferSshModeForConnect.asStateFlow()
-
-    private val _showSettingsScreen = MutableStateFlow(false)
-    val showSettingsScreen: StateFlow<Boolean> = _showSettingsScreen.asStateFlow()
+    private val _route = MutableStateFlow<AppRoute>(
+        if (settings.loadConnection().isValid) AppRoute.Workspace else AppRoute.Connect(),
+    )
+    val route: StateFlow<AppRoute> = _route.asStateFlow()
 
     private val _isTestingConnection = MutableStateFlow(false)
     val isTestingConnection: StateFlow<Boolean> = _isTestingConnection.asStateFlow()
@@ -266,15 +262,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 detail = "Parsed SSH setup URI for ${sshAutofill.username ?: "(no-user)"}@${sshAutofill.host}",
             )
             _pendingSshAutofill.value = sshAutofill
-            _showSettingsScreen.value = false
-            _showConnectScreen.value = true
+            _route.update { it.openConnect(preferSsh = true) }
             return
         }
         val parsed = ConnectionConfig.parsePairingUri(uri) ?: return
         debugRecorder.record("ui", "pairing_uri_received", "Parsed pairing URI for ${parsed.host}:${parsed.port}")
         _pendingPairingConfig.value = parsed
-        _showSettingsScreen.value = false
-        _showConnectScreen.value = true
+        _route.update { it.openConnect(preferSsh = false) }
         connectToVm(parsed)
     }
 
@@ -288,28 +282,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openConnectionSettings(preferSsh: Boolean = false) {
         _sshProfile.value = settings.loadSshProfile()
-        _preferSshModeForConnect.value = preferSsh
-        _showSettingsScreen.value = false
-        _showConnectScreen.value = true
+        _route.update { it.openConnect(preferSsh = preferSsh) }
     }
 
     fun openDaemonUpdate() = daemonUpdateController.openOrStartUpdate { openConnectionSettings(preferSsh = true) }
 
     fun closeConnectionSettingsIfConfigured() {
         if (state.value.config.isValid) {
-            _preferSshModeForConnect.value = false
-            _showConnectScreen.value = false
+            _route.update { it.closeConnect() }
         }
     }
 
     fun openAppSettings() {
         _hasLastCrash.value = CrashLogStore.hasLastCrash(getApplication())
         _debugEventCount.value = debugRecorder.count
-        _showSettingsScreen.value = true
+        _route.update { it.openSettings() }
     }
 
     fun closeAppSettings() {
-        _showSettingsScreen.value = false
+        _route.update { it.closeSettings() }
     }
 
     fun setPtyTheme(theme: PtyTheme) {
@@ -428,11 +419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildAppStateUiMap(): Map<String, Any?> = formatAppStateUiMap(
-        screen = when {
-            _showSettingsScreen.value -> "settings"
-            _showConnectScreen.value -> "connect"
-            else -> "workspace"
-        },
+        screen = _route.value.screenName,
         themeKey = _appTheme.value.storageKey,
         isTestingConnection = _isTestingConnection.value,
         hasPendingPairing = _pendingPairingConfig.value != null,
@@ -468,7 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = repo.testAndConnect(config)
             _isTestingConnection.value = false
             if (result.isSuccess) {
-                _showConnectScreen.value = false
+                _route.update { it.closeConnect() }
             }
         }
     }
@@ -538,7 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             errorMessage = null,
                         )
                     }
-                    _showConnectScreen.value = false
+                    _route.update { it.closeConnect() }
                 } else {
                     _bootstrapState.update {
                         it.copy(

@@ -105,8 +105,6 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonCompatibilityInfo
 import com.appevol.agentsterm.data.ModelSlashCommand
-import com.appevol.agentsterm.data.SshAuthMethod
-import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -165,9 +163,7 @@ private fun rememberActiveDraft(state: WorkspaceChromeState): TextFieldState? {
 fun AgentsTermApp(viewModel: MainViewModel) {
     val state by viewModel.chromeState.collectAsStateWithLifecycle()
     val activeDraft = rememberActiveDraft(state)
-    val showConnect by viewModel.showConnectScreen.collectAsStateWithLifecycle()
-    val preferSshForConnect by viewModel.preferSshModeForConnect.collectAsStateWithLifecycle()
-    val showSettings by viewModel.showSettingsScreen.collectAsStateWithLifecycle()
+    val route by viewModel.route.collectAsStateWithLifecycle()
     val isTesting by viewModel.isTestingConnection.collectAsStateWithLifecycle()
     val pendingPairing by viewModel.pendingPairingConfig.collectAsStateWithLifecycle()
     val pendingSshAutofill by viewModel.pendingSshAutofill.collectAsStateWithLifecycle()
@@ -213,63 +209,67 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         )
     }
 
-    if (showSettings) {
-        val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
-        val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
-        val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
-        SettingsScreen(
-            workspaceState = state,
-            sshProfile = sshProfile,
-            debugSettings = debugSettings,
-            appTheme = appTheme,
-            ptyTheme = ptyTheme,
-            onSelectPtyTheme = viewModel::setPtyTheme,
-            onSelectTheme = { viewModel.setAppTheme(it) },
-            uploadState = debugUploadState,
-            eventCount = debugEventCount,
-            hasLastCrash = hasLastCrash,
-            recentEventsProvider = { viewModel.recentDebugEvents() },
-            onBack = { viewModel.closeAppSettings() },
-            onOpenVmConnection = { viewModel.openConnectionSettings() },
-            onUpdateDaemon = { viewModel.openConnectionSettings(preferSsh = true) },
-            daemonUpdateUiState = daemonUpdateUiState,
-            daemonUpdateActions = daemonUpdateActions,
-            appUpdateState = appUpdateState,
-            onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
-            onUpdateDebugSettings = { viewModel.updateDebugSettings(it) },
-            onUploadDumpToVm = { note, shot ->
-                viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot)
-            },
-            onExportOfflineZip = { note, shot ->
-                viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
-            },
-            onClearDebugBuffer = { viewModel.clearDebugLogs() },
-        )
-        return
-    }
+    when (val currentRoute = route) {
+        is AppRoute.Settings -> {
+            val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
+            val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
+            val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
+            SettingsScreen(
+                workspaceState = state,
+                sshProfile = sshProfile,
+                debugSettings = debugSettings,
+                appTheme = appTheme,
+                ptyTheme = ptyTheme,
+                onSelectPtyTheme = viewModel::setPtyTheme,
+                onSelectTheme = { viewModel.setAppTheme(it) },
+                uploadState = debugUploadState,
+                eventCount = debugEventCount,
+                hasLastCrash = hasLastCrash,
+                recentEventsProvider = { viewModel.recentDebugEvents() },
+                onBack = { viewModel.closeAppSettings() },
+                onOpenVmConnection = { viewModel.openConnectionSettings() },
+                onUpdateDaemon = { viewModel.openConnectionSettings(preferSsh = true) },
+                daemonUpdateUiState = daemonUpdateUiState,
+                daemonUpdateActions = daemonUpdateActions,
+                appUpdateState = appUpdateState,
+                onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
+                onUpdateDebugSettings = { viewModel.updateDebugSettings(it) },
+                onUploadDumpToVm = { note, shot ->
+                    viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot)
+                },
+                onExportOfflineZip = { note, shot ->
+                    viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
+                },
+                onClearDebugBuffer = { viewModel.clearDebugLogs() },
+            )
+            return
+        }
 
-    if (showConnect) {
-        ConnectScreen(
-            initialConfig = state.config,
-            sshProfile = sshProfile,
-            bootstrapState = bootstrapState,
-            pendingPairing = pendingPairing,
-            pendingSshAutofill = pendingSshAutofill,
-            isTesting = isTesting,
-            errorMessage = state.connectionError,
-            canCancel = state.config.isValid,
-            onCancel = { viewModel.closeConnectionSettingsIfConfigured() },
-            onConnect = { viewModel.connectToVm(it) },
-            onStartSshBootstrap = { viewModel.startSshBootstrap(it) },
-            onCancelSshBootstrap = { viewModel.cancelSshBootstrap() },
-            onTrustNewHostKeyAndRetry = { viewModel.trustChangedHostKeyAndRetry(it) },
-            onConsumedPendingPairing = { viewModel.clearPendingPairingConfig() },
-            onConsumedPendingSshAutofill = { viewModel.clearPendingSshAutofill() },
-            onOpenAppSettings = { viewModel.openAppSettings() },
-            preferSshMode = preferSshForConnect ||
-                (state.connectionState == ConnectionState.AUTH_ERROR && sshProfile.username.isNotBlank()),
-        )
-        return
+        is AppRoute.Connect -> {
+            ConnectScreen(
+                initialConfig = state.config,
+                sshProfile = sshProfile,
+                bootstrapState = bootstrapState,
+                pendingPairing = pendingPairing,
+                pendingSshAutofill = pendingSshAutofill,
+                isTesting = isTesting,
+                errorMessage = state.connectionError,
+                canCancel = state.config.isValid,
+                onCancel = { viewModel.closeConnectionSettingsIfConfigured() },
+                onConnect = { viewModel.connectToVm(it) },
+                onStartSshBootstrap = { viewModel.startSshBootstrap(it) },
+                onCancelSshBootstrap = { viewModel.cancelSshBootstrap() },
+                onTrustNewHostKeyAndRetry = { viewModel.trustChangedHostKeyAndRetry(it) },
+                onConsumedPendingPairing = { viewModel.clearPendingPairingConfig() },
+                onConsumedPendingSshAutofill = { viewModel.clearPendingSshAutofill() },
+                onOpenAppSettings = { viewModel.openAppSettings() },
+                preferSshMode = currentRoute.preferSsh ||
+                    (state.connectionState == ConnectionState.AUTH_ERROR && sshProfile.username.isNotBlank()),
+            )
+            return
+        }
+
+        AppRoute.Workspace -> Unit
     }
 
     val context = LocalContext.current
@@ -278,16 +278,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var showNewTabSheet by remember { mutableStateOf(false) }
-    var showRecentlyClosedSheet by remember { mutableStateOf(false) }
+    var activeModal by remember { mutableStateOf<WorkspaceModal?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var showPermissionDialog by remember { mutableStateOf(false) }
-    var showSystemPromptDialog by remember { mutableStateOf(false) }
-    var showModelPicker by remember { mutableStateOf(false) }
-    var showQuickDebugDialog by remember { mutableStateOf(false) }
-    var showAppUpdateDialog by remember { mutableStateOf(false) }
-    var pendingScreenshotBase64 by remember { mutableStateOf<String?>(null) }
     var taskSummaryTabId by remember { mutableStateOf<String?>(null) }
     var taskSummaryAllowEmpty by remember { mutableStateOf(false) }
     val activeTabDefaultSystemPrompt = remember(
@@ -303,11 +295,11 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 
     fun openNewTabSheet() {
         viewModel.newTabController.clearError()
-        showNewTabSheet = true
+        activeModal = WorkspaceModal.NewTab
     }
 
     fun openRecentlyClosedSheet() {
-        showRecentlyClosedSheet = true
+        activeModal = WorkspaceModal.RecentlyClosed
         viewModel.refreshClosedTabs()
     }
 
@@ -367,7 +359,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     fun openModelPickerForActiveTab() {
         val current = state.activeTab ?: return
         if (current.agent == "shell") return
-        showModelPicker = true
+        activeModal = WorkspaceModal.ModelPicker
         val serverAgent = state.serverInfo?.agents?.firstOrNull { it.type == current.agent }
         if (serverAgent == null || serverAgent.models.isEmpty()) {
             viewModel.refreshModelsForAgent(current.agent, forceRefresh = false)
@@ -382,20 +374,20 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         }
     }
 
-    LaunchedEffect(showNewTabSheet) {
-        if (!showNewTabSheet && createTabError != null) {
+    LaunchedEffect(activeModal) {
+        if (activeModal != WorkspaceModal.NewTab && createTabError != null) {
             viewModel.newTabController.clearError()
         }
     }
 
     fun triggerQuickDebugDialog() {
         scope.launch {
-            pendingScreenshotBase64 = if (debugSettings.includeScreenshot) {
+            val screenshotBase64 = if (debugSettings.includeScreenshot) {
                 captureWindowScreenshotBase64(context.findActivityOrNull())
             } else {
                 null
             }
-            showQuickDebugDialog = true
+            activeModal = WorkspaceModal.QuickDebugDump(screenshotBase64 = screenshotBase64)
         }
     }
 
@@ -452,7 +444,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     if (open) viewModel.appUpdateController.checkIfDue()
                 },
                 appUpdateState = appUpdateState,
-                onOpenAppUpdate = { showAppUpdateDialog = true },
+                onOpenAppUpdate = { activeModal = WorkspaceModal.AppUpdate },
                 onOpenDrawer = { scope.launch { drawerState.open() } },
                 onNewTab = { openNewTabSheet() },
                 onQuickDebugDump = { triggerQuickDebugDialog() },
@@ -464,9 +456,9 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     taskSummaryTabId = null
                     taskSummaryAllowEmpty = false
                 },
-                onRenameTab = { showRenameDialog = true },
-                onChangePermission = { showPermissionDialog = true },
-                onChangeSystemPrompt = { showSystemPromptDialog = true },
+                onRenameTab = { activeModal = WorkspaceModal.RenameTab },
+                onChangePermission = { activeModal = WorkspaceModal.PermissionMode },
+                onChangeSystemPrompt = { activeModal = WorkspaceModal.SystemPrompt },
                 onChangeModel = { openModelPickerForActiveTab() },
                 onToggleTaskDone = { tab, markDone ->
                     val nextStatus = if (markDone) "done" else "idle"
@@ -560,401 +552,412 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         )
     }
 
-    if (showRecentlyClosedSheet) {
-        RecentlyClosedTabsSheet(
-            closedTabs = state.closedTabs,
-            canReviveTab = state.canCreateTab,
-            isRefreshing = isRefreshingClosedTabs,
-            revivingTabId = revivingTabId,
-            onRefresh = { viewModel.refreshClosedTabs() },
-            onRevive = { tabId ->
-                viewModel.reviveClosedTab(tabId) { revived ->
-                    showRecentlyClosedSheet = false
-                    scope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            resources.getString(R.string.snackbar_tab_revived, revived.title),
-                        )
-                    }
-                }
-            },
-            onDismiss = { showRecentlyClosedSheet = false },
-        )
-    }
+    when (val modal = activeModal) {
+        null -> Unit
 
-    if (showNewTabSheet) {
-        NewTabSheet(
-            throughput = state.throughput,
-            agents = state.serverInfo?.agents.orEmpty(),
-            canCreateTab = state.canCreateTab,
-            ptySupported = state.serverInfo?.supportsPtyShell == true,
-            createError = createTabError,
-            isCreating = isCreatingTab,
-            defaultCwd = resolvePreferredNewTabCwd(
-                lastCwd = state.lastCwd,
-                activeTabCwd = state.activeTab?.cwd,
-                homeCwd = state.serverInfo?.defaultCwd,
-            ),
-            defaultSystemPromptForMode = { mode ->
-                resolveDefaultSystemPrompt(state.serverInfo, permissionMode = mode)
-            },
-            onLoadInitialDirectories = { path -> viewModel.newTabController.loadInitialDirectories(path) },
-            onLoadDirectories = { path -> viewModel.newTabController.loadDirectories(path) },
-            onDismiss = {
-                viewModel.newTabController.clearError()
-                showNewTabSheet = false
-            },
-            onCreate = { agent, cwd, permMode, title, model, systemPrompt, shellMode ->
-                viewModel.newTabController.createTab(
-                    agent = agent,
-                    cwd = cwd,
-                    permissionMode = permMode,
-                    title = title,
-                    model = model,
-                    systemPrompt = systemPrompt,
-                    shellMode = shellMode,
-                    onCreated = {
-                        viewModel.newTabController.clearError()
-                        showNewTabSheet = false
-                    },
-                )
-            },
-        )
-    }
-
-    if (showModelPicker && state.activeTab != null && state.activeTab!!.agent != "shell") {
-        val current = state.activeTab!!
-        val (models, defaultModel) = remember(current.agent, state.serverInfo?.agents) {
-            resolveAgentModelCatalog(current.agent, state.serverInfo?.agents.orEmpty())
-        }
-        ModelPickerSheet(
-            throughput = rememberThroughputLabels(state.throughput, current.agent),
-            agentLabel = current.agentLabel,
-            currentModel = current.model,
-            defaultModel = defaultModel,
-            models = models,
-            isRefreshing = isRefreshingModels,
-            usageState = usageByAgent[current.agent] ?: AgentUsageUiState(),
-            onCheckUsage = { viewModel.usageController.checkUsage(current.agent) },
-            onUpdateDaemon = {
-                showModelPicker = false
-                viewModel.openDaemonUpdate()
-            },
-            onRefresh = { viewModel.refreshModelsForAgent(current.agent, forceRefresh = true) },
-            onSelectModel = { chosenModel ->
-                showModelPicker = false
-                viewModel.updateTabModel(current.id, chosenModel) {
-                    val label = formatModelChipLabel(chosenModel, models, defaultModel)
-                    scope.launch {
-                        snackbarHostState.showSnackbar("Model: $label")
-                    }
-                }
-            },
-            onDismiss = { showModelPicker = false },
-        )
-    }
-
-    if (showRenameDialog && state.activeTab != null) {
-        val current = state.activeTab!!
-        var titleInput by remember(current.id) { mutableStateOf(current.title) }
-        ThemedAlertDialog(
-            onDismissRequest = { showRenameDialog = false },
-            title = { Text(stringResource(R.string.dialog_rename_title)) },
-            text = {
-                ThemedTextField(
-                    value = titleInput,
-                    onValueChange = { titleInput = it },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.dialog_rename_label)) },
-                )
-            },
-            confirmButton = {
-                ThemedTextButton(
-                    onClick = {
-                        if (titleInput.isNotBlank()) {
-                            viewModel.renameTab(current.id, titleInput.trim())
-                        }
-                        showRenameDialog = false
-                    },
-                ) { Text(stringResource(R.string.action_save)) }
-            },
-            dismissButton = {
-                ThemedTextButton(onClick = { showRenameDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-
-    if (showPermissionDialog && state.activeTab != null) {
-        val current = state.activeTab!!
-        val modes = listOf(
-            "full-access" to "Full Access (auto-approve tools)",
-            "accept-edits" to "Accept Edits",
-            "plan" to "Plan Only (read-only)",
-            "default" to "Default / Ask",
-        )
-        ThemedAlertDialog(
-            onDismissRequest = { showPermissionDialog = false },
-            title = { Text(stringResource(R.string.dialog_permission_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((value, label) in modes) {
-                        val selected = current.permissionMode == value
-                        Surface(
-                            shape = themedCorner(10.dp),
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(themedCorner(10.dp))
-                                .clickable {
-                                    viewModel.updatePermissionMode(current.id, value)
-                                    showPermissionDialog = false
-                                },
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+        WorkspaceModal.RecentlyClosed -> {
+            RecentlyClosedTabsSheet(
+                closedTabs = state.closedTabs,
+                canReviveTab = state.canCreateTab,
+                isRefreshing = isRefreshingClosedTabs,
+                revivingTabId = revivingTabId,
+                onRefresh = { viewModel.refreshClosedTabs() },
+                onRevive = { tabId ->
+                    viewModel.reviveClosedTab(tabId) { revived ->
+                        activeModal = null
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                resources.getString(R.string.snackbar_tab_revived, revived.title),
                             )
                         }
                     }
-                }
-            },
-            confirmButton = {
-                ThemedTextButton(onClick = { showPermissionDialog = false }) {
-                    Text(stringResource(R.string.action_close))
-                }
-            },
-        )
-    }
+                },
+                onDismiss = { activeModal = null },
+            )
+        }
 
-    if (showSystemPromptDialog && state.activeTab != null && state.activeTab!!.agent != "shell") {
-        val current = state.activeTab!!
-        val tabDefaultPrompt = resolveDefaultSystemPrompt(state.serverInfo, permissionMode = current.permissionMode)
-        var includePrompt by remember(current.id, current.systemPrompt) {
-            mutableStateOf(!current.systemPrompt.isNullOrBlank())
-        }
-        var promptInput by remember(current.id, current.systemPrompt) {
-            mutableStateOf(current.systemPrompt.orEmpty())
-        }
-        ThemedAlertDialog(
-            onDismissRequest = { showSystemPromptDialog = false },
-            title = { Text(stringResource(R.string.dialog_system_prompt_title)) },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.dialog_system_prompt_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        WorkspaceModal.NewTab -> {
+            NewTabSheet(
+                throughput = state.throughput,
+                agents = state.serverInfo?.agents.orEmpty(),
+                canCreateTab = state.canCreateTab,
+                ptySupported = state.serverInfo?.supportsPtyShell == true,
+                createError = createTabError,
+                isCreating = isCreatingTab,
+                defaultCwd = resolvePreferredNewTabCwd(
+                    lastCwd = state.lastCwd,
+                    activeTabCwd = state.activeTab?.cwd,
+                    homeCwd = state.serverInfo?.defaultCwd,
+                ),
+                defaultSystemPromptForMode = { mode ->
+                    resolveDefaultSystemPrompt(state.serverInfo, permissionMode = mode)
+                },
+                onLoadInitialDirectories = { path -> viewModel.newTabController.loadInitialDirectories(path) },
+                onLoadDirectories = { path -> viewModel.newTabController.loadDirectories(path) },
+                onDismiss = {
+                    viewModel.newTabController.clearError()
+                    activeModal = null
+                },
+                onCreate = { agent, cwd, permMode, title, model, systemPrompt, shellMode ->
+                    viewModel.newTabController.createTab(
+                        agent = agent,
+                        cwd = cwd,
+                        permissionMode = permMode,
+                        title = title,
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        shellMode = shellMode,
+                        onCreated = {
+                            viewModel.newTabController.clearError()
+                            activeModal = null
+                        },
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.dialog_system_prompt_include_label),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        ThemedSwitch(
-                            checked = includePrompt,
-                            onCheckedChange = { checked ->
-                                includePrompt = checked
-                                if (checked && promptInput.isBlank()) {
-                                    promptInput = tabDefaultPrompt
-                                }
-                            },
-                            modifier = Modifier.testTag("edit_tab_system_prompt_switch"),
-                        )
-                    }
-                    if (includePrompt) {
+                },
+            )
+        }
+
+        WorkspaceModal.ModelPicker -> {
+            val current = state.activeTab
+            if (current != null && current.agent != "shell") {
+                val (models, defaultModel) = remember(current.agent, state.serverInfo?.agents) {
+                    resolveAgentModelCatalog(current.agent, state.serverInfo?.agents.orEmpty())
+                }
+                ModelPickerSheet(
+                    throughput = rememberThroughputLabels(state.throughput, current.agent),
+                    agentLabel = current.agentLabel,
+                    currentModel = current.model,
+                    defaultModel = defaultModel,
+                    models = models,
+                    isRefreshing = isRefreshingModels,
+                    usageState = usageByAgent[current.agent] ?: AgentUsageUiState(),
+                    onCheckUsage = { viewModel.usageController.checkUsage(current.agent) },
+                    onUpdateDaemon = {
+                        activeModal = null
+                        viewModel.openDaemonUpdate()
+                    },
+                    onRefresh = { viewModel.refreshModelsForAgent(current.agent, forceRefresh = true) },
+                    onSelectModel = { chosenModel ->
+                        activeModal = null
+                        viewModel.updateTabModel(current.id, chosenModel) {
+                            val label = formatModelChipLabel(chosenModel, models, defaultModel)
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Model: $label")
+                            }
+                        }
+                    },
+                    onDismiss = { activeModal = null },
+                )
+            }
+        }
+
+        WorkspaceModal.RenameTab -> {
+            val current = state.activeTab
+            if (current != null) {
+                var titleInput by remember(current.id) { mutableStateOf(current.title) }
+                ThemedAlertDialog(
+                    onDismissRequest = { activeModal = null },
+                    title = { Text(stringResource(R.string.dialog_rename_title)) },
+                    text = {
                         ThemedTextField(
-                            value = promptInput,
-                            onValueChange = { promptInput = it },
-                            placeholder = {
-                                Text(stringResource(R.string.new_tab_system_prompt_placeholder))
+                            value = titleInput,
+                            onValueChange = { titleInput = it },
+                            singleLine = true,
+                            label = { Text(stringResource(R.string.dialog_rename_label)) },
+                        )
+                    },
+                    confirmButton = {
+                        ThemedTextButton(
+                            onClick = {
+                                if (titleInput.isNotBlank()) {
+                                    viewModel.renameTab(current.id, titleInput.trim())
+                                }
+                                activeModal = null
                             },
-                            minLines = 4,
-                            maxLines = 8,
-                            shape = themedCorner(12.dp),
-                            textStyle = MaterialTheme.typography.bodySmall,
+                        ) { Text(stringResource(R.string.action_save)) }
+                    },
+                    dismissButton = {
+                        ThemedTextButton(onClick = { activeModal = null }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    },
+                )
+            }
+        }
+
+        WorkspaceModal.PermissionMode -> {
+            val current = state.activeTab
+            if (current != null) {
+                val modes = listOf(
+                    "full-access" to "Full Access (auto-approve tools)",
+                    "accept-edits" to "Accept Edits",
+                    "plan" to "Plan Only (read-only)",
+                    "default" to "Default / Ask",
+                )
+                ThemedAlertDialog(
+                    onDismissRequest = { activeModal = null },
+                    title = { Text(stringResource(R.string.dialog_permission_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((value, label) in modes) {
+                                val selected = current.permissionMode == value
+                                Surface(
+                                    shape = themedCorner(10.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(themedCorner(10.dp))
+                                        .clickable {
+                                            viewModel.updatePermissionMode(current.id, value)
+                                            activeModal = null
+                                        },
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        ThemedTextButton(onClick = { activeModal = null }) {
+                            Text(stringResource(R.string.action_close))
+                        }
+                    },
+                )
+            }
+        }
+
+        WorkspaceModal.SystemPrompt -> {
+            val current = state.activeTab
+            if (current != null && current.agent != "shell") {
+                val tabDefaultPrompt = resolveDefaultSystemPrompt(
+                    state.serverInfo,
+                    permissionMode = current.permissionMode,
+                )
+                var includePrompt by remember(current.id, current.systemPrompt) {
+                    mutableStateOf(!current.systemPrompt.isNullOrBlank())
+                }
+                var promptInput by remember(current.id, current.systemPrompt) {
+                    mutableStateOf(current.systemPrompt.orEmpty())
+                }
+                ThemedAlertDialog(
+                    onDismissRequest = { activeModal = null },
+                    title = { Text(stringResource(R.string.dialog_system_prompt_title)) },
+                    text = {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("edit_tab_system_prompt_input"),
-                        )
-                        if (promptInput.trim() != tabDefaultPrompt.trim()) {
-                            ThemedTextButton(
-                                onClick = { promptInput = tabDefaultPrompt },
-                                modifier = Modifier.testTag("edit_tab_system_prompt_reset"),
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.dialog_system_prompt_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(stringResource(R.string.new_tab_system_prompt_reset))
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                ThemedTextButton(
-                    onClick = {
-                        val effective = if (includePrompt) promptInput.trim() else ""
-                        showSystemPromptDialog = false
-                        viewModel.updateTabSystemPrompt(current.id, effective) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    if (effective.isEmpty()) "System prompt cleared" else "System prompt updated",
+                                Text(
+                                    text = stringResource(R.string.dialog_system_prompt_include_label),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                ThemedSwitch(
+                                    checked = includePrompt,
+                                    onCheckedChange = { checked ->
+                                        includePrompt = checked
+                                        if (checked && promptInput.isBlank()) {
+                                            promptInput = tabDefaultPrompt
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("edit_tab_system_prompt_switch"),
                                 )
                             }
-                        }
-                    },
-                    modifier = Modifier.testTag("edit_tab_system_prompt_save"),
-                ) {
-                    Text(stringResource(R.string.action_save))
-                }
-            },
-            dismissButton = {
-                ThemedTextButton(onClick = { showSystemPromptDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
-    }
-
-    if (showQuickDebugDialog) {
-        val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
-        val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
-        val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
-        var noteInput by remember { mutableStateOf("") }
-        val isConnected = state.connectionState == ConnectionState.CONNECTED && state.config.isValid
-        ThemedAlertDialog(
-            onDismissRequest = {
-                showQuickDebugDialog = false
-                pendingScreenshotBase64 = null
-            },
-            title = { Text(stringResource(R.string.dialog_debug_dump_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.dialog_debug_dump_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val summaryParts = buildList {
-                        add("$debugEventCount events")
-                        if (pendingScreenshotBase64 != null) add("screenshot")
-                        if (debugSettings.includeLogcat) add("logcat")
-                        if (hasLastCrash) add("crash trace")
-                    }.joinToString(" · ")
-                    Text(
-                        text = "Included: $summaryParts",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = MonoFontFamily,
-                        color = AppTheme.colors.success,
-                    )
-                    ThemedTextField(
-                        value = noteInput,
-                        onValueChange = { noteInput = it },
-                        minLines = 2,
-                        maxLines = 4,
-                        label = { Text(stringResource(R.string.settings_debug_note_label)) },
-                        placeholder = { Text(stringResource(R.string.settings_debug_note_placeholder)) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_debug_note_input"),
-                    )
-                }
-            },
-            confirmButton = {
-                ThemedTextButton(
-                    enabled = isConnected && !debugUploadState.isUploading,
-                    onClick = {
-                        val shot = pendingScreenshotBase64
-                        val note = noteInput.trim().ifBlank { null }
-                        showQuickDebugDialog = false
-                        pendingScreenshotBase64 = null
-                        viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot) { res ->
-                            scope.launch {
-                                res.onSuccess { uploaded ->
-                                    snackbarHostState.showSnackbar("Uploaded debug dump to ${uploaded.remoteDir}")
-                                }.onFailure { err ->
-                                    snackbarHostState.showSnackbar(err.message ?: "Debug upload failed")
+                            if (includePrompt) {
+                                ThemedTextField(
+                                    value = promptInput,
+                                    onValueChange = { promptInput = it },
+                                    placeholder = {
+                                        Text(stringResource(R.string.new_tab_system_prompt_placeholder))
+                                    },
+                                    minLines = 4,
+                                    maxLines = 8,
+                                    shape = themedCorner(12.dp),
+                                    textStyle = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("edit_tab_system_prompt_input"),
+                                )
+                                if (promptInput.trim() != tabDefaultPrompt.trim()) {
+                                    ThemedTextButton(
+                                        onClick = { promptInput = tabDefaultPrompt },
+                                        modifier = Modifier.testTag("edit_tab_system_prompt_reset"),
+                                    ) {
+                                        Text(stringResource(R.string.new_tab_system_prompt_reset))
+                                    }
                                 }
                             }
                         }
                     },
-                    modifier = Modifier.testTag("quick_debug_upload_confirm"),
-                ) {
-                    Text(stringResource(R.string.dialog_debug_dump_upload))
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    confirmButton = {
+                        ThemedTextButton(
+                            onClick = {
+                                val effective = if (includePrompt) promptInput.trim() else ""
+                                activeModal = null
+                                viewModel.updateTabSystemPrompt(current.id, effective) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (effective.isEmpty()) {
+                                                "System prompt cleared"
+                                            } else {
+                                                "System prompt updated"
+                                            },
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("edit_tab_system_prompt_save"),
+                        ) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                    },
+                    dismissButton = {
+                        ThemedTextButton(onClick = { activeModal = null }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    },
+                )
+            }
+        }
+
+        is WorkspaceModal.QuickDebugDump -> {
+            val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
+            val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
+            val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
+            var noteInput by remember { mutableStateOf("") }
+            val isConnected = state.connectionState == ConnectionState.CONNECTED && state.config.isValid
+            ThemedAlertDialog(
+                onDismissRequest = { activeModal = null },
+                title = { Text(stringResource(R.string.dialog_debug_dump_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.dialog_debug_dump_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val summaryParts = buildList {
+                            add("$debugEventCount events")
+                            if (modal.screenshotBase64 != null) add("screenshot")
+                            if (debugSettings.includeLogcat) add("logcat")
+                            if (hasLastCrash) add("crash trace")
+                        }.joinToString(" · ")
+                        Text(
+                            text = "Included: $summaryParts",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = MonoFontFamily,
+                            color = AppTheme.colors.success,
+                        )
+                        ThemedTextField(
+                            value = noteInput,
+                            onValueChange = { noteInput = it },
+                            minLines = 2,
+                            maxLines = 4,
+                            label = { Text(stringResource(R.string.settings_debug_note_label)) },
+                            placeholder = { Text(stringResource(R.string.settings_debug_note_placeholder)) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_debug_note_input"),
+                        )
+                    }
+                },
+                confirmButton = {
                     ThemedTextButton(
+                        enabled = isConnected && !debugUploadState.isUploading,
                         onClick = {
-                            val shot = pendingScreenshotBase64
+                            val shot = modal.screenshotBase64
                             val note = noteInput.trim().ifBlank { null }
-                            showQuickDebugDialog = false
-                            pendingScreenshotBase64 = null
-                            scope.launch {
-                                viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
-                                    .onSuccess { file ->
-                                        runCatching { shareDebugBundleFile(context, file) }
+                            activeModal = null
+                            viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot) { res ->
+                                scope.launch {
+                                    res.onSuccess { uploaded ->
+                                        snackbarHostState.showSnackbar("Uploaded debug dump to ${uploaded.remoteDir}")
+                                    }.onFailure { err ->
+                                        snackbarHostState.showSnackbar(err.message ?: "Debug upload failed")
                                     }
-                                    .onFailure { err ->
-                                        snackbarHostState.showSnackbar(err.message ?: "Export failed")
-                                    }
+                                }
                             }
                         },
+                        modifier = Modifier.testTag("quick_debug_upload_confirm"),
                     ) {
-                        Text(stringResource(R.string.dialog_debug_dump_share))
+                        Text(stringResource(R.string.dialog_debug_dump_upload))
                     }
-                    ThemedTextButton(
-                        onClick = {
-                            showQuickDebugDialog = false
-                            pendingScreenshotBase64 = null
-                        },
-                    ) {
-                        Text(stringResource(R.string.action_cancel))
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ThemedTextButton(
+                            onClick = {
+                                val shot = modal.screenshotBase64
+                                val note = noteInput.trim().ifBlank { null }
+                                activeModal = null
+                                scope.launch {
+                                    viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
+                                        .onSuccess { file ->
+                                            runCatching { shareDebugBundleFile(context, file) }
+                                        }
+                                        .onFailure { err ->
+                                            snackbarHostState.showSnackbar(err.message ?: "Export failed")
+                                        }
+                                }
+                            },
+                        ) {
+                            Text(stringResource(R.string.dialog_debug_dump_share))
+                        }
+                        ThemedTextButton(onClick = { activeModal = null }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
                     }
-                }
-            },
-        )
-    }
+                },
+            )
+        }
 
-    val latestAppRelease = appUpdateState.latestRelease
-    if (showAppUpdateDialog && latestAppRelease != null) {
-        val openUrlError = stringResource(R.string.app_update_open_url_error)
-        AppUpdateDialog(
-            currentVersionLabel = appUpdateState.currentVersionLabel,
-            release = latestAppRelease,
-            onDownloadApk = { url ->
-                showAppUpdateDialog = false
-                if (!openExternalUrl(context, url)) {
-                    scope.launch { snackbarHostState.showSnackbar(openUrlError) }
-                }
-            },
-            onViewRelease = { url ->
-                showAppUpdateDialog = false
-                if (!openExternalUrl(context, url)) {
-                    scope.launch { snackbarHostState.showSnackbar(openUrlError) }
-                }
-            },
-            onLater = {
-                showAppUpdateDialog = false
-                viewModel.appUpdateController.dismissBadgeForCurrentUpdate()
-            },
-        )
+        WorkspaceModal.AppUpdate -> {
+            val latestAppRelease = appUpdateState.latestRelease
+            if (latestAppRelease != null) {
+                val openUrlError = stringResource(R.string.app_update_open_url_error)
+                AppUpdateDialog(
+                    currentVersionLabel = appUpdateState.currentVersionLabel,
+                    release = latestAppRelease,
+                    onDownloadApk = { url ->
+                        activeModal = null
+                        if (!openExternalUrl(context, url)) {
+                            scope.launch { snackbarHostState.showSnackbar(openUrlError) }
+                        }
+                    },
+                    onViewRelease = { url ->
+                        activeModal = null
+                        if (!openExternalUrl(context, url)) {
+                            scope.launch { snackbarHostState.showSnackbar(openUrlError) }
+                        }
+                    },
+                    onLater = {
+                        activeModal = null
+                        viewModel.appUpdateController.dismissBadgeForCurrentUpdate()
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -1102,30 +1105,9 @@ internal fun WorkspaceScaffold(
         state.serverInfo?.daemonIdentityKey(state.config.host, state.config.port)
     }
     var dismissedOutdatedDaemonKey by remember { mutableStateOf<String?>(null) }
-    var showForceRestartConfirm by remember { mutableStateOf(false) }
-    var showBreakglassDialog by remember { mutableStateOf(false) }
+    var activeDaemonDialog by remember { mutableStateOf<DaemonUpdateDialog?>(null) }
     val clipboard = LocalClipboardManager.current
     val copiedRollbackMsg = stringResource(R.string.snackbar_rollback_command_copied)
-
-    fun triggerBreakglassSshRevert() {
-        showBreakglassDialog = true
-        val host = sshProfile.host.trim().ifBlank { state.config.host.trim() }
-        if (host.isNotBlank() &&
-            sshProfile.username.isNotBlank() &&
-            sshProfile.authMethod == SshAuthMethod.TAILSCALE_SSH
-        ) {
-            val port = if (state.config.port in 1..65535) state.config.port else sshProfile.daemonPort
-            daemonUpdateActions.onStartSshBreakglassRollback(
-                SshBootstrapConfig(
-                    host = host,
-                    sshPort = sshProfile.sshPort,
-                    username = sshProfile.username.trim(),
-                    authMethod = SshAuthMethod.TAILSCALE_SSH,
-                    daemonPort = port,
-                ),
-            )
-        }
-    }
     val activeModelInfo = remember(activeTab?.agent, activeTab?.model, state.serverInfo?.agents) {
         if (activeTab == null || activeTab.agent == "shell") {
             null
@@ -1503,7 +1485,16 @@ internal fun WorkspaceScaffold(
                     if (daemonUpdateUiState.reconnectTimedOutAfterUpdate) {
                         DaemonBreakglassRecoveryBanner(
                             daemonPort = state.config.port,
-                            onOpenRevertViaSsh = { triggerBreakglassSshRevert() },
+                            onOpenRevertViaSsh = {
+                                triggerBreakglassSshRevert(
+                                    sshProfile = sshProfile,
+                                    connectionConfig = state.config,
+                                    daemonUpdateActions = daemonUpdateActions,
+                                    onOpenDialog = {
+                                        activeDaemonDialog = DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                                    },
+                                )
+                            },
                             onCopyCommand = { cmd ->
                                 clipboard.setText(AnnotatedString(cmd))
                                 onShowMessage(copiedRollbackMsg)
@@ -1524,7 +1515,7 @@ internal fun WorkspaceScaffold(
                         status = state.daemonUpdateStatus,
                         localError = daemonUpdateUiState.localError,
                         isSubmitting = daemonUpdateUiState.isSubmitting,
-                        onRequestForceRestart = { showForceRestartConfirm = true },
+                        onRequestForceRestart = { activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART },
                         onCancelPending = daemonUpdateActions.onCancelPendingUpdate,
                         onRetry = daemonUpdateActions.onStartSelfUpdate,
                         onOpenSshSetup = daemonUpdateActions.onOpenSshSetup,
@@ -1634,37 +1625,19 @@ internal fun WorkspaceScaffold(
         }
     }
 
-    if (showForceRestartConfirm) {
-        val activeCount = state.daemonUpdateStatus?.effectiveActiveTurnCount
-            ?.takeIf { it > 0 }
-            ?: state.tabs.count { it.status == "working" }.coerceAtLeast(1)
-        ForceRestartConfirmDialog(
-            activeTabCount = activeCount,
-            onConfirm = {
-                showForceRestartConfirm = false
-                daemonUpdateActions.onRestartNow()
-            },
-            onDismiss = { showForceRestartConfirm = false },
-        )
-    }
-
-    if (showBreakglassDialog) {
-        BreakglassSshRollbackDialog(
-            connectionConfig = state.config,
-            sshProfile = sshProfile,
-            sshRollbackState = daemonUpdateUiState.sshRollback,
-            onStartRollback = { cfg -> daemonUpdateActions.onStartSshBreakglassRollback(cfg) },
-            onOpenSshSetup = daemonUpdateActions.onOpenSshSetup,
-            onCopyCommand = { cmd ->
-                clipboard.setText(AnnotatedString(cmd))
-                onShowMessage(copiedRollbackMsg)
-            },
-            onDismiss = {
-                showBreakglassDialog = false
-                daemonUpdateActions.onClearSshRollbackState()
-            },
-        )
-    }
+    DaemonUpdateDialogs(
+        activeDialog = activeDaemonDialog,
+        workspaceState = state,
+        daemonCompat = daemonCompat,
+        sshProfile = sshProfile,
+        daemonUpdateUiState = daemonUpdateUiState,
+        daemonUpdateActions = daemonUpdateActions,
+        onCopyCommand = { cmd ->
+            clipboard.setText(AnnotatedString(cmd))
+            onShowMessage(copiedRollbackMsg)
+        },
+        onDismiss = { activeDaemonDialog = null },
+    )
 }
 
 @Composable
