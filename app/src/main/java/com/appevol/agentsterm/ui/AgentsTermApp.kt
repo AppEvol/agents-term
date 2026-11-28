@@ -109,7 +109,7 @@ import com.appevol.agentsterm.data.SshAuthMethod
 import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.captureWindowScreenshotBase64
 import com.appevol.agentsterm.data.daemonIdentityKey
@@ -150,7 +150,7 @@ import kotlin.math.roundToInt
 
 // Keep the editors composed while their tabs are open, including while Settings covers the workspace.
 @Composable
-private fun rememberActiveDraft(state: WorkspaceState): TextFieldState? {
+private fun rememberActiveDraft(state: WorkspaceChromeState): TextFieldState? {
     var activeDraft: TextFieldState? = null
     val selectedId = state.activeTab?.id
     for (tab in state.tabs) {
@@ -962,7 +962,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 internal fun WorkspaceNavigationShell(
     isExpanded: Boolean,
     drawerState: DrawerState,
-    state: WorkspaceState,
+    state: WorkspaceChromeState,
     debugSharingEnabled: Boolean,
     onSelectTab: (String) -> Unit,
     onNewTab: () -> Unit,
@@ -1044,7 +1044,7 @@ internal fun WorkspaceNavigationShell(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceScaffold(
-    state: WorkspaceState,
+    state: WorkspaceChromeState,
     isExpanded: Boolean,
     debugSharingEnabled: Boolean,
     snackbarHostState: SnackbarHostState,
@@ -1086,6 +1086,7 @@ internal fun WorkspaceScaffold(
     onRemoveQueuedMessage: (String) -> Unit,
     onRetryFullAccess: () -> Unit,
     activeMessagesFlow: StateFlow<List<ChatMessage>>? = null,
+    activeMessages: List<ChatMessage> = emptyList(),
     composerAttachments: ComposerAttachments? = null,
     activeDraft: TextFieldState? = rememberActiveDraft(state),
     ptyPalette: TerminalThemePalette = terminalThemePalette(),
@@ -1577,7 +1578,7 @@ internal fun WorkspaceScaffold(
                     showTaskSummaryWhenEmpty = showTaskSummaryWhenEmpty,
                     activeTabFinished = activeTabFinished,
                     activeMessagesFlow = activeMessagesFlow,
-                    fallbackMessages = state.activeMessages,
+                    fallbackMessages = activeMessages,
                     onDismiss = onDismissTaskSummary,
                 )
             }
@@ -1615,7 +1616,7 @@ internal fun WorkspaceScaffold(
                 tab = activeTab,
                 draft = requireNotNull(activeDraft),
                 activeMessagesFlow = activeMessagesFlow,
-                fallbackMessages = state.activeMessages,
+                fallbackMessages = activeMessages,
                 isLoading = activeTab.id in state.loadingTabIds,
                 isConnected = state.connectionState == ConnectionState.CONNECTED,
                 modelLabel = activeModelInfo,

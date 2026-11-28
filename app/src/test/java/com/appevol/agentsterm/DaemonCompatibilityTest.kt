@@ -27,7 +27,7 @@ import com.appevol.agentsterm.data.HttpStatusException
 import com.appevol.agentsterm.data.OUTDATED_DAEMON_ENDPOINT_ERROR
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SettingsStore
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.displayVersionLabel
 import com.appevol.agentsterm.data.evaluateDaemonCompatibility
@@ -213,7 +213,7 @@ class DaemonCompatibilityTest {
     fun workspaceScaffoldShowsDismissibleOutdatedDaemonBannerWithUpdateAction() {
         var updateClicks = 0
         var workspaceState by mutableStateOf(
-            WorkspaceState(
+            WorkspaceChromeState(
                 config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
                 connectionState = ConnectionState.CONNECTED,
                 serverInfo = ServerInfo(
@@ -259,7 +259,7 @@ class DaemonCompatibilityTest {
     fun settingsScreenShowsVersionSummaryAndUpdatePromptWhenOutdated() {
         var updateClicks = 0
         var workspaceState by mutableStateOf(
-            WorkspaceState(
+            WorkspaceChromeState(
                 config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
                 connectionState = ConnectionState.CONNECTED,
                 serverInfo = ServerInfo(
@@ -340,7 +340,7 @@ class DaemonCompatibilityTest {
 
     @Composable
     private fun TestWorkspaceScaffold(
-        state: WorkspaceState,
+        state: WorkspaceChromeState,
         onUpdateDaemon: () -> Unit,
     ) {
         WorkspaceScaffold(

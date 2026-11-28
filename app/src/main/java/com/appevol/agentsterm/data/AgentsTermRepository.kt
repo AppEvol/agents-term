@@ -42,7 +42,6 @@ data class WorkspaceState(
     val reopenedTabIds: Set<String> = emptySet(),
     val bannerMessage: String? = null,
     val daemonUpdateStatus: DaemonUpdateStatus? = null,
-    val precomputedFinishedTabIds: Set<String>? = null,
     val throughput: List<ModelThroughput> = emptyList(),
 ) {
     val canCreateTab: Boolean
@@ -71,15 +70,75 @@ data class WorkspaceState(
         else -> TabActivity.WAITING
     }
 
-    fun isTabFinished(tab: TabRecord): Boolean = precomputedFinishedTabIds?.let { tab.id in it }
-        ?: isTabTaskFinished(
-            tab = tab,
-            messages = messagesByTab[tab.id].orEmpty(),
-            manuallyReopened = tab.id in reopenedTabIds,
-        )
+    fun isTabFinished(tab: TabRecord): Boolean = isTabTaskFinished(
+        tab = tab,
+        messages = messagesByTab[tab.id].orEmpty(),
+        manuallyReopened = tab.id in reopenedTabIds,
+    )
 
     val finishedTabIds: Set<String>
-        get() = precomputedFinishedTabIds ?: tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
+        get() = tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
+
+    fun toChromeState(): WorkspaceChromeState = WorkspaceChromeState(
+        config = config,
+        connectionState = connectionState,
+        connectionError = connectionError,
+        serverInfo = serverInfo,
+        tabs = tabs,
+        closedTabs = closedTabs,
+        selectedTabId = selectedTabId,
+        lastCwd = lastCwd,
+        loadingTabIds = loadingTabIds,
+        bannerMessage = bannerMessage,
+        daemonUpdateStatus = daemonUpdateStatus,
+        finishedTabIds = finishedTabIds,
+        throughput = throughput,
+    )
+}
+
+/**
+ * Workspace UI chrome snapshot derived from [WorkspaceState] without `messagesByTab`,
+ * so streaming message deltas do not recompose the top bar, quick tab strip, drawer, or settings.
+ */
+data class WorkspaceChromeState(
+    val config: ConnectionConfig = ConnectionConfig(),
+    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val connectionError: String? = null,
+    val serverInfo: ServerInfo? = null,
+    val tabs: List<TabRecord> = emptyList(),
+    val closedTabs: List<TabRecord> = emptyList(),
+    val selectedTabId: String? = null,
+    val lastCwd: String? = null,
+    val loadingTabIds: Set<String> = emptySet(),
+    val bannerMessage: String? = null,
+    val daemonUpdateStatus: DaemonUpdateStatus? = null,
+    val finishedTabIds: Set<String> = emptySet(),
+    val throughput: List<ModelThroughput> = emptyList(),
+) {
+    val canCreateTab: Boolean
+        get() = tabs.size < MAX_OPEN_TABS
+
+    val activeTab: TabRecord?
+        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
+
+    /**
+     * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
+     * The tab on screen never counts, since its result is already in front of the user. Each tab
+     * counted here carries an unread dot in the drawer.
+     */
+    val attentionCount: Int
+        get() = tabs.count { isTabUnread(it) }
+
+    fun isTabUnread(tab: TabRecord): Boolean = tab.unread && tab.id != activeTab?.id
+
+    /** Every tab is in exactly one of the three [TabActivity] states. */
+    fun activityOf(tab: TabRecord): TabActivity = when {
+        tab.status == "working" -> TabActivity.WORKING
+        isTabFinished(tab) -> TabActivity.FINISHED
+        else -> TabActivity.WAITING
+    }
+
+    fun isTabFinished(tab: TabRecord): Boolean = tab.id in finishedTabIds
 }
 
 /**

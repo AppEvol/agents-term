@@ -19,7 +19,7 @@ import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.ComposerAttachments
 import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -71,7 +71,7 @@ class ComposerInputSessionTest {
         attachments: ComposerAttachments? = null,
     ) {
         onHostView(LocalView.current)
-        val state = WorkspaceState(
+        val state = WorkspaceChromeState(
             config = ConnectionConfig(host = "100.71.219.26", port = 7501),
             connectionState = ConnectionState.CONNECTED,
             tabs = tabs,

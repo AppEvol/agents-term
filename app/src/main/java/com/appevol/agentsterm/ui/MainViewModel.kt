@@ -43,6 +43,7 @@ import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.SshSetupAutofill
 import com.appevol.agentsterm.data.UpdateTabRequest
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.buildDeviceInfoSummary
 import com.appevol.agentsterm.data.buildSanitizedWorkspaceJson
@@ -95,23 +96,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Workspace chrome state (tabs, connection, banners, finished flags) without `messagesByTab`,
      * so streaming text deltas do not recompose the top bar, quick tab strip, or drawer.
      */
-    val chromeState: StateFlow<WorkspaceState> = repo.state
-        .map { ws ->
-            ws.copy(
-                messagesByTab = emptyMap(),
-                precomputedFinishedTabIds = ws.finishedTabIds,
-            )
-        }
+    val chromeState: StateFlow<WorkspaceChromeState> = repo.state
+        .map { it.toChromeState() }
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = repo.state.value.let { ws ->
-                ws.copy(
-                    messagesByTab = emptyMap(),
-                    precomputedFinishedTabIds = ws.finishedTabIds,
-                )
-            },
+            initialValue = repo.state.value.toChromeState(),
         )
 
     /** Messages for the currently selected tab only; background-tab updates do not emit here. */

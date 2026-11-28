@@ -18,7 +18,7 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DebugDumpUploadState
 import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.SettingsStore
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.appReleaseInfoFromTag
 import com.appevol.agentsterm.ui.AppUpdateDialog
 import com.appevol.agentsterm.ui.AppUpdateUiState
@@ -43,7 +43,7 @@ class AppUpdateUiTest {
 
     private val sampleRelease = appReleaseInfoFromTag("v0.3.457-cc4da24")!!
 
-    private val connectedState = WorkspaceState(
+    private val connectedState = WorkspaceChromeState(
         config = ConnectionConfig(host = "100.71.219.26", port = 7501),
         connectionState = ConnectionState.CONNECTED,
     )

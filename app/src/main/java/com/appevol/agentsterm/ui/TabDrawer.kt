@@ -54,7 +54,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabActivity
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -67,7 +67,7 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 
 @Composable
 fun TabDrawerContent(
-    state: WorkspaceState,
+    state: WorkspaceChromeState,
     debugSharingEnabled: Boolean = false,
     onSelectTab: (String) -> Unit,
     onNewTab: () -> Unit,
@@ -104,7 +104,7 @@ internal val sidebarColor: Color
 
 @Composable
 fun TabSidebarBody(
-    state: WorkspaceState,
+    state: WorkspaceChromeState,
     debugSharingEnabled: Boolean = false,
     onSelectTab: (String) -> Unit,
     onNewTab: () -> Unit,

@@ -18,7 +18,7 @@ import com.appevol.agentsterm.data.SettingsStore
 import com.appevol.agentsterm.data.SshAuthMethod
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.TailscaleStatus
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.ConnectScreen
 import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -118,7 +118,7 @@ class SettingsStoreAndAuthUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 WorkspaceScaffold(
-                    state = WorkspaceState(
+                    state = WorkspaceChromeState(
                         config = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "stale"),
                         connectionState = ConnectionState.AUTH_ERROR,
                         connectionError = "HTTP 401: Unauthorized",

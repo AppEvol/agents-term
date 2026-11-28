@@ -81,7 +81,7 @@ import com.appevol.agentsterm.data.PtyTheme
 import com.appevol.agentsterm.data.SshAuthMethod
 import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.captureWindowScreenshotBase64
 import com.appevol.agentsterm.data.evaluateDaemonCompatibility
 import com.appevol.agentsterm.data.shareDebugBundleFile
@@ -111,7 +111,7 @@ internal tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    workspaceState: WorkspaceState,
+    workspaceState: WorkspaceChromeState,
     sshProfile: SshProfile = SshProfile(),
     debugSettings: DebugSharingSettings,
     ptyTheme: PtyTheme = PtyTheme.FOLLOW_APP,
