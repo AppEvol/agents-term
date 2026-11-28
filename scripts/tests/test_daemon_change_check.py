@@ -298,14 +298,99 @@ class DaemonChangeCheckTest(unittest.TestCase):
                 outputs, _ = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
                 self.assertEqual(outputs["run_android_build"], "true")
 
+    def test_main_release_runs_always_compile_fresh_daemon_binaries(self) -> None:
+        gh_log = self.tmp / "gh-called"
+        _write_executable(
+            self.fake_bin / "gh",
+            f'#!/usr/bin/env bash\necho "$@" >> "{gh_log}"\nexit 99\n',
+        )
+
+        cases = (
+            ("push_main", {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha}),
+            ("push_unset_ref", {"EVENT_NAME": "push", "PUSH_BEFORE_SHA": self.base_sha}),
+            ("dispatch_main", {"EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"}),
+        )
+        for label, extra_env in cases:
+            with self.subTest(case=label):
+                outputs, summary = self._run_script(**extra_env)
+                self.assertEqual(
+                    outputs,
+                    {
+                        "binary_changed": "true",
+                        "run_rust_daemon_build": "true",
+                        "run_daemon_vm_e2e": "true",
+                        "run_installer_tests": "true",
+                        "run_android_build": "true",
+                    },
+                )
+                self.assertFalse((self.repo / "dist-daemon").exists())
+                self.assertFalse(gh_log.exists(), "main release runs must not download binaries from latest")
+                self.assertIn("skipped (fresh main release build)", summary)
+
+    def test_non_main_workflow_dispatch_still_reuses_signed_latest_binaries(self) -> None:
+        self._install_fake_gh(published_hash=EXPECTED_HASH)
+
+        outputs, _ = self._run_script(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feat/demo")
+        self.assertEqual(outputs["binary_changed"], "false")
+        self.assertEqual(outputs["run_rust_daemon_build"], "false")
+        self.assertEqual(outputs["run_daemon_vm_e2e"], "false")
+        self.assertEqual(outputs["run_installer_tests"], "false")
+        self.assertEqual(outputs["run_android_build"], "true")
+
+    def test_build_hash_includes_build_rs_toolchain_and_ci_build_script(self) -> None:
+        hash_script = REPO_ROOT / "scripts" / "daemon-build-hash.py"
+        fixture_root = self.tmp / "hash-fixture"
+        daemon_dir = fixture_root / "daemon-rs"
+        (daemon_dir / "src").mkdir(parents=True)
+        (fixture_root / "docs").mkdir(parents=True)
+        (fixture_root / "scripts" / "ci").mkdir(parents=True)
+
+        files = {
+            "daemon-rs/Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
+            "daemon-rs/Cargo.lock": "# lock\n",
+            "daemon-rs/build.rs": "fn main() {}\n",
+            "daemon-rs/src/main.rs": "fn main() {}\n",
+            "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n',
+            "scripts/ci/build_rust_daemon.sh": "#!/usr/bin/env bash\necho build\n",
+            "docs/live-debugging.md": "# Live\n",
+            "docs/agents_debugging_tips.md": "# Tips\n",
+        }
+        for rel, content in files.items():
+            (fixture_root / rel).write_text(content, encoding="utf-8")
+
+        def compute() -> str:
+            proc = subprocess.run(
+                ["python3", str(hash_script), str(daemon_dir)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return proc.stdout.strip()
+
+        baseline = compute()
+        self.assertEqual(len(baseline), 40)
+
+        for rel in ("daemon-rs/build.rs", "rust-toolchain.toml", "scripts/ci/build_rust_daemon.sh"):
+            with self.subTest(changed=rel):
+                target = fixture_root / rel
+                original = target.read_text(encoding="utf-8")
+                try:
+                    target.write_text(original + "\n# modified\n", encoding="utf-8")
+                    self.assertNotEqual(compute(), baseline, f"changing {rel} must change daemon build hash")
+                finally:
+                    target.write_text(original, encoding="utf-8")
+
     def test_docs_only_push_and_dispatch_still_run_android_build(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
         self._commit_change("docs/architecture.md", "# Updated\n")
 
-        push_outputs, _ = self._run_script(EVENT_NAME="push", PUSH_BEFORE_SHA=self.base_sha)
+        push_outputs, _ = self._run_script(
+            EVENT_NAME="push", GITHUB_REF="refs/heads/main", PUSH_BEFORE_SHA=self.base_sha
+        )
         self.assertEqual(push_outputs["run_android_build"], "true")
+        self.assertEqual(push_outputs["binary_changed"], "true")
 
-        dispatch_outputs, _ = self._run_script(EVENT_NAME="workflow_dispatch")
+        dispatch_outputs, _ = self._run_script(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feat/demo")
         self.assertEqual(dispatch_outputs["run_android_build"], "true")
 
     def test_specific_test_path_triggers_and_force_flag(self) -> None:

@@ -247,36 +247,39 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertTrue(any(c[:3] == ["release", "upload", "v0.3.287-1234567"] for c in calls))
         self.assertTrue(any(c[:3] == ["release", "edit", "v0.3.287-1234567"] for c in calls))
 
-    def test_publish_branch_prerelease_creates_preview_release(self) -> None:
-        _create_dist_files(self.work)
-        self._install_fake_gh(existing_tags=[], existing_release_views=[])
+    def test_ci_workflow_restricts_contents_write_to_main_release_job(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("publish-branch-prerelease", workflow)
+        self.assertFalse((CI_SCRIPTS / "publish_branch_prerelease.sh").exists())
 
-        proc = subprocess.run(
-            [str(CI_SCRIPTS / "publish_branch_prerelease.sh")],
-            cwd=self.work,
-            env=self._base_env(
-                APP_MAJOR_MINOR="0.3",
-                GITHUB_SHA="deadbeef1234567890",
-                GITHUB_RUN_ID="777",
-                GITHUB_RUN_NUMBER="42",
-                GITHUB_REPOSITORY="AppEvol/agents-term",
-                GITHUB_REF_NAME="feat/demo",
-            ),
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        # Top-level default permissions must be read-only.
+        jobs_header = workflow.index("\njobs:\n")
+        self.assertIn("permissions:\n  contents: read\n", workflow[:jobs_header])
 
-        calls = self._read_invocations()
-        self.assertEqual(len(calls), 1)
-        create_call = calls[0]
-        self.assertEqual(create_call[:3], ["release", "create", "v0.3.42-deadbee-preview"])
-        self.assertIn("--prerelease", create_call)
-        self.assertIn("--latest=false", create_call)
-        notes = create_call[create_call.index("--notes") + 1]
-        self.assertIn("`feat/demo`", notes)
-        self.assertIn("https://github.com/AppEvol/agents-term/releases/download/v0.3.42-deadbee-preview", notes)
-        self.assertTrue((self.work / "dist" / "AgentsTerm-v0.3.42-deadbee-preview-debug.apk").is_file())
+        # Split job blocks and verify only `publish-apk` requests `contents: write`,
+        # and that it requires main + release-signing + freshly built daemon tests.
+        job_sections: Dict[str, str] = {}
+        current_job = None
+        current_lines: List[str] = []
+        for line in workflow[jobs_header + len("\njobs:\n") :].splitlines():
+            if line.startswith("  ") and not line.startswith("   ") and line.endswith(":"):
+                if current_job is not None:
+                    job_sections[current_job] = "\n".join(current_lines)
+                current_job = line.strip()[:-1]
+                current_lines = []
+            elif current_job is not None:
+                current_lines.append(line)
+        if current_job is not None:
+            job_sections[current_job] = "\n".join(current_lines)
+
+        contents_write_jobs = [name for name, body in job_sections.items() if "contents: write" in body]
+        self.assertEqual(contents_write_jobs, ["publish-apk"])
+
+        publish_apk = job_sections["publish-apk"]
+        self.assertIn("github.ref == 'refs/heads/main'", publish_apk)
+        self.assertIn("name: release-signing", publish_apk)
+        self.assertIn("needs.rust-daemon-build-and-test.result == 'success'", publish_apk)
+        self.assertNotIn("needs.rust-daemon-build-and-test.result == 'skipped'", publish_apk)
 
     def test_build_and_unit_test_sets_version_and_daemon_url(self) -> None:
         capture_file = self.tmp / "gradle_capture.json"
@@ -307,28 +310,20 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         )
 
         cases = [
-            ("false", "false", None, None),
+            ("false", None, None),
             (
                 "true",
-                "false",
                 "https://github.com/AppEvol/agents-term/releases/download/v0.3.55-1234567",
                 "v0.3.55-1234567",
             ),
-            (
-                "false",
-                "true",
-                "https://github.com/AppEvol/agents-term/releases/download/v0.3.55-1234567-preview",
-                "v0.3.55-1234567-preview",
-            ),
         ]
-        for pub_rel, pub_pre, expected_url, expected_tag in cases:
-            with self.subTest(pub_rel=pub_rel, pub_pre=pub_pre):
+        for pub_rel, expected_url, expected_tag in cases:
+            with self.subTest(pub_rel=pub_rel):
                 env = self._base_env(
                     APP_MAJOR_MINOR="0.3",
                     APP_VERSION_CODE="55",
                     GITHUB_SHA_FULL="1234567890abcdef",
                     PUBLISH_RELEASE=pub_rel,
-                    PUBLISH_PRERELEASE=pub_pre,
                     GITHUB_REPOSITORY="AppEvol/agents-term",
                 )
                 env.pop("AGENTSTERM_DAEMON_RELEASE_BASE_URL", None)
