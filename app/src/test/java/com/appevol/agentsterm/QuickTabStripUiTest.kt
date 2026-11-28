@@ -25,7 +25,7 @@ import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.QuickTabStrip
 import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.computeQuickTabScrollTarget
@@ -305,7 +305,7 @@ class QuickTabStripUiTest {
             AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
                 Column {
                     WorkspaceScaffold(
-                        state = WorkspaceState(
+                        state = WorkspaceChromeState(
                             config = ConnectionConfig(host = "100.71.219.26", port = 7501),
                             connectionState = ConnectionState.CONNECTED,
                             tabs = tabs,

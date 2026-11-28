@@ -969,6 +969,58 @@ class ModelsAndStateTest {
     }
 
     @Test
+    fun workspaceChromeStateDropsMessagesAndPreservesFinishedActivity() {
+        val messageDoneTab = TabRecord("t_msg_done", "Msg Done", "claude", "/home/ned", status = "idle", unread = true)
+        val reopenedTab = TabRecord("t_reopened", "Reopened", "agy", "/home/ned", status = "idle")
+        val streamingTab = TabRecord("t_stream", "Streaming", "codex", "/home/ned", status = "working")
+
+        val doneMsg = ChatMessage(
+            id = "m_done",
+            tabId = "t_msg_done",
+            role = "assistant",
+            text = "Finished!\n$WORK_DONE_TOKEN",
+            createdAt = 1L,
+        )
+        val base = WorkspaceState(
+            tabs = listOf(messageDoneTab, reopenedTab, streamingTab),
+            selectedTabId = "t_stream",
+            messagesByTab = mapOf(
+                "t_msg_done" to listOf(doneMsg),
+                "t_reopened" to listOf(doneMsg.copy(id = "m_reopen", tabId = "t_reopened")),
+                "t_stream" to listOf(
+                    ChatMessage(id = "m_1", tabId = "t_stream", role = "assistant", text = "chunk 1", createdAt = 2L),
+                ),
+            ),
+            reopenedTabIds = setOf("t_reopened"),
+        )
+
+        val chromeBefore = base.toChromeState()
+        assertEquals(setOf("t_msg_done"), chromeBefore.finishedTabIds)
+        assertEquals(TabActivity.FINISHED, chromeBefore.activityOf(messageDoneTab))
+        assertEquals(TabActivity.WAITING, chromeBefore.activityOf(reopenedTab))
+        assertEquals(TabActivity.WORKING, chromeBefore.activityOf(streamingTab))
+        assertEquals(1, chromeBefore.attentionCount)
+        assertEquals("t_stream", chromeBefore.activeTab?.id)
+
+        // Streaming delta on messagesByTab without changing finished status must keep chromeState equal.
+        val updatedStreamMessages = listOf(
+            ChatMessage(id = "m_1", tabId = "t_stream", role = "assistant", text = "chunk 1 + chunk 2", createdAt = 2L),
+        )
+        val afterDelta = base.copy(
+            messagesByTab = base.messagesByTab + ("t_stream" to updatedStreamMessages),
+        )
+        assertEquals(chromeBefore, afterDelta.toChromeState())
+
+        // Once a tab finishes via message token, chromeState reflects it and becomes distinct.
+        val afterFinish = base.copy(
+            reopenedTabIds = emptySet(),
+        )
+        val chromeAfterFinish = afterFinish.toChromeState()
+        assertEquals(setOf("t_msg_done", "t_reopened"), chromeAfterFinish.finishedTabIds)
+        assertTrue(chromeBefore != chromeAfterFinish)
+    }
+
+    @Test
     fun queuedMessagesSerializationAndWorkspaceReductionRemainBackwardCompatible() {
         // Legacy tab JSON without queuedMessages decodes with an empty queue
         val legacyTab = decodeAgentsTermJson<TabRecord>(

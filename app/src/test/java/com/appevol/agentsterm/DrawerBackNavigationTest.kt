@@ -20,7 +20,7 @@ import androidx.compose.ui.test.performClick
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.WorkspaceNavigationShell
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.launch
@@ -40,7 +40,7 @@ class DrawerBackNavigationTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private val sampleState = WorkspaceState(
+    private val sampleState = WorkspaceChromeState(
         config = ConnectionConfig(host = "100.71.219.26", port = 7501),
         connectionState = ConnectionState.CONNECTED,
         tabs = listOf(

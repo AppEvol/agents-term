@@ -17,6 +17,7 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.ui.TabSidebarBody
@@ -89,7 +90,8 @@ class TabSummaryUiTest {
         }
         AgentsTermTheme {
             WorkspaceScaffold(
-                state = state,
+                state = state.toChromeState(),
+                activeMessages = state.activeMessages,
                 isExpanded = false,
                 debugSharingEnabled = false,
                 snackbarHostState = remember { SnackbarHostState() },
@@ -266,7 +268,7 @@ class TabSummaryUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 TabSidebarBody(
-                    state = WorkspaceState(
+                    state = WorkspaceChromeState(
                         config = ConnectionConfig(host = "100.71.219.26", port = 7501),
                         connectionState = ConnectionState.CONNECTED,
                         tabs = listOf(tabB, legacyWithPreviewOnly),

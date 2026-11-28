@@ -19,6 +19,7 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.formatRelativeClosedTime
@@ -338,7 +339,7 @@ class RecentlyClosedTabsTest {
         composeRule.setContent {
             AgentsTermTheme {
                 TabSidebarBody(
-                    state = WorkspaceState(
+                    state = WorkspaceChromeState(
                         config = ConnectionConfig(host = "100.71.219.26", port = 7501),
                         connectionState = ConnectionState.CONNECTED,
                         tabs = emptyList(),

@@ -38,6 +38,7 @@ import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshBootstrapResult
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.buildDaemonRollbackCommand
@@ -354,7 +355,7 @@ class DaemonSelfUpdateTest {
 
         val compat = sampleMismatchCompat(lastError = "New binary crashed during startup")
         var wsState by mutableStateOf(
-            WorkspaceState(
+            WorkspaceChromeState(
                 config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
                 connectionState = ConnectionState.CONNECTED,
                 serverInfo = sampleMismatchServer(lastError = "New binary crashed during startup"),
@@ -413,7 +414,7 @@ class DaemonSelfUpdateTest {
     @Config(sdk = [36], qualifiers = "w600dp-h915dp")
     fun breakglassDialogKeepsUsernameFieldVisibleWhileTypingWhenProfileHasNoUsername() {
         var submittedConfig: SshBootstrapConfig? = null
-        val wsState = WorkspaceState(
+        val wsState = WorkspaceChromeState(
             config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
             connectionState = ConnectionState.ERROR,
             connectionError = "Connection refused",
@@ -463,7 +464,7 @@ class DaemonSelfUpdateTest {
                 lastError = "Auto-rolled back after failed health check",
             ),
         )
-        val workspaceState = WorkspaceState(
+        val workspaceState = WorkspaceChromeState(
             config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
             connectionState = ConnectionState.CONNECTED,
             serverInfo = server,
@@ -582,7 +583,7 @@ class DaemonSelfUpdateTest {
 
     @Composable
     private fun TestUpdateWorkspaceScaffold(
-        state: WorkspaceState,
+        state: WorkspaceChromeState,
         compat: DaemonCompatibilityInfo,
         updateUi: DaemonUpdateUiState,
         actions: DaemonUpdateActions,
