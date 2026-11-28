@@ -53,6 +53,7 @@ import com.appevol.agentsterm.data.exportDebugBundleZip
 import com.appevol.agentsterm.data.generateDebugDumpId
 import com.appevol.agentsterm.data.parseSshSetupUri
 import com.appevol.agentsterm.data.sanitizeDebugText
+import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtySessionManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -172,11 +173,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val newTabController = NewTabController(repo = repo, scope = viewModelScope)
     val daemonUpdateController = DaemonUpdateController(api, repo, sshClient, debugRecorder, viewModelScope)
     val appUpdateController = AppUpdateController(
-        fetcher = GitHubAppReleaseFetcher(debugRecorder = debugRecorder),
+        fetcher = GitHubAppReleaseFetcher(
+            client = GitHubAppReleaseFetcher.defaultClient(api.httpClient),
+            debugRecorder = debugRecorder,
+        ),
         prefs = settings,
         scope = viewModelScope,
     )
-    val ptySessions = PtySessionManager(debugRecorder = debugRecorder)
+    val ptySessions = PtySessionManager(
+        socketClient = OkHttpPtySocketClient.fromBaseClient(api.httpClient),
+        debugRecorder = debugRecorder,
+    )
     val createTabError: StateFlow<String?> = newTabController.error
     val isCreatingTab: StateFlow<Boolean> = newTabController.isCreating
 

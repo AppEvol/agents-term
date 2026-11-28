@@ -1,0 +1,217 @@
+package com.appevol.agentsterm
+
+import com.appevol.agentsterm.data.AgentsTermApiClient
+import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.DebugRecorder
+import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
+import com.appevol.agentsterm.data.HttpStatusException
+import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+class AgentsTermApiClientTest {
+
+    private val server = MockWebServer()
+    private lateinit var config: ConnectionConfig
+
+    @Before
+    fun setUp() {
+        server.start()
+        config = ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun derivedHttpClientsShareDispatcherAndConnectionPool() {
+        val api = AgentsTermApiClient()
+        val ptyClient = OkHttpPtySocketClient.fromBaseClient(api.httpClient)
+        val releaseClient = GitHubAppReleaseFetcher.defaultClient(api.httpClient)
+
+        assertSame(api.httpClient.dispatcher, ptyClient.client.dispatcher)
+        assertSame(api.httpClient.connectionPool, ptyClient.client.connectionPool)
+        assertEquals(0, ptyClient.client.readTimeoutMillis)
+        assertEquals(20_000, ptyClient.client.pingIntervalMillis)
+
+        assertSame(api.httpClient.dispatcher, releaseClient.dispatcher)
+        assertSame(api.httpClient.connectionPool, releaseClient.connectionPool)
+        assertFalse(releaseClient.followRedirects)
+        assertFalse(releaseClient.followSslRedirects)
+        assertEquals(0, releaseClient.pingIntervalMillis)
+    }
+
+    @Test
+    fun executeRawJsonCancelsInFlightRequestWithoutLoggingHttpException() = runBlocking {
+        val recorder = DebugRecorder()
+        val api = AgentsTermApiClient(debugRecorder = recorder)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        var caughtCancellation = false
+        withTimeout(3_000L) {
+            val job = launch(Dispatchers.IO) {
+                try {
+                    api.getInfo(config)
+                } catch (err: CancellationException) {
+                    caughtCancellation = true
+                    throw err
+                }
+            }
+            // Wait until the server actually receives the request before cancelling.
+            val req = server.takeRequest(2, TimeUnit.SECONDS)
+            assertEquals("/api/info", req?.path)
+            job.cancel()
+            job.join()
+        }
+
+        // Allow any late OkHttp callback to settle.
+        delay(100L)
+        assertTrue("Expected coroutine CancellationException", caughtCancellation)
+        val events = recorder.snapshot()
+        assertTrue(
+            "Cancelled HTTP calls should not log http_exception: $events",
+            events.none { it.event == "http_exception" },
+        )
+    }
+
+    @Test
+    fun releaseFetcherCancelsInFlightRequestWithoutLoggingFailure() = runBlocking {
+        val recorder = DebugRecorder()
+        val fetcher = GitHubAppReleaseFetcher(
+            latestReleaseUrl = server.url("/releases/latest").toString(),
+            debugRecorder = recorder,
+        )
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        var caughtCancellation = false
+        withTimeout(3_000L) {
+            val job = launch(Dispatchers.IO) {
+                try {
+                    fetcher.fetchLatestRelease()
+                } catch (err: CancellationException) {
+                    caughtCancellation = true
+                    throw err
+                }
+            }
+            val req = server.takeRequest(2, TimeUnit.SECONDS)
+            assertEquals("/releases/latest", req?.path)
+            job.cancel()
+            job.join()
+        }
+
+        delay(100L)
+        assertTrue("Expected coroutine CancellationException", caughtCancellation)
+        val events = recorder.snapshot()
+        assertTrue(
+            "Cancelled release checks should not log failure: $events",
+            events.none { it.event == "app_release_check_failed" },
+        )
+    }
+
+    @Test
+    fun endpointPathSegmentsArePercentEncoded() = runBlocking {
+        val api = AgentsTermApiClient()
+        server.enqueue(MockResponse().setBody("""{"agent":"a","models":[]}"""))
+        server.enqueue(MockResponse().setBody("""{"agent":"a"}"""))
+        server.enqueue(MockResponse().setBody("""{"tab":{"id":"t","title":"T","agent":"claude","cwd":"/"},"messages":[]}"""))
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))))
+
+        api.getAgentModels(config, "agent/with space?x#y", refresh = true)
+        api.getAgentUsage(config, "agent/with space")
+        api.getTabMessages(config, "tab/1?a=b#frag")
+        api.removeQueuedMessage(config, "tab/1", "q/2?z#3")
+        api.downloadAttachment(config, "tab/1", "att/9?raw=1#h")
+
+        assertEquals(
+            "/api/agents/agent%2Fwith%20space%3Fx%23y/models?refresh=1",
+            server.takeRequest().path,
+        )
+        assertEquals(
+            "/api/agents/agent%2Fwith%20space/usage",
+            server.takeRequest().path,
+        )
+        assertEquals(
+            "/api/tabs/tab%2F1%3Fa=b%23frag/messages",
+            server.takeRequest().path,
+        )
+        assertEquals(
+            "/api/tabs/tab%2F1/queue/q%2F2%3Fz%233",
+            server.takeRequest().path,
+        )
+        assertEquals(
+            "/api/tabs/tab%2F1/attachments/att%2F9%3Fraw=1%23h",
+            server.takeRequest().path,
+        )
+    }
+
+    @Test
+    fun ptyWsUrlEncodesPathSegmentWithPercent20() {
+        val cfg = ConnectionConfig(host = "100.71.219.26", port = 7501)
+        val url = cfg.ptyWsUrl(
+            tabId = "tab/1 with space?x#y",
+            afterSeq = 42L,
+            sessionId = "sess/a b",
+            cols = 120,
+            rows = 40,
+        )
+        assertEquals(
+            "ws://100.71.219.26:7501/api/tabs/tab%2F1%20with%20space%3Fx%23y/pty?afterSeq=42&cols=120&rows=40&sessionId=sess%2Fa%20b",
+            url,
+        )
+    }
+
+    @Test
+    fun markReadRecordsTelemetryAndSurfacesHttpErrors() = runBlocking {
+        val recorder = DebugRecorder()
+        val api = AgentsTermApiClient(debugRecorder = recorder)
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"Tab not found"}"""))
+
+        api.markRead(config, "tab_1")
+        assertEquals("/api/tabs/tab_1/read", server.takeRequest().path)
+        assertTrue(recorder.snapshot().any { it.event == "http_ok" && it.detail.contains("/api/tabs/tab_1/read") })
+
+        val err = assertThrows(HttpStatusException::class.java) {
+            runBlocking { api.markRead(config, "tab_missing") }
+        }
+        assertEquals(404, err.statusCode)
+        assertEquals("Tab not found", err.message)
+        assertTrue(recorder.snapshot().any { it.event == "http_error" && it.detail.contains("/api/tabs/tab_missing/read") })
+    }
+
+    @Test
+    fun deleteTabParsesValidJsonAndSurfacesMalformedResponses() = runBlocking {
+        val api = AgentsTermApiClient()
+        server.enqueue(MockResponse().setBody("""{"ok":true,"closedTabs":[]}"""))
+        server.enqueue(MockResponse().setBody("not-json"))
+
+        val parsed = api.deleteTab(config, "tab_1")
+        assertTrue(parsed.ok)
+        assertEquals(emptyList<Any>(), parsed.closedTabs)
+
+        assertThrows(Exception::class.java) {
+            runBlocking { api.deleteTab(config, "tab_bad") }
+        }
+        Unit
+    }
+}

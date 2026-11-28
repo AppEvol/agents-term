@@ -987,7 +987,7 @@ class AgentsTermRepository(
                 }
             }
             settings.saveLastTabId(nextSelected)
-            resp?.closedTab
+            resp.closedTab
         }.onFailure { err ->
             showBanner(err.message ?: "Failed to delete tab")
         }
