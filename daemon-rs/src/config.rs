@@ -25,6 +25,15 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Android app can detect older daemons and prompt the user to update.
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const BUILD_HASH: &str = env!("AGENTSTERM_BUILD_HASH");
+/// Static, machine-readable build-hash marker embedded directly in the binary bytes so
+/// self-update and SSH bootstrap can verify the build hash before chmod +x or execution.
+pub const EMBEDDED_BUILD_HASH_MARKER: &str = concat!(
+    "AGENTSTERM_BUILD_HASH_V1:",
+    env!("AGENTSTERM_BUILD_HASH"),
+    ":END"
+);
+#[used]
+static EMBEDDED_BUILD_HASH_MARKER_ANCHOR: &[u8] = EMBEDDED_BUILD_HASH_MARKER.as_bytes();
 pub const EMBEDDED_LIVE_DEBUGGING_MD: &str = include_str!("../../docs/live-debugging.md");
 
 const TAILSCALE_CACHE_TTL: Duration = Duration::from_secs(30);

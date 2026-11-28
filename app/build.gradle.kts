@@ -128,6 +128,13 @@ val expectedDaemonBuildHash = providers.gradleProperty("expectedDaemonBuildHash"
     ?: providers.of(DaemonBuildHashValueSource::class) {
         parameters.daemonDir.set(rootProject.layout.projectDirectory.dir("daemon-rs"))
     }.get()
+val daemonReleaseSigningPubkeySpkiB64 = providers.fileContents(
+    rootProject.layout.projectDirectory.file("daemon-rs/src/release_signing.pub"),
+).asText.get()
+    .lineSequence()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("-----") }
+    .joinToString("")
 
 // "record" rewrites the golden images of the screenshot tests; anything else verifies them.
 val goldensMode = providers.gradleProperty("goldens").orNull
@@ -183,6 +190,11 @@ android {
         buildConfigField("String", "DAEMON_RELEASE_BASE_URL", "\"$daemonReleaseBaseUrl\"")
         buildConfigField("String", "EXPECTED_DAEMON_BUILD_HASH", "\"$expectedDaemonBuildHash\"")
         buildConfigField("String", "EXPECTED_DAEMON_RELEASE_TAG", "\"$expectedDaemonReleaseTag\"")
+        buildConfigField(
+            "String",
+            "DAEMON_RELEASE_SIGNING_PUBKEY_SPKI_B64",
+            "\"$daemonReleaseSigningPubkeySpkiB64\"",
+        )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

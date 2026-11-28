@@ -1,5 +1,7 @@
 //! Self-update, backup, automatic rollback watchdog, and breakglass revert for `agentsterm-daemon`.
 
+use base64::Engine;
+use ed25519_dalek::{Signature, VerifyingKey};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -34,6 +36,14 @@ const DEFAULT_GITHUB_RELEASES_BASE: &str = "https://github.com/AppEvol/agents-te
 const DEFAULT_ROLLBACK_WATCH_TIMEOUT_SECS: u64 = 15;
 const VERIFY_BINARY_TIMEOUT: Duration = Duration::from_secs(10);
 const RESTART_FLUSH_DELAY: Duration = Duration::from_millis(150);
+const ALLOW_INSECURE_HTTP_ENV: &str = "AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE";
+const TEST_SIGNING_PUBKEY_ENV: &str = "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY";
+const RELEASE_SIGNING_PUBKEY_PEM: &str = include_str!("release_signing.pub");
+const RELEASE_SIGNATURE_DOMAIN_PREFIX: &[u8] = b"agentsterm-release-sha256-v1\n";
+/// RFC 8410 DER SubjectPublicKeyInfo prefix for an Ed25519 public key (12 bytes + 32 raw bytes).
+const ED25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
 
 /// Describes an in-place `execv()` restart to perform after graceful server shutdown.
 #[derive(Clone, Debug)]
@@ -223,22 +233,230 @@ pub fn validate_build_hash(raw: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseUrls {
+    pub asset: &'static str,
+    pub bin_url: String,
+    pub sha_url: String,
+    pub sig_url: String,
+    pub is_custom_loopback_http: bool,
+}
+
+#[cfg(test)]
 pub fn parse_sha256_file(raw: &str) -> Result<String, String> {
-    let first_line = raw
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
+    parse_sha256_file_for_asset(raw, None)
+}
+
+pub fn parse_sha256_file_for_asset(
+    raw: &str,
+    expected_asset: Option<&str>,
+) -> Result<String, String> {
+    let mut non_empty = raw.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first_line = non_empty
+        .next()
         .ok_or_else(|| "Checksum file is empty".to_string())?;
-    let token = first_line
-        .split_whitespace()
+    if non_empty.next().is_some() {
+        return Err("Checksum file must contain a single entry".to_string());
+    }
+    let mut parts = first_line.split_whitespace();
+    let token = parts
         .next()
         .ok_or_else(|| "Checksum file is empty".to_string())?
         .to_ascii_lowercase();
-    if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Ok(token)
-    } else {
-        Err(format!("Invalid SHA-256 checksum format: '{token}'"))
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("Invalid SHA-256 checksum format: '{token}'"));
     }
+    if let Some(asset) = expected_asset {
+        let listed_name = parts
+            .next()
+            .map(|name| name.trim_start_matches('*'))
+            .ok_or_else(|| format!("Checksum file is missing expected asset filename '{asset}'"))?;
+        if parts.next().is_some() {
+            return Err("Checksum file contains unexpected extra fields".to_string());
+        }
+        if listed_name != asset {
+            return Err(format!(
+                "Checksum file asset '{listed_name}' does not match expected asset '{asset}'"
+            ));
+        }
+    }
+    Ok(token)
+}
+
+fn is_valid_loopback_authority(authority: &str) -> bool {
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains('?')
+        || authority.contains('#')
+    {
+        return false;
+    }
+    if let Some(rest) = authority.strip_prefix("[::1]") {
+        if rest.is_empty() {
+            return true;
+        }
+        return rest
+            .strip_prefix(':')
+            .and_then(|p| p.parse::<u16>().ok())
+            .is_some_and(|p| p >= 1);
+    }
+    let (host, port_opt) = match authority.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if host != "127.0.0.1" && host != "localhost" {
+        return false;
+    }
+    match port_opt {
+        None => true,
+        Some(p) => p.parse::<u16>().ok().is_some_and(|port| port >= 1),
+    }
+}
+
+pub fn validate_release_base_url(
+    raw: &str,
+    allow_insecure_http: bool,
+) -> Result<(String, bool), String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Release base URL is empty".to_string());
+    }
+    if trimmed.starts_with('-')
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return Err(format!("Invalid release base URL '{trimmed}'"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("https://") {
+        let authority = rest.split('/').next().unwrap_or("");
+        if authority.is_empty()
+            || authority.contains('@')
+            || authority.contains('?')
+            || authority.contains('#')
+        {
+            return Err(format!("Invalid HTTPS release base URL '{trimmed}'"));
+        }
+        return Ok((trimmed.to_string(), false));
+    }
+    if let Some(rest) = trimmed.strip_prefix("http://") {
+        if !allow_insecure_http {
+            return Err(format!(
+                "Insecure HTTP release base URL '{trimmed}' rejected: HTTPS is required \
+                 (set {ALLOW_INSECURE_HTTP_ENV}=1 only for local loopback tests)"
+            ));
+        }
+        let authority = rest.split('/').next().unwrap_or("");
+        if !is_valid_loopback_authority(authority) {
+            return Err(format!(
+                "Insecure HTTP release base URL '{trimmed}' is only permitted for loopback hosts \
+                 (127.0.0.1, [::1], localhost)"
+            ));
+        }
+        return Ok((trimmed.to_string(), true));
+    }
+    Err(format!(
+        "Unsupported release base URL '{trimmed}': only https:// URLs are allowed"
+    ))
+}
+
+fn decode_hex_32(hex: &str) -> Result<[u8; 32], String> {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid 64-character hex Ed25519 public key".to_string());
+    }
+    let mut out = [0u8; 32];
+    for (idx, chunk) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let s = std::str::from_utf8(chunk).map_err(|_| "Invalid hex encoding".to_string())?;
+        out[idx] = u8::from_str_radix(s, 16).map_err(|_| "Invalid hex byte".to_string())?;
+    }
+    Ok(out)
+}
+
+pub fn parse_ed25519_public_key(raw: &str) -> Result<VerifyingKey, String> {
+    let body: String = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("-----"))
+        .collect();
+    if body.is_empty() {
+        return Err("Ed25519 release signing public key is empty".to_string());
+    }
+    let raw_key: [u8; 32] = if body.len() == 64 && body.bytes().all(|b| b.is_ascii_hexdigit()) {
+        decode_hex_32(&body)?
+    } else {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(body.as_bytes())
+            .map_err(|e| format!("Invalid base64 Ed25519 public key: {e}"))?;
+        if decoded.len() == 44 {
+            if decoded[..12] != ED25519_SPKI_PREFIX {
+                return Err("Invalid Ed25519 SubjectPublicKeyInfo header".to_string());
+            }
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&decoded[12..44]);
+            key
+        } else if decoded.len() == 32 {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&decoded);
+            key
+        } else {
+            return Err(format!(
+                "Unexpected Ed25519 public key length: {} bytes (expected 32 raw or 44 SPKI)",
+                decoded.len()
+            ));
+        }
+    };
+    VerifyingKey::from_bytes(&raw_key)
+        .map_err(|e| format!("Invalid Ed25519 release signing public key: {e}"))
+}
+
+fn resolve_release_verifying_key(
+    is_custom_loopback_http: bool,
+    test_pubkey_override: Option<&str>,
+) -> Result<VerifyingKey, String> {
+    if let Some(override_key) = test_pubkey_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !is_custom_loopback_http {
+            return Err(format!(
+                "{TEST_SIGNING_PUBKEY_ENV} is only permitted with a loopback HTTP \
+                 AGENTSTERM_RELEASE_BASE_URL and {ALLOW_INSECURE_HTTP_ENV}=1"
+            ));
+        }
+        return parse_ed25519_public_key(override_key);
+    }
+    parse_ed25519_public_key(RELEASE_SIGNING_PUBKEY_PEM)
+}
+
+pub fn verify_sha256_signature(
+    sha256_bytes: &[u8],
+    sig_raw: &str,
+    verifying_key: &VerifyingKey,
+) -> Result<(), String> {
+    let compact: String = sig_raw
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    if compact.is_empty() {
+        return Err("Release signature file is empty".to_string());
+    }
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .map_err(|e| format!("Invalid base64 release signature: {e}"))?;
+    let sig_bytes: [u8; 64] = decoded.try_into().map_err(|v: Vec<u8>| {
+        format!(
+            "Invalid Ed25519 signature length: {} bytes (expected 64)",
+            v.len()
+        )
+    })?;
+    let signature = Signature::from_bytes(&sig_bytes);
+    let mut payload =
+        Vec::with_capacity(RELEASE_SIGNATURE_DOMAIN_PREFIX.len() + sha256_bytes.len());
+    payload.extend_from_slice(RELEASE_SIGNATURE_DOMAIN_PREFIX);
+    payload.extend_from_slice(sha256_bytes);
+    verifying_key
+        .verify_strict(&payload, &signature)
+        .map_err(|_| "Release checksum Ed25519 signature verification failed".to_string())
 }
 
 pub fn compute_file_sha256(path: &Path) -> Result<String, String> {
@@ -275,31 +493,50 @@ pub fn release_asset_name() -> Result<&'static str, String> {
     }
 }
 
-pub fn resolve_release_urls(version: &str) -> Result<(String, String), String> {
+pub fn resolve_release_urls(version: &str) -> Result<ReleaseUrls, String> {
     let validated = validate_version_tag(version)?;
     let asset = release_asset_name()?;
     let env_override = env::var("AGENTSTERM_RELEASE_BASE_URL")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    resolve_release_urls_with_base(&validated, asset, env_override.as_deref())
+    let allow_insecure_http = env_is_one(ALLOW_INSECURE_HTTP_ENV);
+    resolve_release_urls_with_base(
+        &validated,
+        asset,
+        env_override.as_deref(),
+        allow_insecure_http,
+    )
 }
 
 fn resolve_release_urls_with_base(
     validated_version: &str,
-    asset: &str,
+    asset: &'static str,
     env_base_override: Option<&str>,
-) -> Result<(String, String), String> {
-    let base = match env_base_override.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(custom) => custom.trim_end_matches('/').to_string(),
-        None if validated_version == "latest" => {
-            format!("{DEFAULT_GITHUB_RELEASES_BASE}/latest/download")
-        }
-        None => format!("{DEFAULT_GITHUB_RELEASES_BASE}/download/{validated_version}"),
-    };
+    allow_insecure_http: bool,
+) -> Result<ReleaseUrls, String> {
+    let (base, is_custom_loopback_http) =
+        match env_base_override.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(custom) => validate_release_base_url(custom, allow_insecure_http)?,
+            None if validated_version == "latest" => (
+                format!("{DEFAULT_GITHUB_RELEASES_BASE}/latest/download"),
+                false,
+            ),
+            None => (
+                format!("{DEFAULT_GITHUB_RELEASES_BASE}/download/{validated_version}"),
+                false,
+            ),
+        };
     let bin_url = format!("{base}/{asset}");
     let sha_url = format!("{bin_url}.sha256");
-    Ok((bin_url, sha_url))
+    let sig_url = format!("{sha_url}.sig");
+    Ok(ReleaseUrls {
+        asset,
+        bin_url,
+        sha_url,
+        sig_url,
+        is_custom_loopback_http,
+    })
 }
 
 pub fn is_self_update_supported() -> bool {
@@ -407,9 +644,18 @@ pub fn self_update_info() -> Value {
 
 fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
     let (tool, output) = if cmd_exists("curl") {
+        let allowed_protos = if url.starts_with("https://") {
+            "=https"
+        } else {
+            "=http,https"
+        };
         let out = Command::new("curl")
             .args([
                 "-fsSL",
+                "--proto",
+                allowed_protos,
+                "--proto-redir",
+                allowed_protos,
                 "--retry",
                 "3",
                 "--connect-timeout",
@@ -419,6 +665,7 @@ fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
                 "-o",
             ])
             .arg(dest)
+            .arg("--")
             .arg(url)
             .output()
             .map_err(|e| format!("Failed to invoke curl: {e}"))?;
@@ -428,6 +675,7 @@ fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
         let out = Command::new("wget")
             .args(["-q", "-O"])
             .arg(dest)
+            .arg("--")
             .arg(url)
             .output()
             .map_err(|e| format!("Failed to invoke wget: {e}"))?;
@@ -536,10 +784,64 @@ fn query_binary_version(path: &Path) -> String {
     SERVER_VERSION.to_string()
 }
 
+/// Extracts the static `AGENTSTERM_BUILD_HASH_V1:<40-hex>:END` marker directly from raw binary
+/// bytes without marking the file executable or running it.
+pub fn extract_embedded_build_hash_from_bytes(bytes: &[u8]) -> Result<String, String> {
+    // Build prefix dynamically so this parser does not emit the contiguous marker prefix into .rodata.
+    let prefix = ["AGENTSTERM_BUILD_", "HASH_V1:"].concat();
+    let prefix_bytes = prefix.as_bytes();
+    let suffix_bytes = b":END";
+    let total_len = prefix_bytes.len() + 40 + suffix_bytes.len();
+    if bytes.len() < total_len {
+        return Err("Binary does not contain an embedded build hash marker".to_string());
+    }
+
+    let mut found = HashSet::new();
+    let mut offset = 0usize;
+    while offset + total_len <= bytes.len() {
+        let Some(rel) = bytes[offset..]
+            .windows(prefix_bytes.len())
+            .position(|w| w == prefix_bytes)
+        else {
+            break;
+        };
+        let start = offset + rel;
+        let hash_start = start + prefix_bytes.len();
+        let hash_end = hash_start + 40;
+        let suffix_end = hash_end + suffix_bytes.len();
+        if suffix_end <= bytes.len() && &bytes[hash_end..suffix_end] == suffix_bytes {
+            let candidate = &bytes[hash_start..hash_end];
+            if candidate.iter().all(u8::is_ascii_hexdigit) {
+                if let Ok(s) = std::str::from_utf8(candidate) {
+                    found.insert(s.to_ascii_lowercase());
+                }
+            }
+        }
+        offset = start + 1;
+    }
+
+    match found.len() {
+        0 => Err("Binary does not contain an embedded build hash marker".to_string()),
+        1 => Ok(found.into_iter().next().unwrap()),
+        _ => Err("Binary contains conflicting embedded build hash markers".to_string()),
+    }
+}
+
+pub fn extract_embedded_build_hash(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path)
+        .map_err(|e| format!("Failed to read {} for verification: {e}", path.display()))?;
+    extract_embedded_build_hash_from_bytes(&bytes)
+}
+
+fn read_installed_binary_hash(path: &Path) -> Result<String, String> {
+    if let Ok(hash) = extract_embedded_build_hash(path) {
+        return Ok(hash);
+    }
+    query_binary_hash(path)
+}
+
 fn verify_staged_binary(path: &Path, expected_hash: Option<&str>) -> Result<String, String> {
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("Failed to chmod 0755 {}: {e}", path.display()))?;
-    let actual_hash = query_binary_hash(path)?;
+    let actual_hash = extract_embedded_build_hash(path)?;
     if let Some(expected) = expected_hash.map(str::trim).filter(|s| !s.is_empty()) {
         let expected_norm = validate_build_hash(expected)?;
         if actual_hash != expected_norm {
@@ -625,7 +927,15 @@ where
     };
 
     on_phase("checking");
-    let (bin_url, sha_url) = resolve_release_urls(&validated_version)?;
+    let urls = resolve_release_urls(&validated_version)?;
+    let test_pubkey_override = env::var(TEST_SIGNING_PUBKEY_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let verifying_key = resolve_release_verifying_key(
+        urls.is_custom_loopback_http,
+        test_pubkey_override.as_deref(),
+    )?;
 
     ensure_config_dir().map_err(|e| format!("Failed to create config dir: {e}"))?;
     let tmp_root = tmp_dir();
@@ -642,23 +952,35 @@ where
     ));
     fs::create_dir_all(&work_dir)
         .map_err(|e| format!("Failed to create {}: {e}", work_dir.display()))?;
+    let _ = fs::set_permissions(&work_dir, fs::Permissions::from_mode(0o700));
     let _guard = TempDirGuard(work_dir.clone());
 
     let sha_file = work_dir.join("checksum.sha256");
-    download_to_file(&sha_url, &sha_file)?;
-    let sha_raw = fs::read_to_string(&sha_file)
-        .map_err(|e| format!("Failed to read downloaded checksum: {e}"))?;
-    let expected_sha = parse_sha256_file(&sha_raw)?;
+    download_to_file(&urls.sha_url, &sha_file)?;
+    let sig_file = work_dir.join("checksum.sha256.sig");
+    download_to_file(&urls.sig_url, &sig_file)?;
+
+    let sha_bytes =
+        fs::read(&sha_file).map_err(|e| format!("Failed to read downloaded checksum: {e}"))?;
+    let sig_raw = fs::read_to_string(&sig_file)
+        .map_err(|e| format!("Failed to read downloaded signature: {e}"))?;
+    verify_sha256_signature(&sha_bytes, &sig_raw, &verifying_key)?;
+
+    let sha_raw = String::from_utf8(sha_bytes)
+        .map_err(|e| format!("Downloaded checksum file is not valid UTF-8: {e}"))?;
+    let expected_sha = parse_sha256_file_for_asset(&sha_raw, Some(urls.asset))?;
 
     on_phase("downloading");
     let bin_file = work_dir.join("agentsterm-daemon");
-    download_to_file(&bin_url, &bin_file)?;
+    download_to_file(&urls.bin_url, &bin_file)?;
+    let _ = fs::set_permissions(&bin_file, fs::Permissions::from_mode(0o600));
 
     on_phase("verifying");
     let actual_sha = compute_file_sha256(&bin_file)?;
     if actual_sha != expected_sha {
         return Err(format!(
-            "SHA-256 mismatch for {bin_url}: expected {expected_sha}, got {actual_sha}"
+            "SHA-256 mismatch for {}: expected {expected_sha}, got {actual_sha}",
+            urls.bin_url
         ));
     }
 
@@ -694,7 +1016,7 @@ pub fn backup_current_binary_if_healthy(new_build_hash: &str) -> Result<Option<S
         return Ok(read_prev_meta().map(|m| m.build_hash));
     };
 
-    let current_hash = match query_binary_hash(&src) {
+    let current_hash = match read_installed_binary_hash(&src) {
         Ok(h) => h,
         Err(err) => {
             log_warn(&format!(
@@ -1194,7 +1516,7 @@ pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
 
     let installed = installed_daemon_path();
     if !force && installed.is_file() {
-        if let Ok(installed_hash) = query_binary_hash(&installed) {
+        if let Ok(installed_hash) = read_installed_binary_hash(&installed) {
             if installed_hash.eq_ignore_ascii_case(&staged.build_hash) {
                 let _ = fs::remove_file(&staged.staged_path);
                 println!(
@@ -2198,48 +2520,223 @@ mod tests {
     }
 
     #[test]
-    fn resolve_release_urls_builds_github_and_env_override_urls() {
-        let (bin, sha) =
-            resolve_release_urls_with_base("latest", "agentsterm-daemon-linux-x86_64", None)
+    fn resolve_release_urls_builds_github_and_enforces_https() {
+        let latest =
+            resolve_release_urls_with_base("latest", "agentsterm-daemon-linux-x86_64", None, false)
                 .unwrap();
         assert_eq!(
-            bin,
+            latest.bin_url,
             "https://github.com/AppEvol/agents-term/releases/latest/download/agentsterm-daemon-linux-x86_64"
         );
         assert_eq!(
-            sha,
+            latest.sha_url,
             "https://github.com/AppEvol/agents-term/releases/latest/download/agentsterm-daemon-linux-x86_64.sha256"
         );
+        assert_eq!(
+            latest.sig_url,
+            "https://github.com/AppEvol/agents-term/releases/latest/download/agentsterm-daemon-linux-x86_64.sha256.sig"
+        );
+        assert!(!latest.is_custom_loopback_http);
 
-        let (bin_tag, sha_tag) = resolve_release_urls_with_base(
+        let tag = resolve_release_urls_with_base(
             "v0.3.99-1234abc-preview",
             "agentsterm-daemon-linux-aarch64",
             None,
+            false,
         )
         .unwrap();
         assert_eq!(
-            bin_tag,
+            tag.bin_url,
             "https://github.com/AppEvol/agents-term/releases/download/v0.3.99-1234abc-preview/agentsterm-daemon-linux-aarch64"
         );
         assert_eq!(
-            sha_tag,
-            "https://github.com/AppEvol/agents-term/releases/download/v0.3.99-1234abc-preview/agentsterm-daemon-linux-aarch64.sha256"
+            tag.sig_url,
+            "https://github.com/AppEvol/agents-term/releases/download/v0.3.99-1234abc-preview/agentsterm-daemon-linux-aarch64.sha256.sig"
         );
 
-        let (bin_override, sha_override) = resolve_release_urls_with_base(
+        // Plain HTTP is rejected by default even for loopback.
+        assert!(resolve_release_urls_with_base(
             "v0.3.99-1234abc",
             "agentsterm-daemon-linux-x86_64",
             Some("http://127.0.0.1:18080/"),
+            false,
+        )
+        .is_err());
+
+        // Loopback HTTP is accepted only with the explicit test opt-in.
+        let loopback = resolve_release_urls_with_base(
+            "v0.3.99-1234abc",
+            "agentsterm-daemon-linux-x86_64",
+            Some("http://127.0.0.1:18080/"),
+            true,
         )
         .unwrap();
         assert_eq!(
-            bin_override,
+            loopback.bin_url,
             "http://127.0.0.1:18080/agentsterm-daemon-linux-x86_64"
         );
         assert_eq!(
-            sha_override,
+            loopback.sha_url,
             "http://127.0.0.1:18080/agentsterm-daemon-linux-x86_64.sha256"
         );
+        assert_eq!(
+            loopback.sig_url,
+            "http://127.0.0.1:18080/agentsterm-daemon-linux-x86_64.sha256.sig"
+        );
+        assert!(loopback.is_custom_loopback_http);
+
+        // IPv6 loopback and localhost also work with opt-in.
+        assert!(validate_release_base_url("http://[::1]:18080/rel", true).is_ok());
+        assert!(validate_release_base_url("http://localhost:8080", true).is_ok());
+
+        // Non-loopback HTTP, userinfo tricks, non-HTTPS schemes, and flag injection are rejected
+        // even when allow_insecure_http is true.
+        for bad in [
+            "http://example.com/releases",
+            "http://127.0.0.1.evil.com/releases",
+            "http://127.0.0.1:80@evil.com/releases",
+            "http://localhost@evil.com/releases",
+            "http://[::1]@evil.com/releases",
+            "http://127.0.0.1:0/releases",
+            "https://user@evil.com/releases",
+            "file:///tmp/releases",
+            "ftp://example.com/releases",
+            "--output=/tmp/evil",
+            "https://example.com/has space",
+            "",
+        ] {
+            assert!(
+                validate_release_base_url(bad, true).is_err(),
+                "expected base URL '{bad}' to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn ed25519_signature_and_key_resolution_enforcement() {
+        use ed25519_dalek::{Signer, SigningKey};
+
+        // Compiled-in production public key must always parse cleanly.
+        let prod_key = resolve_release_verifying_key(false, None).unwrap();
+
+        // Generate a deterministic test keypair.
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let verifying_key = signing_key.verifying_key();
+        let mut spki = Vec::with_capacity(44);
+        spki.extend_from_slice(&ED25519_SPKI_PREFIX);
+        spki.extend_from_slice(verifying_key.as_bytes());
+        let spki_b64 = base64::engine::general_purpose::STANDARD.encode(&spki);
+        let pem = format!("-----BEGIN PUBLIC KEY-----\n{spki_b64}\n-----END PUBLIC KEY-----\n");
+
+        // Test pubkey override is forbidden on HTTPS / production URLs.
+        assert!(resolve_release_verifying_key(false, Some(&spki_b64)).is_err());
+        // Allowed only in custom loopback HTTP test mode.
+        assert_eq!(
+            resolve_release_verifying_key(true, Some(&spki_b64)).unwrap(),
+            verifying_key
+        );
+        assert_eq!(parse_ed25519_public_key(&pem).unwrap(), verifying_key);
+
+        let sha_bytes =
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  agentsterm-daemon-linux-x86_64\n";
+        let mut payload = Vec::new();
+        payload.extend_from_slice(RELEASE_SIGNATURE_DOMAIN_PREFIX);
+        payload.extend_from_slice(sha_bytes);
+        let sig = signing_key.sign(&payload);
+        let sig_b64 = format!(
+            "{}\n",
+            base64::engine::general_purpose::STANDARD.encode(sig.to_bytes())
+        );
+
+        assert!(verify_sha256_signature(sha_bytes, &sig_b64, &verifying_key).is_ok());
+        // Wrong key fails.
+        assert!(verify_sha256_signature(sha_bytes, &sig_b64, &prod_key).is_err());
+        // Tampered checksum fails.
+        let tampered =
+            b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  agentsterm-daemon-linux-x86_64\n";
+        assert!(verify_sha256_signature(tampered, &sig_b64, &verifying_key).is_err());
+        // Missing domain prefix (raw signature over sha_bytes alone) fails.
+        let raw_sig = signing_key.sign(sha_bytes);
+        let raw_sig_b64 = base64::engine::general_purpose::STANDARD.encode(raw_sig.to_bytes());
+        assert!(verify_sha256_signature(sha_bytes, &raw_sig_b64, &verifying_key).is_err());
+        // Empty or truncated signature fails.
+        assert!(verify_sha256_signature(sha_bytes, "", &verifying_key).is_err());
+        assert!(verify_sha256_signature(sha_bytes, "AAAA", &verifying_key).is_err());
+    }
+
+    #[test]
+    fn verify_staged_binary_inspects_bytes_without_chmod_or_execution() {
+        let dir = make_temp_dir("agentsterm-no-exec-verify");
+        let sentinel = dir.join("pwned");
+        let expected = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let wrong = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        // Malicious script that would create a sentinel file and print the expected hash if executed.
+        let malicious = dir.join("malicious-daemon");
+        let script = format!(
+            "#!/bin/sh\n# AGENTSTERM_BUILD_HASH_V1:{wrong}:END\ntouch \"{}\"\necho \"{expected}\"\n",
+            sentinel.display()
+        );
+        fs::write(&malicious, script.as_bytes()).unwrap();
+        fs::set_permissions(&malicious, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let err = verify_staged_binary(&malicious, Some(expected)).unwrap_err();
+        assert!(err.contains("does not match expected hash"), "err: {err}");
+        assert!(
+            !sentinel.exists(),
+            "downloaded binary MUST NEVER be executed during verification"
+        );
+        let mode = fs::metadata(&malicious).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "downloaded binary MUST NOT be chmod +x during verification"
+        );
+
+        // Matching embedded marker succeeds without executing or chmod +x.
+        let matching = dir.join("matching-daemon");
+        let matching_script = format!(
+            "#!/bin/sh\n# AGENTSTERM_BUILD_HASH_V1:{expected}:END\ntouch \"{}\"\n",
+            sentinel.display()
+        );
+        fs::write(&matching, matching_script.as_bytes()).unwrap();
+        fs::set_permissions(&matching, fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert_eq!(
+            verify_staged_binary(&matching, Some(expected)).unwrap(),
+            expected
+        );
+        assert!(
+            !sentinel.exists(),
+            "matching binary MUST NOT be executed during verify"
+        );
+        assert_eq!(
+            fs::metadata(&matching).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // Missing or conflicting markers are rejected.
+        let no_marker = dir.join("no-marker");
+        fs::write(&no_marker, b"#!/bin/sh\necho hi\n").unwrap();
+        assert!(verify_staged_binary(&no_marker, None).is_err());
+
+        let conflicting = dir.join("conflicting");
+        fs::write(
+            &conflicting,
+            format!(
+                "AGENTSTERM_BUILD_HASH_V1:{expected}:END\nAGENTSTERM_BUILD_HASH_V1:{wrong}:END\n"
+            ),
+        )
+        .unwrap();
+        assert!(verify_staged_binary(&conflicting, None).is_err());
+
+        // Real compiled test binary embeds its own BUILD_HASH marker cleanly.
+        let self_bytes = fs::read(env::current_exe().unwrap()).unwrap();
+        assert_eq!(
+            extract_embedded_build_hash_from_bytes(&self_bytes).unwrap(),
+            BUILD_HASH
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2250,12 +2747,32 @@ mod tests {
         let digest = compute_file_sha256(&file).unwrap();
         assert_eq!(digest.len(), 64);
 
-        let parsed = parse_sha256_file(&format!(
-            "  {}  agentsterm-daemon-linux-x86_64\n",
-            digest.to_uppercase()
-        ))
+        let parsed = parse_sha256_file_for_asset(
+            &format!(
+                "  {}  agentsterm-daemon-linux-x86_64\n",
+                digest.to_uppercase()
+            ),
+            Some("agentsterm-daemon-linux-x86_64"),
+        )
         .unwrap();
         assert_eq!(parsed, digest);
+
+        // Mismatched asset filename, missing filename, or extra lines must fail.
+        assert!(parse_sha256_file_for_asset(
+            &format!("{digest}  agentsterm-daemon-linux-aarch64\n"),
+            Some("agentsterm-daemon-linux-x86_64"),
+        )
+        .is_err());
+        assert!(parse_sha256_file_for_asset(
+            &format!("{digest}\n"),
+            Some("agentsterm-daemon-linux-x86_64")
+        )
+        .is_err());
+        assert!(parse_sha256_file_for_asset(
+            &format!("{digest}  agentsterm-daemon-linux-x86_64\n{digest}  extra\n"),
+            Some("agentsterm-daemon-linux-x86_64"),
+        )
+        .is_err());
 
         assert!(parse_sha256_file("").is_err());
         assert!(parse_sha256_file("not-a-sha256  file").is_err());

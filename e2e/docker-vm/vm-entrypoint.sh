@@ -36,8 +36,14 @@ if [ -d /mnt/release ]; then
   touch /home/vmuser/.profile
   cat >> /home/vmuser/.profile <<EOF
 export AGENTSTERM_RELEASE_BASE_URL="http://127.0.0.1:${RELEASE_HTTP_PORT}"
+export AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE=1
 export PATH="\$HOME/.agents-term/bin:\$HOME/.local/bin:\$PATH"
 EOF
+  if [ -n "${TEST_RELEASE_SIGNING_PUBKEY:-}" ]; then
+    cat >> /home/vmuser/.profile <<EOF
+export AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY="${TEST_RELEASE_SIGNING_PUBKEY}"
+EOF
+  fi
   chown vmuser:vmuser /home/vmuser/.profile
 fi
 

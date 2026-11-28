@@ -13,7 +13,7 @@ The AgentsTerm VM daemon (`agentsterm-daemon`) is a single static Rust binary bu
 
 ### From the Android App (Recommended)
 
-Run **SSH & Bootstrap VM** from the app's **SSH Auto-Setup** tab. An official APK downloads the daemon binary from its matching GitHub Release, verifies its SHA-256 checksum, installs it into `~/.agents-term/bin/agentsterm-daemon`, and runs `agentsterm-daemon install`.
+Run **SSH & Bootstrap VM** from the app's **SSH Auto-Setup** tab. An official APK downloads the daemon binary from its matching GitHub Release over HTTPS, verifies its Ed25519 checksum signature (when `openssl` is installed), SHA-256 checksum, and embedded build hash marker before making it executable, installs it into `~/.agents-term/bin/agentsterm-daemon`, and runs `agentsterm-daemon install`.
 
 ### Manual Install or Update
 
@@ -27,7 +27,8 @@ sh daemon-rs/install.sh --port 7501
 
 Useful environment overrides:
 
-- `AGENTSTERM_RELEASE_BASE_URL` — base URL for a specific release tag (default: `https://github.com/AppEvol/agents-term/releases/latest/download`; e.g., `https://github.com/AppEvol/agents-term/releases/download/<tag>`).
+- `AGENTSTERM_RELEASE_BASE_URL` — HTTPS base URL for a specific release tag (default: `https://github.com/AppEvol/agents-term/releases/latest/download`; e.g., `https://github.com/AppEvol/agents-term/releases/download/<tag>`). Plain `http://` is rejected by default (loopback `http://` requires `AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE=1` for local tests).
+- `AGENTSTERM_EXPECTED_BUILD_HASH` — optional 40-char hex build hash verified against the downloaded binary's embedded marker before making it executable.
 - `AGENTSTERM_HOME` — state and install root directory (default: `$HOME/.agents-term`).
 - `AGENTSTERM_BIN_DIR` — binary install directory (default: `$AGENTSTERM_HOME/bin`).
 - `AGENTSTERM_HOST` — bind address override (default: detected Tailscale IPv4).
@@ -53,7 +54,7 @@ Other subcommands:
 - `serve [--host HOST] [--port PORT] [--no-auth]` — run the daemon in the foreground (default subcommand; binds Tailscale IPv4 unless `--host` is given; port defaults to `$AGENT_TERMINAL_PORT` or `7501`).
 - `install [--host HOST] [--port PORT] [--force-restart]` — configure/restart the user service or detached daemon and verify health.
 - `ensure-running [--host HOST] [--port PORT]` — start the daemon if not already running (used by `@reboot` crontab).
-- `update [<version>] [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]` — download a validated release tag (or `latest`), verify its `.sha256` checksum and `version --hash-only`, back up the current healthy binary to `~/.agents-term/bin/agentsterm-daemon.prev`, atomically install, and run `install` with automatic rollback on failure. Set `AGENTSTERM_DISABLE_SELF_UPDATE=1` to disable self-update.
+- `update [<version>] [--expected-hash HASH] [--stage-only] [--force] [--host HOST] [--port PORT]` — download a validated release tag (or `latest`) over HTTPS, verify its Ed25519 `.sha256.sig` signature, `.sha256` checksum, and embedded build hash marker as raw bytes before marking executable, back up the current healthy binary to `~/.agents-term/bin/agentsterm-daemon.prev`, atomically install, and run `install` with automatic rollback on failure. Set `AGENTSTERM_DISABLE_SELF_UPDATE=1` to disable self-update.
 - `rollback [--host HOST] [--port PORT]` — restore `~/.agents-term/bin/agentsterm-daemon.prev` to `~/.agents-term/bin/agentsterm-daemon` and restart the service. Works both as `agentsterm-daemon rollback` and directly via `~/.agents-term/bin/agentsterm-daemon.prev rollback` (breakglass recovery if the newly installed binary cannot start).
 - `app ...` — inspect or drive the connected Android app (also installed as the `~/.agents-term/bin/agents_term_app_cli` symlink; see [Live Debugging](live-debugging.md)).
 

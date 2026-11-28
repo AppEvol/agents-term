@@ -1,3 +1,5 @@
+use base64::Engine;
+use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -77,9 +79,38 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+const TEST_SIGNING_DOMAIN_PREFIX: &[u8] = b"agentsterm-release-sha256-v1\n";
+const TEST_ED25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+
+fn test_signing_key() -> SigningKey {
+    SigningKey::from_bytes(&[0x42u8; 32])
+}
+
+fn test_signing_pubkey_spki_b64() -> String {
+    let key = test_signing_key().verifying_key();
+    let mut spki = Vec::with_capacity(44);
+    spki.extend_from_slice(&TEST_ED25519_SPKI_PREFIX);
+    spki.extend_from_slice(key.as_bytes());
+    base64::engine::general_purpose::STANDARD.encode(&spki)
+}
+
+fn sign_sha256_body(sha256_body: &str, key: &SigningKey) -> String {
+    let mut payload = Vec::with_capacity(TEST_SIGNING_DOMAIN_PREFIX.len() + sha256_body.len());
+    payload.extend_from_slice(TEST_SIGNING_DOMAIN_PREFIX);
+    payload.extend_from_slice(sha256_body.as_bytes());
+    let sig = key.sign(&payload);
+    format!(
+        "{}\n",
+        base64::engine::general_purpose::STANDARD.encode(sig.to_bytes())
+    )
+}
+
 fn make_wrapper_bytes(real_bin: &Path, hash: &str) -> Vec<u8> {
     format!(
         "#!/bin/sh\n\
+         # AGENTSTERM_BUILD_HASH_V1:{hash}:END\n\
          if [ \"$1\" = \"version\" ] && [ \"$2\" = \"--hash-only\" ]; then\n\
            echo \"{hash}\"\n\
            exit 0\n\
@@ -98,6 +129,7 @@ fn make_wrapper_bytes(real_bin: &Path, hash: &str) -> Vec<u8> {
 fn make_broken_serve_bytes(hash: &str) -> Vec<u8> {
     format!(
         "#!/bin/sh\n\
+         # AGENTSTERM_BUILD_HASH_V1:{hash}:END\n\
          if [ \"$1\" = \"version\" ] && [ \"$2\" = \"--hash-only\" ]; then\n\
            echo \"{hash}\"\n\
            exit 0\n\
@@ -242,6 +274,7 @@ impl Drop for IsolatedEnv {
 struct MockArtifact {
     binary_bytes: Vec<u8>,
     sha256_body: String,
+    sig_body: Option<String>,
 }
 
 struct MockReleaseServer {
@@ -256,9 +289,11 @@ impl MockReleaseServer {
         let sha = sha256_hex(&binary_bytes);
         let asset = asset_name();
         let sha256_body = format!("{sha}  {asset}\n");
+        let sig_body = Some(sign_sha256_body(&sha256_body, &test_signing_key()));
         let artifact = Arc::new(Mutex::new(MockArtifact {
             binary_bytes,
             sha256_body,
+            sig_body,
         }));
         let (listener, port) = bind_unique_listener();
         listener.set_nonblocking(true).unwrap();
@@ -269,6 +304,7 @@ impl MockReleaseServer {
         let handle = thread::spawn(move || {
             let bin_path = format!("/{asset}");
             let sha_path = format!("/{asset}.sha256");
+            let sig_path = format!("/{asset}.sha256.sig");
             while !stop_bg.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -302,6 +338,12 @@ impl MockReleaseServer {
                                         "text/plain",
                                         guard.sha256_body.as_bytes().to_vec(),
                                     )
+                                } else if path == sig_path {
+                                    if let Some(ref sig) = guard.sig_body {
+                                        ("200 OK", "text/plain", sig.as_bytes().to_vec())
+                                    } else {
+                                        ("404 Not Found", "text/plain", b"not found".to_vec())
+                                    }
                                 } else {
                                     ("404 Not Found", "text/plain", b"not found".to_vec())
                                 }
@@ -338,13 +380,23 @@ impl MockReleaseServer {
     fn set_binary(&self, binary_bytes: Vec<u8>) {
         let sha = sha256_hex(&binary_bytes);
         let asset = asset_name();
+        let sha256_body = format!("{sha}  {asset}\n");
+        let sig_body = Some(sign_sha256_body(&sha256_body, &test_signing_key()));
         let mut guard = self.artifact.lock().unwrap();
         guard.binary_bytes = binary_bytes;
-        guard.sha256_body = format!("{sha}  {asset}\n");
+        guard.sha256_body = sha256_body;
+        guard.sig_body = sig_body;
     }
 
     fn set_sha256_raw(&self, sha256_body: String) {
-        self.artifact.lock().unwrap().sha256_body = sha256_body;
+        let sig_body = Some(sign_sha256_body(&sha256_body, &test_signing_key()));
+        let mut guard = self.artifact.lock().unwrap();
+        guard.sha256_body = sha256_body;
+        guard.sig_body = sig_body;
+    }
+
+    fn set_sig_raw(&self, sig_body: Option<String>) {
+        self.artifact.lock().unwrap().sig_body = sig_body;
     }
 }
 
@@ -446,6 +498,11 @@ fn spawn_installed_daemon(
         .env("AGENTSTERM_NO_CRON", "1")
         .env("AGENTSTERM_KEEP_LEGACY", "1")
         .env("AGENTSTERM_RELEASE_BASE_URL", release_base_url)
+        .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+        .env(
+            "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+            test_signing_pubkey_spki_b64(),
+        )
         .env_remove("INVOCATION_ID")
         .env_remove("AGENTSTERM_DAEMON_COMMIT")
         .stdin(Stdio::null())
@@ -503,6 +560,11 @@ fn cli_update_stage_only_full_update_validation_and_prev_rollback() {
             .env("AGENTSTERM_NO_CRON", "1")
             .env("AGENTSTERM_KEEP_LEGACY", "1")
             .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+            .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+            .env(
+                "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+                test_signing_pubkey_spki_b64(),
+            )
             .env_remove("INVOCATION_ID");
         output_retry_etxtbsy(&mut cmd)
     };
@@ -511,10 +573,11 @@ fn cli_update_stage_only_full_update_validation_and_prev_rollback() {
     let bad_tag = run_cli(&iso.installed_bin(), &["update", "../evil"]);
     assert_eq!(bad_tag.status.code(), Some(2));
 
-    // Tampered checksum rejected and installed binary untouched.
-    mock.set_sha256_raw(
-        "0000000000000000000000000000000000000000000000000000000000000000  bad\n".to_string(),
-    );
+    // Tampered checksum (signed, matching asset name) rejected for SHA-256 mismatch and installed binary untouched.
+    mock.set_sha256_raw(format!(
+        "0000000000000000000000000000000000000000000000000000000000000000  {}\n",
+        asset_name()
+    ));
     let bad_sha = run_cli(
         &iso.installed_bin(),
         &["update", "v0.3.2-2222222", "--stage-only"],
@@ -1158,4 +1221,118 @@ fn startup_crash_loop_guard_restores_prev_and_execs_it() {
         info["selfUpdate"]
     );
     assert!(!iso.app_home.join("update-pending.json").exists());
+}
+
+#[test]
+fn self_update_enforces_https_ed25519_signature_and_never_executes_untrusted_binary() {
+    let iso = IsolatedEnv::new("agentsterm-su-sec");
+    let h1 = "1111111111111111111111111111111111111111";
+    let expected_hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let wrong_hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    write_exec_bytes(
+        &iso.installed_bin(),
+        &make_wrapper_bytes(&real_bin_path(), h1),
+    );
+
+    let sentinel = iso.root.join("executed-sentinel");
+    let malicious_bytes = format!(
+        "#!/bin/sh\n# AGENTSTERM_BUILD_HASH_V1:{wrong_hash}:END\ntouch \"{}\"\necho \"{expected_hash}\"\n",
+        sentinel.display()
+    )
+    .into_bytes();
+    let mock = MockReleaseServer::start(malicious_bytes.clone());
+
+    // 1. Plain HTTP without AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE=1 is rejected.
+    let mut http_cmd = Command::new(iso.installed_bin());
+    http_cmd
+        .args(["update", "v0.3.2-aaaaaaa", "--stage-only"])
+        .env("HOME", &iso.root)
+        .env("AGENTSTERM_HOME", &iso.app_home)
+        .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+        .env_remove("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE")
+        .env_remove("AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY");
+    let http_out = output_retry_etxtbsy(&mut http_cmd);
+    assert!(!http_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&http_out.stderr).contains("HTTPS is required"),
+        "stderr: {}",
+        String::from_utf8_lossy(&http_out.stderr)
+    );
+    assert!(!sentinel.exists());
+
+    // 2. Valid loopback HTTP opt-in + signed wrong-hash binary: rejected WITHOUT executing!
+    let mut wrong_hash_cmd = Command::new(iso.installed_bin());
+    wrong_hash_cmd
+        .args([
+            "update",
+            "v0.3.2-aaaaaaa",
+            "--expected-hash",
+            expected_hash,
+            "--stage-only",
+        ])
+        .env("HOME", &iso.root)
+        .env("AGENTSTERM_HOME", &iso.app_home)
+        .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+        .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+        .env(
+            "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+            test_signing_pubkey_spki_b64(),
+        );
+    let wrong_hash_out = output_retry_etxtbsy(&mut wrong_hash_cmd);
+    assert!(!wrong_hash_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&wrong_hash_out.stderr).contains("does not match expected hash"),
+        "stderr: {}",
+        String::from_utf8_lossy(&wrong_hash_out.stderr)
+    );
+    assert!(
+        !sentinel.exists(),
+        "malicious downloaded binary MUST NEVER be executed when expectedHash mismatches"
+    );
+    assert!(!iso.staged_bin().exists());
+
+    // 3. Tampered Ed25519 signature is rejected before staging.
+    mock.set_sig_raw(Some(format!(
+        "{}\n",
+        base64::engine::general_purpose::STANDARD.encode([0u8; 64])
+    )));
+    let mut bad_sig_cmd = Command::new(iso.installed_bin());
+    bad_sig_cmd
+        .args(["update", "v0.3.2-bbbbbbb", "--stage-only"])
+        .env("HOME", &iso.root)
+        .env("AGENTSTERM_HOME", &iso.app_home)
+        .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+        .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+        .env(
+            "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+            test_signing_pubkey_spki_b64(),
+        );
+    let bad_sig_out = output_retry_etxtbsy(&mut bad_sig_cmd);
+    assert!(!bad_sig_out.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_sig_out.stderr)
+            .contains("Ed25519 signature verification failed"),
+        "stderr: {}",
+        String::from_utf8_lossy(&bad_sig_out.stderr)
+    );
+    assert!(!sentinel.exists());
+    assert!(!iso.staged_bin().exists());
+
+    // 4. Missing .sha256.sig (404) is rejected.
+    mock.set_sig_raw(None);
+    let mut missing_sig_cmd = Command::new(iso.installed_bin());
+    missing_sig_cmd
+        .args(["update", "v0.3.2-bbbbbbb", "--stage-only"])
+        .env("HOME", &iso.root)
+        .env("AGENTSTERM_HOME", &iso.app_home)
+        .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+        .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+        .env(
+            "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+            test_signing_pubkey_spki_b64(),
+        );
+    let missing_sig_out = output_retry_etxtbsy(&mut missing_sig_cmd);
+    assert!(!missing_sig_out.status.success());
+    assert!(!sentinel.exists());
+    assert!(!iso.staged_bin().exists());
 }

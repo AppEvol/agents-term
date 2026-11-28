@@ -22,7 +22,7 @@ use std::process::ExitCode;
 
 use crate::config::{
     acquire_daemon_lock, daemon_commit, detect_tailscale_ip, load_or_create_config, pairing_uri,
-    rotate_token, save_config, BUILD_HASH, SERVER_VERSION,
+    rotate_token, save_config, BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
 
 const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app] [options]\n\
@@ -139,6 +139,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "version" => {
+            std::hint::black_box(EMBEDDED_BUILD_HASH_MARKER);
             if hash_only {
                 println!("{BUILD_HASH}");
             } else {

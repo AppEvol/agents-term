@@ -43,6 +43,23 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.fake_bin = self.tmp / "bin"
         self.fake_bin.mkdir()
         self.log_file = self.tmp / "invocations.jsonl"
+        self.signing_key_path = self.tmp / "release-signing.pem"
+        self.signing_pub_path = self.tmp / "release-signing.pub"
+        subprocess.run(
+            [
+                "python3",
+                str(REPO_ROOT / "scripts" / "release_signing.py"),
+                "keygen",
+                "--out",
+                str(self.signing_key_path),
+                "--pub-out",
+                str(self.signing_pub_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.signing_key_pem = self.signing_key_path.read_text(encoding="utf-8")
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -114,6 +131,8 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
                 GITHUB_RUN_ID="999",
                 GITHUB_RUN_NUMBER="287",
                 GITHUB_REPOSITORY="AppEvol/agents-term",
+                DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+                RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
             ),
             capture_output=True,
             text=True,
@@ -127,16 +146,45 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertNotIn("--latest=false", create_call)
         self.assertIn("--notes-start-tag", create_call)
         self.assertEqual(create_call[create_call.index("--notes-start-tag") + 1], "v0.3.285-aaaaaaa")
+        self.assertIn("dist/agentsterm-daemon-linux-x86_64.sha256.sig", create_call)
+        self.assertIn("dist/agentsterm-daemon-linux-aarch64.sha256.sig", create_call)
         self.assertTrue((self.work / "dist" / "AgentsTerm-debug.apk").is_file())
         self.assertTrue((self.work / "dist" / "AgentsTerm-v0.3.287-1234567-debug.apk").is_file())
+        self.assertTrue((self.work / "dist" / "agentsterm-daemon-linux-x86_64.sha256.sig").is_file())
+        self.assertTrue((self.work / "dist" / "agentsterm-daemon-linux-aarch64.sha256.sig").is_file())
 
         patch_call = next(c for c in calls if c[:1] == ["api"] and "-X" in c and "PATCH" in c)
         self.assertEqual(patch_call[1], "repos/AppEvol/agents-term/git/refs/tags/latest")
 
         upload_latest = next(c for c in calls if c[:3] == ["release", "upload", "latest"])
         self.assertIn("--clobber", upload_latest)
+        self.assertIn("dist/agentsterm-daemon-linux-x86_64.sha256.sig", upload_latest)
+        self.assertIn("dist/agentsterm-daemon-linux-aarch64.sha256.sig", upload_latest)
         edit_latest = next(c for c in calls if c[:3] == ["release", "edit", "latest"])
         self.assertIn("--latest=false", edit_latest)
+
+    def test_publish_requires_matching_signing_key(self) -> None:
+        _create_dist_files(self.work)
+        self._install_fake_gh(existing_tags=[], existing_release_views=[])
+
+        env = self._base_env(
+            APP_MAJOR_MINOR="0.3",
+            GITHUB_SHA="1234567890abcdef1234567890abcdef12345678",
+            GITHUB_RUN_ID="999",
+            GITHUB_RUN_NUMBER="287",
+            GITHUB_REPOSITORY="AppEvol/agents-term",
+            RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
+        )
+        env.pop("DAEMON_RELEASE_SIGNING_KEY", None)
+        missing = subprocess.run(
+            [str(CI_SCRIPTS / "publish_versioned_releases.sh")],
+            cwd=self.work,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("DAEMON_RELEASE_SIGNING_KEY", missing.stderr)
 
     def test_publish_older_rerun_skips_rolling_latest(self) -> None:
         _create_dist_files(self.work)
@@ -155,6 +203,8 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
                 GITHUB_RUN_ID="998",
                 GITHUB_RUN_NUMBER="287",
                 GITHUB_REPOSITORY="AppEvol/agents-term",
+                DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+                RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
             ),
             capture_output=True,
             text=True,
@@ -184,6 +234,8 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
                 GITHUB_RUN_ID="1000",
                 GITHUB_RUN_NUMBER="287",
                 GITHUB_REPOSITORY="AppEvol/agents-term",
+                DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+                RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
             ),
             capture_output=True,
             text=True,

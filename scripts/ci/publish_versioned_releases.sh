@@ -9,6 +9,17 @@ set -euo pipefail
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 : "${GITHUB_RUN_NUMBER:?GITHUB_RUN_NUMBER is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${DAEMON_RELEASE_SIGNING_KEY:?DAEMON_RELEASE_SIGNING_KEY is required (configure in main-only release-signing GitHub Environment)}"
+
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+RELEASE_SIGNING_SCRIPT="${RELEASE_SIGNING_SCRIPT:-${REPO_ROOT}/scripts/release_signing.py}"
+RELEASE_SIGNING_PUBKEY_FILE="${RELEASE_SIGNING_PUBKEY_FILE:-${REPO_ROOT}/daemon-rs/src/release_signing.pub}"
+
+python3 "${RELEASE_SIGNING_SCRIPT}" sign \
+  --key-env DAEMON_RELEASE_SIGNING_KEY \
+  --expect-pubkey-file "${RELEASE_SIGNING_PUBKEY_FILE}" \
+  dist/agentsterm-daemon-linux-x86_64.sha256 \
+  dist/agentsterm-daemon-linux-aarch64.sha256
 
 SHORT_SHA="${GITHUB_SHA::7}"
 VERSION="${APP_MAJOR_MINOR}.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
@@ -23,8 +34,10 @@ ASSETS=(
   "$VERSIONED_APK"
   dist/agentsterm-daemon-linux-x86_64
   dist/agentsterm-daemon-linux-x86_64.sha256
+  dist/agentsterm-daemon-linux-x86_64.sha256.sig
   dist/agentsterm-daemon-linux-aarch64
   dist/agentsterm-daemon-linux-aarch64.sha256
+  dist/agentsterm-daemon-linux-aarch64.sha256.sig
 )
 
 EXISTING_TAGS=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq '.[].tag_name' \
@@ -84,8 +97,10 @@ if [ "$IS_NEWEST" = "true" ]; then
       "$STABLE_APK" \
       dist/agentsterm-daemon-linux-x86_64 \
       dist/agentsterm-daemon-linux-x86_64.sha256 \
+      dist/agentsterm-daemon-linux-x86_64.sha256.sig \
       dist/agentsterm-daemon-linux-aarch64 \
       dist/agentsterm-daemon-linux-aarch64.sha256 \
+      dist/agentsterm-daemon-linux-aarch64.sha256.sig \
       --clobber --repo "${GITHUB_REPOSITORY}"
     gh release edit latest \
       --title "AgentsTerm Rolling Latest (${TAG})" \

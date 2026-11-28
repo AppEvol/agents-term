@@ -1,0 +1,5 @@
+- **Signed Daemon Updates & Pre-Execution Verification** ([#209](https://github.com/AppEvol/agents-term/issues/209)):
+  - Embedded a static `AGENTSTERM_BUILD_HASH_V1:<hash>:END` marker into `agentsterm-daemon` so self-update, SSH bootstrap, and CI cache checks verify the expected build hash from raw binary bytes without marking executable or running untrusted binaries.
+  - Added Ed25519 release checksum signing (`scripts/release_signing.py` + `main`-only `release-signing` GitHub Environment emitting `.sha256.sig`) and mandatory `ed25519-dalek` signature verification in daemon self-update (plus OpenSSL verification in `daemon-rs/install.sh` and Android SSH bootstrap).
+  - Enforced HTTPS-only release base URLs by default across daemon self-update, `daemon-rs/install.sh`, and Android SSH bootstrap (with explicit loopback-only `AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE=1` test opt-in) and added `--` argument separators to all `curl`/`wget` calls.
+  - Wired `BuildConfig.EXPECTED_DAEMON_BUILD_HASH` into Android SSH bootstrap on pinned release/preview APKs so bootstrap verifies the expected daemon build hash before execution.

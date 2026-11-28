@@ -55,6 +55,11 @@ ASSET="agentsterm-daemon-linux-${ARCH}"
 cp "$BINARY_PATH" "$SNAPSHOT_DIR/release/$ASSET"
 chmod 755 "$SNAPSHOT_DIR/release/$ASSET"
 (cd "$SNAPSHOT_DIR/release" && sha256sum "$ASSET" > "${ASSET}.sha256")
+SIGNING_KEY_PATH="$SNAPSHOT_DIR/test-signing.pem"
+SIGNING_PUBKEY="$(python3 "$REPO_ROOT/scripts/release_signing.py" keygen --out "$SIGNING_KEY_PATH" --format spki-b64)"
+python3 "$REPO_ROOT/scripts/release_signing.py" sign \
+  --key-file "$SIGNING_KEY_PATH" \
+  "$SNAPSHOT_DIR/release/${ASSET}.sha256" >/dev/null
 BINARY_HASH="$("$BINARY_PATH" version --hash-only)"
 BINARY_SHA256="$(awk '{print $1}' "$SNAPSHOT_DIR/release/${ASSET}.sha256")"
 
@@ -64,6 +69,7 @@ DOCKER_ARGS=(
   --hostname docker-e2e-vm
   -e "DAEMON_PORT=$DAEMON_PORT"
   -e "BRIDGE_PORT=17591"
+  -e "TEST_RELEASE_SIGNING_PUBKEY=$SIGNING_PUBKEY"
   -p "127.0.0.1:${SSH_PORT}:22"
   -p "127.0.0.1:${DAEMON_PORT}:17591"
   -v "${SNAPSHOT_DIR}/release:/mnt/release:ro"
@@ -89,8 +95,8 @@ except OSError:
     sys.exit(1)
 PY
   then
-    printf 'CONTAINER_NAME=%s\nSSH_PORT=%s\nDAEMON_PORT=%s\nSNAPSHOT_DIR=%s\nBINARY_HASH=%s\nBINARY_SHA256=%s\n' \
-      "$NAME" "$SSH_PORT" "$DAEMON_PORT" "$SNAPSHOT_DIR" "$BINARY_HASH" "$BINARY_SHA256"
+    printf 'CONTAINER_NAME=%s\nSSH_PORT=%s\nDAEMON_PORT=%s\nSNAPSHOT_DIR=%s\nBINARY_HASH=%s\nBINARY_SHA256=%s\nSIGNING_KEY_PATH=%s\nSIGNING_PUBKEY=%s\n' \
+      "$NAME" "$SSH_PORT" "$DAEMON_PORT" "$SNAPSHOT_DIR" "$BINARY_HASH" "$BINARY_SHA256" "$SIGNING_KEY_PATH" "$SIGNING_PUBKEY"
     exit 0
   fi
   sleep 0.25

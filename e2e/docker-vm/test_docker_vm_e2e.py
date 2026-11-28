@@ -26,6 +26,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[1]
 START_VM_SCRIPT = SCRIPT_DIR / "start_vm.sh"
 PAIRING_URI_RE = re.compile(r"(?:agentsterm|herdr)://connect\?[^\s\"'`<>)\]]+", re.IGNORECASE)
 ISO_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[(?:INFO|WARN|ERROR)\]")
@@ -190,22 +192,37 @@ class MinimalWsClient:
             pass
 
 
+def _default_signing_pubkey_spki_b64() -> str:
+    pub_file = REPO_ROOT / "daemon-rs" / "src" / "release_signing.pub"
+    return "".join(
+        line.strip()
+        for line in pub_file.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("-----")
+    )
+
+
 def build_rust_bootstrap_command(
     daemon_port: int,
     release_base_url: str = "https://github.com/AppEvol/agents-term/releases/latest/download",
     env_override: Optional[Dict[str, str]] = None,
+    expected_build_hash: str = "",
 ) -> str:
     """Matches the production POSIX bootstrap command from SshBootstrapModels.kt."""
     env_exports = ""
     if env_override:
         for k, v in env_override.items():
             env_exports += f'export {k}="{v}"\n'
+    default_pubkey = _default_signing_pubkey_spki_b64()
     script = f"""[ -f "$HOME/.profile" ] && command . "$HOME/.profile" >/dev/null 2>&1 || true
 set -eu
 {env_exports}APP_HOME="${{AGENTSTERM_HOME:-$HOME/.agents-term}}"
 export PATH="$APP_HOME/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 export FORCE_COLOR=0
+DEFAULT_RELEASE_SIGNING_PUBKEY="{default_pubkey}"
 BASE_URL="${{AGENTSTERM_RELEASE_BASE_URL:-{release_base_url}}}"
+EXPECTED_BUILD_HASH="{expected_build_hash}"
+ALLOW_INSECURE_HTTP="${{AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE:-0}}"
+TEST_SIGNING_PUBKEY="${{AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY:-}}"
 BIN_DIR="${{AGENTSTERM_BIN_DIR:-$APP_HOME/bin}}"
 BIN_PATH="$BIN_DIR/agentsterm-daemon"
 die() {{ code="$1"; shift; printf 'ERROR: %s\\n' "$*" >&2; exit "$code"; }}
@@ -217,14 +234,54 @@ case "$RAW_ARCH" in
   aarch64|arm64) ARCH="aarch64" ;;
   *) die 3 "Unsupported arch: $RAW_ARCH" ;;
 esac
+IS_LOOPBACK_HTTP=0
+validate_release_url() {{
+  url="${{1%/}}"
+  case "$url" in
+    ""|-*|*[!A-Za-z0-9._:/\\[\\]+=-]*) die 3 "Invalid release base URL: $1" ;;
+  esac
+  case "$url" in
+    https://?*)
+      rest="${{url#https://}}"
+      auth="${{rest%%/*}}"
+      case "$auth" in ""|*@*) die 3 "Invalid HTTPS release base URL: $1" ;; esac
+      ;;
+    http://?*)
+      [ "$ALLOW_INSECURE_HTTP" = "1" ] || die 3 "Insecure HTTP release base URL rejected ($1): HTTPS is required."
+      rest="${{url#http://}}"
+      auth="${{rest%%/*}}"
+      case "$auth" in
+        127.0.0.1|localhost|\\[::1\\]) ;;
+        127.0.0.1:*|localhost:*|\\[::1\\]:*)
+          port="${{auth##*:}}"
+          case "$port" in ""|0|*[!0-9]*) die 3 "Invalid loopback HTTP release base URL: $1" ;; esac
+          ;;
+        *) die 3 "Insecure HTTP release base URL is only allowed for loopback hosts: $1" ;;
+      esac
+      IS_LOOPBACK_HTTP=1
+      ;;
+    *) die 3 "Unsupported release base URL ($1): HTTPS is required." ;;
+  esac
+}}
+validate_release_url "$BASE_URL"
+BASE_URL="${{BASE_URL%/}}"
+PUBKEY_SPKI_B64="$DEFAULT_RELEASE_SIGNING_PUBKEY"
+if [ -n "$TEST_SIGNING_PUBKEY" ]; then
+  [ "$IS_LOOPBACK_HTTP" = "1" ] || die 3 "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY is only allowed in loopback HTTP test mode."
+  PUBKEY_SPKI_B64=$(printf '%s' "$TEST_SIGNING_PUBKEY" | tr -d ' \\t\\r\\n')
+fi
 ASSET="agentsterm-daemon-linux-$ARCH"
-BIN_URL="${{BASE_URL%/}}/$ASSET"
+BIN_URL="$BASE_URL/$ASSET"
 SHA_URL="$BIN_URL.sha256"
+SIG_URL="$SHA_URL.sig"
 fetch() {{
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    case "$1" in
+      https://*) curl -fsSL --proto =https --proto-redir =https --retry 3 -o "$2" -- "$1" ;;
+      *) curl -fsSL --proto =http,https --proto-redir =http,https --retry 3 -o "$2" -- "$1" ;;
+    esac
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$2" "$1"
+    wget -qO "$2" -- "$1"
   else
     die 3 "Neither curl nor wget found."
   fi
@@ -238,25 +295,44 @@ sha256_of() {{
     die 3 "Neither sha256sum nor shasum found."
   fi
 }}
+verify_sig() {{
+  if command -v openssl >/dev/null 2>&1; then
+    fetch "$SIG_URL" "$TMP_DIR/checksum.sha256.sig" || die 3 "Failed to download Ed25519 signature from $SIG_URL"
+    printf '%s\\n%s\\n%s\\n' '-----BEGIN PUBLIC KEY-----' "$PUBKEY_SPKI_B64" '-----END PUBLIC KEY-----' > "$TMP_DIR/release.pub.pem"
+    {{ printf 'agentsterm-release-sha256-v1\\n'; cat "$1"; }} > "$TMP_DIR/checksum.payload"
+    tr -d ' \\t\\r\\n' < "$TMP_DIR/checksum.sha256.sig" | openssl base64 -d -A > "$TMP_DIR/checksum.sig.bin" 2>/dev/null || die 3 "Invalid base64 Ed25519 signature"
+    openssl pkeyutl -verify -pubin -inkey "$TMP_DIR/release.pub.pem" -rawin -in "$TMP_DIR/checksum.payload" -sigfile "$TMP_DIR/checksum.sig.bin" >/dev/null 2>&1 || die 3 "Ed25519 signature verification failed for $SHA_URL"
+  fi
+}}
+verify_build_hash() {{
+  if [ -n "$EXPECTED_BUILD_HASH" ]; then
+    LC_ALL=C grep -Fq -- "AGENTSTERM_BUILD_HASH_V1:$EXPECTED_BUILD_HASH:END" "$1" || die 3 "Daemon binary build hash marker did not match expected hash $EXPECTED_BUILD_HASH."
+  fi
+}}
 mkdir -p "$APP_HOME" "$APP_HOME/tmp" "$BIN_DIR"
 chmod 700 "$APP_HOME" "$APP_HOME/tmp" 2>/dev/null || true
 TMP_DIR=$(mktemp -d "$APP_HOME/tmp/agentsterm-dl.XXXXXX")
+chmod 700 "$TMP_DIR" 2>/dev/null || true
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 fetch "$SHA_URL" "$TMP_DIR/checksum.sha256" || die 3 "Failed to download $SHA_URL"
-EXPECTED_SHA=$(awk 'NR==1 {{print $1}}' "$TMP_DIR/checksum.sha256")
+verify_sig "$TMP_DIR/checksum.sha256"
+EXPECTED_SHA=$(awk 'NF {{print tolower($1); exit}}' "$TMP_DIR/checksum.sha256")
 [ -n "$EXPECTED_SHA" ] || die 3 "Empty checksum"
 NEED_DL=1
 if [ -x "$BIN_PATH" ]; then
   CURRENT_SHA=$(sha256_of "$BIN_PATH" || true)
   if [ "$CURRENT_SHA" = "$EXPECTED_SHA" ]; then
+    verify_build_hash "$BIN_PATH"
     printf '>>> Installed binary already matches release SHA-256.\\n'
     NEED_DL=0
   fi
 fi
 if [ "$NEED_DL" = 1 ]; then
   fetch "$BIN_URL" "$TMP_DIR/$ASSET" || die 3 "Failed to download $BIN_URL"
+  chmod 600 "$TMP_DIR/$ASSET"
   ACTUAL_SHA=$(sha256_of "$TMP_DIR/$ASSET")
   [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || die 3 "SHA-256 mismatch"
+  verify_build_hash "$TMP_DIR/$ASSET"
   chmod 755 "$TMP_DIR/$ASSET"
   mv "$TMP_DIR/$ASSET" "$BIN_DIR/.agentsterm-daemon.tmp.$$"
   mv -f "$BIN_DIR/.agentsterm-daemon.tmp.$$" "$BIN_PATH"
@@ -277,6 +353,8 @@ class BaseDockerVmTest(unittest.TestCase):
     snapshot_dir: Optional[Path] = None
     binary_hash: str = ""
     binary_sha256: str = ""
+    signing_key_path: Optional[Path] = None
+    signing_pubkey: str = ""
     key_dir: Optional[Path] = None
     key_path: Optional[Path] = None
     token: str = ""
@@ -325,6 +403,8 @@ class BaseDockerVmTest(unittest.TestCase):
         cls.snapshot_dir = Path(meta["SNAPSHOT_DIR"])
         cls.binary_hash = meta["BINARY_HASH"]
         cls.binary_sha256 = meta["BINARY_SHA256"]
+        cls.signing_key_path = Path(meta["SIGNING_KEY_PATH"])
+        cls.signing_pubkey = meta["SIGNING_PUBKEY"]
         cls.base_url = f"http://127.0.0.1:{cls.daemon_port}"
         cls.token = ""
 
@@ -549,20 +629,46 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
         elif prof.expect_cron is False:
             self.assertIn("will NOT survive a reboot", res1.stdout)
 
+    def sign_sha256_text(self, sha256_text: str) -> str:
+        assert self.signing_key_path is not None
+        with tempfile.TemporaryDirectory(prefix="agentsterm-e2e-sign-") as td:
+            sha_path = Path(td) / "checksum.sha256"
+            sha_path.write_text(sha256_text, encoding="utf-8")
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(REPO_ROOT / "scripts" / "release_signing.py"),
+                    "sign",
+                    "--key-file",
+                    str(self.signing_key_path),
+                    str(sha_path),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return Path(str(sha_path) + ".sig").read_text(encoding="utf-8")
+
     def test_02_bootstrap_sha256_mismatch_and_tailscale_failure_guards(self) -> None:
         self.ensure_bootstrapped()
 
-        # 1. Tampered SHA-256 mirror must fail with exit code 3 and leave installed binary untouched.
+        # 1. Tampered SHA-256 mirror (with valid signature so it reaches SHA-256 verification)
+        # must fail with exit code 3 and leave installed binary untouched.
         sha_before = self.docker_exec(
             "sha256sum ~/.agents-term/bin/agentsterm-daemon | awk '{print $1}'"
         ).stdout.strip()
         bad_port = 18089
+        arch = self.docker_exec(
+            'case "$(uname -m)" in x86_64|amd64) echo x86_64;; aarch64|arm64) echo aarch64;; esac'
+        ).stdout.strip()
+        asset = f"agentsterm-daemon-linux-{arch}"
+        bad_sha_text = f"{'0' * 64}  {asset}\n"
+        bad_sha_sig = self.sign_sha256_text(bad_sha_text)
         self.docker_exec(
-            "rm -rf /tmp/bad-release && mkdir -p /tmp/bad-release && "
-            "cp /opt/agentsterm-release/agentsterm-daemon-linux-* /tmp/bad-release/ && "
-            "for f in /tmp/bad-release/*.sha256; do "
-            "  echo '0000000000000000000000000000000000000000000000000000000000000000  bad' > \"$f\"; "
-            "done",
+            f"rm -rf /tmp/bad-release && mkdir -p /tmp/bad-release && "
+            f"cp /opt/agentsterm-release/{asset} /tmp/bad-release/ && "
+            f"printf '%s' '{bad_sha_text}' > /tmp/bad-release/{asset}.sha256 && "
+            f"printf '%s' '{bad_sha_sig}' > /tmp/bad-release/{asset}.sha256.sig",
             user="root",
         )
         # Spin up temporary HTTP server for tampered artifacts inside the container.
@@ -1697,6 +1803,7 @@ cp "$HOME/.agents-term/bin/agentsterm-daemon" /tmp/real-agentsterm-daemon-v1
 chmod 755 /tmp/real-agentsterm-daemon-v1
 cat > "/opt/agentsterm-release/$ASSET" <<'SH'
 #!/bin/sh
+# AGENTSTERM_BUILD_HASH_V1:{v2_hash}:END
 if [ "${{1:-}}" = "version" ] && [ "${{2:-}}" = "--hash-only" ]; then
   echo "{v2_hash}"
   exit 0
@@ -1710,10 +1817,36 @@ exec /tmp/real-agentsterm-daemon-v1 "$@"
 SH
 chmod 755 "/opt/agentsterm-release/$ASSET"
 (cd /opt/agentsterm-release && sha256sum "$ASSET" > "$ASSET.sha256")
+printf '%s\n' "$ASSET"
+cat "/opt/agentsterm-release/$ASSET.sha256"
 """,
             timeout=30,
         )
         self.assertEqual(prep.returncode, 0, prep.stdout + prep.stderr)
+        prep_lines = prep.stdout.splitlines()
+        v2_asset = prep_lines[0].strip()
+        v2_sha_text = "\n".join(prep_lines[1:]) + "\n"
+        v2_sig_text = self.sign_sha256_text(v2_sha_text)
+
+        # Verify forged Ed25519 signature is rejected by self-update before installing the valid signature.
+        forged_sig = base64.b64encode(b"\x00" * 64).decode("ascii")
+        self.docker_exec(
+            f"printf '%s\\n' '{forged_sig}' > '/opt/agentsterm-release/{v2_asset}.sha256.sig'",
+            timeout=15,
+        )
+        forged_res = self.docker_exec(
+            f"$HOME/.agents-term/bin/agentsterm-daemon update v0.3.2-2222222 --expected-hash {v2_hash} --stage-only",
+            timeout=45,
+        )
+        self.assertNotEqual(forged_res.returncode, 0, "Forged Ed25519 signature must be rejected")
+        self.assertIn("Ed25519 signature verification failed", forged_res.stderr)
+
+        # Install valid Ed25519 signature for v2.
+        sig_write = self.docker_exec(
+            f"printf '%s' '{v2_sig_text}' > '/opt/agentsterm-release/{v2_asset}.sha256.sig'",
+            timeout=15,
+        )
+        self.assertEqual(sig_write.returncode, 0, sig_write.stdout + sig_write.stderr)
 
         marker_tab_id: Optional[str] = None
         try:
