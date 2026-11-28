@@ -81,7 +81,6 @@
     <ID>ThrowsCount:AppUiControl.kt$AppUiController$private suspend fun type(args: Map&lt;String, Any?&gt;): Map&lt;String, Any?&gt;</ID>
     <ID>TooGenericExceptionCaught:AndroidUiDriver.kt$AndroidUiDriver$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:AppStateReporter.kt$AppStateReporter$e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:AgentsTermApiClient.kt$AgentsTermApiClient$err: Throwable</ID>
     <ID>TooGenericExceptionCaught:MainViewModel.kt$MainViewModel$err: Throwable</ID>
   </CurrentIssues>
 </SmellBaseline>

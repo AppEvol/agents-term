@@ -3,8 +3,8 @@ package com.appevol.agentsterm.data
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLDecoder
-import java.net.URLEncoder
 
 val AgentsTermMoshi: Moshi = Moshi.Builder()
     .addLast(KotlinJsonAdapterFactory())
@@ -46,17 +46,24 @@ data class ConnectionConfig(
         cols: Int = 80,
         rows: Int = 24,
     ): String {
-        val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
-        val encodedTabId = URLEncoder.encode(tabId, "UTF-8")
-        val sb = StringBuilder("ws://$cleanHost:$port/api/tabs/$encodedTabId/pty")
-        sb.append("?afterSeq=").append(afterSeq.coerceAtLeast(0L))
-        sb.append("&cols=").append(cols)
-        sb.append("&rows=").append(rows)
-        val cleanSession = sessionId?.trim().orEmpty()
-        if (cleanSession.isNotEmpty()) {
-            sb.append("&sessionId=").append(URLEncoder.encode(cleanSession, "UTF-8"))
-        }
-        return sb.toString()
+        val base = httpBaseUrl().toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid host URL: ${httpBaseUrl()}")
+        val httpUrl = base.newBuilder()
+            .addPathSegment("api")
+            .addPathSegment("tabs")
+            .addPathSegment(tabId)
+            .addPathSegment("pty")
+            .addQueryParameter("afterSeq", afterSeq.coerceAtLeast(0L).toString())
+            .addQueryParameter("cols", cols.toString())
+            .addQueryParameter("rows", rows.toString())
+            .apply {
+                val cleanSession = sessionId?.trim().orEmpty()
+                if (cleanSession.isNotEmpty()) {
+                    addQueryParameter("sessionId", cleanSession)
+                }
+            }
+            .build()
+        return httpUrl.toString().replaceFirst("http://", "ws://")
     }
 
     companion object {

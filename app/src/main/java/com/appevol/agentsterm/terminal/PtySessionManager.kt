@@ -109,12 +109,7 @@ interface PtySocketClient {
 }
 
 class OkHttpPtySocketClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .build(),
+    internal val client: OkHttpClient = defaultClient(),
 ) : PtySocketClient {
     override fun openPtySocket(request: PtyConnectRequest, listener: WebSocketListener): WebSocket {
         val url = request.config.ptyWsUrl(
@@ -129,6 +124,17 @@ class OkHttpPtySocketClient(
             reqBuilder.header("Authorization", "Bearer ${request.config.token.trim()}")
         }
         return client.newWebSocket(reqBuilder.build(), listener)
+    }
+
+    companion object {
+        fun defaultClient(baseClient: OkHttpClient? = null): OkHttpClient = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+
+        fun fromBaseClient(baseClient: OkHttpClient): OkHttpPtySocketClient = OkHttpPtySocketClient(client = defaultClient(baseClient))
     }
 }
 

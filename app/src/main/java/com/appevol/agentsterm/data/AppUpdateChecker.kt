@@ -1,13 +1,15 @@
 package com.appevol.agentsterm.data
 
 import com.appevol.agentsterm.BuildConfig
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 const val APP_RELEASES_BASE_URL = "https://github.com/AppEvol/agents-term/releases"
 const val APP_LATEST_RELEASE_URL = "$APP_RELEASES_BASE_URL/latest"
@@ -153,59 +155,80 @@ interface AppReleaseFetcher {
 class GitHubAppReleaseFetcher(
     private val latestReleaseUrl: String = APP_LATEST_RELEASE_URL,
     private val releasesBaseUrl: String = APP_RELEASES_BASE_URL,
-    private val client: OkHttpClient = defaultClient(),
+    internal val client: OkHttpClient = defaultClient(),
     private val debugRecorder: DebugRecorder? = null,
     private val userAgent: String = "AgentsTerm/${BuildConfig.VERSION_NAME}",
 ) : AppReleaseFetcher {
-    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> = withContext(Dispatchers.IO) {
+    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> = suspendCancellableCoroutine { cont ->
         val request = Request.Builder()
             .url(latestReleaseUrl)
             .head()
             .header("User-Agent", userAgent)
             .build()
-        try {
-            client.newCall(request).execute().use { response ->
-                val location = response.header("Location")?.trim().orEmpty()
-                if (response.code !in HTTP_REDIRECT_MIN..HTTP_REDIRECT_MAX || location.isEmpty()) {
-                    return@withContext Result.failure(
-                        IOException("Unexpected release lookup status HTTP ${response.code}"),
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !cont.isActive) return
+                    debugRecorder?.record(
+                        category = "update",
+                        event = "app_release_check_failed",
+                        detail = e.message ?: "I/O error checking latest app release",
                     )
+                    if (cont.isActive) cont.resume(Result.failure(e))
                 }
-                val tag = parseReleaseTagFromLocation(location)
-                    ?: return@withContext Result.failure(
-                        IOException("Release redirect did not contain a valid tag: $location"),
-                    )
-                val resolvedPageUrl = response.request.url.resolve(location)?.toString()
-                val info = appReleaseInfoFromTag(
-                    tagName = tag,
-                    releasesBaseUrl = releasesBaseUrl,
-                    releasePageUrl = resolvedPageUrl,
-                ) ?: return@withContext Result.failure(
-                    IOException("Unrecognized release tag format: $tag"),
-                )
-                debugRecorder?.record(
-                    category = "update",
-                    event = "app_release_checked",
-                    detail = "Latest GitHub release: ${info.tagName}",
-                )
-                Result.success(info)
-            }
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: IOException) {
-            debugRecorder?.record(
-                category = "update",
-                event = "app_release_check_failed",
-                detail = err.message ?: "I/O error checking latest app release",
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val result = response.use { parseReleaseResponse(it) }
+                        if (cont.isActive) cont.resume(result)
+                    } catch (err: IOException) {
+                        if (call.isCanceled() || !cont.isActive) return
+                        debugRecorder?.record(
+                            category = "update",
+                            event = "app_release_check_failed",
+                            detail = err.message ?: "I/O error checking latest app release",
+                        )
+                        if (cont.isActive) cont.resume(Result.failure(err))
+                    }
+                }
+            },
+        )
+    }
+
+    private fun parseReleaseResponse(response: Response): Result<AppReleaseInfo> {
+        val location = response.header("Location")?.trim().orEmpty()
+        if (response.code !in HTTP_REDIRECT_MIN..HTTP_REDIRECT_MAX || location.isEmpty()) {
+            return Result.failure(
+                IOException("Unexpected release lookup status HTTP ${response.code}"),
             )
-            Result.failure(err)
         }
+        val tag = parseReleaseTagFromLocation(location)
+            ?: return Result.failure(
+                IOException("Release redirect did not contain a valid tag: $location"),
+            )
+        val resolvedPageUrl = response.request.url.resolve(location)?.toString()
+        val info = appReleaseInfoFromTag(
+            tagName = tag,
+            releasesBaseUrl = releasesBaseUrl,
+            releasePageUrl = resolvedPageUrl,
+        ) ?: return Result.failure(
+            IOException("Unrecognized release tag format: $tag"),
+        )
+        debugRecorder?.record(
+            category = "update",
+            event = "app_release_checked",
+            detail = "Latest GitHub release: ${info.tagName}",
+        )
+        return Result.success(info)
     }
 
     companion object {
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultClient(baseClient: OkHttpClient? = null): OkHttpClient = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
             .connectTimeout(RELEASE_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(RELEASE_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .pingInterval(0, TimeUnit.SECONDS)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()

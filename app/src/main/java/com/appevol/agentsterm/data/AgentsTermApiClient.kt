@@ -1,10 +1,9 @@
 package com.appevol.agentsterm.data
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -65,21 +64,39 @@ internal fun recordWebSocketFailure(
 open class AgentsTermApiClient(
     private val debugRecorder: DebugRecorder? = null,
     attachmentReadTimeoutMs: Long = DEFAULT_ATTACHMENT_READ_TIMEOUT_MS,
+    baseClient: OkHttpClient? = null,
 ) {
     @Volatile
     internal var isAppInForeground: () -> Boolean = { true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private val client = OkHttpClient.Builder()
+    internal val httpClient: OkHttpClient = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
-    private val attachmentDownloadClient = client.newBuilder()
+    private val attachmentDownloadClient = httpClient.newBuilder()
         .readTimeout(attachmentReadTimeoutMs, TimeUnit.MILLISECONDS)
         .build()
+
+    private fun buildApiUrl(
+        config: ConnectionConfig,
+        vararg pathSegments: String,
+        queryParams: Map<String, String> = emptyMap(),
+    ): HttpUrl {
+        val base = config.httpBaseUrl().toHttpUrlOrNull()
+            ?: throw IOException("Invalid host URL")
+        return base.newBuilder().apply {
+            for (segment in pathSegments) {
+                addPathSegment(segment)
+            }
+            for ((name, value) in queryParams) {
+                addQueryParameter(name, value)
+            }
+        }.build()
+    }
 
     private fun Request.Builder.withAuth(config: ConnectionConfig): Request.Builder {
         if (config.token.isNotBlank()) {
@@ -88,54 +105,84 @@ open class AgentsTermApiClient(
         return this
     }
 
+    private fun handleJsonResponse(
+        resp: Response,
+        endpoint: String,
+        startMs: Long,
+        logPayload: Boolean,
+    ): String {
+        val durationMs = System.currentTimeMillis() - startMs
+        val bodyStr = resp.body?.string().orEmpty()
+        if (!resp.isSuccessful) {
+            val parsedErr = runCatching {
+                decodeAgentsTermJson<ErrorResponse>(bodyStr).error
+            }.getOrNull()
+            val errMsg = parsedErr ?: "HTTP ${resp.code}: ${resp.message}"
+            debugRecorder?.record(
+                category = "http",
+                event = "http_error",
+                detail = "$endpoint -> ${resp.code} (${durationMs}ms): $errMsg",
+                payload = if (logPayload) bodyStr else null,
+            )
+            if (isUnknownEndpointResponse(resp.code, errMsg)) {
+                throw HttpStatusException(
+                    statusCode = resp.code,
+                    message = OUTDATED_DAEMON_ENDPOINT_ERROR,
+                    isUnknownEndpoint = true,
+                )
+            }
+            throw HttpStatusException(resp.code, errMsg)
+        }
+        debugRecorder?.record(
+            category = "http",
+            event = "http_ok",
+            detail = "$endpoint -> ${resp.code} (${durationMs}ms, ${bodyStr.length}B)",
+        )
+        return bodyStr
+    }
+
     private suspend fun executeRawJson(
         request: Request,
         logPayload: Boolean = true,
-    ): String = withContext(Dispatchers.IO) {
+    ): String = suspendCancellableCoroutine { cont ->
         val startMs = System.currentTimeMillis()
         val endpoint = "${request.method} ${request.url.encodedPath}"
-        try {
-            client.newCall(request).execute().use { resp ->
-                val durationMs = System.currentTimeMillis() - startMs
-                val bodyStr = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val parsedErr = runCatching {
-                        decodeAgentsTermJson<ErrorResponse>(bodyStr).error
-                    }.getOrNull()
-                    val errMsg = parsedErr ?: "HTTP ${resp.code}: ${resp.message}"
+        val call = httpClient.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !cont.isActive) return
+                    val durationMs = System.currentTimeMillis() - startMs
                     debugRecorder?.record(
                         category = "http",
-                        event = "http_error",
-                        detail = "$endpoint -> ${resp.code} (${durationMs}ms): $errMsg",
-                        payload = if (logPayload) bodyStr else null,
+                        event = "http_exception",
+                        detail = "$endpoint failed (${durationMs}ms): ${e.message ?: e::class.java.simpleName}",
                     )
-                    if (isUnknownEndpointResponse(resp.code, errMsg)) {
-                        throw HttpStatusException(
-                            statusCode = resp.code,
-                            message = OUTDATED_DAEMON_ENDPOINT_ERROR,
-                            isUnknownEndpoint = true,
-                        )
-                    }
-                    throw HttpStatusException(resp.code, errMsg)
+                    if (cont.isActive) cont.resumeWithException(e)
                 }
-                debugRecorder?.record(
-                    category = "http",
-                    event = "http_ok",
-                    detail = "$endpoint -> ${resp.code} (${durationMs}ms, ${bodyStr.length}B)",
-                )
-                bodyStr
-            }
-        } catch (err: HttpStatusException) {
-            throw err
-        } catch (err: Throwable) {
-            val durationMs = System.currentTimeMillis() - startMs
-            debugRecorder?.record(
-                category = "http",
-                event = "http_exception",
-                detail = "$endpoint failed (${durationMs}ms): ${err.message ?: err::class.java.simpleName}",
-            )
-            throw err
-        }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val bodyStr = response.use { resp ->
+                            handleJsonResponse(resp, endpoint, startMs, logPayload)
+                        }
+                        if (cont.isActive) cont.resume(bodyStr)
+                    } catch (err: HttpStatusException) {
+                        if (cont.isActive) cont.resumeWithException(err)
+                    } catch (err: IOException) {
+                        if (call.isCanceled() || !cont.isActive) return
+                        val durationMs = System.currentTimeMillis() - startMs
+                        debugRecorder?.record(
+                            category = "http",
+                            event = "http_exception",
+                            detail = "$endpoint failed (${durationMs}ms): ${err.message ?: err::class.java.simpleName}",
+                        )
+                        if (cont.isActive) cont.resumeWithException(err)
+                    }
+                }
+            },
+        )
     }
 
     private suspend inline fun <reified T> executeJson(
@@ -148,7 +195,7 @@ open class AgentsTermApiClient(
 
     suspend fun getInfo(config: ConnectionConfig): ServerInfo {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/info")
+            .url(buildApiUrl(config, "api", "info"))
             .withAuth(config)
             .get()
             .build()
@@ -157,7 +204,7 @@ open class AgentsTermApiClient(
 
     open suspend fun getDaemonUpdateStatus(config: ConnectionConfig): DaemonUpdateStatus {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/daemon/update")
+            .url(buildApiUrl(config, "api", "daemon", "update"))
             .withAuth(config)
             .get()
             .build()
@@ -170,7 +217,7 @@ open class AgentsTermApiClient(
     ): DaemonUpdateStatus {
         val json = encodeAgentsTermJson(body)
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/daemon/update")
+            .url(buildApiUrl(config, "api", "daemon", "update"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -179,7 +226,7 @@ open class AgentsTermApiClient(
 
     open suspend fun cancelDaemonUpdate(config: ConnectionConfig): DaemonUpdateStatus {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/daemon/update")
+            .url(buildApiUrl(config, "api", "daemon", "update"))
             .withAuth(config)
             .delete()
             .build()
@@ -192,7 +239,7 @@ open class AgentsTermApiClient(
     ): DaemonUpdateStatus {
         val json = encodeAgentsTermJson(body)
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/daemon/rollback")
+            .url(buildApiUrl(config, "api", "daemon", "rollback"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -204,11 +251,14 @@ open class AgentsTermApiClient(
         agent: String,
         refresh: Boolean = false,
     ): AgentModelsResponse {
-        val base = "${config.httpBaseUrl()}/api/agents/$agent/models".toHttpUrlOrNull()
-            ?: throw IOException("Invalid host URL")
-        val url = base.newBuilder().apply {
-            if (refresh) addQueryParameter("refresh", "1")
-        }.build()
+        val url = buildApiUrl(
+            config,
+            "api",
+            "agents",
+            agent,
+            "models",
+            queryParams = if (refresh) mapOf("refresh" to "1") else emptyMap(),
+        )
         val req = Request.Builder()
             .url(url)
             .withAuth(config)
@@ -221,8 +271,7 @@ open class AgentsTermApiClient(
         config: ConnectionConfig,
         agent: String,
     ): AgentUsageResponse {
-        val url = "${config.httpBaseUrl()}/api/agents/$agent/usage".toHttpUrlOrNull()
-            ?: throw IOException("Invalid host URL")
+        val url = buildApiUrl(config, "api", "agents", agent, "usage")
         val req = Request.Builder()
             .url(url)
             .withAuth(config)
@@ -233,7 +282,7 @@ open class AgentsTermApiClient(
 
     suspend fun listTabs(config: ConnectionConfig): TabsResponse {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs")
+            .url(buildApiUrl(config, "api", "tabs"))
             .withAuth(config)
             .get()
             .build()
@@ -243,7 +292,7 @@ open class AgentsTermApiClient(
     open suspend fun createTab(config: ConnectionConfig, body: CreateTabRequest): TabRecord {
         val json = encodeAgentsTermJson(body)
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs")
+            .url(buildApiUrl(config, "api", "tabs"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -253,28 +302,25 @@ open class AgentsTermApiClient(
     suspend fun updateTab(config: ConnectionConfig, tabId: String, body: UpdateTabRequest): TabRecord {
         val json = encodeAgentsTermJson(body)
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId")
+            .url(buildApiUrl(config, "api", "tabs", tabId))
             .withAuth(config)
             .patch(json.toRequestBody(jsonMediaType))
             .build()
         return executeJson<SingleTabResponse>(req).tab
     }
 
-    open suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse? {
+    open suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId")
+            .url(buildApiUrl(config, "api", "tabs", tabId))
             .withAuth(config)
             .delete()
             .build()
-        val bodyStr = executeRawJson(req)
-        return bodyStr.takeIf { it.isNotBlank() }?.let {
-            runCatching { decodeAgentsTermJson<DeleteTabResponse>(it) }.getOrNull()
-        }
+        return executeJson(req)
     }
 
     open suspend fun listClosedTabs(config: ConnectionConfig): ClosedTabsResponse {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/closed")
+            .url(buildApiUrl(config, "api", "tabs", "closed"))
             .withAuth(config)
             .get()
             .build()
@@ -283,7 +329,7 @@ open class AgentsTermApiClient(
 
     open suspend fun reviveClosedTab(config: ConnectionConfig, tabId: String): ReviveTabResponse {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/closed/$tabId/revive")
+            .url(buildApiUrl(config, "api", "tabs", "closed", tabId, "revive"))
             .withAuth(config)
             .post("{}".toRequestBody(jsonMediaType))
             .build()
@@ -292,7 +338,7 @@ open class AgentsTermApiClient(
 
     open suspend fun getTabMessages(config: ConnectionConfig, tabId: String): TabMessagesResponse {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/messages")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "messages"))
             .withAuth(config)
             .get()
             .build()
@@ -314,7 +360,7 @@ open class AgentsTermApiClient(
             ),
         )
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/messages")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "messages"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -329,7 +375,7 @@ open class AgentsTermApiClient(
     ) {
         val json = encodeAgentsTermJson(SendStdinRequest(data = data, eof = eof))
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/stdin")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "stdin"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -345,7 +391,7 @@ open class AgentsTermApiClient(
     ): MessageAttachment {
         val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/attachments")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "attachments"))
             .withAuth(config)
             .post(bytes.toRequestBody(mediaType))
             .build()
@@ -358,9 +404,10 @@ open class AgentsTermApiClient(
         attachmentId: String,
     ): ByteArray {
         var lastError: IOException? = null
+        val url = buildApiUrl(config, "api", "tabs", tabId, "attachments", attachmentId)
         for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
             val req = Request.Builder()
-                .url("${config.httpBaseUrl()}/api/tabs/$tabId/attachments/$attachmentId")
+                .url(url)
                 .withAuth(config)
                 .apply {
                     // Force a fresh socket on retry so a stalled/half-closed keep-alive connection is bypassed.
@@ -387,6 +434,7 @@ open class AgentsTermApiClient(
         call.enqueue(
             object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !cont.isActive) return
                     val durationMs = System.currentTimeMillis() - startMs
                     debugRecorder?.record(
                         category = "http",
@@ -420,6 +468,7 @@ open class AgentsTermApiClient(
                     } catch (err: HttpStatusException) {
                         if (cont.isActive) cont.resumeWithException(err)
                     } catch (err: IOException) {
+                        if (call.isCanceled() || !cont.isActive) return
                         val durationMs = System.currentTimeMillis() - startMs
                         debugRecorder?.record(
                             category = "http",
@@ -450,7 +499,7 @@ open class AgentsTermApiClient(
             ),
         )
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/interrupt")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "interrupt"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -463,28 +512,29 @@ open class AgentsTermApiClient(
         queuedId: String,
     ): TabRecord? {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/queue/$queuedId")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "queue", queuedId))
             .withAuth(config)
             .delete()
             .build()
         return executeJson<QueueActionResponse>(req).tab
     }
 
-    open suspend fun markRead(config: ConnectionConfig, tabId: String) = withContext(Dispatchers.IO) {
+    open suspend fun markRead(config: ConnectionConfig, tabId: String) {
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/tabs/$tabId/read")
+            .url(buildApiUrl(config, "api", "tabs", tabId, "read"))
             .withAuth(config)
             .post("{}".toRequestBody(jsonMediaType))
             .build()
-        client.newCall(req).execute().use { }
+        executeRawJson(req)
     }
 
     open suspend fun listDirectories(config: ConnectionConfig, path: String?): FsListResponse {
-        val base = "${config.httpBaseUrl()}/api/fs".toHttpUrlOrNull()
-            ?: throw IOException("Invalid host URL")
-        val url = base.newBuilder().apply {
-            if (!path.isNullOrBlank()) addQueryParameter("path", path)
-        }.build()
+        val url = buildApiUrl(
+            config,
+            "api",
+            "fs",
+            queryParams = if (!path.isNullOrBlank()) mapOf("path" to path) else emptyMap(),
+        )
         val req = Request.Builder()
             .url(url)
             .withAuth(config)
@@ -499,7 +549,7 @@ open class AgentsTermApiClient(
     ): DebugDumpUploadResponse {
         val json = encodeAgentsTermJson(body)
         val req = Request.Builder()
-            .url("${config.httpBaseUrl()}/api/debug/dumps")
+            .url(buildApiUrl(config, "api", "debug", "dumps"))
             .withAuth(config)
             .post(json.toRequestBody(jsonMediaType))
             .build()
@@ -532,7 +582,7 @@ open class AgentsTermApiClient(
             }
         }
 
-        return client.newWebSocket(
+        return httpClient.newWebSocket(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
