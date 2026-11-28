@@ -196,8 +196,17 @@ class DaemonChangeCheckTest(unittest.TestCase):
             "GITHUB_STEP_SUMMARY": str(summary_file),
             "DAEMON_BUILD_HASH_SCRIPT": str(self.hash_script),
             "RELEASE_SIGNING_PUBKEY_FILE": str(self.signing_pub_path),
-            **extra_env,
         }
+        for key in (
+            "GITHUB_REF",
+            "EVENT_NAME",
+            "PR_BASE_SHA",
+            "MERGE_GROUP_BASE_SHA",
+            "PUSH_BEFORE_SHA",
+            "FORCE_DAEMON_TESTS",
+        ):
+            env.pop(key, None)
+        env.update(extra_env)
         proc = subprocess.run(
             [str(SCRIPT)],
             cwd=self.repo,
@@ -299,12 +308,6 @@ class DaemonChangeCheckTest(unittest.TestCase):
                 self.assertEqual(outputs["run_android_build"], "true")
 
     def test_main_release_runs_always_compile_fresh_daemon_binaries(self) -> None:
-        gh_log = self.tmp / "gh-called"
-        _write_executable(
-            self.fake_bin / "gh",
-            f'#!/usr/bin/env bash\necho "$@" >> "{gh_log}"\nexit 99\n',
-        )
-
         cases = (
             ("push_main", {"EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "PUSH_BEFORE_SHA": self.base_sha}),
             ("push_unset_ref", {"EVENT_NAME": "push", "PUSH_BEFORE_SHA": self.base_sha}),
@@ -312,6 +315,11 @@ class DaemonChangeCheckTest(unittest.TestCase):
         )
         for label, extra_env in cases:
             with self.subTest(case=label):
+                gh_log = self.tmp / f"gh-called-{label}"
+                _write_executable(
+                    self.fake_bin / "gh",
+                    f'#!/usr/bin/env bash\necho "$@" >> "{gh_log}"\nexit 99\n',
+                )
                 outputs, summary = self._run_script(**extra_env)
                 self.assertEqual(
                     outputs,
