@@ -26,11 +26,27 @@ BEST_EFFORT_ADB_COMMANDS: Tuple[Tuple[str, ...], ...] = (
     ("adb", "shell", "wm", "dismiss-keyguard"),
 )
 
+TRANSIENT_ADB_SYNC_MARKERS: Tuple[str, ...] = (
+    "com.android.ddmlib.SyncException",
+    "Error during Sync:",
+    "AdbCommandRejectedException: device offline",
+)
+
 
 def prepare_device() -> None:
     """Suppress system dialogs and dismiss the keyguard on the connected device or emulator."""
     for cmd in BEST_EFFORT_ADB_COMMANDS:
         subprocess.run(list(cmd), check=False)
+
+
+def wait_for_device(timeout_seconds: int = 60) -> None:
+    """Wait for ADB to reconnect to the emulator after a transient transport drop."""
+    subprocess.run(["adb", "wait-for-device"], check=False, timeout=timeout_seconds)
+
+
+def is_transient_adb_sync_error(log_text: str) -> bool:
+    """Return True when Gradle failed due to a transient ADB/UTP file-pull or offline transport drop."""
+    return any(marker in log_text for marker in TRANSIENT_ADB_SYNC_MARKERS)
 
 
 def _clean_previous_outputs(repo_root: Path) -> None:
@@ -66,12 +82,15 @@ def _publish_allure_results(junit_dir: Path, allure_dir: Path) -> int:
 def build_gradle_command(
     *,
     suppress_emulator_error: bool = True,
+    disable_profiling: bool = True,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for running `:microbenchmark:connectedReleaseAndroidTest`."""
     cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", MICROBENCHMARK_TASK, "--rerun"]
     if suppress_emulator_error:
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR")
+    if disable_profiling:
+        cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.profiling.mode=None")
     cmd.extend(extra_gradle_args)
     return cmd
 
@@ -80,19 +99,34 @@ def run_android_microbenchmark(
     extra_gradle_args: Sequence[str] = (),
     *,
     suppress_emulator_error: bool = True,
+    disable_profiling: bool = True,
     repo_root: Path = Path("."),
 ) -> int:
     """Acquire the VM-wide emulator lock, run microbenchmarks, emit Allure XML, and verify JSON output."""
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
-        prepare_device()
-        _clean_previous_outputs(repo_root)
-        log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
         cmd = build_gradle_command(
             suppress_emulator_error=suppress_emulator_error,
+            disable_profiling=disable_profiling,
             extra_gradle_args=extra_gradle_args,
         )
-        code, _ = stream_command(cmd, log_path=log_path, cwd=repo_root)
+        log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
+        code = 1
+        for attempt in (1, 2):
+            prepare_device()
+            _clean_previous_outputs(repo_root)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            code, log_text = stream_command(cmd, log_path=log_path, cwd=repo_root)
+            if code == 0:
+                break
+            if attempt == 1 and is_transient_adb_sync_error(log_text):
+                print(
+                    "Transient ADB sync/offline error during microbenchmark output pull; "
+                    "waiting for device and retrying once.",
+                    file=sys.stderr,
+                )
+                wait_for_device()
+                continue
+            break
         _publish_allure_results(
             repo_root / MICROBENCHMARK_JUNIT_DIR,
             repo_root / MICROBENCHMARK_ALLURE_DIR,
@@ -118,8 +152,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Do not pass androidx.benchmark.suppressErrors=EMULATOR (for physical devices).",
     )
+    parser.add_argument(
+        "--enable-profiling",
+        action="store_true",
+        help="Allow default Jetpack Benchmark profiling instead of passing profiling.mode=None.",
+    )
     args, extra = parser.parse_known_args(list(argv) if argv is not None else None)
     return run_android_microbenchmark(
         extra_gradle_args=extra,
         suppress_emulator_error=not args.no_suppress_emulator,
+        disable_profiling=not args.enable_profiling,
     )
