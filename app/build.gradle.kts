@@ -251,6 +251,9 @@ android {
         getByName("main") {
             jniLibs.directories.add(layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path)
         }
+        getByName("androidTest") {
+            setRoot("src/test/integration")
+        }
     }
     testOptions {
         unitTests {
