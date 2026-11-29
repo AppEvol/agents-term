@@ -71,6 +71,7 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.markdown.ChatMarkdownBlock
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.MessageSkillsRow
 import com.appevol.agentsterm.ui.HtmlArtifactCard
@@ -80,9 +81,7 @@ import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.MarkdownStyle
-import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownBlock
-import com.appevol.agentsterm.ui.markdown.contentType
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -138,10 +137,10 @@ private sealed interface ChatFeedItem {
 
     data class MarkdownBlock(
         override val key: String,
-        val block: MdBlock,
+        val block: ChatMarkdownBlock,
         val isFirstInSegment: Boolean,
     ) : ChatFeedItem {
-        override val contentType: String get() = block.contentType()
+        override val contentType: String get() = block.contentType
         override val addMessageGap: Boolean get() = false
     }
 

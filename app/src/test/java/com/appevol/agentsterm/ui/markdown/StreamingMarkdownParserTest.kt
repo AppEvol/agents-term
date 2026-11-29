@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import com.appevol.agentsterm.markdown.ChatMarkdownBlock
+import com.appevol.agentsterm.markdown.ChatMarkdownDocument
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -231,7 +233,7 @@ class StreamingMarkdownParserTest {
     @Test
     fun asyncSessionParsesSmallDocsSyncAndCoalescesLargeBackgroundParsesWithMonotonicRevisions() = runTest {
         val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val commits = mutableListOf<List<MdBlock>>()
+        val commits = mutableListOf<List<ChatMarkdownBlock>>()
         val session = AsyncMarkdownSession(
             scope = this,
             parseDispatcher = bgDispatcher,
@@ -243,7 +245,7 @@ class StreamingMarkdownParserTest {
         val small = "# Small\n\nShort reply."
         val smallBlocks = session.requestBlocks(small, isStreaming = false)
         session.launchIfNeeded()
-        assertEquals(MarkdownParser.parse(small), smallBlocks)
+        assertEquals(listOf("# Small", "Short reply."), smallBlocks.sources())
         assertEquals(0, session.asyncDispatchCount)
         assertTrue(commits.isEmpty())
 
@@ -263,8 +265,22 @@ class StreamingMarkdownParserTest {
         advanceUntilIdle()
 
         assertEquals(1, commits.size)
-        assertEquals(MarkdownParser.parse(large3), session.blocks)
-        assertEquals(MarkdownParser.parse(large3), commits.single())
+        assertEquals(listOf(large3), session.blocks.sources())
+        assertEquals(session.blocks, commits.single())
+    }
+
+    @Test
+    fun upstreamAcceptsCumulativeUpdatesAndResetsAfterReplacement() {
+        val document = ChatMarkdownDocument()
+        val prefix = "A paragraph.\n\n"
+        document.update(prefix, true)
+        val growing = prefix + "```sh\necho hello"
+        assertEquals(listOf("A paragraph.", "```sh\necho hello"), document.update(growing, true).sources())
+        val closed = growing + "\n```"
+        assertEquals(document.update(closed, true).sources(), document.update(closed, false).sources())
+        document.update(closed, true)
+        assertEquals(listOf("Replacement"), document.update("Replacement", true).sources())
+        assertTrue(document.update("", false).isEmpty())
     }
 
     @Test
@@ -298,11 +314,16 @@ class StreamingMarkdownParserTest {
 
             assertTrue("Timed out waiting for async markdown commit", committed.await(5, TimeUnit.SECONDS))
             assertSame(ownerThreadRef.get(), observedCommitThread.get())
-            assertEquals(MarkdownParser.parse(largeDoc), session.blocks)
+            assertEquals(largeDoc.split("\n\n"), session.blocks.sources())
         } finally {
             ownerScope.cancel()
             ownerDispatcher.close()
             ownerExecutor.shutdownNow()
         }
     }
+}
+
+private fun List<ChatMarkdownBlock>.sources(): List<String> = map { block ->
+    val node = checkNotNull(block.state).node
+    block.source.substring(node.startOffset, node.endOffset)
 }

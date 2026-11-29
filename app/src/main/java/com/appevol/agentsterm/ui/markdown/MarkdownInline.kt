@@ -82,7 +82,7 @@ internal class InlineTextStyle(
 
 private val webSchemes = listOf("https://", "http://", "mailto:")
 
-private fun isWebUrl(url: String): Boolean = webSchemes.any { url.startsWith(it, ignoreCase = true) }
+internal fun isWebUrl(url: String): Boolean = webSchemes.any { url.startsWith(it, ignoreCase = true) }
 
 /** `file:///abs/path#L10-L20` → `/abs/path`; other non-web targets are returned as-is. */
 internal fun vmPathFromLink(url: String): String {
@@ -135,7 +135,7 @@ private fun AnnotatedString.Builder.appendBreakableCode(code: String) {
     }
 }
 
-private fun AnnotatedString.Builder.appendCode(code: String, style: InlineTextStyle) {
+internal fun AnnotatedString.Builder.appendCode(code: String, style: InlineTextStyle) {
     if (code.isEmpty()) return
     val pad = SpanStyle(fontFamily = MarkdownMonoFont, fontSize = CHIP_PAD_EM.em)
     pushStringAnnotation(INLINE_CODE_TAG, "")

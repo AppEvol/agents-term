@@ -3,6 +3,7 @@ package com.appevol.agentsterm.benchmark
 import androidx.benchmark.junit4.BenchmarkRule
 import androidx.benchmark.junit4.measureRepeated
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.appevol.agentsterm.markdown.ChatMarkdownDocument
 import com.appevol.agentsterm.ui.markdown.MarkdownParser
 import com.appevol.agentsterm.ui.markdown.StreamingMarkdownState
 import org.junit.Rule
@@ -42,6 +43,28 @@ class MarkdownMicrobenchmark {
             for (prefix in prefixes) {
                 state.update(prefix, isStreaming = true)
             }
+        }
+    }
+
+    @Test
+    fun upstreamParseRichChatReply() {
+        benchmarkRule.measureRepeated { ChatMarkdownDocument().update(RICH_CHAT_REPLY, false) }
+    }
+
+    @Test
+    fun upstreamStreamIncrementalTail() {
+        benchmarkRule.measureRepeated {
+            val document = ChatMarkdownDocument()
+            STREAMING_CHUNKS.forEach { document.update(it, true) }
+            document.update(STREAMING_CHUNKS.last(), false)
+        }
+    }
+
+    @Test
+    fun upstreamStreamOpenFence() {
+        benchmarkRule.measureRepeated {
+            val document = ChatMarkdownDocument()
+            OPEN_FENCE_PREFIXES.forEach { document.update(it, true) }
         }
     }
 

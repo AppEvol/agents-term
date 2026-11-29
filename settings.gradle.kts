@@ -27,3 +27,4 @@ rootProject.name = "AgentsTerm"
 include(":app")
 include(":core-markdown")
 include(":microbenchmark")
+include(":markdown-renderer")

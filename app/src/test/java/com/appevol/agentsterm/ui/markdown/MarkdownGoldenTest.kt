@@ -80,7 +80,12 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
     val compose = createEmptyComposeRule()
 
     @Test
-    fun matchesGolden() {
+    fun matchesGolden() = capture(sampleDirectory = "markdown-prototype", upstream = true)
+
+    @Test
+    fun referenceMatchesGolden() = capture(sampleDirectory = "markdown", upstream = false)
+
+    private fun capture(sampleDirectory: String, upstream: Boolean) {
         // Taller than any sample, so the whole document is on screen and gets captured.
         RuntimeEnvironment.setQualifiers("w${viewport.widthDp}dp-h${WINDOW_HEIGHT_DP}dp-${viewport.dpi}dpi")
         RuntimeEnvironment.setFontScale(viewport.fontScale)
@@ -97,20 +102,20 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
                                 .background(MaterialTheme.colorScheme.background)
                                 .padding(16.dp),
                         ) {
-                            MarkdownText(markdown = markdown)
+                            if (upstream) MarkdownText(markdown = markdown) else ReferenceMarkdownLayout(markdown)
                         }
                     }
                 }
             }
             compose.onNodeWithTag(ROOT_TAG).captureRoboImage(
-                File(GOLDEN_DIR, "${sample}__${viewport.name.lowercase()}.png"),
+                File("$GOLDEN_DIR/$sampleDirectory", "${sample}__${viewport.name.lowercase()}.png"),
             )
         }
     }
 
     companion object {
         private const val ROOT_TAG = "markdown-golden-root"
-        private const val GOLDEN_DIR = "src/test/snapshots/markdown"
+        private const val GOLDEN_DIR = "src/test/snapshots"
         private const val WINDOW_HEIGHT_DP = 3000
 
         private val samples = listOf(

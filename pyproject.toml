@@ -1,6 +1,7 @@
 # Static checks for the Python test tools and scripts. Run via scripts/static-checks.sh.
 
 [tool.ruff]
+extend-exclude = ["third_party"]
 target-version = "py38"
 line-length = 120
 

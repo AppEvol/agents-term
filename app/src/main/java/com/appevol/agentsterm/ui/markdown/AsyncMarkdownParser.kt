@@ -14,6 +14,8 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
+import com.appevol.agentsterm.markdown.ChatMarkdownBlock
+import com.appevol.agentsterm.markdown.ChatMarkdownDocument
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Maximum estimated parse work (in characters) handled synchronously on the UI thread for exact
+ * Maximum estimated parse work (in source characters) handled synchronously on the UI thread for exact
  * first-frame height and zero frame lag. Larger static documents and large growing streaming
  * tails are dispatched off the UI thread with latest-wins coalescing and monotonic revisions.
  */
@@ -39,7 +41,7 @@ internal val LocalMarkdownParseDispatcher = staticCompositionLocalOf<CoroutineDi
 }
 
 /**
- * Threshold (in estimated parse chars) below which Markdown parses synchronously; tests can set
+ * Threshold (in source characters) below which Markdown parses synchronously; tests can set
  * this to `0` to force all non-empty parses onto [LocalMarkdownParseDispatcher].
  */
 internal val LocalMarkdownSyncParseThreshold = staticCompositionLocalOf {
@@ -53,10 +55,10 @@ internal data class MarkdownParseRequest(
 )
 
 /**
- * Coordinates synchronous small/O(1) parses with off-UI-thread parsing on [parseDispatcher] for
+ * Coordinates synchronous small parses with off-UI-thread parsing on [parseDispatcher] for
  * large static documents and large growing streaming blocks.
  *
- * Ownership of the underlying [StreamingMarkdownState] is strictly single-owner without blocking
+ * Ownership of the underlying [ChatMarkdownDocument] is strictly single-owner without blocking
  * locks on the UI thread:
  * - While [workerActive] is `false`, only the UI thread reads or mutates [state].
  * - While [workerActive] is `true`, only the single background drain coroutine mutates [state],
@@ -69,9 +71,9 @@ internal class AsyncMarkdownSession(
     private val scope: CoroutineScope,
     private val parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val syncThresholdChars: Int = DEFAULT_SYNC_PARSE_THRESHOLD_CHARS,
-    private val onAsyncCommit: (List<MdBlock>) -> Unit = {},
+    private val onAsyncCommit: (List<ChatMarkdownBlock>) -> Unit = {},
 ) {
-    private val state = StreamingMarkdownState()
+    private val state = ChatMarkdownDocument()
     private val latestRevision = AtomicLong(0L)
     private val pendingRequest = AtomicReference<MarkdownParseRequest?>(null)
 
@@ -79,35 +81,32 @@ internal class AsyncMarkdownSession(
     private var needsWorkerLaunch: Boolean = false
     private var workerJob: Job? = null
 
-    private var committedRevision: Long = 0L
     private var committedMarkdown: String = ""
     private var committedStreaming: Boolean = false
-    private var committedBlocks: List<MdBlock> = emptyList()
+    private var committedBlocks: List<ChatMarkdownBlock> = emptyList()
 
     /** Number of background parse dispatches triggered by this session; exposed for tests. */
     internal var asyncDispatchCount: Int = 0
         private set
 
-    val blocks: List<MdBlock>
+    val blocks: List<ChatMarkdownBlock>
         get() = committedBlocks
 
     /**
      * Returns blocks for `(markdown, isStreaming)`.
      *
-     * Small initial documents, small streaming tails, and O(1) open-fence appends run
+     * Small documents run
      * synchronously when no worker is active. Otherwise queues a latest-wins async request and
      * returns the most recently committed blocks until the background parse completes.
      */
-    fun requestBlocks(markdown: String, isStreaming: Boolean): List<MdBlock> {
-        if (markdown == committedMarkdown && isStreaming == committedStreaming) {
+    fun requestBlocks(markdown: String, isStreaming: Boolean): List<ChatMarkdownBlock> {
+        val idle = !workerActive && !needsWorkerLaunch
+        if (idle && markdown == committedMarkdown && isStreaming == committedStreaming) {
             return committedBlocks
         }
-        if (!workerActive &&
-            (markdown.isEmpty() || state.estimatedWorkChars(markdown, isStreaming) <= syncThresholdChars)
-        ) {
-            val rev = latestRevision.incrementAndGet()
+        if (idle && markdown.length <= syncThresholdChars) {
+            latestRevision.incrementAndGet()
             val result = state.update(markdown, isStreaming)
-            committedRevision = rev
             committedMarkdown = markdown
             committedStreaming = isStreaming
             committedBlocks = result
@@ -154,8 +153,7 @@ internal class AsyncMarkdownSession(
                     state.update(request.markdown, request.isStreaming)
                 }
             } ?: continue
-            if (request.revision >= committedRevision) {
-                committedRevision = request.revision
+            if (request.revision == latestRevision.get()) {
                 committedMarkdown = request.markdown
                 committedStreaming = request.isStreaming
                 committedBlocks = parsed
@@ -180,7 +178,7 @@ internal class AsyncMarkdownSession(
 internal fun rememberParsedMarkdownBlocks(
     markdown: String,
     isStreaming: Boolean,
-): List<MdBlock> {
+): List<ChatMarkdownBlock> {
     val scope = rememberCoroutineScope()
     val dispatcher = LocalMarkdownParseDispatcher.current
     val syncThreshold = LocalMarkdownSyncParseThreshold.current
@@ -208,7 +206,7 @@ internal fun rememberParsedMarkdownBlocks(
 
 /**
  * Per-tab cache of parsed Markdown blocks and assistant display blocks used by `ChatScreen` to
- * virtualize top-level [MdBlock]s directly in the chat `LazyColumn`.
+ * virtualize top-level [ChatMarkdownBlock]s directly in the chat `LazyColumn`.
  */
 internal class ChatMarkdownCache(
     private val scope: CoroutineScope,
@@ -238,7 +236,7 @@ internal class ChatMarkdownCache(
         return computed
     }
 
-    fun blocksFor(key: String, markdown: String, isStreaming: Boolean): List<MdBlock> {
+    fun blocksFor(key: String, markdown: String, isStreaming: Boolean): List<ChatMarkdownBlock> {
         val session = sessions.getOrPut(key) {
             AsyncMarkdownSession(
                 scope = scope,

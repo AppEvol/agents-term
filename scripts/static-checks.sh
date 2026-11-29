@@ -120,6 +120,8 @@ run() { # run <name> <command...>
 kotlin_sources=(
   'app/src/**/*.kt'
   'core-markdown/src/**/*.kt'
+  'markdown-renderer/src/**/*.kt'
+  'markdown-renderer/*.kts'
   '*.kts'
   'app/*.kts'
   'core-markdown/*.kts'
@@ -143,7 +145,7 @@ run "ty (Python type checking)" "$venv/bin/ty" check --error-on-warning
 run "vulture (Python dead code)" "$venv/bin/vulture"
 run "ktlint (Kotlin formatting, import order)" "$ktlint" "${kotlin_sources[@]}"
 run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
-  --input app/src,core-markdown/src \
+  --input app/src,core-markdown/src,markdown-renderer/src \
   --build-upon-default-config \
   --config config/detekt/detekt.yml \
   --baseline config/detekt/baseline.xml

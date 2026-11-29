@@ -1,0 +1,2 @@
+- The prototype branch renders Android chat with Mike Penz’s Multiplatform Markdown Renderer, built from a pinned Git submodule.
+- Chat keeps one list item per block, VM file-link handling, selectable inline commands and copyable code cards. [#257](https://github.com/AppEvol/agents-term/issues/257)

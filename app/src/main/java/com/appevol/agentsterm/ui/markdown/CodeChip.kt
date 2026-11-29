@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +86,17 @@ internal fun MarkdownInlineText(
     textAlign: TextAlign = TextAlign.Start,
 ) {
     val text = remember(content, style.inline) { buildInlineText(content, style.inline) }
+    ChipText(text, textStyle, style, modifier, textAlign)
+}
+
+@Composable
+internal fun ChipText(
+    text: AnnotatedString,
+    textStyle: TextStyle,
+    style: MarkdownStyle,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Start,
+) {
     val hasCode = remember(text) { text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length).isNotEmpty() }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val path = remember { Path() }

@@ -151,6 +151,16 @@ class MarkdownInlineTest {
     }
 
     @Test
+    fun tappingVmFileLinkCopiesDecodedPath() {
+        compose.setContent {
+            AgentsTermTheme { MarkdownText(markdown = "[source](file:///tmp/a%20b.kt#L12)") }
+        }
+        compose.onNodeWithText("source").performFirstLinkClick()
+        val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+        assertEquals("/tmp/a b.kt", clipboard.primaryClip?.getItemAt(0)?.text)
+    }
+
+    @Test
     fun tappingWebLinkOpensUrl() {
         val opened = mutableListOf<String>()
         compose.setContent {
