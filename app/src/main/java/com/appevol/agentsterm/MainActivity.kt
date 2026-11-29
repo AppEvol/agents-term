@@ -19,8 +19,8 @@ import com.appevol.agentsterm.data.ForegroundActivityTracker
 import com.appevol.agentsterm.data.ScreenCaptureConsent
 import com.appevol.agentsterm.data.ScreenCaptureConsentHost
 import com.appevol.agentsterm.ui.AgentsTermApp
-import com.appevol.agentsterm.ui.LocalAttachmentImages
 import com.appevol.agentsterm.ui.MainViewModel
+import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 

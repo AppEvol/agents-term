@@ -23,7 +23,8 @@ import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
-import com.appevol.agentsterm.ui.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -76,9 +77,6 @@ class ChatToolCallsUiTest {
                     messages = listOf(message),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -135,9 +133,6 @@ class ChatToolCallsUiTest {
                     messages = listOf(message),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -201,9 +196,6 @@ class ChatToolCallsUiTest {
                     messages = listOf(current),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -282,9 +274,6 @@ class ChatToolCallsUiTest {
                     messages = listOf(current),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -361,9 +350,6 @@ class ChatToolCallsUiTest {
                         messages = listOf(current),
                         isLoading = false,
                         isConnected = true,
-                        onSendMessage = {},
-                        onInterrupt = {},
-                        onRetryFullAccess = {},
                     )
                 }
             }
@@ -431,9 +417,6 @@ class ChatToolCallsUiTest {
                     messages = listOf(message),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -468,9 +451,6 @@ class ChatToolCallsUiTest {
                     messages = listOf(message),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -513,9 +493,9 @@ class ChatToolCallsUiTest {
                     messages = currentMessages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = { retried++ },
+                    actions = ChatWorkspaceActions(
+                        onRetryFullAccess = { retried++ },
+                    ),
                 )
             }
         }

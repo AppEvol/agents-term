@@ -95,8 +95,6 @@ import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.AppUpdateUiState
-import com.appevol.agentsterm.ui.ChatWorkspace
-import com.appevol.agentsterm.ui.ComposerAttachments
 import com.appevol.agentsterm.ui.DaemonAutoRollbackBanner
 import com.appevol.agentsterm.ui.DaemonBreakglassRecoveryBanner
 import com.appevol.agentsterm.ui.DaemonUpdateActions
@@ -108,6 +106,9 @@ import com.appevol.agentsterm.ui.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.TabDrawerContent
 import com.appevol.agentsterm.ui.TabSidebarBody
 import com.appevol.agentsterm.ui.TabStatusDot
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
+import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.newTabButtonLabel
 import com.appevol.agentsterm.ui.rememberThroughputLabels
 import com.appevol.agentsterm.ui.sidebarColor
@@ -951,6 +952,17 @@ private fun ActiveTabChatContent(
     } else {
         fallbackMessages
     }
+    val workspaceChatActions = remember(tab.agent, onOpenModelPicker, chatActions) {
+        ChatWorkspaceActions(
+            onOpenModelPicker = onOpenModelPicker,
+            onSendMessage = chatActions.onSendMessage,
+            onSendStdin = if (tab.agent == "shell") chatActions.onSendStdin else null,
+            onInterrupt = chatActions.onInterrupt,
+            onForceInterrupt = chatActions.onForceInterrupt,
+            onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
+            onRetryFullAccess = chatActions.onRetryFullAccess,
+        )
+    }
     ChatWorkspace(
         throughput = throughput,
         tab = tab,
@@ -958,16 +970,10 @@ private fun ActiveTabChatContent(
         messages = messages,
         isLoading = isLoading,
         isConnected = isConnected,
+        modifier = modifier,
+        actions = workspaceChatActions,
         modelLabel = modelLabel,
         hasCustomModel = hasCustomModel,
-        onOpenModelPicker = onOpenModelPicker,
-        onSendMessage = chatActions.onSendMessage,
-        onSendStdin = if (tab.agent == "shell") chatActions.onSendStdin else null,
-        onInterrupt = chatActions.onInterrupt,
-        onForceInterrupt = chatActions.onForceInterrupt,
-        onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
-        onRetryFullAccess = chatActions.onRetryFullAccess,
-        modifier = modifier,
         attachments = attachments,
     )
 }

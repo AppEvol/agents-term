@@ -17,7 +17,8 @@ import androidx.compose.ui.test.performTextInput
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.UsageStats
-import com.appevol.agentsterm.ui.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -74,9 +75,6 @@ class ShellTranscriptTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -120,9 +118,6 @@ class ShellTranscriptTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -171,9 +166,6 @@ class ShellTranscriptTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -199,10 +191,10 @@ class ShellTranscriptTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = { queuedMessages.add(it) },
-                    onSendStdin = { data, eof -> stdinCalls.add(data to eof) },
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onSendMessage = { queuedMessages.add(it) },
+                        onSendStdin = { data, eof -> stdinCalls.add(data to eof) },
+                    ),
                 )
             }
         }
@@ -257,10 +249,9 @@ class ShellTranscriptTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onSendStdin = { _, _ -> },
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onSendStdin = { _, _ -> },
+                    ),
                 )
             }
         }
@@ -304,10 +295,9 @@ class ShellTranscriptTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onSendStdin = { _, _ -> },
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onSendStdin = { _, _ -> },
+                    ),
                 )
             }
         }

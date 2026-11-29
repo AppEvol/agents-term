@@ -15,7 +15,8 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.ui.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -95,9 +96,6 @@ class ChatScrollUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -137,9 +135,6 @@ class ChatScrollUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -202,9 +197,6 @@ class ChatScrollUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -247,9 +239,6 @@ class ChatScrollUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -298,16 +287,16 @@ class ChatScrollUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = { text ->
-                        messages = messages + ChatMessage(
-                            id = "u_new",
-                            tabId = testTab.id,
-                            role = "user",
-                            text = text,
-                        )
-                    },
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onSendMessage = { text ->
+                            messages = messages + ChatMessage(
+                                id = "u_new",
+                                tabId = testTab.id,
+                                role = "user",
+                                text = text,
+                            )
+                        },
+                    ),
                 )
             }
         }

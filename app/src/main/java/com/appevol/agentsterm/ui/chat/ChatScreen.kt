@@ -1,0 +1,999 @@
+package com.appevol.agentsterm.ui.chat
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AssistantDisplayBlock
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.DeniedAction
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.ui.ThinkingRobotIndicator
+import com.appevol.agentsterm.ui.WorkingPulseDots
+import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
+import com.appevol.agentsterm.ui.markdown.MarkdownStyle
+import com.appevol.agentsterm.ui.markdown.MdBlock
+import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownBlock
+import com.appevol.agentsterm.ui.markdown.contentType
+import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
+import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+private const val CHAT_BOTTOM_SENTINEL_KEY = "__chat_bottom_sentinel__"
+
+@Immutable
+data class ChatWorkspaceActions(
+    val onOpenModelPicker: (() -> Unit)? = null,
+    val onSendMessage: (String) -> Unit = {},
+    val onSendStdin: ((data: String?, eof: Boolean) -> Unit)? = null,
+    val onInterrupt: () -> Unit = {},
+    val onForceInterrupt: ((String?) -> Unit)? = null,
+    val onRemoveQueuedMessage: (String) -> Unit = {},
+    val onRetryFullAccess: () -> Unit = {},
+)
+
+private sealed interface ChatFeedItem {
+    val key: String
+    val contentType: String
+    val addMessageGap: Boolean
+
+    data class UserMessage(
+        override val key: String,
+        override val addMessageGap: Boolean,
+        val message: ChatMessage,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "user_message"
+    }
+
+    data class AssistantHeader(
+        override val key: String,
+        override val addMessageGap: Boolean,
+        val isStreaming: Boolean,
+        val model: String?,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "assistant_header"
+    }
+
+    data class AssistantThinking(
+        override val key: String,
+        val thinking: String,
+        val isStreaming: Boolean,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "assistant_thinking"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class MarkdownBlock(
+        override val key: String,
+        val block: MdBlock,
+        val isFirstInSegment: Boolean,
+    ) : ChatFeedItem {
+        override val contentType: String get() = block.contentType()
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class ToolRun(
+        override val key: String,
+        val toolCalls: List<ToolCallItem>,
+        val isLive: Boolean,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "tool_run"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class StreamingActivity(
+        override val key: String,
+        val statusDetail: String?,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "streaming_activity"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class EmptyAssistantResponse(
+        override val key: String,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "assistant_empty"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class BlockedPermissions(
+        override val key: String,
+        val deniedActions: List<DeniedAction>,
+        val deniedUnderFullAccess: Boolean,
+        val canRetryWithFullAccess: Boolean,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "blocked_permissions"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class AssistantError(
+        override val key: String,
+        val error: String,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "assistant_error"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class AssistantInterrupted(
+        override val key: String,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "assistant_interrupted"
+        override val addMessageGap: Boolean get() = false
+    }
+
+    data class AssistantFooter(
+        override val key: String,
+        val messageId: String,
+        val text: String,
+        val usageSummary: String?,
+        val model: String?,
+        val exitCode: Int? = null,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "assistant_footer"
+        override val addMessageGap: Boolean get() = false
+    }
+}
+
+private fun buildChatFeedItems(
+    tab: TabRecord,
+    messages: List<ChatMessage>,
+    markdownCache: ChatMarkdownCache,
+): List<ChatFeedItem> {
+    if (messages.isEmpty()) return emptyList()
+    val items = ArrayList<ChatFeedItem>(messages.size * 4)
+    messages.forEachIndexed { msgIndex, msg ->
+        val addMessageGap = msgIndex > 0
+        if (msg.role == "user") {
+            items.add(ChatFeedItem.UserMessage(key = "${msg.id}:user", addMessageGap = addMessageGap, message = msg))
+        } else {
+            items.appendAssistantFeedItems(
+                tab = tab,
+                message = msg,
+                addMessageGap = addMessageGap,
+                isLatestMessage = msgIndex == messages.lastIndex,
+                markdownCache = markdownCache,
+            )
+        }
+    }
+    return items
+}
+
+private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
+    tab: TabRecord,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    markdownCache: ChatMarkdownCache,
+) {
+    val isStreaming = message.status == "streaming"
+    add(
+        ChatFeedItem.AssistantHeader(
+            key = "${message.id}:header",
+            model = message.model,
+            addMessageGap = addMessageGap,
+            isStreaming = isStreaming,
+        ),
+    )
+    if (!message.thinking.isNullOrBlank()) {
+        add(
+            ChatFeedItem.AssistantThinking(
+                key = "${message.id}:thinking",
+                thinking = message.thinking,
+                isStreaming = isStreaming,
+            ),
+        )
+    }
+    appendAssistantBodyItems(this, tab, message, isStreaming, markdownCache)
+    appendAssistantStatusAndFooter(this, tab, message, isStreaming, isLatestMessage)
+}
+
+private fun appendAssistantBodyItems(
+    items: MutableList<ChatFeedItem>,
+    tab: TabRecord,
+    message: ChatMessage,
+    isStreaming: Boolean,
+    markdownCache: ChatMarkdownCache,
+) {
+    val displayBlocks = markdownCache.displayBlocksFor(message)
+    if (displayBlocks.isNotEmpty()) {
+        appendAssistantDisplayBlocks(items, message, displayBlocks, isStreaming, markdownCache)
+        return
+    }
+    if (!message.thinking.isNullOrBlank()) return
+    if (isStreaming) {
+        items.add(ChatFeedItem.StreamingActivity(key = "${message.id}:activity", statusDetail = tab.statusDetail))
+    } else if (isEmptyAssistantResponse(message)) {
+        items.add(ChatFeedItem.EmptyAssistantResponse(key = "${message.id}:empty"))
+    }
+}
+
+private fun isEmptyAssistantResponse(message: ChatMessage): Boolean {
+    if (message.status != "complete") return false
+    return message.error.isNullOrBlank() && message.deniedActions.isEmpty() && message.exitCode == null
+}
+
+internal fun shouldShowAssistantErrorBanner(message: ChatMessage): Boolean {
+    val error = message.error?.trim().orEmpty()
+    if (error.isEmpty()) return false
+    val exitCode = message.exitCode
+    if (exitCode != null && exitCode != 0 && error == "Exited with code $exitCode") {
+        return false
+    }
+    return true
+}
+
+private fun appendAssistantStatusAndFooter(
+    items: MutableList<ChatFeedItem>,
+    tab: TabRecord,
+    message: ChatMessage,
+    isStreaming: Boolean,
+    isLatestMessage: Boolean,
+) {
+    if (message.deniedActions.isNotEmpty()) {
+        val effectivePermissionMode = message.permissionMode ?: tab.permissionMode
+        val deniedUnderFullAccess = effectivePermissionMode == "full-access"
+        val canRetryWithFullAccess = !deniedUnderFullAccess &&
+            isLatestMessage &&
+            !isStreaming &&
+            tab.status != "working"
+        items.add(
+            ChatFeedItem.BlockedPermissions(
+                key = "${message.id}:denied",
+                deniedActions = message.deniedActions,
+                deniedUnderFullAccess = deniedUnderFullAccess,
+                canRetryWithFullAccess = canRetryWithFullAccess,
+            ),
+        )
+    }
+    if (shouldShowAssistantErrorBanner(message)) {
+        items.add(ChatFeedItem.AssistantError(key = "${message.id}:error", error = message.error!!))
+    } else if (message.status == "interrupted") {
+        items.add(ChatFeedItem.AssistantInterrupted(key = "${message.id}:interrupted"))
+    }
+    val usageSummary = formatUsage(message.usage)
+    val hasFooterContent = message.text.isNotBlank() || usageSummary != null || message.exitCode != null
+    if (!isStreaming && hasFooterContent) {
+        items.add(
+            ChatFeedItem.AssistantFooter(
+                key = "${message.id}:footer",
+                messageId = message.id,
+                text = message.text,
+                usageSummary = usageSummary,
+                model = message.model,
+                exitCode = message.exitCode,
+            ),
+        )
+    }
+}
+
+private fun appendAssistantDisplayBlocks(
+    items: MutableList<ChatFeedItem>,
+    message: ChatMessage,
+    displayBlocks: List<AssistantDisplayBlock>,
+    isStreaming: Boolean,
+    markdownCache: ChatMarkdownCache,
+) {
+    displayBlocks.forEachIndexed { blockIndex, block ->
+        val isLastBlock = blockIndex == displayBlocks.lastIndex
+        when (block) {
+            is AssistantDisplayBlock.TextBlock -> {
+                val mdBlocks = markdownCache.blocksFor(
+                    key = "${message.id}:text:$blockIndex",
+                    markdown = block.text,
+                    isStreaming = isStreaming && isLastBlock,
+                )
+                mdBlocks.forEachIndexed { mdIndex, mdBlock ->
+                    items.add(
+                        ChatFeedItem.MarkdownBlock(
+                            key = "${message.id}:text:$blockIndex:md:$mdIndex",
+                            block = mdBlock,
+                            isFirstInSegment = mdIndex == 0,
+                        ),
+                    )
+                }
+            }
+
+            is AssistantDisplayBlock.ToolRunBlock -> {
+                // One item for a run of any length, keyed by its first call, so the card grows in
+                // place when a second call joins instead of being swapped.
+                items.add(
+                    ChatFeedItem.ToolRun(
+                        key = "${message.id}:tool:${block.toolCalls.first().id}",
+                        toolCalls = block.toolCalls,
+                        isLive = isStreaming && isLastBlock,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ChatWorkspace(
+    tab: TabRecord,
+    messages: List<ChatMessage>,
+    isLoading: Boolean,
+    isConnected: Boolean,
+    modifier: Modifier = Modifier,
+    actions: ChatWorkspaceActions = ChatWorkspaceActions(),
+    modelLabel: String? = null,
+    hasCustomModel: Boolean = false,
+    attachments: ComposerAttachments? = null,
+    draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
+    throughput: Map<String, String> = emptyMap(),
+    keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
+) {
+    val listState = rememberSaveable(tab.id, saver = LazyListState.Saver) {
+        LazyListState()
+    }
+    val scope = rememberCoroutineScope()
+    val parseDispatcher = LocalMarkdownParseDispatcher.current
+    val syncParseThreshold = LocalMarkdownSyncParseThreshold.current
+    val markdownCache = remember(tab.id, scope, parseDispatcher, syncParseThreshold) {
+        ChatMarkdownCache(
+            scope = scope,
+            parseDispatcher = parseDispatcher,
+            syncThresholdChars = syncParseThreshold,
+        )
+    }
+    DisposableEffect(markdownCache) {
+        onDispose { markdownCache.cancelAll() }
+    }
+    val markdownStyle = rememberMarkdownStyle(MaterialTheme.colorScheme.onSurface)
+    val feedItems = remember(messages, tab.status, tab.statusDetail, tab.permissionMode, markdownCache.commitVersion) {
+        buildChatFeedItems(
+            tab = tab,
+            messages = messages,
+            markdownCache = markdownCache,
+        )
+    }
+    SideEffect {
+        markdownCache.flushPending(messages.mapTo(HashSet(messages.size)) { it.id })
+    }
+    val isWorking = tab.status == "working"
+    val showShellStdinControls = tab.agent == "shell" && isWorking && actions.onSendStdin != null
+    var shellComposerMode by remember(tab.id) { mutableStateOf(ShellComposerMode.QUEUE) }
+    LaunchedEffect(tab.id, isWorking) {
+        if (!isWorking) {
+            shellComposerMode = ShellComposerMode.QUEUE
+        }
+    }
+    val isShellStdinActive = showShellStdinControls && shellComposerMode == ShellComposerMode.STDIN
+    val forceInterruptAction = actions.onForceInterrupt ?: { actions.onInterrupt() }
+
+    val autoScroll = rememberChatAutoScrollState(
+        tabId = tab.id,
+        listState = listState,
+        messages = messages,
+        feedItemCount = feedItems.size,
+        markdownCommitVersion = markdownCache.commitVersion,
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(autoScroll.nestedScrollConnection)
+                    .testTag("chat_message_list"),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 14.dp,
+                    end = 16.dp,
+                    bottom = if (messages.isEmpty()) 14.dp else 0.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(
+                    items = feedItems,
+                    key = { it.key },
+                    contentType = { it.contentType },
+                ) { item ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (item.addMessageGap) Modifier.padding(top = 6.dp) else Modifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp),
+                        ) {
+                            ChatFeedItemContent(
+                                item = item,
+                                throughput = throughput,
+                                tab = tab,
+                                markdownStyle = markdownStyle,
+                                onRetryFullAccess = actions.onRetryFullAccess,
+                            )
+                        }
+                    }
+                }
+                if (feedItems.isNotEmpty()) {
+                    item(key = CHAT_BOTTOM_SENTINEL_KEY, contentType = "bottom_sentinel") {
+                        Spacer(Modifier.height(7.dp))
+                    }
+                }
+            }
+
+            if (isLoading && messages.isEmpty()) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else if (messages.isEmpty()) {
+                EmptyChatState(
+                    tab = tab,
+                    onPickPrompt = { prompt ->
+                        if (isConnected && !isWorking) {
+                            actions.onSendMessage(prompt)
+                        } else {
+                            draft.setTextAndPlaceCursorAtEnd(prompt)
+                        }
+                    },
+                )
+            }
+
+            if (autoScroll.showScrollToBottom) {
+                SmallFloatingActionButton(
+                    onClick = autoScroll::scrollToBottom,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(14.dp)
+                        .testTag("scroll_to_bottom_fab"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = stringResource(R.string.scroll_to_bottom),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        val placeholder = when {
+            isShellStdinActive ->
+                stringResource(R.string.shell_stdin_placeholder)
+
+            isWorking && tab.agent == "shell" ->
+                stringResource(R.string.composer_queue_shell_placeholder)
+
+            isWorking ->
+                stringResource(R.string.composer_queue_agent_placeholder)
+
+            tab.agent == "shell" ->
+                stringResource(R.string.composer_shell_placeholder, tab.folderName)
+
+            else ->
+                stringResource(R.string.composer_agent_placeholder, tab.agentLabel)
+        }
+        val composerState = ChatComposerState(
+            tabId = tab.id,
+            placeholder = placeholder,
+            isWorking = isWorking,
+            isConnected = isConnected,
+            statusDetail = if (isWorking) tab.statusDetail else null,
+            queuedMessages = tab.queuedMessages,
+            modelLabel = modelLabel,
+            hasCustomModel = hasCustomModel,
+            showShellStdinControls = showShellStdinControls,
+            shellComposerMode = shellComposerMode,
+        )
+        val composerActions = ChatComposerActions(
+            onOpenModelPicker = actions.onOpenModelPicker,
+            onSelectShellMode = { shellComposerMode = it },
+            onSendEof = { actions.onSendStdin?.invoke(null, true) },
+            onSend = {
+                if (isShellStdinActive) {
+                    val rawText = draft.text.toString()
+                    draft.setTextAndPlaceCursorAtEnd("")
+                    autoScroll.onUserSentMessage()
+                    actions.onSendStdin("$rawText\n", false)
+                } else {
+                    val text = draft.text.toString().trim()
+                    if (text.isNotEmpty() || attachments?.hasReady == true) {
+                        draft.setTextAndPlaceCursorAtEnd("")
+                        autoScroll.onUserSentMessage()
+                        actions.onSendMessage(text)
+                    }
+                }
+            },
+            onForceInterrupt = { draftText ->
+                if (!draftText.isNullOrBlank()) {
+                    draft.setTextAndPlaceCursorAtEnd("")
+                }
+                forceInterruptAction(draftText)
+            },
+            onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
+        )
+
+        ChatComposer(
+            state = composerState,
+            draft = draft,
+            keyboard = keyboard,
+            actions = composerActions,
+            attachments = attachments,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EmptyChatState(
+    tab: TabRecord,
+    onPickPrompt: (String) -> Unit,
+) {
+    val suggestions = remember(tab.agent) {
+        if (tab.agent == "shell") {
+            listOf("git status", "ls -la", "git log -n 5 --oneline")
+        } else {
+            listOf(
+                "Summarize git status and recent commits",
+                "Explain the architecture of this repo",
+                "Run the test suite and report any issues",
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+            modifier = Modifier.size(60.dp),
+        ) {
+            Icon(
+                imageVector = if (tab.agent == "shell") Icons.Rounded.Terminal else Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = tab.agentLabel,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = tab.cwd,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = MonoFontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(22.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (prompt in suggestions) {
+                AssistChip(
+                    onClick = { onPickPrompt(prompt) },
+                    label = {
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = if (tab.agent == "shell") MonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserMessageBubble(message: ChatMessage) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (message.attachments.isNotEmpty()) {
+            MessageAttachmentsRow(
+                tabId = message.tabId,
+                attachments = message.attachments,
+                modifier = Modifier.widthIn(max = 320.dp),
+            )
+        }
+        // A message can be images only, in which case there is no text bubble to draw.
+        if (message.text.isNotBlank() || message.attachments.isEmpty()) {
+            Surface(
+                shape = themedCorner(20.dp, 20.dp, 6.dp, 20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.widthIn(max = 320.dp),
+            ) {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                )
+            }
+        }
+        if (message.text.isNotBlank()) {
+            MessageCopyButton(message.text, stringResource(R.string.action_copy_command))
+        }
+    }
+}
+
+@Composable
+private fun ChatFeedItemContent(
+    throughput: Map<String, String>,
+    item: ChatFeedItem,
+    tab: TabRecord,
+    markdownStyle: MarkdownStyle,
+    onRetryFullAccess: () -> Unit,
+) {
+    when (item) {
+        is ChatFeedItem.UserMessage -> UserMessageBubble(item.message)
+
+        is ChatFeedItem.AssistantHeader -> AssistantMessageHeader(
+            rate = throughput[item.model],
+            tab = tab,
+            isStreaming = item.isStreaming,
+        )
+
+        is ChatFeedItem.AssistantThinking -> ThinkingAccordionCard(
+            thinking = item.thinking,
+            isStreaming = item.isStreaming,
+        )
+
+        is ChatFeedItem.MarkdownBlock -> VirtualizedMarkdownBlock(
+            block = item.block,
+            isFirst = item.isFirstInSegment,
+            style = markdownStyle,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        is ChatFeedItem.ToolRun -> ToolCallRunCard(
+            toolCalls = item.toolCalls,
+            isLive = item.isLive,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        is ChatFeedItem.StreamingActivity -> AssistantStreamingActivity(statusDetail = item.statusDetail)
+
+        is ChatFeedItem.EmptyAssistantResponse -> Text(
+            text = stringResource(R.string.assistant_empty_response),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        is ChatFeedItem.BlockedPermissions -> BlockedPermissionCard(
+            agent = tab.agent,
+            deniedActions = item.deniedActions,
+            deniedUnderFullAccess = item.deniedUnderFullAccess,
+            canRetryWithFullAccess = item.canRetryWithFullAccess,
+            onRetryFullAccess = onRetryFullAccess,
+        )
+
+        is ChatFeedItem.AssistantError -> AssistantErrorBanner(error = item.error)
+
+        is ChatFeedItem.AssistantInterrupted -> Text(
+            text = stringResource(R.string.status_interrupted),
+            style = MaterialTheme.typography.labelSmall,
+            color = AppTheme.colors.warning,
+        )
+
+        is ChatFeedItem.AssistantFooter -> AssistantMessageFooter(
+            messageId = item.messageId,
+            text = item.text,
+            usageSummary = listOfNotNull(item.usageSummary, throughput[item.model]).joinToString(" · ").ifEmpty { null },
+            exitCode = item.exitCode,
+        )
+    }
+}
+
+@Composable
+private fun AssistantMessageHeader(
+    rate: String?,
+    tab: TabRecord,
+    isStreaming: Boolean,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier.size(26.dp),
+        ) {
+            Icon(
+                imageVector = if (tab.agent == "shell") Icons.Rounded.Terminal else Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(5.dp),
+            )
+        }
+        Text(
+            text = tab.agentLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (isStreaming) {
+            Surface(
+                shape = themedCorner(10.dp),
+                color = AppTheme.colors.info.copy(alpha = 0.14f),
+                modifier = Modifier.testTag("streaming_working_badge"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    WorkingPulseDots(
+                        color = AppTheme.colors.info,
+                        dotSize = 4.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.status_working_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.colors.info,
+                    )
+                }
+            }
+            if (rate != null) {
+                Text(
+                    text = rate,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantStreamingActivity(statusDetail: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .padding(vertical = 2.dp)
+            .testTag("streaming_activity_indicator"),
+    ) {
+        ThinkingRobotIndicator(
+            color = AppTheme.colors.info,
+            modifier = Modifier.size(width = 34.dp, height = 20.dp),
+        )
+        Text(
+            text = statusDetail?.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.status_working_fallback),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AssistantErrorBanner(error: String) {
+    Surface(
+        shape = themedCorner(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageFooter(
+    messageId: String,
+    text: String,
+    usageSummary: String?,
+    exitCode: Int? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (exitCode != null) {
+                ShellExitCodeBadge(
+                    messageId = messageId,
+                    exitCode = exitCode,
+                )
+            }
+            if (usageSummary != null) {
+                Text(
+                    text = usageSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = MonoFontFamily,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                )
+            } else if (exitCode == null) {
+                Spacer(Modifier.width(1.dp))
+            }
+        }
+        if (text.isNotBlank()) {
+            MessageCopyButton(text, stringResource(R.string.action_copy_message))
+        }
+    }
+}
+
+@Composable
+private fun MessageCopyButton(
+    text: String,
+    contentDescription: String,
+) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800)
+            copied = false
+        }
+    }
+
+    IconButton(
+        onClick = {
+            clipboard.setText(AnnotatedString(text))
+            copied = true
+        },
+    ) {
+        Icon(
+            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(16.dp),
+            tint = if (copied) AppTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ShellExitCodeBadge(
+    messageId: String,
+    exitCode: Int,
+) {
+    val isSuccess = exitCode == 0
+    val tint = if (isSuccess) AppTheme.colors.success else MaterialTheme.colorScheme.error
+    val containerColor = if (isSuccess) {
+        AppTheme.colors.success.copy(alpha = 0.14f)
+    } else {
+        MaterialTheme.colorScheme.errorContainer
+    }
+    Surface(
+        shape = themedCorner(8.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .semantics(mergeDescendants = true) {}
+            .testTag("shell_exit_code_$messageId"),
+    ) {
+        Text(
+            text = stringResource(R.string.shell_exit_code, exitCode),
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}
+
+private fun formatUsage(usage: UsageStats?): String? {
+    if (usage == null) return null
+    val parts = mutableListOf<String>()
+    if (usage.inputTokens != null || usage.outputTokens != null) {
+        val inTok = usage.inputTokens ?: 0
+        val outTok = usage.outputTokens ?: 0
+        parts.add("$inTok in · $outTok out")
+    }
+    if (usage.costUsd != null && usage.costUsd > 0.0) {
+        parts.add(String.format(Locale.US, "$%.4f", usage.costUsd))
+    }
+    if (usage.durationMs != null && usage.durationMs > 0L) {
+        parts.add(formatDuration(usage.durationMs))
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}

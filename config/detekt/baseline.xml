@@ -4,9 +4,6 @@
   <CurrentIssues>
     <ID>ComplexCondition:AndroidUiDriver.kt$AndroidUiDriver$text == null &amp;&amp; value == null &amp;&amp; description == null &amp;&amp; tag == null &amp;&amp; !clickable &amp;&amp; !longClickable &amp;&amp; !scrollable &amp;&amp; !editable</ID>
     <ID>ComplexCondition:AppUiControl.kt$AppUiController$x &lt; 0 || y &lt; 0 || x &gt;= snap.width || y &gt;= snap.height</ID>
-    <ID>ComplexCondition:ChatScreen.kt$(onOpenModelPicker != null &amp;&amp; !modelLabel.isNullOrBlank()) || !statusDetail.isNullOrBlank() || isHolding || showHoldHint</ID>
-    <ID>ComplexCondition:ChatScreen.kt$message.status == "complete" &amp;&amp; message.error.isNullOrBlank() &amp;&amp; message.deniedActions.isEmpty() &amp;&amp; message.thinking.isNullOrBlank()</ID>
-    <ID>ComplexCondition:ChatScreen.kt$pos.x &lt; -slop || pos.y &lt; -slop || pos.x &gt; size.width + slop || pos.y &gt; size.height + slop</ID>
     <ID>CyclomaticComplexMethod:AndroidUiDriver.kt$AndroidUiDriver$override suspend fun stroke(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, holdMs: Long): UiWindow</ID>
     <ID>CyclomaticComplexMethod:AppUiControl.kt$UiNode$fun toMap(): Map&lt;String, Any?&gt;</ID>
     <ID>CyclomaticComplexMethod:DebugSystemCollector.kt$suspend fun captureWindowScreenshotBase64(activity: Activity?): String?</ID>

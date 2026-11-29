@@ -106,17 +106,6 @@
         errorLine1="    modifier: Modifier = Modifier,"
         errorLine2="    ~~~~~~~~">
         <location
-            file="src/main/java/com/appevol/agentsterm/ui/ChatScreen.kt"
-            line="141"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="ModifierParameter"
-        message="Modifier parameter should be the first optional parameter"
-        errorLine1="    modifier: Modifier = Modifier,"
-        errorLine2="    ~~~~~~~~">
-        <location
             file="src/main/java/com/appevol/agentsterm/ui/TabDrawer.kt"
             line="98"
             column="5"/>
@@ -164,17 +153,6 @@
             file="src/main/res/xml/network_security_config.xml"
             line="4"
             column="45"/>
-    </issue>
-
-    <issue
-        id="AutoboxingStateCreation"
-        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
-        errorLine1="    var holdHintCounter by remember { mutableStateOf(0) }"
-        errorLine2="                                      ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/appevol/agentsterm/ui/ChatScreen.kt"
-            line="1152"
-            column="39"/>
     </issue>
 
     <issue

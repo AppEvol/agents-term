@@ -22,7 +22,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.ui.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -132,9 +132,6 @@ class ChatMarkdownVirtualizationUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -185,9 +182,6 @@ class ChatMarkdownVirtualizationUiTest {
                         messages = messages,
                         isLoading = false,
                         isConnected = true,
-                        onSendMessage = {},
-                        onInterrupt = {},
-                        onRetryFullAccess = {},
                     )
                 }
             }
@@ -233,9 +227,6 @@ class ChatMarkdownVirtualizationUiTest {
                         messages = messages,
                         isLoading = false,
                         isConnected = true,
-                        onSendMessage = {},
-                        onInterrupt = {},
-                        onRetryFullAccess = {},
                     )
                 }
             }

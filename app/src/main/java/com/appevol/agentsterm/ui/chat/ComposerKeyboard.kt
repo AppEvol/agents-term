@@ -1,4 +1,4 @@
-package com.appevol.agentsterm.ui
+package com.appevol.agentsterm.ui.chat
 
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Immutable
