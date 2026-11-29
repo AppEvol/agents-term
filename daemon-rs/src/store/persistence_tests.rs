@@ -130,19 +130,19 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
 fn model_throughput_survives_restart_without_tab_history() {
     let home = TestHome::new();
     let store = StateStore::open(home.files(), write_atomic_file);
-    store.record_throughput("codex", "example", 120, 2000, |rates| {
-        assert_eq!(rates[0]["tokensPerSecond"], 60.0);
-    });
+    let rates = store
+        .record_throughput("codex", "example", 120, 2000)
+        .expect("throughput sample should be recorded");
+    assert_eq!(rates[0]["tokensPerSecond"], 60.0);
     store.save_now().unwrap();
     assert!(home.files().root.join("model-throughput.json").is_file());
     assert!(!home.files().workspace_path().exists());
     assert!(!home.files().index_path().exists());
     let reopened = StateStore::open(home.files(), write_atomic_file);
-    reopened.with_throughput(|rates| {
-        assert_eq!(rates.len(), 1);
-        assert_eq!(rates[0]["model"], "example");
-        assert_eq!(rates[0]["tokensPerSecond"], 60.0);
-    });
+    let rates = reopened.throughput_rates();
+    assert_eq!(rates.len(), 1);
+    assert_eq!(rates[0]["model"], "example");
+    assert_eq!(rates[0]["tokensPerSecond"], 60.0);
 }
 
 #[test]
@@ -156,9 +156,7 @@ fn legacy_v1_throughput_file_is_discarded_and_rewritten_on_open() {
     )
     .unwrap();
     let store = StateStore::open(home.files(), write_atomic_file);
-    store.with_throughput(|rates| {
-        assert!(rates.is_empty());
-    });
+    assert!(store.throughput_rates().is_empty());
     store.save_now().unwrap();
     let rewritten: Value =
         serde_json::from_slice(&fs::read(files.throughput_path()).unwrap()).unwrap();
@@ -208,4 +206,43 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
     let (after_pop, popped) = store.pop_queued_messages(&tab_id).unwrap();
     assert_eq!(popped.len(), 159);
     assert!(after_pop["queuedMessages"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn append_message_delta_mutates_in_place_and_persists_async() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    let msg = json!({
+        "id": "m_stream",
+        "tabId": tab_id,
+        "role": "assistant",
+        "text": "",
+        "thinking": "",
+        "segments": [{ "type": "tool_call", "toolCallId": "tc1" }],
+        "toolCalls": [{ "id": "tc1", "name": "bash", "output": "keep-me" }],
+        "status": "streaming",
+        "createdAt": 1,
+        "updatedAt": 1,
+    });
+    store.add_message(&tab_id, msg);
+
+    assert!(store.append_message_delta(&tab_id, "m_stream", Some("\n\nHello"), Some("Think "), 10));
+    assert!(store.append_message_delta(&tab_id, "m_stream", Some(" world"), Some("more"), 20));
+    assert_eq!(store.get_messages(&tab_id)[0]["updatedAt"], 20);
+    store.save_now_async().await.unwrap();
+
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let msgs = reopened.get_messages(&tab_id);
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["text"], "\n\nHello world");
+    assert_eq!(msgs[0]["thinking"], "Think more");
+    assert_eq!(msgs[0]["toolCalls"][0]["output"], "keep-me");
+    assert_eq!(
+        msgs[0]["segments"],
+        json!([
+            { "type": "tool_call", "toolCallId": "tc1" },
+            { "type": "text", "text": "Hello world" }
+        ])
+    );
 }

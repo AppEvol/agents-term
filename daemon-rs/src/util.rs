@@ -1,8 +1,39 @@
 use rand::RngCore;
 use regex::Regex;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Acquires a `std::sync::Mutex`, recovering the inner guard if a previous holder panicked
+/// instead of cascading a poison panic across the daemon.
+#[track_caller]
+pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let loc = std::panic::Location::caller();
+            crate::log::log_error(&format!(
+                "Recovered poisoned mutex at {}:{}",
+                loc.file(),
+                loc.line()
+            ));
+            poisoned.into_inner()
+        }
+    }
+}
+
+/// Extension trait for recovering from poisoned `std::sync::Mutex` locks cleanly in method chains.
+pub trait MutexExt<T> {
+    #[track_caller]
+    fn lock_recovered(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> MutexExt<T> for Mutex<T> {
+    #[track_caller]
+    fn lock_recovered(&self) -> MutexGuard<'_, T> {
+        lock_or_recover(self)
+    }
+}
 
 pub const TASK_SUMMARY_OPEN_TAG: &str = "<tab_task_summary>";
 pub const TASK_SUMMARY_CLOSE_TAG: &str = "</tab_task_summary>";
@@ -999,5 +1030,20 @@ mod tests {
             "cargo test"
         );
         assert_eq!(summarize_command("cd /home/user && ls -la"), "ls -la");
+    }
+
+    #[test]
+    fn lock_or_recover_recovers_poisoned_mutex() {
+        let mutex = std::sync::Arc::new(Mutex::new(41_u32));
+        let poisoned = mutex.clone();
+        let _ = std::thread::spawn(move || {
+            let mut guard = poisoned.lock().unwrap();
+            *guard = 42;
+            panic!("intentional poison");
+        })
+        .join();
+        assert!(mutex.is_poisoned());
+        assert_eq!(*lock_or_recover(&mutex), 42);
+        assert_eq!(*mutex.lock_recovered(), 42);
     }
 }

@@ -29,11 +29,15 @@ const IMAGE_TYPES: [(&str, &str); 5] = [
     ("bmp", "image/bmp"),
 ];
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StageError {
+    #[error("Empty attachment body")]
     Empty,
+    #[error("Attachment exceeds maximum allowed size")]
     TooLarge,
+    #[error("Unsupported image format")]
     UnsupportedType,
+    #[error("{0}")]
     Io(String),
 }
 

@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::{enriched_path, resolve_binary};
-use crate::util::rand_hex;
+use crate::util::{rand_hex, MutexExt};
 
 pub const PTY_PROTOCOL_VERSION: u32 = 1;
 pub const PTY_DEFAULT_COLS: u16 = 80;
@@ -310,7 +310,7 @@ fn default_shell_command() -> (String, Vec<&'static str>) {
 }
 
 fn append_pty_chunk(state: &Mutex<PtyStreamState>, chunk: Vec<u8>) {
-    let mut st = state.lock().unwrap();
+    let mut st = state.lock_recovered();
     let start_seq = st.next_seq;
     if chunk.len() >= PTY_BUFFER_BYTES {
         let keep_from = chunk.len() - PTY_BUFFER_BYTES;
@@ -613,14 +613,14 @@ impl PtySession {
                 )
                 .await;
                 {
-                    let mut guard = reaped.lock().unwrap();
+                    let mut guard = reaped.lock_recovered();
                     *guard = true;
                 }
                 child.wait().await.ok()
             } else {
                 let st = child.wait().await.ok();
                 {
-                    let mut guard = reaped.lock().unwrap();
+                    let mut guard = reaped.lock_recovered();
                     *guard = true;
                 }
                 let _ = tokio::time::timeout(
@@ -634,9 +634,9 @@ impl PtySession {
             let exit_code = status.and_then(|s| s.code());
             let exit_signal = status.and_then(|s| s.signal());
             if let Some(sess) = wait_session.upgrade() {
-                sess.input_tx.lock().unwrap().take();
+                sess.input_tx.lock_recovered().take();
             }
-            let mut st = wait_state.lock().unwrap();
+            let mut st = wait_state.lock_recovered();
             let was_running = st.running;
             st.running = false;
             st.exit_code = exit_code;
@@ -670,7 +670,7 @@ impl PtySession {
     }
 
     pub fn dimensions(&self) -> (u16, u16) {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_recovered();
         (st.cols, st.rows)
     }
 
@@ -678,7 +678,7 @@ impl PtySession {
         let sub_id = self.next_sub_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(PTY_SUBSCRIBER_QUEUE_CAPACITY);
 
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recovered();
         let session_mismatch = client_session_id
             .filter(|s| !s.is_empty())
             .is_some_and(|s| s != self.session_id);
@@ -735,8 +735,7 @@ impl PtySession {
 
     pub fn detach(&self, subscriber_id: u64) {
         self.state
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .subscribers
             .remove(&subscriber_id);
     }
@@ -745,7 +744,7 @@ impl PtySession {
         if data.is_empty() {
             return true;
         }
-        let guard = self.input_tx.lock().unwrap();
+        let guard = self.input_tx.lock_recovered();
         match guard.as_ref() {
             Some(tx) => tx.try_send(data).is_ok(),
             None => false,
@@ -755,13 +754,13 @@ impl PtySession {
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(u16, u16), String> {
         let cols = clamp_cols(cols);
         let rows = clamp_rows(rows);
-        let fd_guard = self.master_ctrl.lock().unwrap();
+        let fd_guard = self.master_ctrl.lock_recovered();
         let Some(ref fd) = *fd_guard else {
             return Err("PTY session is closed".to_string());
         };
         set_winsize_fd(fd.as_raw_fd(), cols, rows)
             .map_err(|e| format!("Failed to resize PTY: {e}"))?;
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recovered();
         st.cols = cols;
         st.rows = rows;
         Ok((cols, rows))
@@ -773,20 +772,20 @@ impl PtySession {
         if self.terminated.swap(true, Ordering::AcqRel) {
             return None;
         }
-        self.input_tx.lock().unwrap().take();
+        self.input_tx.lock_recovered().take();
 
         let daemon_pid = std::process::id() as libc::pid_t;
         let daemon_pgid = unsafe { libc::getpgrp() };
         let shell_pid = self.pid as libc::pid_t;
 
-        let mut master_guard = self.master_ctrl.lock().unwrap();
+        let mut master_guard = self.master_ctrl.lock_recovered();
         let fg_pgrp = master_guard.as_ref().and_then(|m| {
             let p = unsafe { libc::tcgetpgrp(m.as_raw_fd()) };
             (p > 1 && p != daemon_pgid).then_some(p)
         });
 
         let (is_reaped, tracked_pids) = {
-            let reaped_guard = self.reaped.lock().unwrap();
+            let reaped_guard = self.reaped.lock_recovered();
             let is_reaped = *reaped_guard;
             let required_tty = is_reaped.then_some(self.slave_tty_nr);
             let session_procs = find_session_procs(shell_pid, required_tty);
@@ -828,16 +827,16 @@ impl PtySession {
 
         // Cancel reader & writer tasks and drop the master fd so the kernel closes the PTY.
         let _ = self.shutdown_tx.send(true);
-        if let Some(h) = self.reader_handle.lock().unwrap().take() {
+        if let Some(h) = self.reader_handle.lock_recovered().take() {
             h.abort();
         }
-        if let Some(h) = self.writer_handle.lock().unwrap().take() {
+        if let Some(h) = self.writer_handle.lock_recovered().take() {
             h.abort();
         }
         master_guard.take();
         drop(master_guard);
 
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock_recovered();
         st.running = false;
         st.subscribers.clear();
         drop(st);
@@ -919,7 +918,7 @@ impl PtySession {
         if let Some(ref pidfd) = self.pidfd {
             pidfd_send_signal(pidfd, libc::SIGKILL);
         } else {
-            let reaped_guard = self.reaped.lock().unwrap();
+            let reaped_guard = self.reaped.lock_recovered();
             if !*reaped_guard {
                 safe_kill_pgrp(shell_pid, libc::SIGKILL, daemon_pgid);
                 safe_kill_pid(shell_pid, libc::SIGKILL, daemon_pid);
@@ -969,7 +968,7 @@ impl PtyManager {
         rows: u16,
     ) -> Result<Arc<PtySession>, String> {
         {
-            let map = self.sessions.lock().unwrap();
+            let map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
                 return Err("Daemon is shutting down".to_string());
             }
@@ -979,7 +978,7 @@ impl PtyManager {
         }
         let spawned = PtySession::spawn(cwd, cols, rows)?;
         let displaced = {
-            let mut map = self.sessions.lock().unwrap();
+            let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
                 drop(map);
                 spawned.terminate();
@@ -1006,7 +1005,7 @@ impl PtyManager {
         rows: u16,
     ) -> Result<Arc<PtySession>, String> {
         let old = {
-            let mut map = self.sessions.lock().unwrap();
+            let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
                 return Err("Daemon is shutting down".to_string());
             }
@@ -1017,7 +1016,7 @@ impl PtyManager {
         }
         let spawned = PtySession::spawn(cwd, cols, rows)?;
         let displaced = {
-            let mut map = self.sessions.lock().unwrap();
+            let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
                 drop(map);
                 spawned.terminate();
@@ -1032,14 +1031,14 @@ impl PtyManager {
     }
 
     pub fn kill_and_remove(&self, tab_id: &str) {
-        if let Some(session) = self.sessions.lock().unwrap().remove(tab_id) {
+        if let Some(session) = self.sessions.lock_recovered().remove(tab_id) {
             session.terminate();
         }
     }
 
     pub fn shutdown_all(&self) {
         let all: Vec<Arc<PtySession>> = {
-            let mut map = self.sessions.lock().unwrap();
+            let mut map = self.sessions.lock_recovered();
             self.shutting_down.store(true, Ordering::Release);
             map.drain().map(|(_, s)| s).collect()
         };
@@ -1293,14 +1292,14 @@ mod tests {
             subscribers: HashMap::new(),
         });
         let (tx, mut rx) = mpsc::channel(PTY_SUBSCRIBER_QUEUE_CAPACITY);
-        state.lock().unwrap().subscribers.insert(1, tx);
+        state.lock_recovered().subscribers.insert(1, tx);
 
         for _ in 0..=PTY_SUBSCRIBER_QUEUE_CAPACITY {
             append_pty_chunk(&state, vec![b'x'; 64]);
         }
 
         // The stalled subscriber should have been evicted once the bounded channel filled.
-        assert!(state.lock().unwrap().subscribers.is_empty());
+        assert!(state.lock_recovered().subscribers.is_empty());
         // Draining the buffered items reaches None (channel closed).
         let mut count = 0;
         while rx.try_recv().is_ok() {

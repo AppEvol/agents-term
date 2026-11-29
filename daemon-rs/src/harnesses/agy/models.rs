@@ -10,7 +10,7 @@ use tokio::process::Command;
 use tokio::sync::broadcast;
 
 use crate::config::{enriched_path, home_dir, resolve_binary};
-use crate::util::now_ms;
+use crate::util::{now_ms, MutexExt};
 
 use crate::harnesses::ModelList;
 use crate::models::{cached, nonblank, read_json_safe, store, CachedModels};
@@ -195,7 +195,7 @@ where
 
     loop {
         let (rx, is_leader) = {
-            let mut guard = agy_in_flight().lock().unwrap();
+            let mut guard = agy_in_flight().lock_recovered();
             if let Some(ref tx) = *guard {
                 (tx.subscribe(), false)
             } else {
@@ -290,6 +290,7 @@ pub(crate) async fn models(force_refresh: bool) -> ModelList {
 #[cfg(test)]
 mod tests {
     use super::{agy_in_flight, discover_agy_models_with, parse_agy_models_output};
+    use crate::util::MutexExt;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -321,7 +322,7 @@ mod tests {
     #[tokio::test]
     async fn cancelled_leader_does_not_deadlock_waiting_or_subsequent_callers() {
         // Ensure a clean in-flight slot before the test starts.
-        agy_in_flight().lock().unwrap().take();
+        agy_in_flight().lock_recovered().take();
 
         let started = Arc::new(Notify::new());
         let gate = Arc::new(Notify::new());
@@ -379,7 +380,7 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert_eq!(models[0]["id"], "model-b");
         assert!(
-            agy_in_flight().lock().unwrap().is_none(),
+            agy_in_flight().lock_recovered().is_none(),
             "in-flight slot should be cleared after completion"
         );
         assert!(calls.load(Ordering::SeqCst) >= 2);

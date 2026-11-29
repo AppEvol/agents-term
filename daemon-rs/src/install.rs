@@ -60,11 +60,12 @@ pub(crate) fn probe_info(host: &str, port: u16, token: &str) -> Result<Value, St
         Some(token),
         None,
         Duration::from_secs(3),
-    )?;
+    )
+    .map_err(|e| e.to_string())?;
     if resp.status != 200 {
         return Err(format!("HTTP {}", resp.status));
     }
-    resp.json()
+    resp.json().map_err(|e| e.to_string())
 }
 
 fn running_matches_target(info: &Value, expected_commit: &str) -> bool {

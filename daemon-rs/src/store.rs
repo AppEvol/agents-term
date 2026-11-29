@@ -13,7 +13,7 @@ use persistence::{SaveRequest, StoreFiles};
 use crate::attachments::normalize_attachments;
 use crate::config::{agents_term_home, home_dir, write_atomic_file};
 use crate::log::{log_error, log_warn};
-use crate::util::{derive_task_summary_from_messages, now_ms, rand_hex};
+use crate::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
 const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
@@ -24,16 +24,21 @@ pub const CLOSED_TAB_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CreateTabError {
+    #[error("{0}")]
     InvalidCwd(String),
+    #[error("{0}")]
     InvalidShellMode(String),
+    #[error("Open tab limit reached")]
     OpenTabLimitReached,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReviveTabError {
+    #[error("Closed tab not found or expired")]
     NotFound,
+    #[error("Open tab limit reached")]
     OpenTabLimitReached,
 }
 
@@ -285,9 +290,16 @@ impl StateStore {
         loop {
             interval.tick().await;
             self.prune_expired_closed_tabs();
-            let mut inner = self.inner.lock().unwrap();
-            if inner.throughput.prune(now_ms()) {
-                inner.mark_throughput_dirty();
+            let dirty = {
+                let mut inner = lock_or_recover(&self.inner);
+                if inner.throughput.prune(now_ms()) {
+                    inner.mark_throughput_dirty();
+                    true
+                } else {
+                    false
+                }
+            };
+            if dirty {
                 self.schedule_save();
             }
         }
@@ -295,7 +307,7 @@ impl StateStore {
 
     pub fn prune_expired_closed_tabs(&self) -> bool {
         let changed = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             prune_closed_tabs_locked(&mut inner, now_ms())
         };
         if changed {
@@ -319,7 +331,7 @@ impl StateStore {
         };
         recovered_any |= throughput.prune(now);
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             inner.throughput = throughput;
             if recovered_any {
                 inner.mark_throughput_dirty();
@@ -508,7 +520,7 @@ impl StateStore {
             }
         }
 
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = lock_or_recover(&self.inner);
         inner.tabs = tabs;
         inner.closed_tabs = closed_tabs;
         inner.active_tab_id = active_tab_id;
@@ -543,9 +555,29 @@ impl StateStore {
         result.recv().map_err(io::Error::other)?
     }
 
-    pub fn with_throughput(&self, send: impl FnOnce(Vec<Value>)) {
-        let inner = self.inner.lock().unwrap();
-        send(inner.throughput.rates(now_ms()));
+    pub async fn save_now_async(&self) -> io::Result<()> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || store.save_now())
+            .await
+            .map_err(|e| io::Error::other(format!("Store flush task failed: {e}")))?
+    }
+
+    pub fn flush_nonblocking(&self) {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let store = self.clone();
+            handle.spawn_blocking(move || {
+                if let Err(err) = store.save_now() {
+                    log_error(&format!("Immediate store flush failed: {err}"));
+                }
+            });
+        } else if let Err(err) = self.save_now() {
+            log_error(&format!("Immediate store flush failed: {err}"));
+        }
+    }
+
+    pub fn throughput_rates(&self) -> Vec<Value> {
+        let inner = lock_or_recover(&self.inner);
+        inner.throughput.rates(now_ms())
     }
 
     pub fn record_throughput(
@@ -554,25 +586,27 @@ impl StateStore {
         model: &str,
         tokens: u64,
         duration_ms: u64,
-        send: impl FnOnce(Vec<Value>),
-    ) {
+    ) -> Option<Vec<Value>> {
         if tokens == 0 || duration_ms == 0 {
-            return;
+            return None;
         }
-        let mut inner = self.inner.lock().unwrap();
-        let now = now_ms();
-        inner.throughput.prune(now);
-        inner
-            .throughput
-            .record(agent, model, now, tokens, duration_ms);
-        inner.mark_throughput_dirty();
-        send(inner.throughput.rates(now));
+        let rates = {
+            let mut inner = lock_or_recover(&self.inner);
+            let now = now_ms();
+            inner.throughput.prune(now);
+            inner
+                .throughput
+                .record(agent, model, now, tokens, duration_ms);
+            inner.mark_throughput_dirty();
+            inner.throughput.rates(now)
+        };
         self.schedule_save();
+        Some(rates)
     }
 
     pub fn list_tabs(&self) -> Value {
         let (result, pruned) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let pruned = prune_closed_tabs_locked(&mut inner, now_ms());
             let active = inner.active_tab_id.clone().or_else(|| {
                 inner
@@ -599,7 +633,7 @@ impl StateStore {
 
     pub fn list_closed_tabs(&self) -> Vec<Value> {
         let (closed, pruned) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let pruned = prune_closed_tabs_locked(&mut inner, now_ms());
             (inner.closed_tabs.clone(), pruned)
         };
@@ -610,7 +644,7 @@ impl StateStore {
     }
 
     pub fn get_tab(&self, tab_id: &str) -> Option<Value> {
-        let inner = self.inner.lock().unwrap();
+        let inner = lock_or_recover(&self.inner);
         inner
             .tabs
             .iter()
@@ -695,7 +729,7 @@ impl StateStore {
         }
 
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             if inner.tabs.len() >= MAX_OPEN_TABS {
                 return Err(CreateTabError::OpenTabLimitReached);
             }
@@ -712,7 +746,7 @@ impl StateStore {
 
     pub fn update_tab(&self, tab_id: &str, patch: Map<String, Value>) -> Option<Value> {
         let updated = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let tab = inner
                 .tabs
                 .iter_mut()
@@ -748,7 +782,7 @@ impl StateStore {
             item["attachments"] = Value::Array(attachments.to_vec());
         }
         let updated = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let tab = inner
                 .tabs
                 .iter_mut()
@@ -772,7 +806,7 @@ impl StateStore {
 
     pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<Value> {
         let updated = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let tab = inner
                 .tabs
                 .iter_mut()
@@ -798,7 +832,7 @@ impl StateStore {
 
     pub fn pop_next_queued_message(&self, tab_id: &str) -> Option<(Value, Value)> {
         let result = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let tab = inner
                 .tabs
                 .iter_mut()
@@ -820,7 +854,7 @@ impl StateStore {
 
     pub fn pop_queued_messages(&self, tab_id: &str) -> Option<(Value, Vec<Value>)> {
         let (updated, popped, mutated) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let tab = inner
                 .tabs
                 .iter_mut()
@@ -849,7 +883,7 @@ impl StateStore {
 
     pub fn delete_tab(&self, tab_id: &str) -> Option<Value> {
         let archived = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let pos = inner
                 .tabs
                 .iter()
@@ -911,7 +945,7 @@ impl StateStore {
     pub fn revive_tab(&self, tab_id: &str) -> Result<Value, ReviveTabError> {
         let now = now_ms();
         let outcome = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let pruned = prune_closed_tabs_locked(&mut inner, now);
             let Some(pos) = inner
                 .closed_tabs
@@ -962,7 +996,7 @@ impl StateStore {
     }
 
     pub fn get_messages(&self, tab_id: &str) -> Vec<Value> {
-        let inner = self.inner.lock().unwrap();
+        let inner = lock_or_recover(&self.inner);
         inner
             .messages_by_tab
             .get(tab_id)
@@ -972,7 +1006,7 @@ impl StateStore {
 
     pub fn add_message(&self, tab_id: &str, msg: Value) {
         let saved = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             if !inner
                 .tabs
                 .iter()
@@ -994,13 +1028,51 @@ impl StateStore {
         }
     }
 
+    pub fn append_message_delta(
+        &self,
+        tab_id: &str,
+        msg_id: &str,
+        text_delta: Option<&str>,
+        thinking_delta: Option<&str>,
+        updated_at: i64,
+    ) -> bool {
+        let saved = {
+            let mut inner = lock_or_recover(&self.inner);
+            if !inner
+                .tabs
+                .iter()
+                .any(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
+            {
+                false
+            } else if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
+                if let Some(existing) = msgs
+                    .iter_mut()
+                    .rev()
+                    .find(|m| m.get("id").and_then(Value::as_str) == Some(msg_id))
+                {
+                    apply_message_delta(existing, text_delta, thinking_delta, updated_at);
+                    inner.mark_messages_dirty(tab_id);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if saved {
+            self.schedule_save();
+        }
+        saved
+    }
+
     pub fn replace_message(&self, tab_id: &str, updated: Value) {
         let target_id = updated
             .get("id")
             .and_then(Value::as_str)
             .map(str::to_string);
         let saved = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             if !inner
                 .tabs
                 .iter()
@@ -1029,6 +1101,65 @@ impl StateStore {
             self.schedule_save();
         }
     }
+}
+
+pub(crate) fn apply_message_delta(
+    msg: &mut Value,
+    text_delta: Option<&str>,
+    thinking_delta: Option<&str>,
+    updated_at: i64,
+) {
+    let Some(obj) = msg.as_object_mut() else {
+        return;
+    };
+    if let Some(td) = text_delta.filter(|s| !s.is_empty()) {
+        match obj.get_mut("text") {
+            Some(Value::String(s)) => s.push_str(td),
+            _ => {
+                obj.insert("text".into(), Value::String(td.to_string()));
+            }
+        }
+        let segments = match obj.get_mut("segments") {
+            Some(Value::Array(arr)) => arr,
+            _ => {
+                obj.insert("segments".into(), Value::Array(Vec::new()));
+                obj.get_mut("segments")
+                    .and_then(Value::as_array_mut)
+                    .expect("segments array was just inserted")
+            }
+        };
+        let appended = match segments.last_mut().and_then(Value::as_object_mut) {
+            Some(lo) if lo.get("type").and_then(Value::as_str) == Some("text") => {
+                match lo.get_mut("text") {
+                    Some(Value::String(s)) => s.push_str(td),
+                    _ => {
+                        lo.insert("text".into(), Value::String(td.to_string()));
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
+        if !appended {
+            let chunk = if !segments.is_empty() {
+                td.trim_start_matches(['\r', '\n'])
+            } else {
+                td
+            };
+            if !chunk.is_empty() {
+                segments.push(json!({ "type": "text", "text": chunk }));
+            }
+        }
+    }
+    if let Some(th) = thinking_delta.filter(|s| !s.is_empty()) {
+        match obj.get_mut("thinking") {
+            Some(Value::String(s)) => s.push_str(th),
+            _ => {
+                obj.insert("thinking".into(), Value::String(th.to_string()));
+            }
+        }
+    }
+    obj.insert("updatedAt".into(), json!(updated_at));
 }
 
 #[cfg(test)]
