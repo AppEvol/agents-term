@@ -18,6 +18,10 @@ import com.appevol.agentsterm.terminal.TerminalFrame
 import com.appevol.agentsterm.terminal.TerminalRow
 import com.appevol.agentsterm.terminal.TerminalScrollbar
 import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.terminal.PtyTerminalActions
+import com.appevol.agentsterm.ui.terminal.PtyTerminalContent
+import com.appevol.agentsterm.ui.terminal.PtyTerminalDisplayState
+import com.appevol.agentsterm.ui.terminal.TerminalImeInputView
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -86,27 +90,18 @@ class PtyTerminalScreenTest {
                         frame = sampleFrame(),
                         exitCode = 0,
                     ),
-                    palette = TerminalThemePalette.Dark,
-                    fontSizeSp = 13f,
-                    ctrlLatched = ctrlLatched,
-                    altLatched = false,
-                    onToggleCtrl = { ctrlLatched = !ctrlLatched },
-                    onToggleAlt = {},
-                    onCommitText = {},
-                    onSpecialKey = { key, mods, _, _ -> sentKeys.add(key to mods) },
-                    onToolbarKey = { key, mods, _ -> sentKeys.add(key to mods) },
-                    onResize = { _, _, _, _ -> },
-                    onScrollLines = {},
-                    onScrollToBottom = {},
-                    onReconnect = {},
-                    onRestart = { restartCount++ },
-                    onPaste = {},
-                    onCopyScreen = {},
-                    onZoomIn = {},
-                    onZoomOut = {},
-                    onToggleKeyboard = {},
-                    onRequestKeyboard = {},
-                    onInputViewBound = {},
+                    display = PtyTerminalDisplayState(
+                        palette = TerminalThemePalette.Dark,
+                        fontSizeSp = 13f,
+                        ctrlLatched = ctrlLatched,
+                        altLatched = false,
+                    ),
+                    actions = PtyTerminalActions(
+                        onToggleCtrl = { ctrlLatched = !ctrlLatched },
+                        onSpecialKey = { key, mods, _, _ -> sentKeys.add(key to mods) },
+                        onToolbarKey = { key, mods, _ -> sentKeys.add(key to mods) },
+                        onRestart = { restartCount++ },
+                    ),
                 )
             }
         }

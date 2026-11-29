@@ -102,7 +102,6 @@ import com.appevol.agentsterm.ui.DaemonUpdateDialog
 import com.appevol.agentsterm.ui.DaemonUpdateDialogs
 import com.appevol.agentsterm.ui.DaemonUpdateStatusBanner
 import com.appevol.agentsterm.ui.DaemonUpdateUiState
-import com.appevol.agentsterm.ui.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.TabDrawerContent
 import com.appevol.agentsterm.ui.TabSidebarBody
 import com.appevol.agentsterm.ui.TabStatusDot
@@ -112,7 +111,8 @@ import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.newTabButtonLabel
 import com.appevol.agentsterm.ui.rememberThroughputLabels
 import com.appevol.agentsterm.ui.sidebarColor
-import com.appevol.agentsterm.ui.terminalThemePalette
+import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
+import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
