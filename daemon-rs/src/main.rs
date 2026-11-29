@@ -36,7 +36,7 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
   ensure-running  start the daemon if not already running (used by @reboot crontab)\n\
   update          download, verify, and install a daemon release (<version>|latest)\n\
   rollback        restore the previous known-good daemon binary (.prev) and restart\n\
-  pairing         print the herdr://connect pairing URI for the Android app\n\
+  pairing         print the agentsterm://connect pairing URI for the Android app\n\
   rotate-token    generate a new bearer token (restart the daemon to apply)\n\
   version         print the daemon version and build hash (--hash-only for hash only)\n\
   app             inspect or drive the connected Android app (also via agents_term_app_cli symlink)\n\
@@ -57,11 +57,9 @@ fn parse_port_value(source: &str, raw: &str) -> Result<u16, String> {
 }
 
 fn default_port() -> Result<u16, String> {
-    for var in ["AGENT_TERMINAL_PORT", "HERDR_PORT"] {
-        if let Ok(raw) = env::var(var) {
-            if !raw.trim().is_empty() {
-                return parse_port_value(var, &raw);
-            }
+    if let Ok(raw) = env::var("AGENT_TERMINAL_PORT") {
+        if !raw.trim().is_empty() {
+            return parse_port_value("AGENT_TERMINAL_PORT", &raw);
         }
     }
     Ok(7501)
@@ -80,17 +78,13 @@ fn resolve_default_port_or_exit() -> Result<u16, ExitCode> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
 
-    // Support direct invocation via symlink `~/.agents-term/bin/agents_term_app_cli -> agentsterm-daemon`
-    // (and legacy `app_state_cli` alias).
+    // Support direct invocation via symlink `~/.agents-term/bin/agents_term_app_cli -> agentsterm-daemon`.
     let invoked_name = args
         .first()
         .and_then(|a| Path::new(a).file_name())
         .and_then(|n| n.to_str())
         .unwrap_or("");
-    if matches!(
-        invoked_name,
-        "agents_term_app_cli" | "agents-term-app-cli" | "app_state_cli" | "app-state-cli"
-    ) {
+    if invoked_name == "agents_term_app_cli" {
         unsafe {
             libc::signal(libc::SIGPIPE, libc::SIG_DFL);
         }
@@ -301,7 +295,6 @@ fn main() -> ExitCode {
             let Some(bind_host) = host
                 .or_else(|| {
                     env::var("AGENTSTERM_HOST")
-                        .or_else(|_| env::var("AGENT_TERMINAL_HOST"))
                         .ok()
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())

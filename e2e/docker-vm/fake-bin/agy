@@ -112,7 +112,7 @@ case "$prompt" in
 esac
 
 reply="Agy reply [conv=${conv_id} resumed=${resumed} model=${model} perms=${skip_perms} sp=${sp_tag}].${done_suffix}"
-printf '{"event":"step_update","conversation_id":"%s","step_update":{"step_index":2,"step_type":"agent_response","text_delta":"%s%s"}}\n' \
+printf '{"event":"step_update","conversation_id":"%s","step_update":{"step_index":2,"step_type":"agent_response","state":"DONE","text_delta":"%s%s","duration_seconds":0.2,"usage":{"input_tokens":12,"output_tokens":18}}}\n' \
   "$conv_id" "$summary_prefix" "$reply"
 printf '{"event":"result","conversation_id":"%s","result":{"conversation_id":"%s","status":"DONE","response":"%s","duration_seconds":0.2,"usage":{"input_tokens":12,"output_tokens":18}}}\n' \
   "$conv_id" "$conv_id" "$reply"

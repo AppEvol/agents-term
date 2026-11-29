@@ -142,7 +142,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 recentEventsProvider = { viewModel.recentDebugEvents() },
                 onBack = { viewModel.closeAppSettings() },
                 onOpenVmConnection = { viewModel.openConnectionSettings() },
-                onUpdateDaemon = { viewModel.openConnectionSettings(preferSsh = true) },
+                onUpdateDaemon = { viewModel.openDaemonUpdate() },
                 daemonUpdateUiState = daemonUpdateUiState,
                 daemonUpdateActions = daemonUpdateActions,
                 appUpdateState = appUpdateState,

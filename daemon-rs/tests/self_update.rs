@@ -496,7 +496,6 @@ fn spawn_installed_daemon(
         .env("AGENTSTERM_HOME", &iso.app_home)
         .env("AGENTSTERM_NO_SYSTEMD", "1")
         .env("AGENTSTERM_NO_CRON", "1")
-        .env("AGENTSTERM_KEEP_LEGACY", "1")
         .env("AGENTSTERM_RELEASE_BASE_URL", release_base_url)
         .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
         .env(
@@ -558,7 +557,6 @@ fn cli_update_stage_only_full_update_validation_and_prev_rollback() {
             .env("AGENTSTERM_HOME", &iso.app_home)
             .env("AGENTSTERM_NO_SYSTEMD", "1")
             .env("AGENTSTERM_NO_CRON", "1")
-            .env("AGENTSTERM_KEEP_LEGACY", "1")
             .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
             .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
             .env(

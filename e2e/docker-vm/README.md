@@ -4,7 +4,7 @@ Provides a multi-distro matrix of realistic Linux Docker VM targets (`e2e/docker
 
 | Target | Base Image | Highlights |
 | --- | --- | --- |
-| `vm-ubuntu-2404` (`vm-minimal`) | `ubuntu:24.04` | Zero `git`/`python3`, `dash` `/bin/sh`, `curl`, Vixie `cron` |
+| `vm-ubuntu-2404` | `ubuntu:24.04` | Zero `git`/`python3`, `dash` `/bin/sh`, `curl`, Vixie `cron` |
 | `vm-ubuntu-2204` | `ubuntu:22.04` | Zero `git`/`python3`, `dash` `/bin/sh`, `curl`, Vixie `cron` |
 | `vm-debian-12` | `debian:12-slim` | Zero `git`/`python3`, **`wget`-only (no `curl`)**, `dash`, `cron` |
 | `vm-almalinux-9` | `almalinux:9` | RHEL 9 compatible, `bash`, `curl`, `cronie`, zero `git` |
@@ -33,7 +33,7 @@ E2E_VM_TARGET=vm-amazonlinux-2023 python3 -W error::ResourceWarning -m unittest 
 ## Run Android Emulator ↔ Docker VM E2E
 
 ```bash
-eval "$(bash e2e/docker-vm/start_vm.sh --name agentsterm-ci-vm --ssh-port 2222 --daemon-port 7591 --target vm-minimal)"
+eval "$(bash e2e/docker-vm/start_vm.sh --name agentsterm-ci-vm --ssh-port 2222 --daemon-port 7591 --target vm-ubuntu-2404)"
 adb reverse tcp:2222 tcp:2222
 adb reverse tcp:7591 tcp:7591
 gradle :app:connectedDebugAndroidTest \

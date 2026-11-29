@@ -1,5 +1,5 @@
 //! Native Rust CLI for inspecting and controlling the live AgentsTerm Android app
-//! (`agents_term_app_cli` symlink, `agentsterm-daemon app ...`, or legacy `app_state_cli` symlink).
+//! (`agents_term_app_cli` symlink or `agentsterm-daemon app ...`).
 //!
 //! All coordinates are in screenshot pixels (shared across `screenshot`, `ui`, `tap`, `long-press`,
 //! and `swipe`). Output is JSON on stdout (unless `--raw` or `--brief`); errors are JSON on stderr

@@ -59,7 +59,6 @@ class DistroProfile:
 
 
 DISTRO_PROFILES: Dict[str, DistroProfile] = {
-    "vm-minimal": DistroProfile("vm-minimal", True, True, False, True, False),
     "vm-ubuntu-2404": DistroProfile("vm-ubuntu-2404", True, True, False, True, False),
     "vm-ubuntu-2204": DistroProfile("vm-ubuntu-2204", True, True, False, True, False),
     "vm-debian-12": DistroProfile("vm-debian-12", True, True, True, True, False),
@@ -1753,7 +1752,7 @@ exit 0
 SH
 chmod 755 "$SCRATCH/bin/systemctl"
 
-OUT=$(HOME="$SCRATCH/home" PATH="$SCRATCH/bin:$PATH" AGENTSTERM_NO_CRON=1 AGENTSTERM_KEEP_LEGACY=1 \
+OUT=$(HOME="$SCRATCH/home" PATH="$SCRATCH/bin:$PATH" AGENTSTERM_NO_CRON=1 \
   "$SCRATCH/home/.agents-term/bin/agentsterm-daemon" install --host 127.0.0.1 --port {scratch_port})
 printf '%s\\n' "$OUT"
 grep -q "systemd --user (agentsterm-daemon.service)" <<EOF

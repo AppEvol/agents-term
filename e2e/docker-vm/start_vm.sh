@@ -4,7 +4,7 @@
 # Usage:
 #   e2e/docker-vm/start_vm.sh [--name agentsterm-e2e-vm] [--ssh-port 2222] [--daemon-port 7591]
 #       [--pubkey /path/to/id.pub]
-#       [--target vm-minimal|vm-ubuntu-2404|vm-ubuntu-2204|vm-debian-12|vm-almalinux-9|vm-fedora-41|vm-amazonlinux-2023|vm-alpine-321]
+#       [--target vm-ubuntu-2404|vm-ubuntu-2204|vm-debian-12|vm-almalinux-9|vm-fedora-41|vm-amazonlinux-2023|vm-alpine-321]
 #       [--binary /path/to/agentsterm-daemon]
 set -euo pipefail
 
@@ -15,7 +15,7 @@ NAME="agentsterm-e2e-vm"
 SSH_PORT="2222"
 DAEMON_PORT="7591"
 PUBKEY=""
-TARGET="vm-minimal"
+TARGET="vm-ubuntu-2404"
 BINARY_PATH=""
 
 while [ $# -gt 0 ]; do

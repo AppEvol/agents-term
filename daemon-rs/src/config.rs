@@ -595,7 +595,7 @@ pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo
 
 pub fn pairing_uri(host: &str, port: u16, token: &str) -> String {
     let mut uri = format!(
-        "herdr://connect?host={}&port={}",
+        "agentsterm://connect?host={}&port={}",
         urlencoding::encode(host),
         port
     );

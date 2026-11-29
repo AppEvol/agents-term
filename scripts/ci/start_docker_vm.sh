@@ -12,7 +12,7 @@ META="$(bash e2e/docker-vm/start_vm.sh \
   --name agentsterm-ci-vm \
   --ssh-port 2222 \
   --daemon-port 7591 \
-  --target vm-minimal \
+  --target vm-ubuntu-2404 \
   --binary "$BINARY_PATH")"
 printf '%s\n' "$META"
 printf '%s\n' "$META" >> "$GITHUB_OUTPUT"

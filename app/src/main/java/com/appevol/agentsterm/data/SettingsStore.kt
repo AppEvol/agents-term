@@ -33,36 +33,6 @@ class SettingsStore(context: Context) :
     /** Device-local pairing credentials excluded from Android Auto Backup. */
     private val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
 
-    init {
-        migrateLegacyConnectionIfNeeded()
-    }
-
-    private fun migrateLegacyConnectionIfNeeded() {
-        val hasLegacy = prefs.contains(KEY_HOST) || prefs.contains(KEY_PORT) || prefs.contains(KEY_TOKEN)
-        if (!hasLegacy) return
-
-        val legacyHost = prefs.getString(KEY_HOST, "").orEmpty().trim()
-        val legacyPort = prefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT)
-        val legacyToken = prefs.getString(KEY_TOKEN, "").orEmpty().trim()
-
-        if (legacyHost.isNotEmpty() && !localPrefs.contains(KEY_HOST)) {
-            localPrefs.edit {
-                putString(KEY_HOST, legacyHost)
-                putInt(KEY_PORT, legacyPort)
-                putString(KEY_TOKEN, legacyToken)
-            }
-        }
-
-        prefs.edit {
-            if (legacyHost.isNotEmpty() && prefs.getString(KEY_SSH_HOST, null).isNullOrBlank()) {
-                putString(KEY_SSH_HOST, legacyHost)
-            }
-            remove(KEY_HOST)
-            remove(KEY_PORT)
-            remove(KEY_TOKEN)
-        }
-    }
-
     override fun loadConnection(): ConnectionConfig = ConnectionConfig(
         host = localPrefs.getString(KEY_HOST, "").orEmpty(),
         port = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT),

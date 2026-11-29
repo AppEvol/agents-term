@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::config::{ensure_dir_0700, tab_attachments_dir};
-use crate::protocol::{AttachmentRef, ChatMessage, MessageAttachment, TabRecord};
+use crate::protocol::{ChatMessage, MessageAttachment, TabRecord};
 use crate::util::rand_hex;
 
 pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
@@ -126,12 +126,12 @@ pub fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
 /// duplicates. Fails with a user-facing reason if an id is unknown or there are too many.
 pub fn resolve_attachments(
     tab_id: &str,
-    items: &[AttachmentRef],
+    items: &[String],
 ) -> Result<Vec<MessageAttachment>, String> {
     let mut seen = HashSet::new();
     let mut resolved = Vec::new();
     for item in items {
-        let id = item.id().trim();
+        let id = item.trim();
         if id.is_empty() || !seen.insert(id.to_string()) {
             continue;
         }

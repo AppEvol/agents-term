@@ -52,7 +52,7 @@ fn cli_version_pairing_and_rotate_token() {
         .unwrap();
     assert!(p1.status.success());
     let out1 = String::from_utf8_lossy(&p1.stdout);
-    assert!(out1.contains("herdr://connect?host=100.64.1.2&port=7512&token="));
+    assert!(out1.contains("agentsterm://connect?host=100.64.1.2&port=7512&token="));
 
     let cfg_dir = home.join(".agents-term");
     let cfg_path = cfg_dir.join("config.json");
@@ -131,22 +131,18 @@ fn app_cli_reports_exit_2_when_daemon_unreachable_and_supports_symlink() {
     let link_dir = home.join("bin");
     fs::create_dir_all(&link_dir).unwrap();
     let primary_link = link_dir.join("agents_term_app_cli");
-    let legacy_link = link_dir.join("app_state_cli");
     std::os::unix::fs::symlink(bin_path(), &primary_link).unwrap();
-    std::os::unix::fs::symlink(bin_path(), &legacy_link).unwrap();
 
     // Global flags work both before and after subcommand, and unreachable daemon exits 2.
-    for link in [&primary_link, &legacy_link] {
-        let res = Command::new(link)
-            .args(["status", "--host", "127.0.0.1", "--port", "1"])
-            .env("HOME", &home)
-            .output()
-            .unwrap();
-        assert_eq!(res.status.code(), Some(2));
-        let err_json: Value = serde_json::from_slice(&res.stderr).unwrap();
-        assert_eq!(err_json["ok"].as_bool(), Some(false));
-        assert_eq!(err_json["code"].as_str(), Some("daemon_unreachable"));
-    }
+    let res = Command::new(&primary_link)
+        .args(["status", "--host", "127.0.0.1", "--port", "1"])
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert_eq!(res.status.code(), Some(2));
+    let err_json: Value = serde_json::from_slice(&res.stderr).unwrap();
+    assert_eq!(err_json["ok"].as_bool(), Some(false));
+    assert_eq!(err_json["code"].as_str(), Some("daemon_unreachable"));
 
     // Help output via agents_term_app_cli explains agent usage, prerequisites, and exit codes.
     let help = Command::new(&primary_link)
@@ -207,7 +203,6 @@ fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallb
         .env("AGENTSTERM_HOME", &custom_home)
         .env("PATH", &fake_bin)
         .env_remove("AGENTSTERM_HOST")
-        .env_remove("AGENT_TERMINAL_HOST")
         .output()
         .unwrap();
     assert_eq!(
@@ -234,7 +229,6 @@ fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallb
             .env("AGENTSTERM_HOME", &custom_home)
             .env("PATH", &fake_bin)
             .env_remove("AGENTSTERM_HOST")
-            .env_remove("AGENT_TERMINAL_HOST")
             .output()
             .unwrap();
         assert_eq!(
@@ -284,8 +278,9 @@ fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallb
     );
     let healed_out = String::from_utf8_lossy(&healed_pairing.stdout);
     assert!(
-        healed_out
-            .contains("herdr://connect?host=100.77.88.99&port=7599&token=legacy-token-1234567890"),
+        healed_out.contains(
+            "agentsterm://connect?host=100.77.88.99&port=7599&token=legacy-token-1234567890"
+        ),
         "unexpected pairing output: {healed_out}"
     );
 

@@ -118,7 +118,7 @@ class InstallScriptTest(unittest.TestCase):
             f"{sentinel_line}"
             f'echo ">>> fake-daemon {label} args: $*"\n'
             f'if [ "{exit_code}" -ne 0 ]; then exit {exit_code}; fi\n'
-            f'echo "herdr://connect?host=127.0.0.1&port=$3&token=tok_{label}"\n'
+            f'echo "agentsterm://connect?host=127.0.0.1&port=$3&token=tok_{label}"\n'
         ).encode()
         (self.release_dir / self.asset_name).write_bytes(body)
         sha = "0" * 64 if bad_sha else hashlib.sha256(body).hexdigest()
