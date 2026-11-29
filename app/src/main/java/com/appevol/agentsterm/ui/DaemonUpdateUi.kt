@@ -55,6 +55,7 @@ import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.SshAuthMethod
 import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.displayBreakglassRollbackCommand
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -1033,6 +1034,105 @@ private fun SettingsOutdatedOrMismatchCard(
                     },
                 )
             }
+        }
+    }
+}
+
+internal enum class DaemonUpdateDialog {
+    FORCE_RESTART,
+    ROLLBACK,
+    BREAKGLASS_SSH_ROLLBACK,
+}
+
+internal fun buildAutoBreakglassRollbackConfig(
+    sshProfile: SshProfile,
+    connectionConfig: ConnectionConfig,
+): SshBootstrapConfig? {
+    val host = sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
+    if (host.isBlank() ||
+        sshProfile.username.isBlank() ||
+        sshProfile.authMethod != SshAuthMethod.TAILSCALE_SSH
+    ) {
+        return null
+    }
+    val port = if (connectionConfig.port in 1..65535) connectionConfig.port else sshProfile.daemonPort
+    return SshBootstrapConfig(
+        host = host,
+        sshPort = sshProfile.sshPort,
+        username = sshProfile.username.trim(),
+        authMethod = SshAuthMethod.TAILSCALE_SSH,
+        daemonPort = port,
+    )
+}
+
+internal fun triggerBreakglassSshRevert(
+    sshProfile: SshProfile,
+    connectionConfig: ConnectionConfig,
+    daemonUpdateActions: DaemonUpdateActions,
+    onOpenDialog: () -> Unit,
+) {
+    onOpenDialog()
+    buildAutoBreakglassRollbackConfig(sshProfile, connectionConfig)
+        ?.let(daemonUpdateActions.onStartSshBreakglassRollback)
+}
+
+@Composable
+internal fun DaemonUpdateDialogs(
+    activeDialog: DaemonUpdateDialog?,
+    workspaceState: WorkspaceChromeState,
+    daemonCompat: DaemonCompatibilityInfo,
+    sshProfile: SshProfile,
+    daemonUpdateUiState: DaemonUpdateUiState,
+    daemonUpdateActions: DaemonUpdateActions,
+    onCopyCommand: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    when (activeDialog) {
+        null -> Unit
+
+        DaemonUpdateDialog.FORCE_RESTART -> {
+            val workingTabCount = workspaceState.tabs.count { it.status == "working" }
+            val activeCount = workspaceState.daemonUpdateStatus?.effectiveActiveTurnCount
+                ?.takeIf { it > 0 }
+                ?: workingTabCount.coerceAtLeast(1)
+            ForceRestartConfirmDialog(
+                activeTabCount = activeCount,
+                onConfirm = {
+                    onDismiss()
+                    daemonUpdateActions.onRestartNow()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        DaemonUpdateDialog.ROLLBACK -> {
+            val workingTabCount = workspaceState.tabs.count { it.status == "working" }
+            val prevShort = daemonCompat.shortPreviousBuildHash
+                ?: workspaceState.daemonUpdateStatus?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
+            RollbackConfirmDialog(
+                previousBuildHashShort = prevShort,
+                workingTabCount = workingTabCount,
+                onConfirm = {
+                    onDismiss()
+                    daemonUpdateActions.onRollbackDaemon()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK -> {
+            BreakglassSshRollbackDialog(
+                connectionConfig = workspaceState.config,
+                sshProfile = sshProfile,
+                sshRollbackState = daemonUpdateUiState.sshRollback,
+                onStartRollback = { cfg -> daemonUpdateActions.onStartSshBreakglassRollback(cfg) },
+                onOpenSshSetup = daemonUpdateActions.onOpenSshSetup,
+                onCopyCommand = onCopyCommand,
+                onDismiss = {
+                    onDismiss()
+                    daemonUpdateActions.onClearSshRollbackState()
+                },
+            )
         }
     }
 }

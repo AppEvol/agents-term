@@ -78,8 +78,6 @@ import com.appevol.agentsterm.data.DebugDumpUploadState
 import com.appevol.agentsterm.data.DebugEvent
 import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.PtyTheme
-import com.appevol.agentsterm.data.SshAuthMethod
-import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.captureWindowScreenshotBase64
@@ -150,42 +148,13 @@ fun SettingsScreen(
     var showRecentEvents by remember { mutableStateOf(false) }
     var copiedPath by remember { mutableStateOf(false) }
     var isExportingZip by remember { mutableStateOf(false) }
-    var showForceRestartConfirm by remember { mutableStateOf(false) }
-    var showRollbackConfirm by remember { mutableStateOf(false) }
-    var showBreakglassDialog by remember { mutableStateOf(false) }
+    var activeDaemonDialog by remember { mutableStateOf<DaemonUpdateDialog?>(null) }
 
     val isConnected = workspaceState.connectionState == ConnectionState.CONNECTED && workspaceState.config.isValid
     val daemonCompat = daemonCompatibilityOverride ?: remember(workspaceState.serverInfo) {
         evaluateDaemonCompatibility(workspaceState.serverInfo)
     }
-    val workingTabCount = remember(workspaceState.tabs) {
-        workspaceState.tabs.count { it.status == "working" }
-    }
     val copiedRollbackMsg = stringResource(R.string.snackbar_rollback_command_copied)
-
-    fun triggerBreakglassSshRevert() {
-        showBreakglassDialog = true
-        val host = sshProfile.host.trim().ifBlank { workspaceState.config.host.trim() }
-        if (host.isNotBlank() &&
-            sshProfile.username.isNotBlank() &&
-            sshProfile.authMethod == SshAuthMethod.TAILSCALE_SSH
-        ) {
-            val port = if (workspaceState.config.port in 1..65535) {
-                workspaceState.config.port
-            } else {
-                sshProfile.daemonPort
-            }
-            daemonUpdateActions.onStartSshBreakglassRollback(
-                SshBootstrapConfig(
-                    host = host,
-                    sshPort = sshProfile.sshPort,
-                    username = sshProfile.username.trim(),
-                    authMethod = SshAuthMethod.TAILSCALE_SSH,
-                    daemonPort = port,
-                ),
-            )
-        }
-    }
 
     LaunchedEffect(copiedPath) {
         if (copiedPath) {
@@ -329,11 +298,20 @@ fun SettingsScreen(
                             daemonPort = workspaceState.config.port,
                             onUpdateLegacySsh = onUpdateDaemon,
                             onStartSelfUpdate = daemonUpdateActions.onStartSelfUpdate,
-                            onRequestForceRestart = { showForceRestartConfirm = true },
+                            onRequestForceRestart = { activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART },
                             onCancelPendingUpdate = daemonUpdateActions.onCancelPendingUpdate,
-                            onRequestRollback = { showRollbackConfirm = true },
+                            onRequestRollback = { activeDaemonDialog = DaemonUpdateDialog.ROLLBACK },
                             onDismissUpdateError = daemonUpdateActions.onDismissUpdateError,
-                            onOpenBreakglassDialog = { triggerBreakglassSshRevert() },
+                            onOpenBreakglassDialog = {
+                                triggerBreakglassSshRevert(
+                                    sshProfile = sshProfile,
+                                    connectionConfig = workspaceState.config,
+                                    daemonUpdateActions = daemonUpdateActions,
+                                    onOpenDialog = {
+                                        activeDaemonDialog = DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                                    },
+                                )
+                            },
                             onCopiedRollbackCommand = {
                                 scope.launch { snackbarHostState.showSnackbar(copiedRollbackMsg) }
                             },
@@ -856,51 +834,19 @@ fun SettingsScreen(
         }
     }
 
-    if (showForceRestartConfirm) {
-        val activeCount = workspaceState.daemonUpdateStatus?.effectiveActiveTurnCount
-            ?.takeIf { it > 0 }
-            ?: workingTabCount.coerceAtLeast(1)
-        ForceRestartConfirmDialog(
-            activeTabCount = activeCount,
-            onConfirm = {
-                showForceRestartConfirm = false
-                daemonUpdateActions.onRestartNow()
-            },
-            onDismiss = { showForceRestartConfirm = false },
-        )
-    }
-
-    if (showRollbackConfirm) {
-        val prevShort = daemonCompat.shortPreviousBuildHash
-            ?: workspaceState.daemonUpdateStatus?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
-        RollbackConfirmDialog(
-            previousBuildHashShort = prevShort,
-            workingTabCount = workingTabCount,
-            onConfirm = {
-                showRollbackConfirm = false
-                daemonUpdateActions.onRollbackDaemon()
-            },
-            onDismiss = { showRollbackConfirm = false },
-        )
-    }
-
-    if (showBreakglassDialog) {
-        BreakglassSshRollbackDialog(
-            connectionConfig = workspaceState.config,
-            sshProfile = sshProfile,
-            sshRollbackState = daemonUpdateUiState.sshRollback,
-            onStartRollback = { cfg -> daemonUpdateActions.onStartSshBreakglassRollback(cfg) },
-            onOpenSshSetup = daemonUpdateActions.onOpenSshSetup,
-            onCopyCommand = { cmd ->
-                clipboard.setText(AnnotatedString(cmd))
-                scope.launch { snackbarHostState.showSnackbar(copiedRollbackMsg) }
-            },
-            onDismiss = {
-                showBreakglassDialog = false
-                daemonUpdateActions.onClearSshRollbackState()
-            },
-        )
-    }
+    DaemonUpdateDialogs(
+        activeDialog = activeDaemonDialog,
+        workspaceState = workspaceState,
+        daemonCompat = daemonCompat,
+        sshProfile = sshProfile,
+        daemonUpdateUiState = daemonUpdateUiState,
+        daemonUpdateActions = daemonUpdateActions,
+        onCopyCommand = { cmd ->
+            clipboard.setText(AnnotatedString(cmd))
+            scope.launch { snackbarHostState.showSnackbar(copiedRollbackMsg) }
+        },
+        onDismiss = { activeDaemonDialog = null },
+    )
 }
 
 @Composable
