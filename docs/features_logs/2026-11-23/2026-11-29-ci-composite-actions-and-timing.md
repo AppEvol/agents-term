@@ -1,4 +1,4 @@
-- **CI composite actions and timing report** (PR link added on merge):
+- **CI composite actions and timing report** ([PR #256](https://github.com/AppEvol/agents-term/pull/256)):
   - Shared job setup (Python, JDK + Android SDK + Gradle + caches, Cargo cache, emulator runner) moved into composite actions under `.github/actions/`; `ci.yml` shrinks by ~100 lines.
   - New last job `CI Timing Report` writes a Gantt chart, likely critical path and slowest/repeated steps to the run summary, and uploads all job and step timings as the `ci-timing` artifact (`timing.json`).
   - `scripts/ci/ci_timing_report.py --run-id <id>` computes the same report for any past run.
