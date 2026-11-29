@@ -53,17 +53,16 @@ import kotlin.math.sqrt
 fun UnreadDot(modifier: Modifier = Modifier) {
     val label = stringResource(R.string.tab_unread)
     Box(
-        modifier = modifier
-            .size(8.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary)
-            .semantics { contentDescription = label },
+        modifier =
+            modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+                .semantics { contentDescription = label },
     )
 }
 
-/**
- * Status dot that emits a pulsing radar halo while a tab is actively working.
- */
+/** Status dot that emits a pulsing radar halo while a tab is actively working. */
 @Composable
 fun TabStatusDot(
     status: String,
@@ -74,51 +73,45 @@ fun TabStatusDot(
     val color = statusColor(status, colors)
     if (status == "working") {
         val transition = rememberInfiniteTransition(label = "tab_working_dot")
-        val progress by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "tab_working_halo",
-        )
+        val progress by
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                label = "tab_working_halo",
+            )
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier.size(dotSize * 1.9f),
         ) {
             Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .graphicsLayer {
-                        val scale = 1f + 1.1f * progress
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = (1f - progress) * 0.6f
-                    }
-                    .clip(CircleShape)
-                    .background(color),
+                modifier =
+                    Modifier.size(dotSize)
+                        .graphicsLayer {
+                            val scale = 1f + 1.1f * progress
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = (1f - progress) * 0.6f
+                        }
+                        .clip(CircleShape)
+                        .background(color),
             )
             Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .clip(CircleShape)
-                    .background(color),
+                modifier = Modifier.size(dotSize).clip(CircleShape).background(color),
             )
         }
     } else {
         Box(
-            modifier = modifier
-                .size(dotSize)
-                .clip(CircleShape)
-                .background(color),
+            modifier = modifier.size(dotSize).clip(CircleShape).background(color),
         )
     }
 }
 
-/**
- * Three-dot wave animation showing live agent activity.
- */
+/** Three-dot wave animation showing live agent activity. */
 @Composable
 fun WorkingPulseDots(
     color: Color = AppTheme.colors.info,
@@ -126,15 +119,17 @@ fun WorkingPulseDots(
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "working_pulse_dots")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "working_dots_phase",
-    )
+    val phase by
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(durationMillis = 1050, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "working_dots_phase",
+        )
     if (isLunaControls) {
         LunaMarquee(phase = phase, modifier = modifier)
         return
@@ -148,16 +143,16 @@ fun WorkingPulseDots(
             val shifted = (phase - i * 0.2f + 1f) % 1f
             val wave = ((sin(shifted * 2.0 * PI) + 1.0) / 2.0).toFloat()
             Box(
-                modifier = Modifier
-                    .size(dotSize)
-                    .graphicsLayer {
-                        val scale = 0.72f + 0.36f * wave
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = 0.32f + 0.68f * wave
-                    }
-                    .clip(CircleShape)
-                    .background(color),
+                modifier =
+                    Modifier.size(dotSize)
+                        .graphicsLayer {
+                            val scale = 0.72f + 0.36f * wave
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 0.32f + 0.68f * wave
+                        }
+                        .clip(CircleShape)
+                        .background(color),
             )
         }
     }
@@ -178,15 +173,21 @@ fun ThinkingRobotIndicator(
 ) {
     val steps = THINKING_ROBOT_MAX_DOTS + 1
     val transition = rememberInfiniteTransition(label = "thinking_robot")
-    val cycle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = steps.toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = THINKING_ROBOT_STEP_MILLIS * steps, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "thinking_robot_cycle",
-    )
+    val cycle by
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = steps.toFloat(),
+            animationSpec =
+                infiniteRepeatable(
+                    animation =
+                        tween(
+                            durationMillis = THINKING_ROBOT_STEP_MILLIS * steps,
+                            easing = LinearEasing,
+                        ),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "thinking_robot_cycle",
+        )
     // Decorative: the status text beside it already says what the agent is doing.
     Canvas(modifier = modifier) {
         drawThinkingRobot(color = color, dots = cycle.toInt().coerceIn(0, THINKING_ROBOT_MAX_DOTS))
@@ -219,7 +220,11 @@ private fun DrawScope.drawThinkingRobot(color: Color, dots: Int) {
     drawCircle(color, radius = stroke, center = antennaTip)
     val eyeY = headTop + headHeight * 0.38f
     for (side in listOf(-1f, 1f)) {
-        drawCircle(color, radius = stroke * 0.9f, center = Offset(headCenterX + side * headWidth * 0.22f, eyeY))
+        drawCircle(
+            color,
+            radius = stroke * 0.9f,
+            center = Offset(headCenterX + side * headWidth * 0.22f, eyeY),
+        )
     }
     val mouthY = headTop + headHeight * 0.72f
     drawLine(
@@ -250,7 +255,11 @@ private fun DrawScope.drawThinkingRobot(color: Color, dots: Int) {
     val slot = (bubbleRight - bubbleLeft) / (THINKING_ROBOT_MAX_DOTS + 1)
     val dotY = bubbleTop + bubbleHeight / 2f
     for (i in 0 until dots) {
-        drawCircle(color, radius = stroke * 0.8f, center = Offset(bubbleLeft + slot * (i + 1), dotY))
+        drawCircle(
+            color,
+            radius = stroke * 0.8f,
+            center = Offset(bubbleLeft + slot * (i + 1), dotY),
+        )
     }
 }
 
@@ -269,20 +278,24 @@ fun SandclockIndicator(
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "sandclock")
-    val cycle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = SANDCLOCK_CYCLE_MILLIS, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "sandclock_cycle",
-    )
+    val cycle by
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation =
+                        tween(durationMillis = SANDCLOCK_CYCLE_MILLIS, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+            label = "sandclock_cycle",
+        )
     Canvas(
         modifier = modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
     ) {
         val drained = (cycle / SANDCLOCK_DRAIN_SHARE).coerceAtMost(1f)
-        val flip = ((cycle - SANDCLOCK_DRAIN_SHARE) / (1f - SANDCLOCK_DRAIN_SHARE)).coerceAtLeast(0f)
+        val flip =
+            ((cycle - SANDCLOCK_DRAIN_SHARE) / (1f - SANDCLOCK_DRAIN_SHARE)).coerceAtLeast(0f)
         // A drained glass turned half a turn looks like a full one, so the loop restarts unseen.
         rotate(degrees = 180f * FastOutSlowInEasing.transform(flip)) {
             drawSandclock(color = color, drained = drained)
@@ -300,23 +313,26 @@ private fun DrawScope.drawSandclock(color: Color, drained: Float) {
     val bottom = size.height - inset - stroke / 2f
     val bulbHeight = centerY - top
 
-    // Sand keeps its area: a bulb holding a share of the sand is filled to sqrt(share) of its height.
+    // Sand keeps its area: a bulb holding a share of the sand is filled to sqrt(share) of its
+    // height.
     val remaining = sqrt(1f - drained)
     val sandHalfWidth = halfWidth * remaining
-    val topSand = Path().apply {
-        moveTo(centerX - sandHalfWidth, centerY - bulbHeight * remaining)
-        lineTo(centerX + sandHalfWidth, centerY - bulbHeight * remaining)
-        lineTo(centerX, centerY)
-        close()
-    }
+    val topSand =
+        Path().apply {
+            moveTo(centerX - sandHalfWidth, centerY - bulbHeight * remaining)
+            lineTo(centerX + sandHalfWidth, centerY - bulbHeight * remaining)
+            lineTo(centerX, centerY)
+            close()
+        }
     val pileTop = centerY + bulbHeight * remaining
-    val bottomSand = Path().apply {
-        moveTo(centerX - sandHalfWidth, pileTop)
-        lineTo(centerX + sandHalfWidth, pileTop)
-        lineTo(centerX + halfWidth, bottom)
-        lineTo(centerX - halfWidth, bottom)
-        close()
-    }
+    val bottomSand =
+        Path().apply {
+            moveTo(centerX - sandHalfWidth, pileTop)
+            lineTo(centerX + sandHalfWidth, pileTop)
+            lineTo(centerX + halfWidth, bottom)
+            lineTo(centerX - halfWidth, bottom)
+            close()
+        }
     val sandColor = color.copy(alpha = color.alpha * 0.55f)
     drawPath(topSand, sandColor)
     drawPath(bottomSand, sandColor)
@@ -329,13 +345,14 @@ private fun DrawScope.drawSandclock(color: Color, drained: Float) {
         )
     }
 
-    val glass = Path().apply {
-        moveTo(centerX - halfWidth, top)
-        lineTo(centerX + halfWidth, top)
-        lineTo(centerX - halfWidth, bottom)
-        lineTo(centerX + halfWidth, bottom)
-        close()
-    }
+    val glass =
+        Path().apply {
+            moveTo(centerX - halfWidth, top)
+            lineTo(centerX + halfWidth, top)
+            lineTo(centerX - halfWidth, bottom)
+            lineTo(centerX + halfWidth, bottom)
+            close()
+        }
     drawPath(glass, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
     val capHalfWidth = halfWidth + stroke
     for (y in listOf(top, bottom)) {

@@ -14,30 +14,31 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
+import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.LinkedHashMap
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Maximum estimated parse work (in characters) handled synchronously on the UI thread for exact
- * first-frame height and zero frame lag. Larger static documents and large growing streaming
- * tails are dispatched off the UI thread with latest-wins coalescing and monotonic revisions.
+ * first-frame height and zero frame lag. Larger static documents and large growing streaming tails
+ * are dispatched off the UI thread with latest-wins coalescing and monotonic revisions.
  */
 internal const val DEFAULT_SYNC_PARSE_THRESHOLD_CHARS = 4_096
 
 /**
- * Dispatcher used for off-UI-thread Markdown parsing. Defaults to [Dispatchers.Default]; tests
- * can override it to drive background parses deterministically.
+ * Dispatcher used for off-UI-thread Markdown parsing. Defaults to [Dispatchers.Default]; tests can
+ * override it to drive background parses deterministically.
  */
-internal val LocalMarkdownParseDispatcher = staticCompositionLocalOf<CoroutineDispatcher> {
-    Dispatchers.Default
-}
+internal val LocalMarkdownParseDispatcher =
+    staticCompositionLocalOf<CoroutineDispatcher> {
+        Dispatchers.Default
+    }
 
 /**
  * Threshold (in estimated parse chars) below which Markdown parses synchronously; tests can set
@@ -60,8 +61,8 @@ internal data class MarkdownParseRequest(
  * Ownership of the underlying [StreamingMarkdownState] is strictly single-owner without blocking
  * locks on the UI thread:
  * - While [workerActive] is `false`, only the UI thread reads or mutates [state].
- * - While [workerActive] is `true`, only the single background drain coroutine mutates [state],
- *   and incoming updates coalesce into [pendingRequest] (latest-wins) with monotonic revisions.
+ * - While [workerActive] is `true`, only the single background drain coroutine mutates [state], and
+ *   incoming updates coalesce into [pendingRequest] (latest-wins) with monotonic revisions.
  *
  * Composition calls [requestBlocks] (side-effect free); callers invoke [launchIfNeeded] from a
  * [SideEffect] so coroutine launches never happen during an uncommitted composition.
@@ -103,10 +104,9 @@ internal class AsyncMarkdownSession(
     /**
      * Returns blocks for `(markdown, isStreaming)`.
      *
-     * Small initial documents, small streaming tails, and O(1) open-fence appends run
-     * synchronously when no worker is active and fit within [maxSyncChars]. Otherwise queues a
-     * latest-wins async request and returns the most recently committed blocks until the
-     * background parse completes.
+     * Small initial documents, small streaming tails, and O(1) open-fence appends run synchronously
+     * when no worker is active and fit within [maxSyncChars]. Otherwise queues a latest-wins async
+     * request and returns the most recently committed blocks until the background parse completes.
      */
     fun requestBlocks(
         markdown: String,
@@ -118,7 +118,8 @@ internal class AsyncMarkdownSession(
             return committedBlocks
         }
         if (!workerActive) {
-            val estimatedChars = if (markdown.isEmpty()) 0 else state.estimatedWorkChars(markdown, isStreaming)
+            val estimatedChars =
+                if (markdown.isEmpty()) 0 else state.estimatedWorkChars(markdown, isStreaming)
             if (markdown.isEmpty() || estimatedChars <= maxSyncChars) {
                 val rev = latestRevision.incrementAndGet()
                 val result = state.update(markdown, isStreaming)
@@ -169,7 +170,10 @@ internal class AsyncMarkdownSession(
         return requestedMarkdown == markdown && requestedStreaming == isStreaming
     }
 
-    /** Launches the single drain worker if [requestBlocks] queued async work. Call from [SideEffect]. */
+    /**
+     * Launches the single drain worker if [requestBlocks] queued async work. Call from
+     * [SideEffect].
+     */
     fun launchIfNeeded() {
         if (!needsWorkerLaunch || workerActive) return
         needsWorkerLaunch = false
@@ -191,13 +195,14 @@ internal class AsyncMarkdownSession(
         while (true) {
             val request = pendingRequest.getAndSet(null) ?: break
             if (request.revision < latestRevision.get()) continue
-            val parsed = withContext(parseDispatcher) {
-                if (request.revision < latestRevision.get()) {
-                    null
-                } else {
-                    state.update(request.markdown, request.isStreaming)
-                }
-            } ?: continue
+            val parsed =
+                withContext(parseDispatcher) {
+                    if (request.revision < latestRevision.get()) {
+                        null
+                    } else {
+                        state.update(request.markdown, request.isStreaming)
+                    }
+                } ?: continue
             if (request.revision >= committedRevision) {
                 committedRevision = request.revision
                 committedMarkdown = request.markdown
@@ -220,8 +225,8 @@ internal class AsyncMarkdownSession(
 }
 
 /**
- * Parses [markdown] using [AsyncMarkdownSession] so small renders complete synchronously on frame
- * 1 while large documents and large streaming blocks parse on [LocalMarkdownParseDispatcher].
+ * Parses [markdown] using [AsyncMarkdownSession] so small renders complete synchronously on frame 1
+ * while large documents and large streaming blocks parse on [LocalMarkdownParseDispatcher].
  */
 @Composable
 internal fun rememberParsedMarkdownBlocks(
@@ -232,21 +237,23 @@ internal fun rememberParsedMarkdownBlocks(
     val dispatcher = LocalMarkdownParseDispatcher.current
     val syncThreshold = LocalMarkdownSyncParseThreshold.current
     var asyncCommitVersion by remember { mutableLongStateOf(0L) }
-    val session = remember(scope, dispatcher, syncThreshold) {
-        AsyncMarkdownSession(
-            scope = scope,
-            parseDispatcher = dispatcher,
-            syncThresholdChars = syncThreshold,
-            onAsyncCommit = { asyncCommitVersion++ },
-        )
-    }
+    val session =
+        remember(scope, dispatcher, syncThreshold) {
+            AsyncMarkdownSession(
+                scope = scope,
+                parseDispatcher = dispatcher,
+                syncThresholdChars = syncThreshold,
+                onAsyncCommit = { asyncCommitVersion++ },
+            )
+        }
     DisposableEffect(session) {
         onDispose { session.cancel() }
     }
     // Reading asyncCommitVersion subscribes this composition to background parse completions.
-    val blocks = remember(session, markdown, isStreaming, asyncCommitVersion) {
-        session.requestBlocks(markdown, isStreaming)
-    }
+    val blocks =
+        remember(session, markdown, isStreaming, asyncCommitVersion) {
+            session.requestBlocks(markdown, isStreaming)
+        }
     SideEffect {
         session.launchIfNeeded()
     }
@@ -255,8 +262,8 @@ internal fun rememberParsedMarkdownBlocks(
 
 /**
  * Per-tab cache of parsed Markdown blocks, assistant display blocks, and built inline
- * `AnnotatedString`s used by `ChatScreen` to virtualize top-level [MdBlock]s directly in the
- * chat `LazyColumn`.
+ * `AnnotatedString`s used by `ChatScreen` to virtualize top-level [MdBlock]s directly in the chat
+ * `LazyColumn`.
  */
 internal class ChatMarkdownCache(
     private val scope: CoroutineScope,
@@ -267,7 +274,10 @@ internal class ChatMarkdownCache(
     private val displayBlockCache = HashMap<String, CachedDisplayBlocks>()
     private val pendingLaunches = LinkedHashSet<AsyncMarkdownSession>()
 
-    /** Per-tab LRU cache of built inline `AnnotatedString`s reused across scroll recycling and tab switches. */
+    /**
+     * Per-tab LRU cache of built inline `AnnotatedString`s reused across scroll recycling and tab
+     * switches.
+     */
     val inlineTextCache: InlineTextCache = InlineTextCache()
 
     /** Monotonic Compose state bumped whenever an off-UI parse finishes and commits. */
@@ -280,20 +290,21 @@ internal class ChatMarkdownCache(
             return cached.blocks
         }
         val computed = buildAssistantDisplayBlocks(message)
-        displayBlockCache[message.id] = CachedDisplayBlocks(
-            text = message.text,
-            segments = message.segments,
-            toolCalls = message.toolCalls,
-            blocks = computed,
-        )
+        displayBlockCache[message.id] =
+            CachedDisplayBlocks(
+                text = message.text,
+                segments = message.segments,
+                toolCalls = message.toolCalls,
+                blocks = computed,
+            )
         return computed
     }
 
     /**
      * Pre-warms uncached segments from newest to oldest within a single per-frame synchronous
-     * character budget ([syncThresholdChars]). Because the chat opens pinned to the bottom,
-     * visible recent messages parse synchronously for zero first-frame jump while older off-screen
-     * history overflows onto [parseDispatcher] instead of stalling a tab switch on the UI thread.
+     * character budget ([syncThresholdChars]). Because the chat opens pinned to the bottom, visible
+     * recent messages parse synchronously for zero first-frame jump while older off-screen history
+     * overflows onto [parseDispatcher] instead of stalling a tab switch on the UI thread.
      */
     fun prepareFrame(messages: List<ChatMessage>) {
         var remainingBudget = syncThresholdChars.coerceAtLeast(0)
@@ -303,7 +314,8 @@ internal class ChatMarkdownCache(
             val isStreaming = message.status == "streaming"
             val displayBlocks = displayBlocksFor(message)
             for (blockIndex in displayBlocks.lastIndex downTo 0) {
-                val block = displayBlocks[blockIndex] as? AssistantDisplayBlock.TextBlock ?: continue
+                val block =
+                    displayBlocks[blockIndex] as? AssistantDisplayBlock.TextBlock ?: continue
                 val key = "${message.id}:text:$blockIndex"
                 val session = sessionFor(key)
                 session.requestBlocks(
@@ -329,16 +341,20 @@ internal class ChatMarkdownCache(
         return blocks
     }
 
-    private fun sessionFor(key: String): AsyncMarkdownSession = sessions.getOrPut(key) {
-        AsyncMarkdownSession(
-            scope = scope,
-            parseDispatcher = parseDispatcher,
-            syncThresholdChars = syncThresholdChars,
-            onAsyncCommit = { commitVersion++ },
-        )
-    }
+    private fun sessionFor(key: String): AsyncMarkdownSession =
+        sessions.getOrPut(key) {
+            AsyncMarkdownSession(
+                scope = scope,
+                parseDispatcher = parseDispatcher,
+                syncThresholdChars = syncThresholdChars,
+                onAsyncCommit = { commitVersion++ },
+            )
+        }
 
-    /** Launches queued background parses and evicts sessions for removed messages. Call from [SideEffect]. */
+    /**
+     * Launches queued background parses and evicts sessions for removed messages. Call from
+     * [SideEffect].
+     */
     fun flushPending(activeMessageIds: Set<String>) {
         if (pendingLaunches.isNotEmpty()) {
             for (session in pendingLaunches) {
@@ -375,7 +391,8 @@ internal class ChatMarkdownCache(
         val toolCalls: List<ToolCallItem>,
         val blocks: List<AssistantDisplayBlock>,
     ) {
-        fun matches(message: ChatMessage): Boolean = text == message.text && segments == message.segments && toolCalls == message.toolCalls
+        fun matches(message: ChatMessage): Boolean =
+            text == message.text && segments == message.segments && toolCalls == message.toolCalls
     }
 }
 
@@ -389,24 +406,28 @@ internal class ChatMarkdownCacheStore(
     private val syncThresholdChars: Int = DEFAULT_SYNC_PARSE_THRESHOLD_CHARS,
     private val maxTabs: Int = DEFAULT_MAX_CACHED_TABS,
 ) {
-    private val caches = object : LinkedHashMap<String, ChatMarkdownCache>(maxTabs + 1, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ChatMarkdownCache>?): Boolean {
-            if (size <= maxTabs) return false
-            eldest?.value?.let { evicted ->
-                evicted.cancelAll()
-                evicted.inlineTextCache.clear()
+    private val caches =
+        object : LinkedHashMap<String, ChatMarkdownCache>(maxTabs + 1, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, ChatMarkdownCache>?,
+            ): Boolean {
+                if (size <= maxTabs) return false
+                eldest?.value?.let { evicted ->
+                    evicted.cancelAll()
+                    evicted.inlineTextCache.clear()
+                }
+                return true
             }
-            return true
         }
-    }
 
-    fun cacheFor(tabId: String): ChatMarkdownCache = caches.getOrPut(tabId) {
-        ChatMarkdownCache(
-            scope = scope,
-            parseDispatcher = parseDispatcher,
-            syncThresholdChars = syncThresholdChars,
-        )
-    }
+    fun cacheFor(tabId: String): ChatMarkdownCache =
+        caches.getOrPut(tabId) {
+            ChatMarkdownCache(
+                scope = scope,
+                parseDispatcher = parseDispatcher,
+                syncThresholdChars = syncThresholdChars,
+            )
+        }
 
     fun retainTabs(activeTabIds: Set<String>) {
         val iter = caches.iterator()
@@ -437,4 +458,5 @@ internal class ChatMarkdownCacheStore(
 }
 
 /** Workspace-scoped [ChatMarkdownCacheStore] so switching tabs preserves parsed Markdown caches. */
-internal val LocalChatMarkdownCacheStore = staticCompositionLocalOf<ChatMarkdownCacheStore?> { null }
+internal val LocalChatMarkdownCacheStore =
+    staticCompositionLocalOf<ChatMarkdownCacheStore?> { null }

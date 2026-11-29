@@ -36,9 +36,9 @@ private const val FILE_LINK_EM = 0.9f
  */
 
 /**
- * Word joiner: invisible, and forbids a line break where it stands. Android breaks lines after
- * `/` and `-` by itself, which strands the `/` of `/tmp/s.png` or the `--` of `--flag` at the end
- * of a line. In code, lines break only where [codeBreakPoints] says.
+ * Word joiner: invisible, and forbids a line break where it stands. Android breaks lines after `/`
+ * and `-` by itself, which strands the `/` of `/tmp/s.png` or the `--` of `--flag` at the end of a
+ * line. In code, lines break only where [codeBreakPoints] says.
  */
 private const val NO_BREAK = '\u2060'
 
@@ -64,7 +64,9 @@ private const val BREAK_HINT = '​'
  */
 private const val BREAKABLE_WORD_LENGTH = 20
 
-/** A hint is never this close to either end of a word, so no stub of 1-3 characters is split off. */
+/**
+ * A hint is never this close to either end of a word, so no stub of 1-3 characters is split off.
+ */
 private const val MIN_BREAK_FRAGMENT = 4
 
 private const val BREAK_AFTER = "/\\._-:,;=&?|@#"
@@ -91,15 +93,18 @@ internal data class BuiltInlineText(
 )
 
 /**
- * Bounded LRU cache of built [BuiltInlineText] instances keyed by inline-list object identity +
- * [InlineTextStyle]. Because [ChatMarkdownCache] preserves [MdBlock] instances across LazyColumn
- * recycling and tab switches, scrolling back over already-seen paragraphs hits O(1) without
- * rebuilding [AnnotatedString] or scanning for inline code annotations.
+ * Bounded LRU cache of built [BuiltInlineText] instances keyed by inline-list object
+ * identity + [InlineTextStyle]. Because [ChatMarkdownCache] preserves [MdBlock] instances across
+ * LazyColumn recycling and tab switches, scrolling back over already-seen paragraphs hits O(1)
+ * without rebuilding [AnnotatedString] or scanning for inline code annotations.
  */
 internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
-    private val map = object : LinkedHashMap<IdentityKey, BuiltInlineText>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<IdentityKey, BuiltInlineText>?): Boolean = size > maxEntries
-    }
+    private val map =
+        object : LinkedHashMap<IdentityKey, BuiltInlineText>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<IdentityKey, BuiltInlineText>?,
+            ): Boolean = size > maxEntries
+        }
 
     /** Number of cache misses (fresh [buildInlineText] calls); exposed for tests. */
     internal var buildCount: Int = 0
@@ -107,7 +112,9 @@ internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES
 
     fun getOrBuild(content: List<MdInline>, style: InlineTextStyle): BuiltInlineText {
         val key = IdentityKey(content, style)
-        map[key]?.let { return it }
+        map[key]?.let {
+            return it
+        }
         buildCount++
         val built = buildInlineTextWithMeta(content, style)
         map[key] = built
@@ -122,7 +129,8 @@ internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES
         private val content: List<MdInline>,
         private val style: InlineTextStyle,
     ) {
-        override fun equals(other: Any?): Boolean = other is IdentityKey && content === other.content && style == other.style
+        override fun equals(other: Any?): Boolean =
+            other is IdentityKey && content === other.content && style == other.style
 
         override fun hashCode(): Int = System.identityHashCode(content) * 31 + style.hashCode()
     }
@@ -136,14 +144,17 @@ internal val LocalInlineTextCache = staticCompositionLocalOf<InlineTextCache?> {
 
 private val webSchemes = listOf("https://", "http://", "mailto:")
 
-private fun isWebUrl(url: String): Boolean = webSchemes.any { url.startsWith(it, ignoreCase = true) }
+private fun isWebUrl(url: String): Boolean = webSchemes.any {
+    url.startsWith(it, ignoreCase = true)
+}
 
 /** `file:///abs/path#L10-L20` → `/abs/path`; other non-web targets are returned as-is. */
 internal fun vmPathFromLink(url: String): String {
     var path = url
     if (path.startsWith("file://", ignoreCase = true)) {
         path = path.substring("file://".length)
-        path = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
+        path =
+            runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
     }
     return path.substringBefore('#')
 }
@@ -172,8 +183,8 @@ internal fun codeBreakPoints(word: String): List<Int> {
 }
 
 /**
- * Appends code so that a word too long for one line breaks at a sensible place instead of
- * wherever the line happens to end.
+ * Appends code so that a word too long for one line breaks at a sensible place instead of wherever
+ * the line happens to end.
  */
 private fun AnnotatedString.Builder.appendBreakableCode(code: String) {
     var i = 0
@@ -206,89 +217,112 @@ private fun AnnotatedString.Builder.appendCode(code: String, style: InlineTextSt
     val pad = SpanStyle(fontFamily = MarkdownMonoFont, fontSize = CHIP_PAD_EM.em)
     pushStringAnnotation(INLINE_CODE_TAG, "")
     withStyle(pad) { append(CHIP_PAD_START) }
-    withStyle(SpanStyle(fontFamily = MarkdownMonoFont, color = style.codeColor, fontSize = INLINE_CODE_EM.em)) {
+    withStyle(
+        SpanStyle(
+            fontFamily = MarkdownMonoFont,
+            color = style.codeColor,
+            fontSize = INLINE_CODE_EM.em,
+        ),
+    ) {
         appendBreakableCode(code)
     }
     withStyle(pad) { append(CHIP_PAD_END) }
     pop()
 }
 
-private fun AnnotatedString.Builder.appendLink(link: MdInline.Link, style: InlineTextStyle): Boolean {
+private fun AnnotatedString.Builder.appendLink(
+    link: MdInline.Link,
+    style: InlineTextStyle,
+): Boolean {
     val target = link.target
     val web = isWebUrl(target)
-    val styles = TextLinkStyles(
-        style = SpanStyle(
-            color = style.linkColor,
-            textDecoration = if (web) TextDecoration.Underline else null,
-            // A path is shown the way code is: monospace and slightly smaller.
-            fontFamily = if (web) null else MarkdownMonoFont,
-            fontSize = if (web) TextUnit.Unspecified else FILE_LINK_EM.em,
-        ),
-        pressedStyle = SpanStyle(background = style.linkColor.copy(alpha = 0.16f)),
-    )
+    val styles =
+        TextLinkStyles(
+            style =
+                SpanStyle(
+                    color = style.linkColor,
+                    textDecoration = if (web) TextDecoration.Underline else null,
+                    // A path is shown the way code is: monospace and slightly smaller.
+                    fontFamily = if (web) null else MarkdownMonoFont,
+                    fontSize = if (web) TextUnit.Unspecified else FILE_LINK_EM.em,
+                ),
+            pressedStyle = SpanStyle(background = style.linkColor.copy(alpha = 0.16f)),
+        )
     val handler = style.linkHandler
-    val annotation = if (web) {
-        LinkAnnotation.Url(
-            url = target,
-            styles = styles,
-            linkInteractionListener = handler?.let { h -> LinkInteractionListener { h.onLink(target, true) } },
-        )
-    } else {
-        // A path on the VM cannot be opened on the phone; the handler gets the path instead.
-        val path = vmPathFromLink(target)
-        LinkAnnotation.Clickable(
-            tag = FILE_LINK_TAG,
-            styles = styles,
-            linkInteractionListener = handler?.let { h -> LinkInteractionListener { h.onLink(path, false) } },
-        )
-    }
+    val annotation =
+        if (web) {
+            LinkAnnotation.Url(
+                url = target,
+                styles = styles,
+                linkInteractionListener =
+                    handler?.let { h -> LinkInteractionListener { h.onLink(target, true) } },
+            )
+        } else {
+            // A path on the VM cannot be opened on the phone; the handler gets the path instead.
+            val path = vmPathFromLink(target)
+            LinkAnnotation.Clickable(
+                tag = FILE_LINK_TAG,
+                styles = styles,
+                linkInteractionListener =
+                    handler?.let { h -> LinkInteractionListener { h.onLink(path, false) } },
+            )
+        }
     var hasCode = false
     withLink(annotation) { hasCode = appendInlines(link.children, style) }
     return hasCode
 }
 
-private fun emphasisSpanStyle(emphasis: MdEmphasis): SpanStyle = when (emphasis) {
-    MdEmphasis.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
-    MdEmphasis.Bold -> SpanStyle(fontWeight = FontWeight.SemiBold)
-    MdEmphasis.Strikethrough -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-}
-
-private fun AnnotatedString.Builder.appendInline(inline: MdInline, style: InlineTextStyle): Boolean = when (inline) {
-    is MdInline.Text -> {
-        append(inline.text)
-        false
+private fun emphasisSpanStyle(emphasis: MdEmphasis): SpanStyle =
+    when (emphasis) {
+        MdEmphasis.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
+        MdEmphasis.Bold -> SpanStyle(fontWeight = FontWeight.SemiBold)
+        MdEmphasis.Strikethrough -> SpanStyle(textDecoration = TextDecoration.LineThrough)
     }
 
-    is MdInline.Code -> {
-        if (inline.code.isEmpty()) {
+private fun AnnotatedString.Builder.appendInline(
+    inline: MdInline,
+    style: InlineTextStyle,
+): Boolean =
+    when (inline) {
+        is MdInline.Text -> {
+            append(inline.text)
             false
-        } else {
-            appendCode(inline.code, style)
-            true
+        }
+
+        is MdInline.Code -> {
+            if (inline.code.isEmpty()) {
+                false
+            } else {
+                appendCode(inline.code, style)
+                true
+            }
+        }
+
+        is MdInline.Styled -> {
+            var styledHasCode = false
+            withStyle(emphasisSpanStyle(inline.emphasis)) {
+                styledHasCode = appendInlines(inline.children, style)
+            }
+            styledHasCode
+        }
+
+        is MdInline.Link ->
+            if (inline.target.isEmpty()) {
+                appendInlines(inline.children, style)
+            } else {
+                appendLink(inline, style)
+            }
+
+        MdInline.LineBreak -> {
+            append('\n')
+            false
         }
     }
 
-    is MdInline.Styled -> {
-        var styledHasCode = false
-        withStyle(emphasisSpanStyle(inline.emphasis)) {
-            styledHasCode = appendInlines(inline.children, style)
-        }
-        styledHasCode
-    }
-
-    is MdInline.Link -> if (inline.target.isEmpty()) {
-        appendInlines(inline.children, style)
-    } else {
-        appendLink(inline, style)
-    }
-
-    MdInline.LineBreak -> {
-        append('\n')
-        false
-    }
-}
-
-private fun AnnotatedString.Builder.appendInlines(content: List<MdInline>, style: InlineTextStyle): Boolean {
+private fun AnnotatedString.Builder.appendInlines(
+    content: List<MdInline>,
+    style: InlineTextStyle,
+): Boolean {
     var hasCode = false
     for (inline in content) {
         if (appendInline(inline, style)) {
@@ -303,7 +337,10 @@ internal fun buildInlineText(
     style: InlineTextStyle,
 ): AnnotatedString = buildInlineTextWithMeta(content, style).text
 
-internal fun buildInlineTextWithMeta(content: List<MdInline>, style: InlineTextStyle): BuiltInlineText {
+internal fun buildInlineTextWithMeta(
+    content: List<MdInline>,
+    style: InlineTextStyle,
+): BuiltInlineText {
     var hasCode = false
     val text = buildAnnotatedString {
         hasCode = appendInlines(content, style)
@@ -312,7 +349,7 @@ internal fun buildInlineTextWithMeta(content: List<MdInline>, style: InlineTextS
 }
 
 /** What the user should get when copying [text]: the message without padding and break hints. */
-internal fun withoutLayoutOnlyChars(text: String): String = text
-    .replace(CHIP_PAD_START, "")
-    .replace(CHIP_PAD_END, "")
-    .filterNot { it == BREAK_HINT || it == NO_BREAK }
+internal fun withoutLayoutOnlyChars(text: String): String =
+    text.replace(CHIP_PAD_START, "").replace(CHIP_PAD_END, "").filterNot {
+        it == BREAK_HINT || it == NO_BREAK
+    }

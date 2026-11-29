@@ -16,6 +16,7 @@ import androidx.test.core.app.ActivityScenario
 import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,7 +24,6 @@ import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /**
  * Golden image tests for the Markdown renderer.
@@ -76,23 +76,27 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
         LARGE_448(widthDp = 448, dpi = 480),
     }
 
-    @get:Rule
-    val compose = createEmptyComposeRule()
+    @get:Rule val compose = createEmptyComposeRule()
 
     @Test
     fun matchesGolden() {
         // Taller than any sample, so the whole document is on screen and gets captured.
-        RuntimeEnvironment.setQualifiers("w${viewport.widthDp}dp-h${WINDOW_HEIGHT_DP}dp-${viewport.dpi}dpi")
+        RuntimeEnvironment.setQualifiers(
+            "w${viewport.widthDp}dp-h${WINDOW_HEIGHT_DP}dp-${viewport.dpi}dpi",
+        )
         RuntimeEnvironment.setFontScale(viewport.fontScale)
-        val markdown = checkNotNull(javaClass.getResource("/markdown-samples/$sample.md")) { "no sample $sample" }.readText()
+        val markdown =
+            checkNotNull(javaClass.getResource("/markdown-samples/$sample.md")) {
+                    "no sample $sample"
+                }
+                .readText()
 
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
                     AgentsTermTheme(theme = viewport.theme) {
                         Box(
-                            Modifier
-                                .testTag(ROOT_TAG)
+                            Modifier.testTag(ROOT_TAG)
                                 .fillMaxWidth()
                                 .background(MaterialTheme.colorScheme.background)
                                 .padding(16.dp),
@@ -102,9 +106,11 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
                     }
                 }
             }
-            compose.onNodeWithTag(ROOT_TAG).captureRoboImage(
-                File(GOLDEN_DIR, "${sample}__${viewport.name.lowercase()}.png"),
-            )
+            compose
+                .onNodeWithTag(ROOT_TAG)
+                .captureRoboImage(
+                    File(GOLDEN_DIR, "${sample}__${viewport.name.lowercase()}.png"),
+                )
         }
     }
 
@@ -113,16 +119,17 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
         private const val GOLDEN_DIR = "src/test/snapshots/markdown"
         private const val WINDOW_HEIGHT_DP = 3000
 
-        private val samples = listOf(
-            "inline_styles",
-            "inline_code",
-            "headings",
-            "lists",
-            "code_blocks",
-            "tables",
-            "quotes_and_rules",
-            "chat_reply",
-        )
+        private val samples =
+            listOf(
+                "inline_styles",
+                "inline_code",
+                "headings",
+                "lists",
+                "code_blocks",
+                "tables",
+                "quotes_and_rules",
+                "chat_reply",
+            )
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0} on {1}")

@@ -7,16 +7,16 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.security.MessageDigest
 import java.util.Properties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 /**
  * Connects to a Tailscale VM over SSH to download, verify, and install the static Rust AgentsTerm
@@ -53,66 +53,85 @@ open class SshBootstrapClient(
         onPhase: (BootstrapPhase) -> Unit,
         onHostFingerprint: (String) -> Unit,
         onLog: (String) -> Unit,
-    ): SshBootstrapResult = executeRemoteDaemonCommand(
-        config = config,
-        spec = RemoteCommandSpec(
-            command = buildDaemonBootstrapCommand(daemonPort = config.daemonPort),
-            actionLabel = "Bootstrap",
-        ),
-        callbacks = SshCallbacks(onPhase, onHostFingerprint, onLog),
-    )
+    ): SshBootstrapResult =
+        executeRemoteDaemonCommand(
+            config = config,
+            spec =
+                RemoteCommandSpec(
+                    command = buildDaemonBootstrapCommand(daemonPort = config.daemonPort),
+                    actionLabel = "Bootstrap",
+                ),
+            callbacks = SshCallbacks(onPhase, onHostFingerprint, onLog),
+        )
 
     open suspend fun rollbackVmDaemon(
         config: SshBootstrapConfig,
         onPhase: (BootstrapPhase) -> Unit,
         onHostFingerprint: (String) -> Unit,
         onLog: (String) -> Unit,
-    ): SshBootstrapResult = executeRemoteDaemonCommand(
-        config = config,
-        spec = RemoteCommandSpec(
-            command = buildDaemonRollbackCommand(daemonPort = config.daemonPort),
-            actionLabel = "Rollback",
-        ),
-        callbacks = SshCallbacks(onPhase, onHostFingerprint, onLog),
-    )
+    ): SshBootstrapResult =
+        executeRemoteDaemonCommand(
+            config = config,
+            spec =
+                RemoteCommandSpec(
+                    command = buildDaemonRollbackCommand(daemonPort = config.daemonPort),
+                    actionLabel = "Rollback",
+                ),
+            callbacks = SshCallbacks(onPhase, onHostFingerprint, onLog),
+        )
 
     private suspend fun executeRemoteDaemonCommand(
         config: SshBootstrapConfig,
         spec: RemoteCommandSpec,
         callbacks: SshCallbacks,
-    ): SshBootstrapResult = withContext(Dispatchers.IO) {
-        val host = cleanHost(config.host)
-        val username = config.username.trim()
-        validateConfig(host, username, config)
+    ): SshBootstrapResult =
+        withContext(Dispatchers.IO) {
+            val host = cleanHost(config.host)
+            val username = config.username.trim()
+            validateConfig(host, username, config)
 
-        callbacks.onPhase(BootstrapPhase.CONNECTING_SSH)
-        debugRecorder?.record(
-            "ssh",
-            "ssh_connect_start",
-            "Connecting to $username@$host:${config.sshPort} (auth=${config.authMethod.storageKey}, action=${spec.actionLabel})",
-        )
-        callbacks.onLog("Connecting to $username@$host:${config.sshPort} via SSH…")
+            callbacks.onPhase(BootstrapPhase.CONNECTING_SSH)
+            debugRecorder?.record(
+                "ssh",
+                "ssh_connect_start",
+                "Connecting to $username@$host:${config.sshPort} (auth=${config.authMethod.storageKey}, action=${spec.actionLabel})",
+            )
+            callbacks.onLog("Connecting to $username@$host:${config.sshPort} via SSH…")
 
-        val tracker = HostKeyTracker()
-        val jsch = createConfiguredJsch(host, config, tracker, callbacks.onHostFingerprint, callbacks.onLog)
-        var session: Session? = null
-        var channel: ChannelExec? = null
+            val tracker = HostKeyTracker()
+            val jsch =
+                createConfiguredJsch(
+                    host,
+                    config,
+                    tracker,
+                    callbacks.onHostFingerprint,
+                    callbacks.onLog,
+                )
+            var session: Session? = null
+            var channel: ChannelExec? = null
 
-        try {
-            session = openSession(jsch, username, host, config, tracker)
-            val fingerprint = tracker.observedFingerprint
-                ?: session.hostKey?.getFingerPrint(jsch)
-                ?: "unknown"
+            try {
+                session = openSession(jsch, username, host, config, tracker)
+                val fingerprint =
+                    tracker.observedFingerprint
+                        ?: session.hostKey?.getFingerPrint(jsch)
+                        ?: "unknown"
 
-            callbacks.onPhase(BootstrapPhase.INSTALLING_DAEMON)
-            val execResult = runRemoteCommand(session, spec.command, callbacks.onLog) { channel = it }
-            val target = RemoteExecTarget(host = host, daemonPort = config.daemonPort, fingerprint = fingerprint)
-            interpretResult(target, execResult, spec, callbacks.onLog)
-        } finally {
-            runCatching { channel?.disconnect() }
-            runCatching { session?.disconnect() }
+                callbacks.onPhase(BootstrapPhase.INSTALLING_DAEMON)
+                val execResult =
+                    runRemoteCommand(session, spec.command, callbacks.onLog) { channel = it }
+                val target =
+                    RemoteExecTarget(
+                        host = host,
+                        daemonPort = config.daemonPort,
+                        fingerprint = fingerprint,
+                    )
+                interpretResult(target, execResult, spec, callbacks.onLog)
+            } finally {
+                runCatching { channel?.disconnect() }
+                runCatching { session?.disconnect() }
+            }
         }
-    }
 
     private fun validateConfig(host: String, username: String, config: SshBootstrapConfig) {
         require(isValidHost(host)) { "Invalid Tailscale host or IP address" }
@@ -127,56 +146,73 @@ open class SshBootstrapClient(
         tracker: HostKeyTracker,
         onHostFingerprint: (String) -> Unit,
         onLog: (String) -> Unit,
-    ): JSch = JSch().apply {
-        // Pre-authentication Trust-On-First-Use (TOFU) host key verifier:
-        // rejects changed host keys before credentials are transmitted.
-        hostKeyRepository = object : HostKeyRepository {
-            override fun check(checkHost: String?, key: ByteArray?): Int {
-                if (key == null) return HostKeyRepository.NOT_INCLUDED
-                val fp = computeSha256Fingerprint(key)
-                tracker.observedFingerprint = fp
-                val stored = settings.getTrustedHostFingerprint(host, config.sshPort)
-                return when {
-                    stored == null -> {
-                        settings.saveTrustedHostFingerprint(host, config.sshPort, fp)
-                        onLog("Trusted new VM host key: $fp")
-                        onHostFingerprint(fp)
-                        HostKeyRepository.OK
+    ): JSch =
+        JSch().apply {
+            // Pre-authentication Trust-On-First-Use (TOFU) host key verifier:
+            // rejects changed host keys before credentials are transmitted.
+            hostKeyRepository =
+                object : HostKeyRepository {
+                    override fun check(checkHost: String?, key: ByteArray?): Int {
+                        if (key == null) return HostKeyRepository.NOT_INCLUDED
+                        val fp = computeSha256Fingerprint(key)
+                        tracker.observedFingerprint = fp
+                        val stored = settings.getTrustedHostFingerprint(host, config.sshPort)
+                        return when {
+                            stored == null -> {
+                                settings.saveTrustedHostFingerprint(host, config.sshPort, fp)
+                                onLog("Trusted new VM host key: $fp")
+                                onHostFingerprint(fp)
+                                HostKeyRepository.OK
+                            }
+
+                            stored == fp -> {
+                                onLog("Verified VM host key: $fp")
+                                onHostFingerprint(fp)
+                                HostKeyRepository.OK
+                            }
+
+                            else -> {
+                                tracker.mismatch =
+                                    HostKeyMismatchException(
+                                        host = host,
+                                        port = config.sshPort,
+                                        expectedFingerprint = stored,
+                                        receivedFingerprint = fp,
+                                    )
+                                HostKeyRepository.CHANGED
+                            }
+                        }
                     }
 
-                    stored == fp -> {
-                        onLog("Verified VM host key: $fp")
-                        onHostFingerprint(fp)
-                        HostKeyRepository.OK
-                    }
+                    override fun add(hostkey: HostKey?, ui: UserInfo?) = Unit
 
-                    else -> {
-                        tracker.mismatch = HostKeyMismatchException(
-                            host = host,
-                            port = config.sshPort,
-                            expectedFingerprint = stored,
-                            receivedFingerprint = fp,
-                        )
-                        HostKeyRepository.CHANGED
-                    }
+                    override fun remove(host: String?, type: String?) = Unit
+
+                    override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
+
+                    override fun getKnownHostsRepositoryID(): String = "herdr-tofu-store"
+
+                    override fun getHostKey(): Array<HostKey> = emptyArray()
+
+                    override fun getHostKey(host: String?, type: String?): Array<HostKey> =
+                        emptyArray()
                 }
+
+            if (config.authMethod == SshAuthMethod.PRIVATE_KEY) {
+                val keyText = config.privateKey.trim()
+                require(keyText.isNotBlank()) {
+                    "Paste an OpenSSH/PEM private key or switch to Tailscale SSH"
+                }
+                val passphraseBytes =
+                    config.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8)
+                addIdentity(
+                    "herdr-vm-key",
+                    keyText.toByteArray(Charsets.UTF_8),
+                    null,
+                    passphraseBytes,
+                )
             }
-
-            override fun add(hostkey: HostKey?, ui: UserInfo?) = Unit
-            override fun remove(host: String?, type: String?) = Unit
-            override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
-            override fun getKnownHostsRepositoryID(): String = "herdr-tofu-store"
-            override fun getHostKey(): Array<HostKey> = emptyArray()
-            override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
         }
-
-        if (config.authMethod == SshAuthMethod.PRIVATE_KEY) {
-            val keyText = config.privateKey.trim()
-            require(keyText.isNotBlank()) { "Paste an OpenSSH/PEM private key or switch to Tailscale SSH" }
-            val passphraseBytes = config.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8)
-            addIdentity("herdr-vm-key", keyText.toByteArray(Charsets.UTF_8), null, passphraseBytes)
-        }
-    }
 
     private fun openSession(
         jsch: JSch,
@@ -185,21 +221,24 @@ open class SshBootstrapClient(
         config: SshBootstrapConfig,
         tracker: HostKeyTracker,
     ): Session {
-        val session = jsch.getSession(username, host, config.sshPort).apply {
-            if (config.authMethod == SshAuthMethod.PASSWORD) {
-                setPassword(config.password)
+        val session =
+            jsch.getSession(username, host, config.sshPort).apply {
+                if (config.authMethod == SshAuthMethod.PASSWORD) {
+                    setPassword(config.password)
+                }
+                val props = Properties()
+                props["StrictHostKeyChecking"] = "yes"
+                props["PreferredAuthentications"] =
+                    when (config.authMethod) {
+                        SshAuthMethod.TAILSCALE_SSH ->
+                            "none,publickey,keyboard-interactive,password"
+                        SshAuthMethod.PRIVATE_KEY -> "publickey,none,keyboard-interactive,password"
+                        SshAuthMethod.PASSWORD -> "password,keyboard-interactive,publickey,none"
+                    }
+                setConfig(props)
+                serverAliveInterval = 10_000
+                serverAliveCountMax = 18
             }
-            val props = Properties()
-            props["StrictHostKeyChecking"] = "yes"
-            props["PreferredAuthentications"] = when (config.authMethod) {
-                SshAuthMethod.TAILSCALE_SSH -> "none,publickey,keyboard-interactive,password"
-                SshAuthMethod.PRIVATE_KEY -> "publickey,none,keyboard-interactive,password"
-                SshAuthMethod.PASSWORD -> "password,keyboard-interactive,publickey,none"
-            }
-            setConfig(props)
-            serverAliveInterval = 10_000
-            serverAliveCountMax = 18
-        }
         try {
             session.connect(20_000)
         } catch (e: JSchException) {
@@ -215,11 +254,12 @@ open class SshBootstrapClient(
         onLog: (String) -> Unit,
         registerChannel: (ChannelExec) -> Unit,
     ): Pair<Int, String> {
-        val channel = (session.openChannel("exec") as ChannelExec).apply {
-            setCommand(remoteCommand)
-            inputStream = null
-            setPty(false)
-        }
+        val channel =
+            (session.openChannel("exec") as ChannelExec).apply {
+                setCommand(remoteCommand)
+                inputStream = null
+                setPty(false)
+            }
         registerChannel(channel)
 
         val stdoutReader = BufferedReader(InputStreamReader(channel.inputStream, Charsets.UTF_8))
@@ -237,7 +277,8 @@ open class SshBootstrapClient(
                     errLine = stderrReader.readLine()
                 }
             }
-        }.apply { start() }
+        }
+            .apply { start() }
 
         var line = stdoutReader.readLine()
         while (line != null && currentCoroutineContext().isActive) {
@@ -253,7 +294,11 @@ open class SshBootstrapClient(
         stderrThread.join(2_000)
 
         val exitCode = channel.exitStatus
-        debugRecorder?.record("ssh", "ssh_bootstrap_exit", "Remote bootstrap exited with status $exitCode")
+        debugRecorder?.record(
+            "ssh",
+            "ssh_bootstrap_exit",
+            "Remote bootstrap exited with status $exitCode",
+        )
         onLog("Remote bootstrap command exited with status $exitCode")
         return exitCode to synchronized(fullOutput) { fullOutput.toString() }
     }
@@ -288,7 +333,8 @@ open class SshBootstrapClient(
             )
         }
 
-        val fallbackConfig = ConnectionConfig(host = target.host, port = target.daemonPort, token = "")
+        val fallbackConfig =
+            ConnectionConfig(host = target.host, port = target.daemonPort, token = "")
         val fallbackUri = "herdr://connect?host=${target.host}&port=${target.daemonPort}"
         onLog("No pairing URI printed; trying ${target.host}:${target.daemonPort} directly…")
         return SshBootstrapResult(

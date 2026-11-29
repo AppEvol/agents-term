@@ -50,13 +50,15 @@ internal fun TerminalImeInputAnchor(
 }
 
 /**
- * Lightweight Android [View] that hosts a raw terminal [InputConnection] without
- * autocorrect, predictive suggestions, or keyboard learning, forwarding committed text
- * and hardware/soft keys straight to Ghostty's key encoder.
+ * Lightweight Android [View] that hosts a raw terminal [InputConnection] without autocorrect,
+ * predictive suggestions, or keyboard learning, forwarding committed text and hardware/soft keys
+ * straight to Ghostty's key encoder.
  */
 class TerminalImeInputView(context: Context) : View(context) {
     var onCommitText: (String) -> Unit = {}
-    var onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit = { _, _, _, _ -> }
+    var onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit =
+        { _, _, _, _ ->
+        }
     private val handledKeyCodes = mutableSetOf<Int>()
 
     init {
@@ -67,9 +69,10 @@ class TerminalImeInputView(context: Context) : View(context) {
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.inputType =
+            InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         var imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -85,10 +88,10 @@ class TerminalImeInputView(context: Context) : View(context) {
     }
 
     fun toggleKeyboard() {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            ?: return
-        val imeVisible = ViewCompat.getRootWindowInsets(this)
-            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        val imm =
+            context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        val imeVisible =
+            ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         if (imeVisible) {
             imm.hideSoftInputFromWindow(windowToken, 0)
         } else {
@@ -106,7 +109,8 @@ class TerminalImeInputView(context: Context) : View(context) {
         return super.onKeyUp(keyCode, event)
     }
 
-    internal fun consumeHandledKeyUp(event: KeyEvent): Boolean = event.action == KeyEvent.ACTION_UP && handledKeyCodes.remove(event.keyCode)
+    internal fun consumeHandledKeyUp(event: KeyEvent): Boolean =
+        event.action == KeyEvent.ACTION_UP && handledKeyCodes.remove(event.keyCode)
 
     internal fun dispatchAndroidKeyEvent(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
@@ -178,7 +182,10 @@ class TerminalImeInputView(context: Context) : View(context) {
             return true
         }
 
-        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+        override fun deleteSurroundingTextInCodePoints(
+            beforeLength: Int,
+            afterLength: Int,
+        ): Boolean {
             if (beforeLength > 0) {
                 dropTrailingCodePointsFromComposing(beforeLength)
                 repeat(beforeLength) {
@@ -218,8 +225,10 @@ class TerminalImeInputView(context: Context) : View(context) {
                 return composingCodePoints + extraChars
             }
             var cutIdx = composingText.length - charCount
-            if (cutIdx > 0 && Character.isLowSurrogate(composingText[cutIdx]) &&
-                Character.isHighSurrogate(composingText[cutIdx - 1])
+            if (
+                cutIdx > 0 &&
+                    Character.isLowSurrogate(composingText[cutIdx]) &&
+                    Character.isHighSurrogate(composingText[cutIdx - 1])
             ) {
                 cutIdx--
             }
@@ -293,20 +302,22 @@ internal fun androidMetaToGhosttyMods(metaState: Int): Int {
     return mods
 }
 
-internal fun mapAndroidSpecialKey(keyCode: Int): Int? = when (keyCode) {
-    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> GhosttyKey.ENTER
-    KeyEvent.KEYCODE_DEL -> GhosttyKey.BACKSPACE
-    KeyEvent.KEYCODE_FORWARD_DEL -> GhosttyKey.DELETE
-    KeyEvent.KEYCODE_TAB -> GhosttyKey.TAB
-    KeyEvent.KEYCODE_ESCAPE -> GhosttyKey.ESCAPE
-    KeyEvent.KEYCODE_DPAD_UP -> GhosttyKey.ARROW_UP
-    KeyEvent.KEYCODE_DPAD_DOWN -> GhosttyKey.ARROW_DOWN
-    KeyEvent.KEYCODE_DPAD_LEFT -> GhosttyKey.ARROW_LEFT
-    KeyEvent.KEYCODE_DPAD_RIGHT -> GhosttyKey.ARROW_RIGHT
-    KeyEvent.KEYCODE_MOVE_HOME -> GhosttyKey.HOME
-    KeyEvent.KEYCODE_MOVE_END -> GhosttyKey.END
-    KeyEvent.KEYCODE_PAGE_UP -> GhosttyKey.PAGE_UP
-    KeyEvent.KEYCODE_PAGE_DOWN -> GhosttyKey.PAGE_DOWN
-    KeyEvent.KEYCODE_INSERT -> GhosttyKey.INSERT
-    else -> null
-}
+internal fun mapAndroidSpecialKey(keyCode: Int): Int? =
+    when (keyCode) {
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER -> GhosttyKey.ENTER
+        KeyEvent.KEYCODE_DEL -> GhosttyKey.BACKSPACE
+        KeyEvent.KEYCODE_FORWARD_DEL -> GhosttyKey.DELETE
+        KeyEvent.KEYCODE_TAB -> GhosttyKey.TAB
+        KeyEvent.KEYCODE_ESCAPE -> GhosttyKey.ESCAPE
+        KeyEvent.KEYCODE_DPAD_UP -> GhosttyKey.ARROW_UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> GhosttyKey.ARROW_DOWN
+        KeyEvent.KEYCODE_DPAD_LEFT -> GhosttyKey.ARROW_LEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> GhosttyKey.ARROW_RIGHT
+        KeyEvent.KEYCODE_MOVE_HOME -> GhosttyKey.HOME
+        KeyEvent.KEYCODE_MOVE_END -> GhosttyKey.END
+        KeyEvent.KEYCODE_PAGE_UP -> GhosttyKey.PAGE_UP
+        KeyEvent.KEYCODE_PAGE_DOWN -> GhosttyKey.PAGE_DOWN
+        KeyEvent.KEYCODE_INSERT -> GhosttyKey.INSERT
+        else -> null
+    }

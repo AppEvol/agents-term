@@ -53,7 +53,9 @@ enum class ControlStyle {
     /** Material 3 components, as they come. */
     MATERIAL,
 
-    /** Windows XP: bevelled push buttons, check boxes instead of switches, tabs with orange caps. */
+    /**
+     * Windows XP: bevelled push buttons, check boxes instead of switches, tabs with orange caps.
+     */
     LUNA,
 }
 
@@ -76,7 +78,10 @@ data class ChromeStyle(
     val lightStatusBarIcons: Boolean,
     /** When set, the main call to action has a border of this color that glows. */
     val primaryActionGlow: Color? = null,
-    /** When set, screens have faint columns of falling code in this color behind them. See Backdrop.kt. */
+    /**
+     * When set, screens have faint columns of falling code in this color behind them. See
+     * Backdrop.kt.
+     */
     val codeRain: Color? = null,
 )
 
@@ -112,22 +117,20 @@ internal val LocalAppThemeSpec = staticCompositionLocalOf { MidnightTheme }
 /** The current theme's extras, alongside `MaterialTheme` for the standard color scheme and type. */
 object AppTheme {
     val spec: AppThemeSpec
-        @Composable @ReadOnlyComposable
-        get() = LocalAppThemeSpec.current
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current
 
     val colors: SemanticColors
-        @Composable @ReadOnlyComposable
-        get() = LocalAppThemeSpec.current.colors
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.colors
 
     val chrome: ChromeStyle
-        @Composable @ReadOnlyComposable
-        get() = LocalAppThemeSpec.current.chrome
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome
 }
 
 /** A rounded shape whose radius the theme may cap. Use this instead of `RoundedCornerShape`. */
 @Composable
 @ReadOnlyComposable
-fun themedCorner(radius: Dp): Shape = RoundedCornerShape(radius.coerceAtMost(AppTheme.chrome.maxCorner))
+fun themedCorner(radius: Dp): Shape =
+    RoundedCornerShape(radius.coerceAtMost(AppTheme.chrome.maxCorner))
 
 @Composable
 @ReadOnlyComposable

@@ -31,22 +31,28 @@ private val MaxColumnWidth = 260.dp
 private val ScrollColumnWidth = 180.dp
 
 /**
- * Column widths for a table that has [available] pixels, the way browsers size an HTML table
- * (CSS 2.1 "automatic table layout"). [min] is the narrowest each column can be without breaking
- * a word, [max] is its width with every cell on one line.
+ * Column widths for a table that has [available] pixels, the way browsers size an HTML table (CSS
+ * 2.1 "automatic table layout"). [min] is the narrowest each column can be without breaking a word,
+ * [max] is its width with every cell on one line.
  *
  * - Everything fits on one line per cell: each column is as wide as its content.
  * - Otherwise cells wrap, and the columns share the width in proportion to how much each wants.
  * - Not even the narrowest layout fits: the caller scrolls sideways. Width is then no longer
  *   scarce, so a column is as wide as its content up to [scrollColumn], instead of squeezed.
  */
-internal fun tableColumnWidths(min: IntArray, max: IntArray, available: Int, scrollColumn: Int): IntArray {
+internal fun tableColumnWidths(
+    min: IntArray,
+    max: IntArray,
+    available: Int,
+    scrollColumn: Int,
+): IntArray {
     val minTotal = min.sum()
     val maxTotal = max.sum()
     return when {
         maxTotal <= available -> max.copyOf()
 
-        minTotal >= available -> IntArray(min.size) { max[it].coerceAtMost(maxOf(min[it], scrollColumn)) }
+        minTotal >= available ->
+            IntArray(min.size) { max[it].coerceAtMost(maxOf(min[it], scrollColumn)) }
 
         else -> {
             val spare = (available - minTotal).toFloat() / (maxTotal - minTotal)
@@ -56,8 +62,8 @@ internal fun tableColumnWidths(min: IntArray, max: IntArray, available: Int, scr
 }
 
 /**
- * A GitHub-style table. It is as wide as its content needs, wraps text inside cells before it
- * grows past the available width, and scrolls sideways only when wrapping is not enough.
+ * A GitHub-style table. It is as wide as its content needs, wraps text inside cells before it grows
+ * past the available width, and scrolls sideways only when wrapping is not enough.
  */
 @Composable
 internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
@@ -74,10 +80,10 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
     Layout(
         content = {
             Box(
-                modifier = Modifier
-                    .clip(shape)
-                    .border(1.dp, style.outlineColor, shape)
-                    .horizontalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.clip(shape)
+                        .border(1.dp, style.outlineColor, shape)
+                        .horizontalScroll(rememberScrollState()),
             ) {
                 Layout(
                     content = {
@@ -88,18 +94,25 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
                                     content = row.cells.getOrNull(column).orEmpty(),
                                     textStyle = if (rowIndex == 0) headerStyle else cellStyle,
                                     style = style,
-                                    textAlign = when (table.alignments.getOrNull(column)) {
-                                        MdAlign.Center -> TextAlign.Center
-                                        MdAlign.End -> TextAlign.End
-                                        else -> TextAlign.Start
-                                    },
-                                    modifier = Modifier.padding(CellPaddingHorizontal, CellPaddingVertical),
+                                    textAlign =
+                                        when (table.alignments.getOrNull(column)) {
+                                            MdAlign.Center -> TextAlign.Center
+                                            MdAlign.End -> TextAlign.End
+                                            else -> TextAlign.Start
+                                        },
+                                    modifier =
+                                        Modifier.padding(
+                                            CellPaddingHorizontal,
+                                            CellPaddingVertical,
+                                        ),
                                 )
                             }
                         }
                         Box(Modifier.background(style.headerBackground))
                         // Lines between rows, then lines between columns.
-                        repeat(rows.size - 1 + columns - 1) { Box(Modifier.background(style.outlineColor)) }
+                        repeat(rows.size - 1 + columns - 1) {
+                            Box(Modifier.background(style.outlineColor))
+                        }
                     },
                 ) { measurables, _ ->
                     val available = availableWidthState.intValue
@@ -110,17 +123,27 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
                     val columnLines = measurables.subList(cellCount + rows.size, measurables.size)
 
                     val widths = measureColumnWidths(cells, columns, available)
-                    val placeables = cells.mapIndexed { i, cell -> cell.measure(Constraints.fixedWidth(widths[i % columns])) }
-                    // Cells of a row sit on a common baseline. Aligning their tops is not enough: a cell
-                    // that holds only inline code has its baseline elsewhere than one with plain text.
-                    val baselines = placeables.map { it[FirstBaseline].takeIf { line -> line != AlignmentLine.Unspecified } ?: 0 }
-                    val rowBaselines = IntArray(rows.size) { row -> (0 until columns).maxOf { baselines[row * columns + it] } }
-                    val rowHeights = IntArray(rows.size) { row ->
-                        (0 until columns).maxOf { column ->
-                            val cell = row * columns + column
-                            rowBaselines[row] - baselines[cell] + placeables[cell].height
-                        }
+                    val placeables = cells.mapIndexed { i, cell ->
+                        cell.measure(Constraints.fixedWidth(widths[i % columns]))
                     }
+                    // Cells of a row sit on a common baseline. Aligning their tops is not enough: a
+                    // cell
+                    // that holds only inline code has its baseline elsewhere than one with plain
+                    // text.
+                    val baselines = placeables.map {
+                        it[FirstBaseline].takeIf { line -> line != AlignmentLine.Unspecified } ?: 0
+                    }
+                    val rowBaselines =
+                        IntArray(rows.size) { row ->
+                            (0 until columns).maxOf { baselines[row * columns + it] }
+                        }
+                    val rowHeights =
+                        IntArray(rows.size) { row ->
+                            (0 until columns).maxOf { column ->
+                                val cell = row * columns + column
+                                rowBaselines[row] - baselines[cell] + placeables[cell].height
+                            }
+                        }
                     val width = widths.sum()
                     val height = rowHeights.sum()
                     val line = 1.dp.roundToPx()
@@ -163,7 +186,11 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
     }
 }
 
-private fun Density.measureColumnWidths(cells: List<Measurable>, columns: Int, available: Int): IntArray {
+private fun Density.measureColumnWidths(
+    cells: List<Measurable>,
+    columns: Int,
+    available: Int,
+): IntArray {
     val minColumn = MinColumnWidth.roundToPx()
     val maxColumn = MaxColumnWidth.roundToPx()
     val min = IntArray(columns)

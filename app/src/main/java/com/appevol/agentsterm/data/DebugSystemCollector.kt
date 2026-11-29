@@ -14,10 +14,6 @@ import android.util.Base64
 import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -28,10 +24,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Persists uncaught Java/Kotlin exceptions into internal app storage so the next launch
- * can attach the crash stack trace to a VM debug dump.
+ * Persists uncaught Java/Kotlin exceptions into internal app storage so the next launch can attach
+ * the crash stack trace to a VM debug dump.
  */
 object CrashLogStore {
     private val installed = AtomicBoolean(false)
@@ -81,35 +81,42 @@ object CrashLogStore {
     }
 }
 
-fun buildDeviceInfoSummary(): String = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
+fun buildDeviceInfoSummary(): String =
+    "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
 
-suspend fun collectAppLogcat(maxLines: Int = 400): String? = withContext(Dispatchers.IO) {
-    withTimeoutOrNull(3_000L) {
-        runCatching {
-            val pid = Process.myPid().toString()
-            val proc = ProcessBuilder(
-                "logcat",
-                "-d",
-                "-v",
-                "threadtime",
-                "--pid=$pid",
-                "-t",
-                maxLines.coerceIn(50, 2000).toString(),
-            )
-                .redirectErrorStream(true)
-                .start()
-            try {
-                val output = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                proc.waitFor()
-                sanitizeDebugText(output).takeLast(120_000).takeIf { it.isNotBlank() }
-            } finally {
-                proc.destroy()
+suspend fun collectAppLogcat(maxLines: Int = 400): String? =
+    withContext(Dispatchers.IO) {
+        withTimeoutOrNull(3_000L) {
+            runCatching {
+                val pid = Process.myPid().toString()
+                val proc =
+                    ProcessBuilder(
+                            "logcat",
+                            "-d",
+                            "-v",
+                            "threadtime",
+                            "--pid=$pid",
+                            "-t",
+                            maxLines.coerceIn(50, 2000).toString(),
+                        )
+                        .redirectErrorStream(true)
+                        .start()
+                try {
+                    val output =
+                        proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    proc.waitFor()
+                    sanitizeDebugText(output).takeLast(120_000).takeIf { it.isNotBlank() }
+                } finally {
+                    proc.destroy()
+                }
             }
-        }.getOrNull()
+                .getOrNull()
+        }
     }
-}
 
-/** Draws the app's other windows (in z-order) onto a canvas that already shows the Activity window. */
+/**
+ * Draws the app's other windows (in z-order) onto a canvas that already shows the Activity window.
+ */
 private fun drawOverlayWindows(activity: Activity, canvas: Canvas) {
     val decorView = activity.window.decorView
     val origin = IntArray(2).also { decorView.getLocationOnScreen(it) }
@@ -123,10 +130,14 @@ private fun drawOverlayWindows(activity: Activity, canvas: Canvas) {
         root.getLocationOnScreen(location)
         val saved = canvas.save()
         try {
-            canvas.translate((location[0] - origin[0]).toFloat(), (location[1] - origin[1]).toFloat())
+            canvas.translate(
+                (location[0] - origin[0]).toFloat(),
+                (location[1] - origin[1]).toFloat(),
+            )
             root.draw(canvas)
         } catch (_: Throwable) {
-            // A window that cannot be drawn in software is left out rather than failing the capture.
+            // A window that cannot be drawn in software is left out rather than failing the
+            // capture.
         } finally {
             canvas.restoreToCount(saved)
         }
@@ -135,8 +146,8 @@ private fun drawOverlayWindows(activity: Activity, canvas: Canvas) {
 
 /**
  * Captures the app (the Activity window plus any dialog, sheet or menu on top of it) as a
- * downscaled Base64 PNG for visual glitch inspection.
- * Returns null safely if no Activity is attached or capture fails.
+ * downscaled Base64 PNG for visual glitch inspection. Returns null safely if no Activity is
+ * attached or capture fails.
  */
 suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
     if (activity == null || activity.isFinishing || activity.isDestroyed) return null
@@ -148,28 +159,29 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
 
     return runCatching {
         val rawBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val copied = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            withTimeoutOrNull(2_000L) {
-                suspendCancellableCoroutine { cont ->
-                    try {
-                        PixelCopy.request(
-                            window,
-                            rawBitmap,
-                            { result ->
-                                if (cont.isActive) {
-                                    cont.resume(result == PixelCopy.SUCCESS)
-                                }
-                            },
-                            Handler(Looper.getMainLooper()),
-                        )
-                    } catch (_: Throwable) {
-                        if (cont.isActive) cont.resume(false)
+        val copied =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                withTimeoutOrNull(2_000L) {
+                    suspendCancellableCoroutine { cont ->
+                        try {
+                            PixelCopy.request(
+                                window,
+                                rawBitmap,
+                                { result ->
+                                    if (cont.isActive) {
+                                        cont.resume(result == PixelCopy.SUCCESS)
+                                    }
+                                },
+                                Handler(Looper.getMainLooper()),
+                            )
+                        } catch (_: Throwable) {
+                            if (cont.isActive) cont.resume(false)
+                        }
                     }
-                }
-            } ?: false
-        } else {
-            false
-        }
+                } ?: false
+            } else {
+                false
+            }
 
         withContext(Dispatchers.Main) {
             val canvas = Canvas(rawBitmap)
@@ -180,14 +192,18 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
 
         withContext(Dispatchers.Default) {
             val maxWidth = SCREENSHOT_MAX_WIDTH
-            val finalBitmap = if (rawBitmap.width > maxWidth) {
-                val scaledHeight = (rawBitmap.height.toFloat() * maxWidth / rawBitmap.width).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(rawBitmap, maxWidth, scaledHeight, true).also {
-                    rawBitmap.recycle()
+            val finalBitmap =
+                if (rawBitmap.width > maxWidth) {
+                    val scaledHeight =
+                        (rawBitmap.height.toFloat() * maxWidth / rawBitmap.width)
+                            .toInt()
+                            .coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(rawBitmap, maxWidth, scaledHeight, true).also {
+                        rawBitmap.recycle()
+                    }
+                } else {
+                    rawBitmap
                 }
-            } else {
-                rawBitmap
-            }
 
             try {
                 val out = ByteArrayOutputStream()
@@ -203,76 +219,81 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
                 finalBitmap.recycle()
             }
         }
-    }.getOrNull()
+    }
+        .getOrNull()
 }
 
 /**
- * Exports a debug dump into a local ZIP archive inside app-private filesDir/debug_dumps/
- * so the user can share or save it to Google Drive / Files even when the VM is unreachable.
+ * Exports a debug dump into a local ZIP archive inside app-private filesDir/debug_dumps/ so the
+ * user can share or save it to Google Drive / Files even when the VM is unreachable.
  */
 suspend fun exportDebugBundleZip(
     context: Context,
     request: DebugDumpUploadRequest,
-): File = withContext(Dispatchers.IO) {
-    val dir = File(context.filesDir, "debug_dumps")
-    if (!dir.exists()) dir.mkdirs()
+): File =
+    withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "debug_dumps")
+        if (!dir.exists()) dir.mkdirs()
 
-    // Keep only the most recent 10 exported zip archives to avoid filling device storage
-    dir.listFiles()
-        ?.sortedByDescending { it.lastModified() }
-        ?.drop(9)
-        ?.forEach { runCatching { it.delete() } }
+        // Keep only the most recent 10 exported zip archives to avoid filling device storage
+        dir.listFiles()
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(9)
+            ?.forEach { runCatching { it.delete() } }
 
-    val safeId = request.dumpId.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "dump" }
-    val zipFile = File(dir, "agentsterm-debug-$safeId.zip")
+        val safeId = request.dumpId.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "dump" }
+        val zipFile = File(dir, "agentsterm-debug-$safeId.zip")
 
-    ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
-        fun addTextEntry(name: String, content: String) {
-            zos.putNextEntry(ZipEntry(name))
-            zos.write(content.toByteArray(Charsets.UTF_8))
-            zos.closeEntry()
-        }
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
+            fun addTextEntry(name: String, content: String) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(content.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
 
-        addTextEntry("summary.md", buildDebugSummaryMarkdown(request))
-        addTextEntry("state.json", request.workspaceStateJson)
-        addTextEntry("events.ndjson", request.eventsNdjson)
-        if (!request.logcat.isNullOrBlank()) {
-            addTextEntry("logcat.txt", request.logcat)
-        }
-        if (!request.lastCrash.isNullOrBlank()) {
-            addTextEntry("crash.txt", request.lastCrash)
-        }
-        if (!request.screenshotPngBase64.isNullOrBlank()) {
-            runCatching {
-                val pngBytes = Base64.decode(request.screenshotPngBase64, Base64.DEFAULT)
-                if (pngBytes.isNotEmpty()) {
-                    zos.putNextEntry(ZipEntry("screenshot.png"))
-                    zos.write(pngBytes)
-                    zos.closeEntry()
+            addTextEntry("summary.md", buildDebugSummaryMarkdown(request))
+            addTextEntry("state.json", request.workspaceStateJson)
+            addTextEntry("events.ndjson", request.eventsNdjson)
+            if (!request.logcat.isNullOrBlank()) {
+                addTextEntry("logcat.txt", request.logcat)
+            }
+            if (!request.lastCrash.isNullOrBlank()) {
+                addTextEntry("crash.txt", request.lastCrash)
+            }
+            if (!request.screenshotPngBase64.isNullOrBlank()) {
+                runCatching {
+                    val pngBytes = Base64.decode(request.screenshotPngBase64, Base64.DEFAULT)
+                    if (pngBytes.isNotEmpty()) {
+                        zos.putNextEntry(ZipEntry("screenshot.png"))
+                        zos.write(pngBytes)
+                        zos.closeEntry()
+                    }
                 }
             }
         }
-    }
 
-    zipFile
-}
+        zipFile
+    }
 
 fun shareDebugBundleFile(context: Context, zipFile: File) {
-    val uri = FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.debugfileprovider",
-        zipFile,
-    )
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "application/zip"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "AgentsTerm Debug Dump (${zipFile.name})")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    val chooser = Intent.createChooser(shareIntent, "Share or Save Debug Dump").apply {
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val uri =
+        FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.debugfileprovider",
+            zipFile,
+        )
+    val shareIntent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "AgentsTerm Debug Dump (${zipFile.name})")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-    }
+    val chooser =
+        Intent.createChooser(shareIntent, "Share or Save Debug Dump").apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     context.startActivity(chooser)
 }

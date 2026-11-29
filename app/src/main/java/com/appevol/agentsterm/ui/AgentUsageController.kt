@@ -28,24 +28,25 @@ class AgentUsageController(
             }
             val result = repo.fetchAgentUsage(agent)
             _usageByAgent.update { cur ->
-                val next = result.fold(
-                    onSuccess = { resp ->
-                        AgentUsageUiState(
-                            isLoading = false,
-                            response = resp,
-                            error = resp.error?.trim()?.takeIf { it.isNotEmpty() },
-                        )
-                    },
-                    onFailure = { err ->
-                        val prev = cur[agent]
-                        AgentUsageUiState(
-                            isLoading = false,
-                            response = prev?.response,
-                            error = formatDaemonRequestError(err, "Failed to check usage"),
-                            needsDaemonUpdate = err.isUnknownEndpointError,
-                        )
-                    },
-                )
+                val next =
+                    result.fold(
+                        onSuccess = { resp ->
+                            AgentUsageUiState(
+                                isLoading = false,
+                                response = resp,
+                                error = resp.error?.trim()?.takeIf { it.isNotEmpty() },
+                            )
+                        },
+                        onFailure = { err ->
+                            val prev = cur[agent]
+                            AgentUsageUiState(
+                                isLoading = false,
+                                response = prev?.response,
+                                error = formatDaemonRequestError(err, "Failed to check usage"),
+                                needsDaemonUpdate = err.isUnknownEndpointError,
+                            )
+                        },
+                    )
                 cur + (agent to next)
             }
         }

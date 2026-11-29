@@ -7,13 +7,17 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.appevol.agentsterm.data.ModelThroughput
-import kotlinx.coroutines.delay
 import java.text.NumberFormat
+import kotlinx.coroutines.delay
 
 @Composable
-internal fun rememberThroughputLabels(rates: List<ModelThroughput>, agent: String): Map<String, String> {
+internal fun rememberThroughputLabels(
+    rates: List<ModelThroughput>,
+    agent: String,
+): Map<String, String> {
     var now by remember(rates, agent) { mutableLongStateOf(System.currentTimeMillis()) }
-    val active = remember(rates, agent, now) { rates.filter { it.agent == agent && it.expiresAt > now } }
+    val active =
+        remember(rates, agent, now) { rates.filter { it.agent == agent && it.expiresAt > now } }
     val nextExpiry = active.minOfOrNull { it.expiresAt }
     LaunchedEffect(nextExpiry) {
         if (nextExpiry != null) {

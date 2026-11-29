@@ -34,6 +34,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.appevol.agentsterm.data.appWindowRoots
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -45,14 +46,14 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
 import org.junit.runners.model.Statement
-import java.io.File
 
 /**
  * End-to-end instrumented tests connecting the real Android app on the Emulator to a real Linux
  * Docker VM container over `adb reverse` (real OpenSSH -> real daemon install -> real HTTP/WS ->
  * real bash & deterministic agent CLIs -> real live app debugging via `agents_term_app_cli`).
  *
- * Activated when instrumentation argument `realVmSshPort` is supplied (see `.github/workflows/ci.yml`).
+ * Activated when instrumentation argument `realVmSshPort` is supplied (see
+ * `.github/workflows/ci.yml`).
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -73,13 +74,12 @@ class RealVmDockerE2ETest {
         }
     }
 
-    @get:Rule(order = 1)
-    val composeRule = createEmptyComposeRule()
+    @get:Rule(order = 1) val composeRule = createEmptyComposeRule()
 
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private fun arg(key: String, default: String = ""): String = InstrumentationRegistry.getArguments()
-        .getString(key)?.takeIf { it.isNotBlank() } ?: default
+    private fun arg(key: String, default: String = ""): String =
+        InstrumentationRegistry.getArguments().getString(key)?.takeIf { it.isNotBlank() } ?: default
 
     private fun requireDockerVmArgs() {
         assumeTrue(
@@ -89,24 +89,30 @@ class RealVmDockerE2ETest {
     }
 
     private fun shell(command: String): String {
-        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        val fd =
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
         return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
     }
 
     private fun queryWindowFocusDiagnostics(): String = runCatching {
-        val lines = sequenceOf("dumpsys window displays", "dumpsys window")
-            .map { shell(it) }
-            .map { output ->
-                output.lineSequence()
-                    .filter { "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it }
-                    .map { it.trim() }
-                    .distinct()
-                    .toList()
-            }
-            .firstOrNull { it.isNotEmpty() }
-            .orEmpty()
+        val lines =
+            sequenceOf("dumpsys window displays", "dumpsys window")
+                .map { shell(it) }
+                .map { output ->
+                    output
+                        .lineSequence()
+                        .filter {
+                            "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it
+                        }
+                        .map { it.trim() }
+                        .distinct()
+                        .toList()
+                }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
         if (lines.isEmpty()) "(none found)" else lines.joinToString(" | ")
-    }.getOrElse { "unavailable: $it" }
+    }
+        .getOrElse { "unavailable: $it" }
 
     private fun closeSoftKeyboard() {
         scenario?.onActivity { activity ->
@@ -123,10 +129,11 @@ class RealVmDockerE2ETest {
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             var imeVisible = false
             scenario?.onActivity { activity ->
-                imeVisible = appWindowRoots(activity).any { root ->
-                    ViewCompat.getRootWindowInsets(root)
-                        ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-                }
+                imeVisible =
+                    appWindowRoots(activity).any { root ->
+                        ViewCompat.getRootWindowInsets(root)
+                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    }
             }
             !imeVisible
         }
@@ -138,11 +145,13 @@ class RealVmDockerE2ETest {
         requireDockerVmArgs()
         shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        context.getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
+        context
+            .getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
-        context.getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
+        context
+            .getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
@@ -156,12 +165,15 @@ class RealVmDockerE2ETest {
 
     private fun formatFailureDiagnostics(header: String): String {
         val focus = queryWindowFocusDiagnostics()
-        val dbg = com.appevol.agentsterm.ui.MainViewModel.latestDebugRecorder
-            ?.snapshot()
-            ?.takeLast(30)
-            ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }
-            ?: "(no debug events)"
-        val roots = runCatching { composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE) }
+        val dbg =
+            com.appevol.agentsterm.ui.MainViewModel.latestDebugRecorder
+                ?.snapshot()
+                ?.takeLast(30)
+                ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }
+                ?: "(no debug events)"
+        val roots = runCatching {
+            composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)
+        }
             .getOrElse { it.toString() }
         return "$header\n" +
             "[window focus at failure] $focus\n" +
@@ -193,7 +205,8 @@ class RealVmDockerE2ETest {
 
     private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 30_000L) {
         waitForCondition("text '$text' (substring=$substring)", timeoutMs) {
-            composeRule.onAllNodesWithText(text, substring = substring)
+            composeRule
+                .onAllNodesWithText(text, substring = substring)
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .isNotEmpty()
         }
@@ -201,7 +214,8 @@ class RealVmDockerE2ETest {
 
     private fun waitForTag(tag: String, timeoutMs: Long = 20_000L) {
         waitForCondition("tag '$tag'", timeoutMs) {
-            composeRule.onAllNodesWithTag(tag)
+            composeRule
+                .onAllNodesWithTag(tag)
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .isNotEmpty()
         }
@@ -209,9 +223,7 @@ class RealVmDockerE2ETest {
 
     private fun waitForTagGone(tag: String, timeoutMs: Long = 20_000L) {
         waitForCondition("tag '$tag' to disappear", timeoutMs) {
-            composeRule.onAllNodesWithTag(tag)
-                .fetchSemanticsNodes()
-                .isEmpty()
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
         }
     }
 
@@ -220,9 +232,14 @@ class RealVmDockerE2ETest {
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
         waitForCondition("composer_input to clear after sending '$text'", timeoutMs = 5_000L) {
             val nodes = composeRule.onAllNodesWithTag("composer_input").fetchSemanticsNodes()
-            nodes.isEmpty() || nodes.all { node ->
-                node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty().isEmpty()
-            }
+            nodes.isEmpty() ||
+                nodes.all { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.EditableText)
+                        ?.text
+                        .orEmpty()
+                        .isEmpty()
+                }
         }
         closeSoftKeyboard()
     }
@@ -238,25 +255,41 @@ class RealVmDockerE2ETest {
         waitForTag("ssh_host_input")
 
         composeRule.onNodeWithTag("ssh_host_input").performScrollTo().performTextReplacement(host)
-        composeRule.onNodeWithTag("ssh_username_input").performScrollTo().performTextReplacement(user)
-        composeRule.onNodeWithTag("ssh_port_input").performScrollTo().performTextReplacement(sshPort)
-        composeRule.onNodeWithTag("ssh_daemon_port_input").performScrollTo().performTextReplacement(daemonPort)
+        composeRule
+            .onNodeWithTag("ssh_username_input")
+            .performScrollTo()
+            .performTextReplacement(user)
+        composeRule
+            .onNodeWithTag("ssh_port_input")
+            .performScrollTo()
+            .performTextReplacement(sshPort)
+        composeRule
+            .onNodeWithTag("ssh_daemon_port_input")
+            .performScrollTo()
+            .performTextReplacement(daemonPort)
         composeRule.onNodeWithTag("auth_password").performScrollTo().performClick()
         waitForTag("ssh_password_input")
-        composeRule.onNodeWithTag("ssh_password_input").performScrollTo().performTextReplacement(pass)
+        composeRule
+            .onNodeWithTag("ssh_password_input")
+            .performScrollTo()
+            .performTextReplacement(pass)
         closeSoftKeyboard()
 
-        composeRule.onNodeWithTag("ssh_bootstrap_button")
+        composeRule
+            .onNodeWithTag("ssh_bootstrap_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
-        // Wait until ConnectScreen closes and the workspace top bar appears (works with 0 or >0 tabs).
+        // Wait until ConnectScreen closes and the workspace top bar appears (works with 0 or >0
+        // tabs).
         waitForTag("top_new_tab_button", timeoutMs = 60_000L)
     }
 
     private fun createTab(agentType: String, name: String) {
-        val hasEmptyButton = composeRule.onAllNodes(hasTestTag("empty_new_tab_button"))
-            .fetchSemanticsNodes()
-            .isNotEmpty()
+        val hasEmptyButton =
+            composeRule
+                .onAllNodes(hasTestTag("empty_new_tab_button"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         if (hasEmptyButton) {
             composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         } else {
@@ -264,9 +297,13 @@ class RealVmDockerE2ETest {
         }
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_$agentType").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextReplacement(name)
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextReplacement(name)
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("create_tab_button")
+        composeRule
+            .onNodeWithTag("create_tab_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         // Wait for NewTabSheet to dismiss first: otherwise waitForText(name) can match
@@ -294,10 +331,12 @@ class RealVmDockerE2ETest {
 
     @Test
     fun test02_idempotentReBootstrapAndLiveAppDebuggingFromDockerVm() {
-        // Re-running SSH bootstrap against the already-running Docker daemon must succeed idempotently.
+        // Re-running SSH bootstrap against the already-running Docker daemon must succeed
+        // idempotently.
         bootstrapOverRealSsh()
 
-        // Enable remote inspection in Settings so agents_term_app_cli inside Docker can query this live app.
+        // Enable remote inspection in Settings so agents_term_app_cli inside Docker can query this
+        // live app.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
         waitForTag("debug_sharing_switch")
@@ -306,7 +345,8 @@ class RealVmDockerE2ETest {
         composeRule.onNodeWithTag("settings_back_button").performClick()
         waitForTag("top_new_tab_button")
 
-        // Invoke native agents_term_app_cli symlink from inside the zero-dependency Docker VM via a real Shell tab.
+        // Invoke native agents_term_app_cli symlink from inside the zero-dependency Docker VM via a
+        // real Shell tab.
         val daemonPort = arg("realVmDaemonPort", "7591")
         val cliCmd = arg("realVmAppStateCliCmd", "agents_term_app_cli")
         createTab("shell", "Live Debug Shell")
@@ -318,9 +358,11 @@ class RealVmDockerE2ETest {
     private fun copyScreenshotToClipboard(name: String, color: Int): Int {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File(File(context.cacheDir, "camera_captures").apply { mkdirs() }, name)
-        val bitmap = Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        val bitmap =
+            Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.debugfileprovider", file)
+        val uri =
+            FileProvider.getUriForFile(context, "${context.packageName}.debugfileprovider", file)
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "screenshot", uri))
@@ -330,7 +372,8 @@ class RealVmDockerE2ETest {
 
     private fun waitForReadyAttachments(count: Int) {
         waitForCondition("$count uploaded image(s)", timeoutMs = 30_000L) {
-            composeRule.onAllNodesWithContentDescription("Attached image")
+            composeRule
+                .onAllNodesWithContentDescription("Attached image")
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .size == count
         }
@@ -344,18 +387,29 @@ class RealVmDockerE2ETest {
 
         // Paste two copied screenshots into the composer; each uploads to the VM straight away.
         val firstSize = copyScreenshotToClipboard("e2e_shot_1.png", Color.rgb(20, 90, 200))
-        composeRule.onNodeWithTag("composer_input").performSemanticsAction(SemanticsActions.PasteText)
+        composeRule
+            .onNodeWithTag("composer_input")
+            .performSemanticsAction(SemanticsActions.PasteText)
         waitForReadyAttachments(1)
         val secondSize = copyScreenshotToClipboard("e2e_shot_2.png", Color.rgb(200, 60, 20))
-        composeRule.onNodeWithTag("composer_input").performSemanticsAction(SemanticsActions.PasteText)
+        composeRule
+            .onNodeWithTag("composer_input")
+            .performSemanticsAction(SemanticsActions.PasteText)
         waitForReadyAttachments(2)
 
         // One of them can be removed again before sending.
-        val pendingTags = composeRule.onAllNodesWithContentDescription("Attached image").fetchSemanticsNodes()
-            .map { it.config[SemanticsProperties.TestTag] }
-        composeRule.onNodeWithTag(pendingTags.last().replace("pending_attachment_", "remove_attachment_")).performClick()
+        val pendingTags =
+            composeRule
+                .onAllNodesWithContentDescription("Attached image")
+                .fetchSemanticsNodes()
+                .map { it.config[SemanticsProperties.TestTag] }
+        composeRule
+            .onNodeWithTag(pendingTags.last().replace("pending_attachment_", "remove_attachment_"))
+            .performClick()
         waitForReadyAttachments(1)
-        composeRule.onNodeWithTag("composer_input").performSemanticsAction(SemanticsActions.PasteText)
+        composeRule
+            .onNodeWithTag("composer_input")
+            .performSemanticsAction(SemanticsActions.PasteText)
         waitForReadyAttachments(2)
 
         sendComposerMessage("What is wrong in these?")
@@ -365,9 +419,17 @@ class RealVmDockerE2ETest {
         waitForText("Claude reply [sess=claude-sess-e2e-1", substring = true, timeoutMs = 20_000L)
         waitForText(".png:$firstSize", substring = true)
         waitForText(".png:$secondSize", substring = true)
-        assertTrue(composeRule.onAllNodesWithText("image-unreadable", substring = true).fetchSemanticsNodes().isEmpty())
         assertTrue(
-            composeRule.onAllNodesWithText("image-outside-add-dir", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("image-unreadable", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        assertTrue(
+            composeRule
+                .onAllNodesWithText("image-outside-add-dir", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
 
         // The transcript shows the text and both images; the composer is empty again.
@@ -376,13 +438,19 @@ class RealVmDockerE2ETest {
         waitForTag("message_attachments")
         composeRule.onNodeWithContentDescription("Sent image 1 of 2").assertExists()
         composeRule.onNodeWithContentDescription("Sent image 2 of 2").assertExists()
-        assertTrue(composeRule.onAllNodesWithTag("pending_attachments_row").fetchSemanticsNodes().isEmpty())
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("pending_attachments_row")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
 
         // Tapping a sent image opens it full size, downloaded back from the VM.
         // Opened through its click action rather than a touch at screen coordinates: the list
         // is still settling under the keyboard as the reply's footer arrives, and a touch aimed
         // at where the thumbnail was a moment ago can miss it.
-        composeRule.onNodeWithContentDescription("Sent image 1 of 2")
+        composeRule
+            .onNodeWithContentDescription("Sent image 1 of 2")
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("attachment_viewer")
         waitForTag("attachment_viewer_image", timeoutMs = 30_000L)
@@ -391,7 +459,9 @@ class RealVmDockerE2ETest {
 
         // An image with no text at all is a complete message.
         copyScreenshotToClipboard("e2e_shot_3.png", Color.rgb(30, 160, 60))
-        composeRule.onNodeWithTag("composer_input").performSemanticsAction(SemanticsActions.PasteText)
+        composeRule
+            .onNodeWithTag("composer_input")
+            .performSemanticsAction(SemanticsActions.PasteText)
         waitForReadyAttachments(1)
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
         waitForText("resumed=yes", substring = true, timeoutMs = 20_000L)
@@ -403,9 +473,11 @@ class RealVmDockerE2ETest {
         bootstrapOverRealSsh()
 
         // Create a Shell tab opting into Interactive terminal (PTY).
-        val hasEmptyButton = composeRule.onAllNodes(hasTestTag("empty_new_tab_button"))
-            .fetchSemanticsNodes()
-            .isNotEmpty()
+        val hasEmptyButton =
+            composeRule
+                .onAllNodes(hasTestTag("empty_new_tab_button"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         if (hasEmptyButton) {
             composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         } else {
@@ -415,9 +487,13 @@ class RealVmDockerE2ETest {
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         waitForTag("new_tab_shell_mode_pty")
         composeRule.onNodeWithTag("new_tab_shell_mode_pty").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextReplacement("Real PTY")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextReplacement("Real PTY")
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("create_tab_button")
+        composeRule
+            .onNodeWithTag("create_tab_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("create_tab_button")
@@ -432,16 +508,19 @@ class RealVmDockerE2ETest {
 
         // Wait for the live bash prompt from the Docker VM to render on Ghostty's grid.
         waitForCondition("initial PTY prompt output", timeoutMs = 20_000L) {
-            composeRule.onAllNodesWithTag("pty_terminal_canvas")
+            composeRule
+                .onAllNodesWithTag("pty_terminal_canvas")
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .any { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)
+                    node.config
+                        .getOrNull(SemanticsProperties.Text)
                         ?.joinToString("") { it.text }
                         ?.isNotBlank() == true
                 }
         }
 
-        // Tap the terminal canvas to focus the IME view and verify Ctrl+C & Tab toolbar keys work without crashing.
+        // Tap the terminal canvas to focus the IME view and verify Ctrl+C & Tab toolbar keys work
+        // without crashing.
         composeRule.onNodeWithTag("pty_terminal_canvas").performClick()
         composeRule.onNodeWithTag("pty_key_tab").performClick()
         composeRule.onNodeWithTag("pty_key_ctrl_c").performClick()

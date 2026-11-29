@@ -98,15 +98,16 @@ import com.appevol.agentsterm.ui.theme.sectionTitleColor
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
-internal tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivityOrNull()
-    else -> null
-}
+internal tailrec fun Context.findActivityOrNull(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivityOrNull()
+        else -> null
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,10 +127,11 @@ fun SettingsScreen(
     onOpenVmConnection: () -> Unit,
     onUpdateDaemon: () -> Unit = onOpenVmConnection,
     daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
-    daemonUpdateActions: DaemonUpdateActions = DaemonUpdateActions(
-        onStartSelfUpdate = onUpdateDaemon,
-        onOpenSshSetup = onOpenVmConnection,
-    ),
+    daemonUpdateActions: DaemonUpdateActions =
+        DaemonUpdateActions(
+            onStartSelfUpdate = onUpdateDaemon,
+            onOpenSshSetup = onOpenVmConnection,
+        ),
     daemonCompatibilityOverride: DaemonCompatibilityInfo? = null,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onCheckForAppUpdates: () -> Unit = {},
@@ -152,10 +154,13 @@ fun SettingsScreen(
     var isExportingZip by remember { mutableStateOf(false) }
     var activeDaemonDialog by remember { mutableStateOf<DaemonUpdateDialog?>(null) }
 
-    val isConnected = workspaceState.connectionState == ConnectionState.CONNECTED && workspaceState.config.isValid
-    val daemonCompat = daemonCompatibilityOverride ?: remember(workspaceState.serverInfo) {
-        evaluateDaemonCompatibility(workspaceState.serverInfo)
-    }
+    val isConnected =
+        workspaceState.connectionState == ConnectionState.CONNECTED && workspaceState.config.isValid
+    val daemonCompat =
+        daemonCompatibilityOverride
+            ?: remember(workspaceState.serverInfo) {
+                evaluateDaemonCompatibility(workspaceState.serverInfo)
+            }
     val copiedRollbackMsg = stringResource(R.string.snackbar_rollback_command_copied)
 
     LaunchedEffect(copiedPath) {
@@ -196,18 +201,15 @@ fun SettingsScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding(),
+            modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 620.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .widthIn(max = 620.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 ThemePickerCard(selected = appTheme, onSelect = onSelectTheme)
@@ -245,49 +247,57 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            val dotColor = when (workspaceState.connectionState) {
-                                ConnectionState.CONNECTED -> AppTheme.colors.success
-                                ConnectionState.CONNECTING -> AppTheme.colors.info
-                                ConnectionState.ERROR, ConnectionState.AUTH_ERROR -> AppTheme.colors.danger
-                                ConnectionState.DISCONNECTED -> AppTheme.colors.idle
-                            }
+                            val dotColor =
+                                when (workspaceState.connectionState) {
+                                    ConnectionState.CONNECTED -> AppTheme.colors.success
+                                    ConnectionState.CONNECTING -> AppTheme.colors.info
+                                    ConnectionState.ERROR,
+                                    ConnectionState.AUTH_ERROR -> AppTheme.colors.danger
+                                    ConnectionState.DISCONNECTED -> AppTheme.colors.idle
+                                }
                             Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor),
+                                modifier =
+                                    Modifier.size(10.dp).clip(CircleShape).background(dotColor),
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = workspaceState.serverInfo?.hostname?.ifBlank { workspaceState.config.host }
-                                        ?: workspaceState.config.host.ifBlank { stringResource(R.string.drawer_not_connected) },
+                                    text =
+                                        workspaceState.serverInfo?.hostname?.ifBlank {
+                                            workspaceState.config.host
+                                        }
+                                            ?: workspaceState.config.host.ifBlank {
+                                                stringResource(R.string.drawer_not_connected)
+                                            },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    text = if (workspaceState.config.isValid) {
-                                        "${workspaceState.config.host}:${workspaceState.config.port} · ${workspaceState.connectionState.name.lowercase()}"
-                                    } else {
-                                        "No VM configured"
-                                    },
+                                    text =
+                                        if (workspaceState.config.isValid) {
+                                            "${workspaceState.config.host}:${workspaceState.config.port} · ${workspaceState.connectionState.name.lowercase()}"
+                                        } else {
+                                            "No VM configured"
+                                        },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = MonoFontFamily,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 if (workspaceState.serverInfo != null) {
                                     Text(
-                                        text = stringResource(
-                                            R.string.settings_version_summary,
-                                            daemonCompat.appVersionLabel,
-                                            daemonCompat.daemonVersionLabel,
-                                        ),
+                                        text =
+                                            stringResource(
+                                                R.string.settings_version_summary,
+                                                daemonCompat.appVersionLabel,
+                                                daemonCompat.daemonVersionLabel,
+                                            ),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontFamily = MonoFontFamily,
-                                        color = if (daemonCompat.isOutdated) {
-                                            AppTheme.colors.warning
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        color =
+                                            if (daemonCompat.isOutdated) {
+                                                AppTheme.colors.warning
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         modifier = Modifier.testTag("settings_version_summary"),
                                     )
                                 }
@@ -301,9 +311,13 @@ fun SettingsScreen(
                             updateUiState = daemonUpdateUiState,
                             daemonPort = workspaceState.config.port,
                             onStartSelfUpdate = daemonUpdateActions.onStartSelfUpdate,
-                            onRequestForceRestart = { activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART },
+                            onRequestForceRestart = {
+                                activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART
+                            },
                             onCancelPendingUpdate = daemonUpdateActions.onCancelPendingUpdate,
-                            onRequestRollback = { activeDaemonDialog = DaemonUpdateDialog.ROLLBACK },
+                            onRequestRollback = {
+                                activeDaemonDialog = DaemonUpdateDialog.ROLLBACK
+                            },
                             onDismissUpdateError = daemonUpdateActions.onDismissUpdateError,
                             onOpenBreakglassDialog = {
                                 triggerBreakglassSshRevert(
@@ -311,7 +325,8 @@ fun SettingsScreen(
                                     connectionConfig = workspaceState.config,
                                     daemonUpdateActions = daemonUpdateActions,
                                     onOpenDialog = {
-                                        activeDaemonDialog = DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                                        activeDaemonDialog =
+                                            DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
                                     },
                                 )
                             },
@@ -323,21 +338,25 @@ fun SettingsScreen(
                         ThemedOutlinedButton(
                             onClick = onOpenVmConnection,
                             shape = themedCorner(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_open_vm_connection"),
+                            modifier =
+                                Modifier.fillMaxWidth().testTag("settings_open_vm_connection"),
                         ) {
                             Text(stringResource(R.string.settings_vm_open_button))
                         }
 
-                        val setupAutofillLink = remember(sshProfile, workspaceState.config) {
-                            sshProfile.toSetupUri()
-                                ?: workspaceState.config.takeIf { it.isValid }?.let {
-                                    SshProfile(host = it.host, daemonPort = it.port).toSetupUri()
-                                }
-                        }
+                        val setupAutofillLink =
+                            remember(sshProfile, workspaceState.config) {
+                                sshProfile.toSetupUri()
+                                    ?: workspaceState.config
+                                        .takeIf { it.isValid }
+                                        ?.let {
+                                            SshProfile(host = it.host, daemonPort = it.port)
+                                                .toSetupUri()
+                                        }
+                            }
                         if (!setupAutofillLink.isNullOrBlank()) {
-                            val copiedLinkMsg = stringResource(R.string.settings_vm_copy_setup_link_copied)
+                            val copiedLinkMsg =
+                                stringResource(R.string.settings_vm_copy_setup_link_copied)
                             ThemedOutlinedButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(setupAutofillLink))
@@ -346,9 +365,9 @@ fun SettingsScreen(
                                     }
                                 },
                                 shape = themedCorner(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_copy_setup_link_button"),
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .testTag("settings_copy_setup_link_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Link,
@@ -383,14 +402,16 @@ fun SettingsScreen(
                 Surface(
                     shape = themedCorner(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (debugSettings.enabled) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
-                    ),
+                    border =
+                        BorderStroke(
+                            width = 1.dp,
+                            color =
+                                if (debugSettings.enabled) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                        ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -462,7 +483,8 @@ fun SettingsScreen(
 
                         SettingsSwitchRow(
                             title = stringResource(R.string.settings_debug_remote_inspection_title),
-                            subtitle = stringResource(R.string.settings_debug_remote_inspection_subtitle),
+                            subtitle =
+                                stringResource(R.string.settings_debug_remote_inspection_subtitle),
                             checked = debugSettings.remoteInspectionEnabled,
                             enabled = debugSettings.enabled,
                             onCheckedChange = { checked ->
@@ -473,9 +495,11 @@ fun SettingsScreen(
 
                         SettingsSwitchRow(
                             title = stringResource(R.string.settings_debug_remote_control_title),
-                            subtitle = stringResource(R.string.settings_debug_remote_control_subtitle),
+                            subtitle =
+                                stringResource(R.string.settings_debug_remote_control_subtitle),
                             checked = debugSettings.remoteControlEnabled,
-                            enabled = debugSettings.enabled && debugSettings.remoteInspectionEnabled,
+                            enabled =
+                                debugSettings.enabled && debugSettings.remoteInspectionEnabled,
                             onCheckedChange = { checked ->
                                 onUpdateDebugSettings { it.copy(remoteControlEnabled = checked) }
                             },
@@ -484,9 +508,11 @@ fun SettingsScreen(
 
                         SettingsSwitchRow(
                             title = stringResource(R.string.settings_debug_remote_recording_title),
-                            subtitle = stringResource(R.string.settings_debug_remote_recording_subtitle),
+                            subtitle =
+                                stringResource(R.string.settings_debug_remote_recording_subtitle),
                             checked = debugSettings.remoteRecordingEnabled,
-                            enabled = debugSettings.enabled && debugSettings.remoteInspectionEnabled,
+                            enabled =
+                                debugSettings.enabled && debugSettings.remoteInspectionEnabled,
                             onCheckedChange = { checked ->
                                 onUpdateDebugSettings { it.copy(remoteRecordingEnabled = checked) }
                             },
@@ -509,8 +535,11 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = uploadState.lastLatestSymlink
-                                        ?: stringResource(R.string.settings_debug_vm_path_default),
+                                    text =
+                                        uploadState.lastLatestSymlink
+                                            ?: stringResource(
+                                                R.string.settings_debug_vm_path_default,
+                                            ),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontFamily = MonoFontFamily,
                                     color = MaterialTheme.colorScheme.primary,
@@ -522,14 +551,14 @@ fun SettingsScreen(
                             value = bugNote,
                             onValueChange = { bugNote = it },
                             label = { Text(stringResource(R.string.settings_debug_note_label)) },
-                            placeholder = { Text(stringResource(R.string.settings_debug_note_placeholder)) },
+                            placeholder = {
+                                Text(stringResource(R.string.settings_debug_note_placeholder))
+                            },
                             minLines = 2,
                             maxLines = 4,
                             enabled = !uploadState.isUploading,
                             shape = themedCorner(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("debug_note_input"),
+                            modifier = Modifier.fillMaxWidth().testTag("debug_note_input"),
                         )
 
                         if (!uploadState.lastError.isNullOrBlank()) {
@@ -569,20 +598,23 @@ fun SettingsScreen(
                         ThemedButton(
                             onClick = {
                                 scope.launch {
-                                    val shot = if (debugSettings.includeScreenshot) {
-                                        captureWindowScreenshotBase64(context.findActivityOrNull())
-                                    } else {
-                                        null
-                                    }
+                                    val shot =
+                                        if (debugSettings.includeScreenshot) {
+                                            captureWindowScreenshotBase64(
+                                                context.findActivityOrNull(),
+                                            )
+                                        } else {
+                                            null
+                                        }
                                     onUploadDumpToVm(bugNote.trim().ifBlank { null }, shot)
                                 }
                             },
                             enabled = isConnected && !uploadState.isUploading,
                             shape = themedCorner(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("upload_debug_dump_button"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("upload_debug_dump_button"),
                         ) {
                             if (uploadState.isUploading) {
                                 CircularProgressIndicator(
@@ -611,33 +643,39 @@ fun SettingsScreen(
                                 if (isExportingZip) return@ThemedOutlinedButton
                                 scope.launch {
                                     isExportingZip = true
-                                    val shot = if (debugSettings.includeScreenshot) {
-                                        captureWindowScreenshotBase64(context.findActivityOrNull())
-                                    } else {
-                                        null
-                                    }
-                                    val res = onExportOfflineZip(bugNote.trim().ifBlank { null }, shot)
+                                    val shot =
+                                        if (debugSettings.includeScreenshot) {
+                                            captureWindowScreenshotBase64(
+                                                context.findActivityOrNull(),
+                                            )
+                                        } else {
+                                            null
+                                        }
+                                    val res =
+                                        onExportOfflineZip(bugNote.trim().ifBlank { null }, shot)
                                     isExportingZip = false
                                     res.onSuccess { file ->
-                                        runCatching { shareDebugBundleFile(context, file) }
-                                            .onFailure { err ->
-                                                snackbarHostState.showSnackbar(
-                                                    err.message ?: "Unable to open Android share sheet",
-                                                )
-                                            }
-                                    }.onFailure { err ->
-                                        snackbarHostState.showSnackbar(
-                                            err.message ?: "Failed to export debug ZIP",
-                                        )
-                                    }
+                                            runCatching { shareDebugBundleFile(context, file) }
+                                                .onFailure { err ->
+                                                    snackbarHostState.showSnackbar(
+                                                        err.message
+                                                            ?: "Unable to open Android share sheet",
+                                                    )
+                                                }
+                                        }
+                                        .onFailure { err ->
+                                            snackbarHostState.showSnackbar(
+                                                err.message ?: "Failed to export debug ZIP",
+                                            )
+                                        }
                                 }
                             },
                             enabled = !isExportingZip,
                             shape = themedCorner(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("share_debug_dump_button"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("share_debug_dump_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Share,
@@ -653,10 +691,10 @@ fun SettingsScreen(
                             Surface(
                                 shape = themedCorner(14.dp),
                                 color = AppTheme.colors.success.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("last_uploaded_dump_card"),
+                                border =
+                                    BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f)),
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag("last_uploaded_dump_card"),
                             ) {
                                 Column(
                                     modifier = Modifier.padding(12.dp),
@@ -673,7 +711,10 @@ fun SettingsScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text = stringResource(R.string.settings_debug_last_upload_title),
+                                            text =
+                                                stringResource(
+                                                    R.string.settings_debug_last_upload_title,
+                                                ),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = AppTheme.colors.success,
                                             modifier = Modifier.weight(1f),
@@ -684,16 +725,23 @@ fun SettingsScreen(
                                                 clipboard.setText(AnnotatedString(pathToCopy))
                                                 copiedPath = true
                                                 scope.launch {
-                                                    snackbarHostState.showSnackbar("Copied VM dump path")
+                                                    snackbarHostState.showSnackbar(
+                                                        "Copied VM dump path",
+                                                    )
                                                 }
                                             },
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .testTag("copy_dump_path_button"),
+                                            modifier =
+                                                Modifier.size(32.dp)
+                                                    .testTag("copy_dump_path_button"),
                                         ) {
                                             Icon(
-                                                imageVector = if (copiedPath) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                                contentDescription = stringResource(R.string.settings_debug_copy_path),
+                                                imageVector =
+                                                    if (copiedPath) Icons.Rounded.Check
+                                                    else Icons.Rounded.ContentCopy,
+                                                contentDescription =
+                                                    stringResource(
+                                                        R.string.settings_debug_copy_path,
+                                                    ),
                                                 tint = AppTheme.colors.success,
                                                 modifier = Modifier.size(16.dp),
                                             )
@@ -739,7 +787,11 @@ fun SettingsScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = stringResource(R.string.settings_debug_buffer_events, eventCount),
+                                    text =
+                                        stringResource(
+                                            R.string.settings_debug_buffer_events,
+                                            eventCount,
+                                        ),
                                     style = MaterialTheme.typography.bodySmall,
                                     fontFamily = MonoFontFamily,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -768,11 +820,11 @@ fun SettingsScreen(
                         }
 
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(themedCorner(10.dp))
-                                .clickable { showRecentEvents = !showRecentEvents }
-                                .padding(vertical = 6.dp),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .clip(themedCorner(10.dp))
+                                    .clickable { showRecentEvents = !showRecentEvents }
+                                    .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -782,26 +834,30 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Icon(
-                                imageVector = if (showRecentEvents) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                imageVector =
+                                    if (showRecentEvents) Icons.Rounded.ExpandLess
+                                    else Icons.Rounded.ExpandMore,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
 
                         AnimatedVisibility(visible = showRecentEvents) {
-                            val events = remember(eventCount, showRecentEvents) {
-                                if (showRecentEvents) recentEventsProvider() else emptyList()
-                            }
+                            val events =
+                                remember(eventCount, showRecentEvents) {
+                                    if (showRecentEvents) recentEventsProvider() else emptyList()
+                                }
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 260.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .background(
-                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                        shape = themedCorner(10.dp),
-                                    )
-                                    .padding(10.dp),
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .background(
+                                            color =
+                                                MaterialTheme.colorScheme.surfaceContainerLowest,
+                                            shape = themedCorner(10.dp),
+                                        )
+                                        .padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 if (events.isEmpty()) {
@@ -814,16 +870,18 @@ fun SettingsScreen(
                                     for (evt in events) {
                                         Text(
                                             text = "[${evt.category}] ${evt.event}: ${evt.detail}",
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontFamily = MonoFontFamily,
-                                                fontSize = 11.sp,
-                                                lineHeight = 15.sp,
-                                            ),
-                                            color = if (evt.category == "error") {
-                                                AppTheme.colors.danger
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
+                                            style =
+                                                MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = MonoFontFamily,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 15.sp,
+                                                ),
+                                            color =
+                                                if (evt.category == "error") {
+                                                    AppTheme.colors.danger
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
                                             maxLines = 3,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -862,10 +920,10 @@ private fun SettingsSwitchRow(
     testTag: String,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .clickable(enabled = enabled) { onCheckedChange(!checked) }
+                .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -874,18 +932,20 @@ private fun SettingsSwitchRow(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                },
+                color =
+                    if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                    alpha = if (enabled) 0.9f else 0.55f,
-                ),
+                color =
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                        alpha = if (enabled) 0.9f else 0.55f,
+                    ),
             )
         }
         ThemedSwitch(

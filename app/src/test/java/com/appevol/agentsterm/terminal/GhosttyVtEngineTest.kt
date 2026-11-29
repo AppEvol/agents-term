@@ -9,9 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Exercises the real `libghostty-vt` 1.0.2 native library through [GhosttyTerminalEngine]
- * on the host JVM: VT parsing, styled cells, dirty-row batching, WRITE_PTY reply suppression
- * on replay, mode-synchronized key encoding, bracketed paste, alternate screen, and snapshots.
+ * Exercises the real `libghostty-vt` 1.0.2 native library through [GhosttyTerminalEngine] on the
+ * host JVM: VT parsing, styled cells, dirty-row batching, WRITE_PTY reply suppression on replay,
+ * mode-synchronized key encoding, bracketed paste, alternate screen, and snapshots.
  */
 class GhosttyVtEngineTest {
 
@@ -20,8 +20,9 @@ class GhosttyVtEngineTest {
         GhosttyTerminalEngine(initialCols = 40, initialRows = 6).use { engine ->
             engine.setThemeColors(TerminalThemePalette.Dark)
 
-            val payload = "Hello, \u001b[1;38;2;255;128;0mworld\u001b[0m!\r\n" +
-                "\u001b[4munderlined\u001b[0m \u001b[7minverse\u001b[0m"
+            val payload =
+                "Hello, \u001b[1;38;2;255;128;0mworld\u001b[0m!\r\n" +
+                    "\u001b[4munderlined\u001b[0m \u001b[7minverse\u001b[0m"
             engine.writeVt(payload.encodeToByteArray())
 
             val frame = engine.captureFrame(forceFull = false)
@@ -65,7 +66,10 @@ class GhosttyVtEngineTest {
             val dsr = "\u001b[6n".encodeToByteArray()
 
             val suppressed = engine.writeVt(dsr, suppressReplies = true)
-            assertNull("Replaying historical VT output must suppress outbound WRITE_PTY replies", suppressed)
+            assertNull(
+                "Replaying historical VT output must suppress outbound WRITE_PTY replies",
+                suppressed,
+            )
 
             val live = engine.writeVt(dsr, suppressReplies = false)
             assertNotNull("Live DSR query must produce a WRITE_PTY reply", live)
@@ -88,13 +92,19 @@ class GhosttyVtEngineTest {
             // Ctrl+C -> ETX (0x03), Tab -> 0x09, Esc -> 0x1b, Enter -> CR (0x0D).
             assertArrayEquals(
                 byteArrayOf(0x03),
-                engine.encodeKey(GhosttyKey.C, mods = GhosttyMods.CTRL, utf8 = "c", unshiftedCodepoint = 'c'.code),
+                engine.encodeKey(
+                    GhosttyKey.C,
+                    mods = GhosttyMods.CTRL,
+                    utf8 = "c",
+                    unshiftedCodepoint = 'c'.code,
+                ),
             )
             assertArrayEquals(byteArrayOf(0x09), engine.encodeKey(GhosttyKey.TAB))
             assertArrayEquals(byteArrayOf(0x1B), engine.encodeKey(GhosttyKey.ESCAPE))
             assertArrayEquals(byteArrayOf(0x0D), engine.encodeKey(GhosttyKey.ENTER))
 
-            // Ctrl+@ -> NUL (0x00), Ctrl+^ -> RS (0x1E), Ctrl+_ -> US (0x1F), Ctrl+Shift+- -> US (0x1F).
+            // Ctrl+@ -> NUL (0x00), Ctrl+^ -> RS (0x1E), Ctrl+_ -> US (0x1F), Ctrl+Shift+- -> US
+            // (0x1F).
             assertEquals(GhosttyKey.DIGIT_2, GhosttyKey.fromAsciiChar('@'))
             assertEquals(GhosttyKey.DIGIT_6, GhosttyKey.fromAsciiChar('^'))
             assertEquals(GhosttyKey.MINUS, GhosttyKey.fromAsciiChar('_'))
@@ -155,7 +165,10 @@ class GhosttyVtEngineTest {
             assertFalse(engine.isPasteSafe("echo hi\n"))
 
             // Safe plain paste writes bytes directly.
-            assertEquals("hello", engine.encodePaste("hello", allowUnsafe = false)?.decodeToString())
+            assertEquals(
+                "hello",
+                engine.encodePaste("hello", allowUnsafe = false)?.decodeToString(),
+            )
 
             // Multiline paste outside bracketed paste is rejected unless confirmed.
             assertNull(engine.encodePaste("line1\nline2", allowUnsafe = false))
@@ -163,7 +176,8 @@ class GhosttyVtEngineTest {
 
             // With bracketed paste (mode 2004), multiline paste is framed and allowed safely.
             engine.writeVt("\u001b[?2004h".encodeToByteArray())
-            val bracketed = engine.encodePaste("line1\nline2", allowUnsafe = false)?.decodeToString()
+            val bracketed =
+                engine.encodePaste("line1\nline2", allowUnsafe = false)?.decodeToString()
             assertEquals("\u001b[200~line1\nline2\u001b[201~", bracketed)
         }
     }

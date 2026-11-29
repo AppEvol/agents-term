@@ -32,17 +32,17 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ChatQueueUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val workingTab = TabRecord(
-        id = "tab_1",
-        title = "Antigravity · app",
-        agent = "agy",
-        cwd = "/home/ned/projects/agents-term",
-        status = "working",
-        statusDetail = "Antigravity is thinking…",
-    )
+    private val workingTab =
+        TabRecord(
+            id = "tab_1",
+            title = "Antigravity · app",
+            agent = "agy",
+            cwd = "/home/ned/projects/agents-term",
+            status = "working",
+            statusDetail = "Antigravity is thinking…",
+        )
 
     @Test
     fun tappingSendWhileWorkingQueuesDraftAndEmptyTapShowsHintWithoutInterrupting() {
@@ -56,17 +56,21 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onSendMessage = { sent.add(it) },
-                        onInterrupt = { forced.add("<legacy>") },
-                        onForceInterrupt = { forced.add(it) },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendMessage = { sent.add(it) },
+                            onInterrupt = { forced.add("<legacy>") },
+                            onForceInterrupt = { forced.add(it) },
+                        ),
                 )
             }
         }
 
-        // Single-tap stop button no longer exists; empty tap shows hold hint instead of interrupting
-        assertTrue(composeRule.onAllNodesWithTag("stop_agent_button").fetchSemanticsNodes().isEmpty())
+        // Single-tap stop button no longer exists; empty tap shows hold hint instead of
+        // interrupting
+        assertTrue(
+            composeRule.onAllNodesWithTag("stop_agent_button").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("send_button").performClick()
         composeRule.onNodeWithTag("hold_to_interrupt_hint").assertIsDisplayed()
         assertTrue("Single tap while working must never interrupt", forced.isEmpty())
@@ -82,10 +86,11 @@ class ChatQueueUiTest {
     @Test
     fun queuedMessagesTrayDisplaysItemsAndAllowsRemoval() {
         val removed = mutableListOf<String>()
-        val queued = listOf(
-            QueuedMessage(id = "q_1", text = "First queued task"),
-            QueuedMessage(id = "q_2", text = "Second queued task"),
-        )
+        val queued =
+            listOf(
+                QueuedMessage(id = "q_1", text = "First queued task"),
+                QueuedMessage(id = "q_2", text = "Second queued task"),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -94,9 +99,10 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onRemoveQueuedMessage = { removed.add(it) },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onRemoveQueuedMessage = { removed.add(it) },
+                        ),
                 )
             }
         }
@@ -119,16 +125,19 @@ class ChatQueueUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = workingTab.copy(
-                        queuedMessages = listOf(QueuedMessage(id = "q_1", text = "Queued first")),
-                    ),
+                    tab =
+                        workingTab.copy(
+                            queuedMessages =
+                                listOf(QueuedMessage(id = "q_1", text = "Queued first")),
+                        ),
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onSendMessage = { sent.add(it) },
-                        onForceInterrupt = { forced.add(it) },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendMessage = { sent.add(it) },
+                            onForceInterrupt = { forced.add(it) },
+                        ),
                 )
             }
         }
@@ -151,9 +160,10 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onForceInterrupt = { forced.add(it) },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onForceInterrupt = { forced.add(it) },
+                        ),
                 )
             }
         }
@@ -175,14 +185,15 @@ class ChatQueueUiTest {
 
     @Test
     fun workingAnimationsAppearOnlyWhileActiveAndStreaming() {
-        val streamingMsg = ChatMessage(
-            id = "msg_stream",
-            model = "model-a",
-            tabId = "tab_1",
-            role = "assistant",
-            text = "",
-            status = "streaming",
-        )
+        val streamingMsg =
+            ChatMessage(
+                id = "msg_stream",
+                model = "model-a",
+                tabId = "tab_1",
+                role = "assistant",
+                text = "",
+                status = "streaming",
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -197,10 +208,12 @@ class ChatQueueUiTest {
         }
 
         composeRule.onNodeWithTag("working_progress_bar").assertDoesNotExist()
-        composeRule.onNodeWithTag("composer_status_detail")
+        composeRule
+            .onNodeWithTag("composer_status_detail")
             .assertIsDisplayed()
             .assertTextEquals("Antigravity is thinking…")
-        composeRule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+        composeRule
+            .onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
             .assertCountEquals(0)
         composeRule.onNodeWithTag("streaming_working_badge").assertIsDisplayed()
         composeRule.onNodeWithText("50 tokens/s").assertIsDisplayed()

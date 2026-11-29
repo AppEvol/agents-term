@@ -69,10 +69,10 @@ internal fun ThinkingAccordionCard(
     ) {
         Column {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -83,17 +83,19 @@ internal fun ThinkingAccordionCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = if (isStreaming) {
-                        stringResource(R.string.thinking_streaming_label)
-                    } else {
-                        stringResource(R.string.thinking_label)
-                    },
+                    text =
+                        if (isStreaming) {
+                            stringResource(R.string.thinking_streaming_label)
+                        } else {
+                            stringResource(R.string.thinking_label)
+                        },
                     style = MaterialTheme.typography.labelLarge,
                     color = AppTheme.colors.accent,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector =
+                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
@@ -116,8 +118,8 @@ internal fun ThinkingAccordionCard(
  * summary header row that expands to the full list on tap.
  *
  * Container chrome (background, border, and collapsed single-row height) stays constant across
- * running, inter-call gaps, and completion so finishing a run only updates the header icon and
- * text instead of visually restyling or collapsing the region.
+ * running, inter-call gaps, and completion so finishing a run only updates the header icon and text
+ * instead of visually restyling or collapsing the region.
  */
 @Composable
 internal fun ToolCallRunCard(
@@ -133,19 +135,22 @@ internal fun ToolCallRunCard(
     val hasError = remember(toolCalls) { toolCalls.any { it.status == "error" } }
     val hasDenied = remember(toolCalls) { toolCalls.any { it.status == "denied" } }
     val summaryText = remember(toolCalls) { formatToolRunSummary(toolCalls) }
-    val totalDurationMs = remember(toolCalls) {
-        toolCalls.mapNotNull { it.durationMs }.filter { it > 0L }.sum().takeIf { it > 0L }
-    }
+    val totalDurationMs =
+        remember(toolCalls) {
+            toolCalls.mapNotNull { it.durationMs }.filter { it > 0L }.sum().takeIf { it > 0L }
+        }
 
-    val containerColor = when {
-        hasError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val borderColor = when {
-        hasError -> AppTheme.colors.danger.copy(alpha = 0.4f)
-        hasDenied -> AppTheme.colors.warning.copy(alpha = 0.45f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    }
+    val containerColor =
+        when {
+            hasError -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        }
+    val borderColor =
+        when {
+            hasError -> AppTheme.colors.danger.copy(alpha = 0.4f)
+            hasDenied -> AppTheme.colors.warning.copy(alpha = 0.45f)
+            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        }
 
     Surface(
         shape = themedCorner(12.dp),
@@ -171,7 +176,8 @@ internal fun ToolCallRunCard(
             }
             val visibleCalls = if (!isGroup || expanded) toolCalls else emptyList()
             for (tc in visibleCalls) {
-                // Keyed by call so a row keeps its own expanded state as the list around it changes.
+                // Keyed by call so a row keeps its own expanded state as the list around it
+                // changes.
                 key(tc.id) {
                     if (isGroup) {
                         HorizontalDivider(
@@ -180,7 +186,8 @@ internal fun ToolCallRunCard(
                     }
                     ToolCallRow(
                         toolCall = tc,
-                        emphasized = tc.status == "running" || tc.status == "error" || tc.status == "denied",
+                        emphasized =
+                            tc.status == "running" || tc.status == "error" || tc.status == "denied",
                     )
                 }
             }
@@ -199,39 +206,43 @@ private fun ToolCallRunHeader(
     onToggle: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .testTag("tool_run_header"),
+        modifier =
+            Modifier.fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("tool_run_header"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Same box for the spinner and the icons, so the label does not shift when they swap.
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
             when {
-                isActive -> SandclockIndicator(
-                    color = AppTheme.colors.info,
-                    modifier = Modifier.size(15.dp),
-                )
+                isActive ->
+                    SandclockIndicator(
+                        color = AppTheme.colors.info,
+                        modifier = Modifier.size(15.dp),
+                    )
 
-                hasError -> Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = AppTheme.colors.danger,
-                )
+                hasError ->
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = AppTheme.colors.danger,
+                    )
 
-                hasDenied -> Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = AppTheme.colors.warning,
-                )
+                hasDenied ->
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = AppTheme.colors.warning,
+                    )
 
-                else -> Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = AppTheme.colors.success.copy(alpha = 0.78f),
-                )
+                else ->
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = AppTheme.colors.success.copy(alpha = 0.78f),
+                    )
             }
         }
 
@@ -239,11 +250,12 @@ private fun ToolCallRunHeader(
             text = summaryText,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
-            color = if (isActive) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            color =
+                if (isActive) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -274,52 +286,59 @@ private fun ToolCallRow(
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(toolCall.id) { mutableStateOf(false) }
-    val displaySummary = remember(toolCall.inputSummary, toolCall.inputJson) {
-        formatToolCallSummary(toolCall)
-    }
+    val displaySummary =
+        remember(toolCall.inputSummary, toolCall.inputJson) {
+            formatToolCallSummary(toolCall)
+        }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clickable { expanded = !expanded }
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .testTag("tool_call_card_${toolCall.id}"),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("tool_call_card_${toolCall.id}"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
                 when (toolCall.status) {
-                    "running" -> Icon(
-                        imageVector = Icons.Rounded.Build,
-                        contentDescription = null,
-                        tint = AppTheme.colors.info,
-                    )
+                    "running" ->
+                        Icon(
+                            imageVector = Icons.Rounded.Build,
+                            contentDescription = null,
+                            tint = AppTheme.colors.info,
+                        )
 
-                    "done" -> Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = AppTheme.colors.success.copy(alpha = if (emphasized) 1f else 0.72f),
-                    )
+                    "done" ->
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint =
+                                AppTheme.colors.success.copy(alpha = if (emphasized) 1f else 0.72f),
+                        )
 
-                    "denied" -> Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = AppTheme.colors.warning,
-                    )
+                    "denied" ->
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = AppTheme.colors.warning,
+                        )
 
-                    "error" -> Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = AppTheme.colors.danger,
-                    )
+                    "error" ->
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = AppTheme.colors.danger,
+                        )
 
-                    else -> Icon(
-                        imageVector = Icons.Rounded.Build,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    else ->
+                        Icon(
+                            imageVector = Icons.Rounded.Build,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                 }
             }
 
@@ -329,11 +348,12 @@ private fun ToolCallRow(
                     style = MaterialTheme.typography.labelMedium,
                     fontFamily = MonoFontFamily,
                     fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (emphasized) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color =
+                        if (emphasized) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -341,11 +361,12 @@ private fun ToolCallRow(
                     Text(
                         text = displaySummary,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (emphasized) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                        },
+                        color =
+                            if (emphasized) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -371,9 +392,8 @@ private fun ToolCallRow(
 
         AnimatedVisibility(visible = expanded) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                modifier =
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!toolCall.inputJson.isNullOrBlank()) {
@@ -384,10 +404,11 @@ private fun ToolCallRow(
                     )
                     Text(
                         text = toolCall.inputJson,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = MonoFontFamily,
-                            fontSize = 11.5.sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontSize = 11.5.sp,
+                            ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
@@ -400,10 +421,11 @@ private fun ToolCallRow(
                     )
                     Text(
                         text = toolCall.output,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = MonoFontFamily,
-                            fontSize = 11.5.sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontSize = 11.5.sp,
+                            ),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
@@ -413,17 +435,19 @@ private fun ToolCallRow(
     }
 }
 
-internal fun formatDeniedActionsSummary(deniedActions: List<DeniedAction>): String = deniedActions
-    .mapNotNull { action ->
-        val name = action.displayName.trim().ifEmpty { action.action.trim() }
-        if (name.isEmpty()) return@mapNotNull null
-        val detail = action.detail
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.equals(name, ignoreCase = true) }
-        if (detail != null) "$name ($detail)" else name
-    }
-    .distinct()
-    .joinToString(", ")
+internal fun formatDeniedActionsSummary(deniedActions: List<DeniedAction>): String =
+    deniedActions
+        .mapNotNull { action ->
+            val name = action.displayName.trim().ifEmpty { action.action.trim() }
+            if (name.isEmpty()) return@mapNotNull null
+            val detail =
+                action.detail?.trim()?.takeIf {
+                    it.isNotEmpty() && !it.equals(name, ignoreCase = true)
+                }
+            if (detail != null) "$name ($detail)" else name
+        }
+        .distinct()
+        .joinToString(", ")
 
 @Composable
 internal fun BlockedPermissionCard(
@@ -454,24 +478,26 @@ internal fun BlockedPermissionCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = stringResource(
-                        if (deniedUnderFullAccess) {
-                            R.string.permission_denied_full_access_title
-                        } else {
-                            R.string.permission_required_title
-                        },
-                    ),
+                    text =
+                        stringResource(
+                            if (deniedUnderFullAccess) {
+                                R.string.permission_denied_full_access_title
+                            } else {
+                                R.string.permission_required_title
+                            },
+                        ),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = AppTheme.colors.warning,
                 )
             }
             val names = formatDeniedActionsSummary(deniedActions)
-            val bodyResId = when {
-                !deniedUnderFullAccess -> R.string.permission_required_body
-                agent == "claude" -> R.string.permission_denied_full_access_claude_body
-                else -> R.string.permission_denied_full_access_body
-            }
+            val bodyResId =
+                when {
+                    !deniedUnderFullAccess -> R.string.permission_required_body
+                    agent == "claude" -> R.string.permission_denied_full_access_claude_body
+                    else -> R.string.permission_denied_full_access_body
+                }
             Text(
                 text = stringResource(bodyResId, names),
                 style = MaterialTheme.typography.bodySmall,
@@ -481,13 +507,12 @@ internal fun BlockedPermissionCard(
                 ThemedButton(
                     onClick = onRetryFullAccess,
                     shape = themedCorner(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AppTheme.colors.warning,
-                        contentColor = AppTheme.colors.onWarning,
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("allow_full_access_button"),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = AppTheme.colors.warning,
+                            contentColor = AppTheme.colors.onWarning,
+                        ),
+                    modifier = Modifier.height(48.dp).testTag("allow_full_access_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.action_allow_full_access),
@@ -499,8 +524,9 @@ internal fun BlockedPermissionCard(
     }
 }
 
-internal fun formatDuration(ms: Long): String = if (ms < 1000L) {
-    "${ms}ms"
-} else {
-    String.format(Locale.US, "%.1fs", ms / 1000.0)
-}
+internal fun formatDuration(ms: Long): String =
+    if (ms < 1000L) {
+        "${ms}ms"
+    } else {
+        String.format(Locale.US, "%.1fs", ms / 1000.0)
+    }

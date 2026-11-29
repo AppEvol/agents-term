@@ -6,6 +6,7 @@ import com.appevol.agentsterm.data.DebugRecorder
 import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
 import com.appevol.agentsterm.data.HttpStatusException
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,7 +25,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 class AgentsTermApiClientTest {
 
@@ -34,7 +34,8 @@ class AgentsTermApiClientTest {
     @Before
     fun setUp() {
         server.start()
-        config = ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
+        config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
     }
 
     @After
@@ -68,14 +69,15 @@ class AgentsTermApiClientTest {
 
         var caughtCancellation = false
         withTimeout(3_000L) {
-            val job = launch(Dispatchers.IO) {
-                try {
-                    api.getInfo(config)
-                } catch (err: CancellationException) {
-                    caughtCancellation = true
-                    throw err
+            val job =
+                launch(Dispatchers.IO) {
+                    try {
+                        api.getInfo(config)
+                    } catch (err: CancellationException) {
+                        caughtCancellation = true
+                        throw err
+                    }
                 }
-            }
             // Wait until the server actually receives the request before cancelling.
             val req = server.takeRequest(2, TimeUnit.SECONDS)
             assertEquals("/api/info", req?.path)
@@ -96,22 +98,24 @@ class AgentsTermApiClientTest {
     @Test
     fun releaseFetcherCancelsInFlightRequestWithoutLoggingFailure() = runBlocking {
         val recorder = DebugRecorder()
-        val fetcher = GitHubAppReleaseFetcher(
-            latestReleaseUrl = server.url("/releases/latest").toString(),
-            debugRecorder = recorder,
-        )
+        val fetcher =
+            GitHubAppReleaseFetcher(
+                latestReleaseUrl = server.url("/releases/latest").toString(),
+                debugRecorder = recorder,
+            )
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
 
         var caughtCancellation = false
         withTimeout(3_000L) {
-            val job = launch(Dispatchers.IO) {
-                try {
-                    fetcher.fetchLatestRelease()
-                } catch (err: CancellationException) {
-                    caughtCancellation = true
-                    throw err
+            val job =
+                launch(Dispatchers.IO) {
+                    try {
+                        fetcher.fetchLatestRelease()
+                    } catch (err: CancellationException) {
+                        caughtCancellation = true
+                        throw err
+                    }
                 }
-            }
             val req = server.takeRequest(2, TimeUnit.SECONDS)
             assertEquals("/releases/latest", req?.path)
             job.cancel()
@@ -132,7 +136,12 @@ class AgentsTermApiClientTest {
         val api = AgentsTermApiClient()
         server.enqueue(MockResponse().setBody("""{"agent":"a","models":[]}"""))
         server.enqueue(MockResponse().setBody("""{"agent":"a"}"""))
-        server.enqueue(MockResponse().setBody("""{"tab":{"id":"t","title":"T","agent":"claude","cwd":"/"},"messages":[]}"""))
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"tab":{"id":"t","title":"T","agent":"claude","cwd":"/"},"messages":[]}""",
+                ),
+        )
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
         server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))))
 
@@ -167,13 +176,14 @@ class AgentsTermApiClientTest {
     @Test
     fun ptyWsUrlEncodesPathSegmentWithPercent20() {
         val cfg = ConnectionConfig(host = "100.71.219.26", port = 7501)
-        val url = cfg.ptyWsUrl(
-            tabId = "tab/1 with space?x#y",
-            afterSeq = 42L,
-            sessionId = "sess/a b",
-            cols = 120,
-            rows = 40,
-        )
+        val url =
+            cfg.ptyWsUrl(
+                tabId = "tab/1 with space?x#y",
+                afterSeq = 42L,
+                sessionId = "sess/a b",
+                cols = 120,
+                rows = 40,
+            )
         assertEquals(
             "ws://100.71.219.26:7501/api/tabs/tab%2F1%20with%20space%3Fx%23y/pty?afterSeq=42&cols=120&rows=40&sessionId=sess%2Fa%20b",
             url,
@@ -189,14 +199,23 @@ class AgentsTermApiClientTest {
 
         api.markRead(config, "tab_1")
         assertEquals("/api/tabs/tab_1/read", server.takeRequest().path)
-        assertTrue(recorder.snapshot().any { it.event == "http_ok" && it.detail.contains("/api/tabs/tab_1/read") })
+        assertTrue(
+            recorder.snapshot().any {
+                it.event == "http_ok" && it.detail.contains("/api/tabs/tab_1/read")
+            },
+        )
 
-        val err = assertThrows(HttpStatusException::class.java) {
-            runBlocking { api.markRead(config, "tab_missing") }
-        }
+        val err =
+            assertThrows(HttpStatusException::class.java) {
+                runBlocking { api.markRead(config, "tab_missing") }
+            }
         assertEquals(404, err.statusCode)
         assertEquals("Tab not found", err.message)
-        assertTrue(recorder.snapshot().any { it.event == "http_error" && it.detail.contains("/api/tabs/tab_missing/read") })
+        assertTrue(
+            recorder.snapshot().any {
+                it.event == "http_error" && it.detail.contains("/api/tabs/tab_missing/read")
+            },
+        )
     }
 
     @Test

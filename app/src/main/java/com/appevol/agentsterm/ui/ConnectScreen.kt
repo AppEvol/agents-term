@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -110,7 +109,6 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
-import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
@@ -121,16 +119,17 @@ import com.appevol.agentsterm.ui.theme.screenBackdrop
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /** Live Tailscale status of this phone; null until the first reading arrives. */
 @Composable
 private fun rememberTailscaleStatus(): TailscaleStatus? {
     val context = LocalContext.current.applicationContext
     return produceState<TailscaleStatus?>(initialValue = null, context) {
-        tailscaleStatusFlow(context).collect { value = it }
-    }.value
+            tailscaleStatusFlow(context).collect { value = it }
+        }
+        .value
 }
 
 /** One-line hint telling the user whether this phone can reach a tailnet at all. */
@@ -139,10 +138,8 @@ private fun TailscaleStatusHint(status: TailscaleStatus) {
     val active = status as? TailscaleStatus.Active
     val tint = if (active != null) AppTheme.colors.success else AppTheme.colors.warning
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp)
-            .testTag("tailscale_status_hint"),
+        modifier =
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("tailscale_status_hint"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -153,11 +150,12 @@ private fun TailscaleStatusHint(status: TailscaleStatus) {
             modifier = Modifier.size(15.dp),
         )
         Text(
-            text = if (active != null) {
-                stringResource(R.string.tailscale_status_active, active.address)
-            } else {
-                stringResource(R.string.tailscale_status_not_detected)
-            },
+            text =
+                if (active != null) {
+                    stringResource(R.string.tailscale_status_active, active.address)
+                } else {
+                    stringResource(R.string.tailscale_status_not_detected)
+                },
             style = MaterialTheme.typography.labelSmall,
             color = tint,
         )
@@ -241,21 +239,25 @@ fun ConnectScreen(
     }
 
     // Direct / Pairing URI state
-    var host by remember(initialConfig, sshProfile) {
-        mutableStateOf(initialConfig.host.ifBlank { sshProfile.host })
-    }
-    var portText by remember(initialConfig, sshProfile) {
-        mutableStateOf(
-            (if (initialConfig.isValid) initialConfig.port else sshProfile.daemonPort).toString(),
-        )
-    }
+    var host by
+        remember(initialConfig, sshProfile) {
+            mutableStateOf(initialConfig.host.ifBlank { sshProfile.host })
+        }
+    var portText by
+        remember(initialConfig, sshProfile) {
+            mutableStateOf(
+                (if (initialConfig.isValid) initialConfig.port else sshProfile.daemonPort)
+                    .toString(),
+            )
+        }
     var token by remember(initialConfig) { mutableStateOf(initialConfig.token) }
     var showToken by remember { mutableStateOf(false) }
     var pasteFeedback by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
 
     // SSH + Antigravity (agy) Bootstrap state
-    var sshHost by remember(sshProfile) { mutableStateOf(sshProfile.host.ifBlank { initialConfig.host }) }
+    var sshHost by
+        remember(sshProfile) { mutableStateOf(sshProfile.host.ifBlank { initialConfig.host }) }
     var sshUsername by remember(sshProfile) { mutableStateOf(sshProfile.username) }
     var sshPortText by remember(sshProfile) { mutableStateOf(sshProfile.sshPort.toString()) }
     var daemonPortText by remember(sshProfile) { mutableStateOf(sshProfile.daemonPort.toString()) }
@@ -360,29 +362,24 @@ fun ConnectScreen(
         },
     ) { padding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .navigationBarsPadding()
-                .imePadding(),
+            modifier = Modifier.fillMaxSize().padding(padding).navigationBarsPadding().imePadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 580.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .widthIn(max = 580.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Atmospheric hero header card. It sits on a dark photo, so its colors are fixed, not themed.
+                // Atmospheric hero header card. It sits on a dark photo, so its colors are fixed,
+                // not themed.
                 Surface(
                     shape = themedCorner(22.dp),
                     color = DarkBackground,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(156.dp),
+                    modifier = Modifier.fillMaxWidth().height(156.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (isLunaControls) {
@@ -390,29 +387,31 @@ fun ConnectScreen(
                             LunaHillBackdrop(modifier = Modifier.fillMaxSize())
                         } else {
                             Image(
-                                painter = painterResource(id = R.drawable.img_agentsterm_hero_1795442350136),
+                                painter =
+                                    painterResource(
+                                        id = R.drawable.img_agentsterm_hero_1795442350136,
+                                    ),
                                 contentDescription = stringResource(R.string.connect_title),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            colors = listOf(
-                                                DarkBackground.copy(alpha = 0.92f),
-                                                DarkBackground.copy(alpha = 0.65f),
-                                                Color.Transparent,
+                                modifier =
+                                    Modifier.fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors =
+                                                    listOf(
+                                                        DarkBackground.copy(alpha = 0.92f),
+                                                        DarkBackground.copy(alpha = 0.65f),
+                                                        Color.Transparent,
+                                                    ),
                                             ),
                                         ),
-                                    ),
                             )
                         }
                         Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(20.dp),
+                            modifier = Modifier.fillMaxSize().padding(20.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Surface(
@@ -421,7 +420,8 @@ fun ConnectScreen(
                                 border = BorderStroke(1.dp, AgentsTermBlue.copy(alpha = 0.45f)),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier =
+                                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -460,20 +460,28 @@ fun ConnectScreen(
                 tailscaleStatus?.let { TailscaleStatusHint(it) }
 
                 // Mode switcher: SSH + agy Auto-Setup vs Direct / Pairing URI
-                // In the XP look the two modes are tabs standing on a line; elsewhere, a segmented box.
+                // In the XP look the two modes are tabs standing on a line; elsewhere, a segmented
+                // box.
                 val lunaTabs = isLunaControls
                 Surface(
                     shape = if (lunaTabs) RectangleShape else themedCorner(16.dp),
-                    color = if (lunaTabs) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-                    border = if (lunaTabs) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (lunaTabs) Modifier.lunaTabBaseline() else Modifier),
+                    color =
+                        if (lunaTabs) Color.Transparent
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                    border =
+                        if (lunaTabs) null
+                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .then(if (lunaTabs) Modifier.lunaTabBaseline() else Modifier),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(if (lunaTabs) PaddingValues(horizontal = 4.dp) else PaddingValues(4.dp)),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(
+                                    if (lunaTabs) PaddingValues(horizontal = 4.dp)
+                                    else PaddingValues(4.dp),
+                                ),
                         horizontalArrangement = Arrangement.spacedBy(if (lunaTabs) 2.dp else 4.dp),
                     ) {
                         ModeTabButton(
@@ -481,18 +489,14 @@ fun ConnectScreen(
                             icon = Icons.Rounded.AutoAwesome,
                             label = stringResource(R.string.connect_mode_ssh_bootstrap),
                             onClick = { mode = ConnectMode.SSH_BOOTSTRAP },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("mode_ssh_bootstrap"),
+                            modifier = Modifier.weight(1f).testTag("mode_ssh_bootstrap"),
                         )
                         ModeTabButton(
                             selected = mode == ConnectMode.DIRECT_URI,
                             icon = Icons.Rounded.Link,
                             label = stringResource(R.string.connect_mode_direct),
                             onClick = { mode = ConnectMode.DIRECT_URI },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("mode_direct_uri"),
+                            modifier = Modifier.weight(1f).testTag("mode_direct_uri"),
                         )
                     }
                 }
@@ -502,7 +506,11 @@ fun ConnectScreen(
                     Surface(
                         shape = themedCorner(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        border =
+                            BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -530,7 +538,10 @@ fun ConnectScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (sshProfile.isBootstrapped && sshProfile.host.equals(sshHost.trim(), ignoreCase = true)) {
+                            if (
+                                sshProfile.isBootstrapped &&
+                                    sshProfile.host.equals(sshHost.trim(), ignoreCase = true)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -570,10 +581,10 @@ fun ConnectScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("ssh_autofill_clipboard_button"),
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .height(44.dp)
+                                        .testTag("ssh_autofill_clipboard_button"),
                                 shape = themedCorner(12.dp),
                             ) {
                                 Icon(
@@ -597,8 +608,9 @@ fun ConnectScreen(
                     ThemedTextField(
                         value = sshHost,
                         onValueChange = { next ->
-                            val isSingleCharEdit = kotlin.math.abs(next.length - sshHost.length) <= 1 &&
-                                (next.startsWith(sshHost) || sshHost.startsWith(next))
+                            val isSingleCharEdit =
+                                kotlin.math.abs(next.length - sshHost.length) <= 1 &&
+                                    (next.startsWith(sshHost) || sshHost.startsWith(next))
                             val parsed = if (!isSingleCharEdit) parseSshSetupInput(next) else null
                             if (parsed != null) {
                                 applySshAutofill(parsed)
@@ -611,18 +623,20 @@ fun ConnectScreen(
                         placeholder = { Text(stringResource(R.string.connect_host_placeholder)) },
                         singleLine = true,
                         enabled = !bootstrapState.isRunning,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                contentType = ContentType("ssh_host") + ContentType("hostname")
-                            }
-                            .testTag("ssh_host_input"),
+                        textStyle =
+                            MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next,
+                            ),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    contentType = ContentType("ssh_host") + ContentType("hostname")
+                                }
+                                .testTag("ssh_host_input"),
                         shape = themedCorner(14.dp),
                     )
 
@@ -633,18 +647,20 @@ fun ConnectScreen(
                         placeholder = { Text(stringResource(R.string.ssh_username_placeholder)) },
                         singleLine = true,
                         enabled = !bootstrapState.isRunning,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                contentType = ContentType.Username
-                            }
-                            .testTag("ssh_username_input"),
+                        textStyle =
+                            MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next,
+                            ),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    contentType = ContentType.Username
+                                }
+                                .testTag("ssh_username_input"),
                         shape = themedCorner(14.dp),
                     )
 
@@ -654,16 +670,19 @@ fun ConnectScreen(
                     ) {
                         ThemedTextField(
                             value = sshPortText,
-                            onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() }.take(5) },
+                            onValueChange = {
+                                sshPortText = it.filter { ch -> ch.isDigit() }.take(5)
+                            },
                             label = { Text(stringResource(R.string.ssh_port_label)) },
                             placeholder = { Text("22") },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                            textStyle =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = MonoFontFamily,
+                                ),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ssh_port_input"),
+                            modifier = Modifier.weight(1f).testTag("ssh_port_input"),
                             shape = themedCorner(14.dp),
                         )
                         ThemedTextField(
@@ -675,11 +694,12 @@ fun ConnectScreen(
                             placeholder = { Text("7501") },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                            textStyle =
+                                MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = MonoFontFamily,
+                                ),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ssh_daemon_port_input"),
+                            modifier = Modifier.weight(1f).testTag("ssh_daemon_port_input"),
                             shape = themedCorner(14.dp),
                         )
                     }
@@ -694,25 +714,42 @@ fun ConnectScreen(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ThemedFilterChip(
                                 selected = sshAuthMethod == SshAuthMethod.TAILSCALE_SSH,
-                                onClick = { if (!bootstrapState.isRunning) sshAuthMethod = SshAuthMethod.TAILSCALE_SSH },
+                                onClick = {
+                                    if (!bootstrapState.isRunning)
+                                        sshAuthMethod = SshAuthMethod.TAILSCALE_SSH
+                                },
                                 label = { Text(stringResource(R.string.ssh_auth_tailscale)) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Rounded.Security,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 },
                                 modifier = Modifier.testTag("auth_tailscale_ssh"),
                             )
                             ThemedFilterChip(
                                 selected = sshAuthMethod == SshAuthMethod.PRIVATE_KEY,
-                                onClick = { if (!bootstrapState.isRunning) sshAuthMethod = SshAuthMethod.PRIVATE_KEY },
+                                onClick = {
+                                    if (!bootstrapState.isRunning)
+                                        sshAuthMethod = SshAuthMethod.PRIVATE_KEY
+                                },
                                 label = { Text(stringResource(R.string.ssh_auth_key)) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Rounded.Key,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 },
                                 modifier = Modifier.testTag("auth_private_key"),
                             )
                             ThemedFilterChip(
                                 selected = sshAuthMethod == SshAuthMethod.PASSWORD,
-                                onClick = { if (!bootstrapState.isRunning) sshAuthMethod = SshAuthMethod.PASSWORD },
+                                onClick = {
+                                    if (!bootstrapState.isRunning)
+                                        sshAuthMethod = SshAuthMethod.PASSWORD
+                                },
                                 label = { Text(stringResource(R.string.ssh_auth_password)) },
                                 modifier = Modifier.testTag("auth_password"),
                             )
@@ -726,30 +763,35 @@ fun ConnectScreen(
                             label = { Text(stringResource(R.string.ssh_password_label)) },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                autoCorrectEnabled = false,
-                                imeAction = ImeAction.Done,
-                            ),
-                            visualTransformation = if (showSshPassword) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Done,
+                                ),
+                            visualTransformation =
+                                if (showSshPassword) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
                             trailingIcon = {
                                 IconButton(onClick = { showSshPassword = !showSshPassword }) {
                                     Icon(
-                                        imageVector = if (showSshPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = stringResource(R.string.action_toggle_token),
+                                        imageVector =
+                                            if (showSshPassword) Icons.Rounded.VisibilityOff
+                                            else Icons.Rounded.Visibility,
+                                        contentDescription =
+                                            stringResource(R.string.action_toggle_token),
                                     )
                                 }
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentType = ContentType.Password
-                                }
-                                .testTag("ssh_password_input"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .semantics {
+                                        contentType = ContentType.Password
+                                    }
+                                    .testTag("ssh_password_input"),
                             shape = themedCorner(14.dp),
                         )
                     } else if (sshAuthMethod == SshAuthMethod.PRIVATE_KEY) {
@@ -757,14 +799,17 @@ fun ConnectScreen(
                             value = sshPrivateKey,
                             onValueChange = { sshPrivateKey = it },
                             label = { Text(stringResource(R.string.ssh_private_key_label)) },
-                            placeholder = { Text(stringResource(R.string.ssh_private_key_placeholder)) },
+                            placeholder = {
+                                Text(stringResource(R.string.ssh_private_key_placeholder))
+                            },
                             minLines = 3,
                             maxLines = 5,
                             enabled = !bootstrapState.isRunning,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ssh_private_key_input"),
+                            textStyle =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                ),
+                            modifier = Modifier.fillMaxWidth().testTag("ssh_private_key_input"),
                             shape = themedCorner(14.dp),
                         )
                         ThemedTextField(
@@ -773,24 +818,28 @@ fun ConnectScreen(
                             label = { Text(stringResource(R.string.ssh_passphrase_label)) },
                             singleLine = true,
                             enabled = !bootstrapState.isRunning,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                autoCorrectEnabled = false,
-                                imeAction = ImeAction.Done,
-                            ),
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Done,
+                                ),
                             visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentType = ContentType.Password
-                                }
-                                .testTag("ssh_passphrase_input"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .semantics {
+                                        contentType = ContentType.Password
+                                    }
+                                    .testTag("ssh_passphrase_input"),
                             shape = themedCorner(14.dp),
                         )
                     }
 
                     // Live streaming bootstrap console & status
-                    if (bootstrapState.phase != BootstrapPhase.IDLE || bootstrapState.logs.isNotEmpty()) {
+                    if (
+                        bootstrapState.phase != BootstrapPhase.IDLE ||
+                            bootstrapState.logs.isNotEmpty()
+                    ) {
                         BootstrapConsoleCard(
                             state = bootstrapState,
                             onTrustNewKeyAndRetry = {
@@ -803,15 +852,22 @@ fun ConnectScreen(
                     if (bootstrapState.isRunning) {
                         ThemedOutlinedButton(
                             onClick = actions.onCancelSshBootstrap,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTheme.colors.danger),
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor = AppTheme.colors.danger,
+                                ),
                             border = BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("cancel_bootstrap_button"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("cancel_bootstrap_button"),
                             shape = themedCorner(14.dp),
                         ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.Stop,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.ssh_bootstrap_cancel),
@@ -820,21 +876,22 @@ fun ConnectScreen(
                         }
                     } else {
                         val candidateConfig = buildSshConfig()
-                        val authReady = when (sshAuthMethod) {
-                            SshAuthMethod.TAILSCALE_SSH -> true
-                            SshAuthMethod.PRIVATE_KEY -> sshPrivateKey.isNotBlank()
-                            SshAuthMethod.PASSWORD -> sshPassword.isNotEmpty()
-                        }
+                        val authReady =
+                            when (sshAuthMethod) {
+                                SshAuthMethod.TAILSCALE_SSH -> true
+                                SshAuthMethod.PRIVATE_KEY -> sshPrivateKey.isNotBlank()
+                                SshAuthMethod.PASSWORD -> sshPassword.isNotEmpty()
+                            }
                         ThemedButton(
                             onClick = {
                                 autofillManager?.commit()
                                 actions.onStartSshBootstrap(candidateConfig)
                             },
                             enabled = candidateConfig.isValid && authReady,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("ssh_bootstrap_button"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("ssh_bootstrap_button"),
                             shape = themedCorner(14.dp),
                         ) {
                             Icon(
@@ -884,10 +941,10 @@ fun ConnectScreen(
                                         pasteFeedback = pasteInvalidMsg
                                     }
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("paste_uri_button"),
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("paste_uri_button"),
                                 shape = themedCorner(12.dp),
                             ) {
                                 Icon(
@@ -911,9 +968,12 @@ fun ConnectScreen(
                     ThemedTextField(
                         value = host,
                         onValueChange = { next ->
-                            val isSingleCharEdit = kotlin.math.abs(next.length - host.length) <= 1 &&
-                                (next.startsWith(host) || host.startsWith(next))
-                            val parsed = if (!isSingleCharEdit) ConnectionConfig.parsePairingUri(next) else null
+                            val isSingleCharEdit =
+                                kotlin.math.abs(next.length - host.length) <= 1 &&
+                                    (next.startsWith(host) || host.startsWith(next))
+                            val parsed =
+                                if (!isSingleCharEdit) ConnectionConfig.parsePairingUri(next)
+                                else null
                             if (parsed != null) {
                                 host = parsed.host
                                 portText = parsed.port.toString()
@@ -926,18 +986,20 @@ fun ConnectScreen(
                         label = { Text(stringResource(R.string.connect_host_label)) },
                         placeholder = { Text(stringResource(R.string.connect_host_placeholder)) },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                contentType = ContentType("vm_host") + ContentType("hostname")
-                            }
-                            .testTag("host_input"),
+                        textStyle =
+                            MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Next,
+                            ),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    contentType = ContentType("vm_host") + ContentType("hostname")
+                                }
+                                .testTag("host_input"),
                         shape = themedCorner(14.dp),
                     )
 
@@ -947,11 +1009,10 @@ fun ConnectScreen(
                         label = { Text(stringResource(R.string.connect_port_label)) },
                         placeholder = { Text("7501") },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                        textStyle =
+                            MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("port_input"),
+                        modifier = Modifier.fillMaxWidth().testTag("port_input"),
                         shape = themedCorner(14.dp),
                     )
 
@@ -960,38 +1021,43 @@ fun ConnectScreen(
                         onValueChange = { token = it },
                         label = { Text(stringResource(R.string.connect_token_label)) },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            autoCorrectEnabled = false,
-                            imeAction = ImeAction.Done,
-                        ),
-                        visualTransformation = if (showToken) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
+                        textStyle =
+                            MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done,
+                            ),
+                        visualTransformation =
+                            if (showToken) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
                         trailingIcon = {
                             IconButton(
                                 onClick = { showToken = !showToken },
                                 modifier = Modifier.testTag("toggle_token_visibility"),
                             ) {
                                 Icon(
-                                    imageVector = if (showToken) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = stringResource(R.string.action_toggle_token),
+                                    imageVector =
+                                        if (showToken) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                    contentDescription =
+                                        stringResource(R.string.action_toggle_token),
                                 )
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                contentType = ContentType.Password
-                            }
-                            .testTag("token_input"),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    contentType = ContentType.Password
+                                }
+                                .testTag("token_input"),
                         shape = themedCorner(14.dp),
                     )
 
@@ -1023,10 +1089,7 @@ fun ConnectScreen(
                             )
                         },
                         enabled = host.isNotBlank() && !isTesting,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("connect_button"),
+                        modifier = Modifier.fillMaxWidth().height(54.dp).testTag("connect_button"),
                         shape = themedCorner(14.dp),
                     ) {
                         if (isTesting) {
@@ -1084,18 +1147,22 @@ private fun ModeTabButton(
     modifier: Modifier = Modifier,
 ) {
     val luna = isLunaControls
-    val contentColor = when {
-        luna -> MaterialTheme.colorScheme.onSurface
-        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val contentColor =
+        when {
+            luna -> MaterialTheme.colorScheme.onSurface
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
     Surface(
         shape = if (luna) RectangleShape else themedCorner(12.dp),
-        color = if (selected && !luna) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = modifier
-            .height(44.dp)
-            .then(if (luna) Modifier.lunaTab(selected) else Modifier.clip(themedCorner(12.dp)))
-            .clickable(onClick = onClick),
+        color =
+            if (selected && !luna) MaterialTheme.colorScheme.primaryContainer
+            else Color.Transparent,
+        modifier =
+            modifier
+                .height(44.dp)
+                .then(if (luna) Modifier.lunaTab(selected) else Modifier.clip(themedCorner(12.dp)))
+                .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp),
@@ -1150,26 +1217,29 @@ private fun BootstrapConsoleCard(
         }
     }
 
-    val phaseText = when (state.phase) {
-        BootstrapPhase.CONNECTING_SSH -> stringResource(R.string.ssh_phase_connecting)
-        BootstrapPhase.INSTALLING_DAEMON -> stringResource(R.string.ssh_phase_installing_daemon)
-        BootstrapPhase.VERIFYING_DAEMON -> stringResource(R.string.ssh_phase_verifying)
-        BootstrapPhase.SUCCEEDED -> stringResource(R.string.ssh_phase_succeeded)
-        BootstrapPhase.ERROR -> state.errorMessage ?: "Bootstrap failed"
-        BootstrapPhase.IDLE -> ""
-    }
+    val phaseText =
+        when (state.phase) {
+            BootstrapPhase.CONNECTING_SSH -> stringResource(R.string.ssh_phase_connecting)
+            BootstrapPhase.INSTALLING_DAEMON -> stringResource(R.string.ssh_phase_installing_daemon)
+            BootstrapPhase.VERIFYING_DAEMON -> stringResource(R.string.ssh_phase_verifying)
+            BootstrapPhase.SUCCEEDED -> stringResource(R.string.ssh_phase_succeeded)
+            BootstrapPhase.ERROR -> state.errorMessage ?: "Bootstrap failed"
+            BootstrapPhase.IDLE -> ""
+        }
 
     Surface(
         shape = themedCorner(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = when (state.phase) {
-                BootstrapPhase.ERROR -> AppTheme.colors.danger.copy(alpha = 0.6f)
-                BootstrapPhase.SUCCEEDED -> AppTheme.colors.success.copy(alpha = 0.6f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color =
+                    when (state.phase) {
+                        BootstrapPhase.ERROR -> AppTheme.colors.danger.copy(alpha = 0.6f)
+                        BootstrapPhase.SUCCEEDED -> AppTheme.colors.success.copy(alpha = 0.6f)
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    },
+            ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1212,18 +1282,20 @@ private fun BootstrapConsoleCard(
                                     appendLine("ERROR: ${state.errorMessage}")
                                 }
                                 state.logs.forEach { appendLine(it) }
-                            }.trim()
+                            }
+                                .trim()
                             clipboard.setText(AnnotatedString(dump))
                             copiedLogs = true
                         },
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("copy_bootstrap_logs_button"),
+                        modifier = Modifier.size(32.dp).testTag("copy_bootstrap_logs_button"),
                     ) {
                         Icon(
-                            imageVector = if (copiedLogs) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            imageVector =
+                                if (copiedLogs) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                             contentDescription = stringResource(R.string.ssh_copy_logs),
-                            tint = if (copiedLogs) AppTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint =
+                                if (copiedLogs) AppTheme.colors.success
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -1234,11 +1306,12 @@ private fun BootstrapConsoleCard(
                 Text(
                     text = phaseText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = when (state.phase) {
-                        BootstrapPhase.ERROR -> MaterialTheme.colorScheme.error
-                        BootstrapPhase.SUCCEEDED -> AppTheme.colors.success
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
+                    color =
+                        when (state.phase) {
+                            BootstrapPhase.ERROR -> MaterialTheme.colorScheme.error
+                            BootstrapPhase.SUCCEEDED -> AppTheme.colors.success
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
                 )
             }
 
@@ -1252,30 +1325,32 @@ private fun BootstrapConsoleCard(
 
             if (state.logs.isNotEmpty()) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 280.dp)
-                        .verticalScroll(logScrollState)
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = themedCorner(10.dp),
-                        )
-                        .padding(10.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(logScrollState)
+                            .background(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = themedCorner(10.dp),
+                            )
+                            .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     for (line in state.logs) {
                         Text(
                             text = line,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                            ),
-                            color = when {
-                                line.startsWith("[stderr]") -> AppTheme.colors.warning
-                                line.startsWith(">>>") -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
+                            style =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                ),
+                            color =
+                                when {
+                                    line.startsWith("[stderr]") -> AppTheme.colors.warning
+                                    line.startsWith(">>>") -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                         )
                     }
                 }
@@ -1284,15 +1359,14 @@ private fun BootstrapConsoleCard(
             if (state.isHostKeyMismatch) {
                 ThemedButton(
                     onClick = onTrustNewKeyAndRetry,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AppTheme.colors.warning,
-                        contentColor = AppTheme.colors.onWarning,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = AppTheme.colors.warning,
+                            contentColor = AppTheme.colors.onWarning,
+                        ),
                     shape = themedCorner(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("trust_new_host_key_button"),
+                    modifier =
+                        Modifier.fillMaxWidth().height(48.dp).testTag("trust_new_host_key_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.ssh_trust_new_key),

@@ -35,15 +35,21 @@ class StreamingPerfTest {
         private var connection: ConnectionConfig = ConnectionConfig(),
     ) : ConnectionSettings {
         private var lastTabId: String? = null
+
         override fun loadConnection(): ConnectionConfig = connection
+
         override fun saveConnection(config: ConnectionConfig) {
             connection = config
         }
+
         override fun loadLastTabId(): String? = lastTabId
+
         override fun saveLastTabId(tabId: String?) {
             lastTabId = tabId
         }
+
         override fun loadLastCwd(host: String): String? = null
+
         override fun saveLastCwd(host: String, cwd: String?) = Unit
     }
 
@@ -52,12 +58,19 @@ class StreamingPerfTest {
         private val onEventCb: (WsServerEnvelope) -> Unit,
     ) : WebSocket {
         fun emitOpen() = onOpenCb()
+
         fun emitEvent(env: WsServerEnvelope) = onEventCb(env)
+
         override fun request(): Request = Request.Builder().url("http://127.0.0.1:7501/ws").build()
+
         override fun queueSize(): Long = 0L
+
         override fun send(text: String): Boolean = true
+
         override fun send(bytes: ByteString): Boolean = true
+
         override fun close(code: Int, reason: String?): Boolean = true
+
         override fun cancel() = Unit
     }
 
@@ -69,7 +82,10 @@ class StreamingPerfTest {
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
 
-        override suspend fun getTabMessages(config: ConnectionConfig, tabId: String): TabMessagesResponse {
+        override suspend fun getTabMessages(
+            config: ConnectionConfig,
+            tabId: String,
+        ): TabMessagesResponse {
             if (!getMessagesEnabled) {
                 error("refresh disabled in test")
             }
@@ -94,47 +110,72 @@ class StreamingPerfTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var nowMs = 1_000L
         val api = FakeApi()
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemorySettings(testConfig),
-            deltaFlushIntervalMs = 60L,
-            clockMs = { nowMs },
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                clockMs = { nowMs },
+                ioDispatcher = dispatcher,
+            )
 
-        val tab = TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
+        val tab =
+            TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
-        socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "t1"))
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "t1"),
+        )
         socket.emitEvent(
             WsServerEnvelope(
                 type = "message_created",
                 tabId = "t1",
-                message = ChatMessage(id = "m1", tabId = "t1", role = "assistant", text = "", status = "streaming"),
+                message =
+                    ChatMessage(
+                        id = "m1",
+                        tabId = "t1",
+                        role = "assistant",
+                        text = "",
+                        status = "streaming",
+                    ),
             ),
         )
         runCurrent()
 
         val emissions = mutableListOf<String>()
-        val collectJob = launch(dispatcher) {
-            repo.state.collect { ws ->
-                ws.activeMessages.singleOrNull()?.text?.let { emissions.add(it) }
+        val collectJob =
+            launch(dispatcher) {
+                repo.state.collect { ws ->
+                    ws.activeMessages.singleOrNull()?.text?.let { emissions.add(it) }
+                }
             }
-        }
         runCurrent()
         emissions.clear()
 
         // First delta flushes immediately (leading edge).
-        socket.emitEvent(WsServerEnvelope(type = "message_delta", tabId = "t1", messageId = "m1", textDelta = "chunk0 "))
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "chunk0 ",
+            ),
+        )
         runCurrent()
         assertEquals("chunk0 ", repo.state.value.activeMessages.single().text)
 
-        // Rapid burst within the 60ms window is coalesced into StringBuilder without emitting state.
+        // Rapid burst within the 60ms window is coalesced into StringBuilder without emitting
+        // state.
         for (i in 1..9) {
             nowMs += 5L
             socket.emitEvent(
-                WsServerEnvelope(type = "message_delta", tabId = "t1", messageId = "m1", textDelta = "chunk$i "),
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t1",
+                    messageId = "m1",
+                    textDelta = "chunk$i ",
+                ),
             )
         }
         runCurrent()
@@ -156,41 +197,79 @@ class StreamingPerfTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var nowMs = 1_000L
         val api = FakeApi()
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemorySettings(testConfig),
-            deltaFlushIntervalMs = 60L,
-            clockMs = { nowMs },
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                clockMs = { nowMs },
+                ioDispatcher = dispatcher,
+            )
 
-        val tab = TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
+        val tab =
+            TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
-        socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "t1"))
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "t1"),
+        )
         socket.emitEvent(
             WsServerEnvelope(
                 type = "message_created",
                 tabId = "t1",
-                message = ChatMessage(id = "m1", tabId = "t1", role = "assistant", text = "", status = "streaming"),
+                message =
+                    ChatMessage(
+                        id = "m1",
+                        tabId = "t1",
+                        role = "assistant",
+                        text = "",
+                        status = "streaming",
+                    ),
             ),
         )
         // Leading delta flushes immediately, second delta is buffered inside the 60ms window.
-        socket.emitEvent(WsServerEnvelope(type = "message_delta", tabId = "t1", messageId = "m1", textDelta = "Before "))
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "Before ",
+            ),
+        )
         nowMs += 10L
-        socket.emitEvent(WsServerEnvelope(type = "message_delta", tabId = "t1", messageId = "m1", textDelta = "tool."))
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "tool.",
+            ),
+        )
         // Tool call arrives before the 60ms timer fires: buffered text must be flushed first.
         socket.emitEvent(
             WsServerEnvelope(
                 type = "tool_update",
                 tabId = "t1",
                 messageId = "m1",
-                toolCall = ToolCallItem(id = "tc1", name = "Bash", inputSummary = "ls", status = "running"),
+                toolCall =
+                    ToolCallItem(
+                        id = "tc1",
+                        name = "Bash",
+                        inputSummary = "ls",
+                        status = "running",
+                    ),
             ),
         )
         nowMs += 10L
-        socket.emitEvent(WsServerEnvelope(type = "message_delta", tabId = "t1", messageId = "m1", textDelta = "\n\nAfter tool."))
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "\n\nAfter tool.",
+            ),
+        )
         nowMs += 60L
         advanceTimeBy(60L)
         runCurrent()
@@ -211,38 +290,62 @@ class StreamingPerfTest {
     fun backgroundTabDeltasDoNotEmitWorkspaceStateUntilSelected() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApi()
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemorySettings(testConfig),
-            deltaFlushIntervalMs = 60L,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                ioDispatcher = dispatcher,
+            )
 
-        val t1 = TabRecord(id = "t1", title = "Active", agent = "agy", cwd = "/tmp", status = "idle")
-        val t2 = TabRecord(id = "t2", title = "Background", agent = "agy", cwd = "/tmp", status = "working")
+        val t1 =
+            TabRecord(id = "t1", title = "Active", agent = "agy", cwd = "/tmp", status = "idle")
+        val t2 =
+            TabRecord(
+                id = "t2",
+                title = "Background",
+                agent = "agy",
+                cwd = "/tmp",
+                status = "working",
+            )
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
-        socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2), activeTabId = "t1"))
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2), activeTabId = "t1"),
+        )
         socket.emitEvent(
             WsServerEnvelope(
                 type = "message_created",
                 tabId = "t2",
-                message = ChatMessage(id = "m2", tabId = "t2", role = "assistant", text = "", status = "streaming"),
+                message =
+                    ChatMessage(
+                        id = "m2",
+                        tabId = "t2",
+                        role = "assistant",
+                        text = "",
+                        status = "streaming",
+                    ),
             ),
         )
         runCurrent()
 
         var stateEmissions = 0
-        val collectJob = launch(dispatcher) {
-            repo.state.collect { stateEmissions++ }
-        }
+        val collectJob =
+            launch(dispatcher) {
+                repo.state.collect { stateEmissions++ }
+            }
         runCurrent()
         stateEmissions = 0
 
         repeat(25) { i ->
             socket.emitEvent(
-                WsServerEnvelope(type = "message_delta", tabId = "t2", messageId = "m2", textDelta = "part$i "),
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t2",
+                    messageId = "m2",
+                    textDelta = "part$i ",
+                ),
             )
         }
         advanceTimeBy(500L)
@@ -252,7 +355,10 @@ class StreamingPerfTest {
         assertEquals(0, stateEmissions)
         // Debug snapshot still sees all buffered text.
         val expectedText = (0 until 25).joinToString("") { "part$it " }
-        assertEquals(expectedText, repo.snapshotStateWithPendingDeltas().messagesByTab["t2"]?.single()?.text)
+        assertEquals(
+            expectedText,
+            repo.snapshotStateWithPendingDeltas().messagesByTab["t2"]?.single()?.text,
+        )
 
         // Switching to t2 immediately flushes its buffered deltas into activeMessages.
         repo.selectTab("t2")
@@ -265,11 +371,12 @@ class StreamingPerfTest {
     fun deltaLogAggregatorBatchesFramesAndSanitizerFastPathAvoidsAllocations() {
         var nowMs = 10_000L
         val recorder = DebugRecorder(maxEvents = 600)
-        val aggregator = WsFrameLogAggregator(
-            debugRecorder = recorder,
-            flushIntervalMs = 5_000L,
-            clockMs = { nowMs },
-        )
+        val aggregator =
+            WsFrameLogAggregator(
+                debugRecorder = recorder,
+                flushIntervalMs = 5_000L,
+                clockMs = { nowMs },
+            )
 
         repeat(500) { i ->
             nowMs += 5L // 2.5s total, still within the 5s batch window
@@ -288,7 +395,12 @@ class StreamingPerfTest {
 
         nowMs += 3_000L // crosses 5s window on next delta
         aggregator.onFrame(
-            WsServerEnvelope(type = "message_delta", tabId = "t0", messageId = "m1", textDelta = "z"),
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t0",
+                messageId = "m1",
+                textDelta = "z",
+            ),
             rawText = "{}",
         )
         assertEquals(1, recorder.count)

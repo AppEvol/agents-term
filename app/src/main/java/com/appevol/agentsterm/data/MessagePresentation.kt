@@ -8,18 +8,21 @@ private val CODE_FENCE_RE = Regex("```[^\\n]*\\n?(.*?)```", setOf(RegexOption.DO
 private val MARKDOWN_LINK_RE = Regex("\\[([^\\]]+)]\\([^)]+\\)")
 private val MARKDOWN_LINE_PREFIX_RE = Regex("^\\s*(?:#{1,6}\\s+|>\\s+|[-*+]\\s+)")
 private val TASK_SUMMARY_WRAPPER_RE = Regex("</?tab_task_summary>", RegexOption.IGNORE_CASE)
-private val LEADING_TASK_SUMMARY_TAG_RE = Regex(
-    "^\\s*<tab_task_summary>.*?</tab_task_summary>\\s*",
-    setOf(RegexOption.DOT_MATCHES_ALL),
-)
+private val LEADING_TASK_SUMMARY_TAG_RE =
+    Regex(
+        "^\\s*<tab_task_summary>.*?</tab_task_summary>\\s*",
+        setOf(RegexOption.DOT_MATCHES_ALL),
+    )
 private val MODEL_SLASH_RE = Regex("^/model(?:\\s|$)", RegexOption.IGNORE_CASE)
-private val LEADING_CD_RE = Regex(
-    """^\s*cd(?:\s+(?:-[LP]|--))?\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|\n])+)\s*(?:&&|;|\r?\n)\s*""",
-)
-private val SHELL_WRAPPER_RE = Regex(
-    """^\s*(?:/(?:usr/)?bin/)?(?:ba|z)?sh\s+-[a-z]*c\s+(["'])(.*)\1\s*$""",
-    setOf(RegexOption.DOT_MATCHES_ALL),
-)
+private val LEADING_CD_RE =
+    Regex(
+        """^\s*cd(?:\s+(?:-[LP]|--))?\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|\n])+)\s*(?:&&|;|\r?\n)\s*""",
+    )
+private val SHELL_WRAPPER_RE =
+    Regex(
+        """^\s*(?:/(?:usr/)?bin/)?(?:ba|z)?sh\s+-[a-z]*c\s+(["'])(.*)\1\s*$""",
+        setOf(RegexOption.DOT_MATCHES_ALL),
+    )
 
 private val DESCRIPTION_KEYS = listOf("description", "toolSummary", "summary", "title")
 private val COMMAND_KEYS = listOf("command", "CommandLine")
@@ -27,6 +30,7 @@ private val DETAIL_KEYS = listOf("file_path", "path", "Path", "pattern", "query"
 
 sealed class AssistantDisplayBlock {
     data class TextBlock(val text: String) : AssistantDisplayBlock()
+
     data class ToolRunBlock(val toolCalls: List<ToolCallItem>) : AssistantDisplayBlock()
 }
 
@@ -55,19 +59,26 @@ fun summarizeCommandForDisplay(command: String): String {
     return truncateSingleLine(current, 120)
 }
 
-private enum class SummaryFieldKind { DESCRIPTION, COMMAND, DETAIL }
+private enum class SummaryFieldKind {
+    DESCRIPTION,
+    COMMAND,
+    DETAIL,
+}
 
 private class SummaryFieldMatch(val kind: SummaryFieldKind, val rank: Int)
 
 private class ToolSummaryAccumulator(private val needDetail: Boolean) {
     var description: String? = null
         private set
+
     private var descriptionRank = Int.MAX_VALUE
     var command: String? = null
         private set
+
     private var commandRank = Int.MAX_VALUE
     var detail: String? = null
         private set
+
     private var detailRank = Int.MAX_VALUE
 
     val isBestPossible: Boolean
@@ -110,9 +121,10 @@ private class ToolSummaryAccumulator(private val needDetail: Boolean) {
         }
     }
 
-    fun toSummary(): String? = description?.let { truncateSingleLine(it, 120) }
-        ?: command?.let(::summarizeCommandForDisplay)
-        ?: detail?.takeIf { needDetail }?.let { truncateSingleLine(it, 120) }
+    fun toSummary(): String? =
+        description?.let { truncateSingleLine(it, 120) }
+            ?: command?.let(::summarizeCommandForDisplay)
+            ?: detail?.takeIf { needDetail }?.let { truncateSingleLine(it, 120) }
 }
 
 /**
@@ -145,7 +157,8 @@ fun formatToolCallSummary(toolCall: ToolCallItem): String {
     if (!rawJson.isNullOrEmpty() && rawJson.startsWith("{")) {
         val summary = runCatching {
             extractToolJsonSummary(rawJson, needDetail = toolCall.inputSummary.isBlank())
-        }.getOrNull()
+        }
+            .getOrNull()
         if (summary != null) return summary
     }
     if (toolCall.inputSummary.isBlank()) return ""
@@ -170,9 +183,11 @@ fun formatToolRunSummary(toolCalls: List<ToolCallItem>): String {
  * Removes a task summary tag that opens assistant text. The daemon strips it while streaming, but
  * messages saved by daemons that only did so on a tab's first turn still carry it.
  */
-fun stripLeadingTaskSummaryTag(text: String): String = LEADING_TASK_SUMMARY_TAG_RE.replaceFirst(text, "")
+fun stripLeadingTaskSummaryTag(text: String): String =
+    LEADING_TASK_SUMMARY_TAG_RE.replaceFirst(text, "")
 
-private fun cleanAssistantText(text: String): String = stripLeadingTaskSummaryTag(stripWorkDoneToken(text))
+private fun cleanAssistantText(text: String): String =
+    stripLeadingTaskSummaryTag(stripWorkDoneToken(text))
 
 fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock> {
     val cleanMessageText = cleanAssistantText(message.text)
@@ -202,11 +217,12 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
     fun addText(raw: String) {
         val prev = blocks.lastOrNull() as? AssistantDisplayBlock.TextBlock
         if (prev != null) {
-            val sep = when {
-                prev.text.endsWith("\n\n") -> ""
-                prev.text.endsWith("\n") -> "\n"
-                else -> "\n\n"
-            }
+            val sep =
+                when {
+                    prev.text.endsWith("\n\n") -> ""
+                    prev.text.endsWith("\n") -> "\n"
+                    else -> "\n\n"
+                }
             blocks[blocks.lastIndex] = AssistantDisplayBlock.TextBlock(prev.text + sep + raw)
         } else {
             blocks.add(AssistantDisplayBlock.TextBlock(raw))
@@ -245,7 +261,10 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
     return blocks
 }
 
-fun appendTextDeltaToSegments(segments: List<MessageSegment>, textDelta: String): List<MessageSegment> {
+fun appendTextDeltaToSegments(
+    segments: List<MessageSegment>,
+    textDelta: String,
+): List<MessageSegment> {
     if (textDelta.isEmpty()) return segments
     val last = segments.lastOrNull()
     if (last != null && last.type == "text") {
@@ -265,18 +284,17 @@ fun reconcileUpdatedMessageSegments(existing: ChatMessage?, incoming: ChatMessag
     if (incoming.segments.isNotEmpty() || existing == null || existing.segments.isEmpty()) {
         return incoming
     }
-    val existingToolIds = existing.segments
-        .filter { it.type == "tool" }
-        .mapNotNull { it.toolCallId }
-        .toSet()
+    val existingToolIds =
+        existing.segments.filter { it.type == "tool" }.mapNotNull { it.toolCallId }.toSet()
     val incomingToolIds = incoming.toolCalls.map { it.id }.toSet()
     if (existingToolIds != incomingToolIds) {
         return incoming
     }
-    val existingText = existing.segments
-        .filter { it.type == "text" }
-        .joinToString("") { it.text.orEmpty() }
-        .replace(WHITESPACE_RE, "")
+    val existingText =
+        existing.segments
+            .filter { it.type == "text" }
+            .joinToString("") { it.text.orEmpty() }
+            .replace(WHITESPACE_RE, "")
     val incomingText = incoming.text.replace(WHITESPACE_RE, "")
     return if (existingText == incomingText) {
         incoming.copy(segments = existing.segments)
@@ -291,10 +309,12 @@ fun summarizeTaskPromptForDisplay(raw: String, maxLen: Int = 160): String? {
     val withoutFences = CODE_FENCE_RE.replace(cleaned, " ").trim()
     val source = withoutFences.ifEmpty { CODE_FENCE_RE.replace(cleaned) { it.groupValues[1] } }
     val stripped = MARKDOWN_LINK_RE.replace(source, "$1").replace("`", "")
-    val joined = stripped.lines()
-        .map { MARKDOWN_LINE_PREFIX_RE.replace(it, "").trim() }
-        .filter { it.isNotEmpty() }
-        .joinToString(" ")
+    val joined =
+        stripped
+            .lines()
+            .map { MARKDOWN_LINE_PREFIX_RE.replace(it, "").trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
     val single = WHITESPACE_RE.replace(joined, " ").trim()
     if (single.isEmpty()) return null
     if (single.length <= maxLen) return single
@@ -307,12 +327,19 @@ fun summarizeTaskPromptForDisplay(raw: String, maxLen: Int = 160): String? {
 }
 
 fun resolveTabTaskSummary(tab: TabRecord, messages: List<ChatMessage>): String? {
-    tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    tab.taskSummary
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let {
+            return it
+        }
     for (msg in messages) {
         if (msg.role != "user") continue
         val trimmed = msg.text.trim()
         if (trimmed.isEmpty() || MODEL_SLASH_RE.containsMatchIn(trimmed)) continue
-        summarizeTaskPromptForDisplay(trimmed)?.let { return it }
+        summarizeTaskPromptForDisplay(trimmed)?.let {
+            return it
+        }
     }
     return tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf { it.isNotEmpty() }
 }
@@ -326,8 +353,9 @@ fun resolveTabLatestDetail(tab: TabRecord, taskSummary: String?): String? {
 
         "error" -> tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() } ?: "Last turn failed"
 
-        else -> tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf {
-            it.isNotEmpty() && !it.equals(normalizedSummary, ignoreCase = true)
-        }
+        else ->
+            tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf {
+                it.isNotEmpty() && !it.equals(normalizedSummary, ignoreCase = true)
+            }
     }
 }

@@ -14,9 +14,9 @@ import com.appevol.agentsterm.data.WorkspaceState
 /**
  * Deterministic, zero-network chat workspace fixtures for Jetpack Macrobenchmark.
  *
- * Covers the primary UI scrolling hotspots: dense inline code chips, long bullet/task lists,
- * GFM tables, fenced code blocks, thinking accordions, collapsed/expanded tool call runs with
- * large JSON inputs, and multi-tab switching across distinct heavy transcripts.
+ * Covers the primary UI scrolling hotspots: dense inline code chips, long bullet/task lists, GFM
+ * tables, fenced code blocks, thinking accordions, collapsed/expanded tool call runs with large
+ * JSON inputs, and multi-tab switching across distinct heavy transcripts.
  */
 internal object BenchmarkWorkloads {
     const val TAB_SCROLL_AUDIT_ID = "bench-tab-1"
@@ -26,62 +26,70 @@ internal object BenchmarkWorkloads {
     private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
 
     fun heavyWorkspace(): WorkspaceState {
-        val tabs = listOf(
-            TabRecord(
-                id = TAB_SCROLL_AUDIT_ID,
-                title = "Scroll Audit",
-                agent = "agy",
-                cwd = "/workspace/agents-term",
-                model = "gemini-4-neon-high",
-                status = "idle",
-                createdAt = BASE_TIMESTAMP_MS,
-                updatedAt = BASE_TIMESTAMP_MS + 60_000L,
-            ),
-            TabRecord(
-                id = TAB_DAEMON_REFACTOR_ID,
-                title = "Daemon Refactor",
-                agent = "claude",
-                cwd = "/workspace/agents-term/daemon-rs",
-                model = "opus",
-                status = "idle",
-                createdAt = BASE_TIMESTAMP_MS + 1_000L,
-                updatedAt = BASE_TIMESTAMP_MS + 55_000L,
-            ),
-            TabRecord(
-                id = TAB_CI_PIPELINE_ID,
-                title = "CI Pipeline",
-                agent = "codex",
-                cwd = "/workspace/agents-term/infra",
-                model = "gpt-6.2-sol",
-                status = "idle",
-                createdAt = BASE_TIMESTAMP_MS + 2_000L,
-                updatedAt = BASE_TIMESTAMP_MS + 50_000L,
-            ),
-        )
+        val tabs =
+            listOf(
+                TabRecord(
+                    id = TAB_SCROLL_AUDIT_ID,
+                    title = "Scroll Audit",
+                    agent = "agy",
+                    cwd = "/workspace/agents-term",
+                    model = "gemini-4-neon-high",
+                    status = "idle",
+                    createdAt = BASE_TIMESTAMP_MS,
+                    updatedAt = BASE_TIMESTAMP_MS + 60_000L,
+                ),
+                TabRecord(
+                    id = TAB_DAEMON_REFACTOR_ID,
+                    title = "Daemon Refactor",
+                    agent = "claude",
+                    cwd = "/workspace/agents-term/daemon-rs",
+                    model = "opus",
+                    status = "idle",
+                    createdAt = BASE_TIMESTAMP_MS + 1_000L,
+                    updatedAt = BASE_TIMESTAMP_MS + 55_000L,
+                ),
+                TabRecord(
+                    id = TAB_CI_PIPELINE_ID,
+                    title = "CI Pipeline",
+                    agent = "codex",
+                    cwd = "/workspace/agents-term/infra",
+                    model = "gpt-6.2-sol",
+                    status = "idle",
+                    createdAt = BASE_TIMESTAMP_MS + 2_000L,
+                    updatedAt = BASE_TIMESTAMP_MS + 50_000L,
+                ),
+            )
 
         return WorkspaceState(
             // Intentionally invalid config so repository network helpers remain complete no-ops.
             config = ConnectionConfig(),
             connectionState = ConnectionState.CONNECTED,
-            serverInfo = ServerInfo(
-                version = "0.3.0-benchmark",
-                protocolVersion = 1,
-                hostname = "benchmark-offline",
-                defaultCwd = "/workspace/agents-term",
-                agents = listOf(
-                    AvailableAgentInfo(type = "agy", name = "Antigravity", available = true),
-                    AvailableAgentInfo(type = "claude", name = "Claude", available = true),
-                    AvailableAgentInfo(type = "codex", name = "Codex", available = true),
+            serverInfo =
+                ServerInfo(
+                    version = "0.3.0-benchmark",
+                    protocolVersion = 1,
+                    hostname = "benchmark-offline",
+                    defaultCwd = "/workspace/agents-term",
+                    agents =
+                        listOf(
+                            AvailableAgentInfo(
+                                type = "agy",
+                                name = "Antigravity",
+                                available = true,
+                            ),
+                            AvailableAgentInfo(type = "claude", name = "Claude", available = true),
+                            AvailableAgentInfo(type = "codex", name = "Codex", available = true),
+                        ),
                 ),
-            ),
             tabs = tabs,
             selectedTabId = TAB_SCROLL_AUDIT_ID,
             lastCwd = "/workspace/agents-term",
-            messagesByTab = mapOf(
-                TAB_SCROLL_AUDIT_ID to buildScrollAuditTranscript(TAB_SCROLL_AUDIT_ID),
-                TAB_DAEMON_REFACTOR_ID to buildDaemonRefactorTranscript(TAB_DAEMON_REFACTOR_ID),
-                TAB_CI_PIPELINE_ID to buildCiPipelineTranscript(TAB_CI_PIPELINE_ID),
-            ),
+            messagesByTab =
+                mapOf(
+                    TAB_SCROLL_AUDIT_ID to buildScrollAuditTranscript(TAB_SCROLL_AUDIT_ID),
+                    TAB_DAEMON_REFACTOR_ID to buildDaemonRefactorTranscript(TAB_DAEMON_REFACTOR_ID),
+                    TAB_CI_PIPELINE_ID to buildCiPipelineTranscript(TAB_CI_PIPELINE_ID),
+                ),
         )
     }
 
@@ -95,8 +103,9 @@ internal object BenchmarkWorkloads {
                     id = "$tabId-u-$round",
                     tabId = tabId,
                     role = "user",
-                    text = "Audit round #$round: inspect `ChatScreen.kt`, `MarkdownInline.kt`, `CodeChip.kt`, " +
-                        "`MarkdownTable.kt`, and `ChatToolCalls.kt` for frame drops during fast flings.",
+                    text =
+                        "Audit round #$round: inspect `ChatScreen.kt`, `MarkdownInline.kt`, `CodeChip.kt`, " +
+                            "`MarkdownTable.kt`, and `ChatToolCalls.kt` for frame drops during fast flings.",
                     createdAt = nextTs(),
                     updatedAt = nextTs(),
                 ),
@@ -115,8 +124,9 @@ internal object BenchmarkWorkloads {
                     id = "$tabId-u-$round",
                     tabId = tabId,
                     role = "user",
-                    text = "Review Rust daemon module batch #$round across `daemon-rs/src/ws.rs`, " +
-                        "`daemon-rs/src/pty.rs`, and `daemon-rs/src/state.rs`.",
+                    text =
+                        "Review Rust daemon module batch #$round across `daemon-rs/src/ws.rs`, " +
+                            "`daemon-rs/src/pty.rs`, and `daemon-rs/src/state.rs`.",
                     createdAt = nextTs(),
                     updatedAt = nextTs(),
                 ),
@@ -135,8 +145,9 @@ internal object BenchmarkWorkloads {
                     id = "$tabId-u-$round",
                     tabId = tabId,
                     role = "user",
-                    text = "Summarize CI workflow shard #$round in `.github/workflows/ci.yml`, " +
-                        "`infra/ci/benchmarks.py`, and `scripts/ci/stage_pages_site.sh`.",
+                    text =
+                        "Summarize CI workflow shard #$round in `.github/workflows/ci.yml`, " +
+                            "`infra/ci/benchmarks.py`, and `scripts/ci/stage_pages_site.sh`.",
                     createdAt = nextTs(),
                     updatedAt = nextTs(),
                 ),
@@ -169,16 +180,18 @@ internal object BenchmarkWorkloads {
             tabId = tabId,
             role = "assistant",
             text = "$introText\n\n$bodyText",
-            thinking = "Tracing frame timeline for round $index: inspecting LazyColumn item measure counts, " +
-                "TextLayoutResult invalidations, inline code chip path allocations, and table cell measurements.",
+            thinking =
+                "Tracing frame timeline for round $index: inspecting LazyColumn item measure counts, " +
+                    "TextLayoutResult invalidations, inline code chip path allocations, and table cell measurements.",
             toolCalls = toolCalls,
             segments = segments,
             model = "gemini-4-neon-high",
-            usage = UsageStats(
-                inputTokens = 14_200L + index * 512L,
-                outputTokens = 2_480L + index * 140L,
-                durationMs = 3_420L + index * 190L,
-            ),
+            usage =
+                UsageStats(
+                    inputTokens = 14_200L + index * 512L,
+                    outputTokens = 2_480L + index * 140L,
+                    durationMs = 3_420L + index * 190L,
+                ),
             createdAt = timestampMs,
             updatedAt = timestampMs,
         )
@@ -254,7 +267,9 @@ internal object BenchmarkWorkloads {
             appendLine()
             appendLine("```bash")
             for (line in 1..20) {
-                appendLine("echo \"shard=$index step=$line status=verified artifact=macrobenchmarks.json\"")
+                appendLine(
+                    "echo \"shard=$index step=$line status=verified artifact=macrobenchmarks.json\"",
+                )
             }
             appendLine("```")
         }
@@ -334,20 +349,24 @@ internal object BenchmarkWorkloads {
     }
 
     private fun buildToolCallRun(prefix: String, count: Int): List<ToolCallItem> {
-        val largePayload = "line of generated diff payload for benchmark stress testing; ".repeat(64)
+        val largePayload =
+            "line of generated diff payload for benchmark stress testing; ".repeat(64)
         return (1..count).map { idx ->
-            val toolName = when (idx % 4) {
-                1 -> "read_file"
-                2 -> "edit_file"
-                3 -> "run_command"
-                else -> "write_file"
-            }
+            val toolName =
+                when (idx % 4) {
+                    1 -> "read_file"
+                    2 -> "edit_file"
+                    3 -> "run_command"
+                    else -> "write_file"
+                }
             val filePath = "app/src/main/java/com/appevol/agentsterm/ui/markdown/Module$idx.kt"
-            val inputJson = when (toolName) {
-                "run_command" -> """{"CommandLine":"gradle :app:testDebugUnitTest --tests '*Pass$idx*'"}"""
-                "write_file" -> """{"Path":"$filePath","Content":"$largePayload"}"""
-                else -> """{"Path":"$filePath","StartLine":1,"EndLine":200}"""
-            }
+            val inputJson =
+                when (toolName) {
+                    "run_command" ->
+                        """{"CommandLine":"gradle :app:testDebugUnitTest --tests '*Pass$idx*'"}"""
+                    "write_file" -> """{"Path":"$filePath","Content":"$largePayload"}"""
+                    else -> """{"Path":"$filePath","StartLine":1,"EndLine":200}"""
+                }
             ToolCallItem(
                 id = "$prefix-tc-$idx",
                 name = toolName,

@@ -42,22 +42,24 @@ import com.appevol.agentsterm.ui.theme.sectionTitleColor
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 @StringRes
-private fun AppThemeId.nameRes(): Int = when (this) {
-    AppThemeId.XP_LUNA -> R.string.theme_xp_luna_name
-    AppThemeId.MIDNIGHT -> R.string.theme_midnight_name
-    AppThemeId.DAYLIGHT -> R.string.theme_daylight_name
-    AppThemeId.MATRIX -> R.string.theme_matrix_name
-    AppThemeId.SYSTEM -> R.string.theme_system_name
-}
+private fun AppThemeId.nameRes(): Int =
+    when (this) {
+        AppThemeId.XP_LUNA -> R.string.theme_xp_luna_name
+        AppThemeId.MIDNIGHT -> R.string.theme_midnight_name
+        AppThemeId.DAYLIGHT -> R.string.theme_daylight_name
+        AppThemeId.MATRIX -> R.string.theme_matrix_name
+        AppThemeId.SYSTEM -> R.string.theme_system_name
+    }
 
 @StringRes
-private fun AppThemeId.descriptionRes(): Int = when (this) {
-    AppThemeId.XP_LUNA -> R.string.theme_xp_luna_description
-    AppThemeId.MIDNIGHT -> R.string.theme_midnight_description
-    AppThemeId.DAYLIGHT -> R.string.theme_daylight_description
-    AppThemeId.MATRIX -> R.string.theme_matrix_description
-    AppThemeId.SYSTEM -> R.string.theme_system_description
-}
+private fun AppThemeId.descriptionRes(): Int =
+    when (this) {
+        AppThemeId.XP_LUNA -> R.string.theme_xp_luna_description
+        AppThemeId.MIDNIGHT -> R.string.theme_midnight_description
+        AppThemeId.DAYLIGHT -> R.string.theme_daylight_description
+        AppThemeId.MATRIX -> R.string.theme_matrix_description
+        AppThemeId.SYSTEM -> R.string.theme_system_description
+    }
 
 /** The Appearance section of Settings: one row per theme, applied as soon as it is tapped. */
 @Composable
@@ -107,11 +109,11 @@ fun ThemePickerCard(
 @Composable
 private fun ThemeOptionRow(theme: AppThemeId, selected: Boolean, onSelect: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("theme_option_${theme.storageKey}")
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .testTag("theme_option_${theme.storageKey}")
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -138,34 +140,32 @@ private fun ThemeOptionRow(theme: AppThemeId, selected: Boolean, onSelect: () ->
 private fun ThemeSwatch(spec: AppThemeSpec) {
     val shape = RoundedCornerShape(4.dp.coerceAtMost(spec.chrome.maxCorner))
     Column(
-        modifier = Modifier
-            .size(width = 52.dp, height = 40.dp)
-            .clip(shape)
-            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
-            .background(spec.colorScheme.background),
+        modifier =
+            Modifier.size(width = 52.dp, height = 40.dp)
+                .clip(shape)
+                .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+                .background(spec.colorScheme.background),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(11.dp)
-                .background(spec.chrome.titleBar.background),
+            modifier =
+                Modifier.fillMaxWidth().height(11.dp).background(spec.chrome.titleBar.background),
         )
         Row(
             modifier = Modifier.fillMaxSize().padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .background(spec.colorScheme.surfaceContainer)
-                    .border(1.dp, spec.colorScheme.outlineVariant),
+                modifier =
+                    Modifier.weight(1f)
+                        .fillMaxSize()
+                        .background(spec.colorScheme.surfaceContainer)
+                        .border(1.dp, spec.colorScheme.outlineVariant),
             )
             Box(
-                modifier = Modifier
-                    .size(width = 12.dp, height = 8.dp)
-                    .align(Alignment.Bottom)
-                    .background(spec.chrome.primaryActionGlow ?: spec.chrome.primaryAction),
+                modifier =
+                    Modifier.size(width = 12.dp, height = 8.dp)
+                        .align(Alignment.Bottom)
+                        .background(spec.chrome.primaryActionGlow ?: spec.chrome.primaryAction),
             )
         }
     }
@@ -189,18 +189,24 @@ internal fun PtyThemePickerCard(selected: PtyTheme, onSelect: (PtyTheme) -> Unit
             )
             for (theme in PtyTheme.entries) {
                 Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .selectable(selected = theme == selected, role = Role.RadioButton, onClick = { onSelect(theme) })
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .selectable(
+                                selected = theme == selected,
+                                role = Role.RadioButton,
+                                onClick = { onSelect(theme) },
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ThemedRadioIndicator(selected = theme == selected)
-                    val label = when (theme) {
-                        PtyTheme.FOLLOW_APP -> R.string.pty_theme_follow_app
-                        PtyTheme.LIGHT -> R.string.pty_theme_light
-                        PtyTheme.DARK -> R.string.pty_theme_dark
-                    }
+                    val label =
+                        when (theme) {
+                            PtyTheme.FOLLOW_APP -> R.string.pty_theme_follow_app
+                            PtyTheme.LIGHT -> R.string.pty_theme_light
+                            PtyTheme.DARK -> R.string.pty_theme_dark
+                        }
                     Text(stringResource(label))
                 }
             }

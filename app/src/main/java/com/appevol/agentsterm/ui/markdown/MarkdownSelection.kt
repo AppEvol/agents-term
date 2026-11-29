@@ -16,15 +16,18 @@ import androidx.compose.ui.platform.LocalClipboard
 @Composable
 internal fun MarkdownSelectionContainer(content: @Composable () -> Unit) {
     val clipboard = LocalClipboard.current
-    val cleaning = remember(clipboard) {
-        object : Clipboard {
-            override val nativeClipboard get() = clipboard.nativeClipboard
+    val cleaning =
+        remember(clipboard) {
+            object : Clipboard {
+                override val nativeClipboard
+                    get() = clipboard.nativeClipboard
 
-            override suspend fun getClipEntry(): ClipEntry? = clipboard.getClipEntry()
+                override suspend fun getClipEntry(): ClipEntry? = clipboard.getClipEntry()
 
-            override suspend fun setClipEntry(clipEntry: ClipEntry?) = clipboard.setClipEntry(clipEntry?.let(::withoutLayoutOnlyChars))
+                override suspend fun setClipEntry(clipEntry: ClipEntry?) =
+                    clipboard.setClipEntry(clipEntry?.let(::withoutLayoutOnlyChars))
+            }
         }
-    }
     CompositionLocalProvider(LocalClipboard provides cleaning) {
         SelectionContainer(content = content)
     }
@@ -33,5 +36,7 @@ internal fun MarkdownSelectionContainer(content: @Composable () -> Unit) {
 private fun withoutLayoutOnlyChars(entry: ClipEntry): ClipEntry {
     val clip = entry.clipData
     val text = clip.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text ?: return entry
-    return ClipEntry(ClipData.newPlainText(clip.description.label, withoutLayoutOnlyChars(text.toString())))
+    return ClipEntry(
+        ClipData.newPlainText(clip.description.label, withoutLayoutOnlyChars(text.toString())),
+    )
 }

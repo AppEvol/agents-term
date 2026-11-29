@@ -67,8 +67,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 class AppThemeTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun windowsXpLookIsTheDefaultTheme() {
@@ -233,18 +232,33 @@ class AppThemeTest {
         composeRule.setContent {
             AgentsTermTheme(theme = theme) {
                 Column {
-                    ThemedButton(onClick = { clicks++ }, modifier = Modifier.testTag("button")) { Text("Go") }
-                    ThemedButton(onClick = { clicks++ }, enabled = false, modifier = Modifier.testTag("disabled")) {
+                    ThemedButton(onClick = { clicks++ }, modifier = Modifier.testTag("button")) {
+                        Text("Go")
+                    }
+                    ThemedButton(
+                        onClick = { clicks++ },
+                        enabled = false,
+                        modifier = Modifier.testTag("disabled"),
+                    ) {
                         Text("No")
                     }
-                    ThemedSwitch(checked = checked, onCheckedChange = { checked = it }, modifier = Modifier.testTag("switch"))
+                    ThemedSwitch(
+                        checked = checked,
+                        onCheckedChange = { checked = it },
+                        modifier = Modifier.testTag("switch"),
+                    )
                     ThemedFilterChip(
                         selected = chip,
                         onClick = { chip = !chip },
                         label = { Text("Chip") },
                         modifier = Modifier.testTag("chip"),
                     )
-                    TitleBarIconButton(onClick = { clicks++ }, modifier = Modifier.testTag("caption")) { Text("+") }
+                    TitleBarIconButton(
+                        onClick = { clicks++ },
+                        modifier = Modifier.testTag("caption"),
+                    ) {
+                        Text("+")
+                    }
                 }
             }
         }
@@ -301,9 +315,16 @@ class AppThemeTest {
                     title = { Text("Rename tab") },
                     text = { Text("Pick a new name.") },
                     confirmButton = {
-                        ThemedTextButton(onClick = { saved++ }, modifier = Modifier.testTag("save")) { Text("Save") }
+                        ThemedTextButton(
+                            onClick = { saved++ },
+                            modifier = Modifier.testTag("save"),
+                        ) {
+                            Text("Save")
+                        }
                     },
-                    dismissButton = { ThemedTextButton(onClick = { dismissed++ }) { Text("Cancel") } },
+                    dismissButton = {
+                        ThemedTextButton(onClick = { dismissed++ }) { Text("Cancel") }
+                    },
                 )
             }
         }

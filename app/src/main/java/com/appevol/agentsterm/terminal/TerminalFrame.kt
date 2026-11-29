@@ -11,25 +11,43 @@ data class TerminalCell(
     val styleFlags: Int,
     val wide: Int,
 ) {
-    val isBold: Boolean get() = (styleFlags and GhosttyStyleFlags.BOLD) != 0
-    val isItalic: Boolean get() = (styleFlags and GhosttyStyleFlags.ITALIC) != 0
-    val isFaint: Boolean get() = (styleFlags and GhosttyStyleFlags.FAINT) != 0
-    val isInvisible: Boolean get() = (styleFlags and GhosttyStyleFlags.INVISIBLE) != 0
-    val isStrikethrough: Boolean get() = (styleFlags and GhosttyStyleFlags.STRIKETHROUGH) != 0
-    val isOverline: Boolean get() = (styleFlags and GhosttyStyleFlags.OVERLINE) != 0
-    val hasUnderline: Boolean get() = GhosttyStyleFlags.underlineStyle(styleFlags) != 0
+    val isBold: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.BOLD) != 0
+
+    val isItalic: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.ITALIC) != 0
+
+    val isFaint: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.FAINT) != 0
+
+    val isInvisible: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.INVISIBLE) != 0
+
+    val isStrikethrough: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.STRIKETHROUGH) != 0
+
+    val isOverline: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.OVERLINE) != 0
+
+    val hasUnderline: Boolean
+        get() = GhosttyStyleFlags.underlineStyle(styleFlags) != 0
 }
 
 @Immutable
 data class TerminalRow(
     val cells: List<TerminalCell>,
 ) {
-    /** Plain-text rendering of this row (trailing spaces trimmed), useful for copy/accessibility/tests. */
+    /**
+     * Plain-text rendering of this row (trailing spaces trimmed), useful for
+     * copy/accessibility/tests.
+     */
     fun toPlainText(): String {
         if (cells.isEmpty()) return ""
         val sb = StringBuilder(cells.size)
         for (cell in cells) {
-            if (cell.wide == GhosttyCellWide.SPACER_TAIL || cell.wide == GhosttyCellWide.SPACER_HEAD) {
+            if (
+                cell.wide == GhosttyCellWide.SPACER_TAIL || cell.wide == GhosttyCellWide.SPACER_HEAD
+            ) {
                 continue
             }
             if (cell.text.isEmpty()) {
@@ -64,8 +82,11 @@ data class TerminalScrollbar(
     val offset: Int,
     val len: Int,
 ) {
-    val scrollbackRows: Int get() = (total - len).coerceAtLeast(0)
-    val isAtBottom: Boolean get() = offset + len >= total
+    val scrollbackRows: Int
+        get() = (total - len).coerceAtLeast(0)
+
+    val isAtBottom: Boolean
+        get() = offset + len >= total
 }
 
 @Immutable
@@ -83,11 +104,11 @@ data class TerminalFrame(
     val grid: List<TerminalRow>,
     val revision: Long,
 ) {
-    /** Plain text of the visible viewport rows joined by newlines (trailing blank lines trimmed). */
-    fun toPlainText(): String = grid
-        .map { it.toPlainText() }
-        .dropLastWhile { it.isEmpty() }
-        .joinToString("\n")
+    /**
+     * Plain text of the visible viewport rows joined by newlines (trailing blank lines trimmed).
+     */
+    fun toPlainText(): String =
+        grid.map { it.toPlainText() }.dropLastWhile { it.isEmpty() }.joinToString("\n")
 }
 
 /** Terminal color palette passed to Ghostty so the PTY canvas harmonizes with AgentsTerm themes. */
@@ -116,44 +137,86 @@ data class TerminalThemePalette(
     }
 
     companion object {
-        val Dark = TerminalThemePalette(
-            foregroundRgb = 0xE6EDF3,
-            backgroundRgb = 0x0D1117,
-            cursorRgb = 0x58A6FF,
-            ansi16Rgb = intArrayOf(
-                0x484F58, 0xFF7B72, 0x3FB950, 0xD29922,
-                0x58A6FF, 0xBC8CFF, 0x39C5CF, 0xB1BAC4,
-                0x6E7681, 0xFFA198, 0x56D364, 0xE3B341,
-                0x79C0FF, 0xD2A8FF, 0x56D4DD, 0xF0F6FC,
-            ),
-        )
+        val Dark =
+            TerminalThemePalette(
+                foregroundRgb = 0xE6EDF3,
+                backgroundRgb = 0x0D1117,
+                cursorRgb = 0x58A6FF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x484F58,
+                        0xFF7B72,
+                        0x3FB950,
+                        0xD29922,
+                        0x58A6FF,
+                        0xBC8CFF,
+                        0x39C5CF,
+                        0xB1BAC4,
+                        0x6E7681,
+                        0xFFA198,
+                        0x56D364,
+                        0xE3B341,
+                        0x79C0FF,
+                        0xD2A8FF,
+                        0x56D4DD,
+                        0xF0F6FC,
+                    ),
+            )
 
-        val Light = TerminalThemePalette(
-            foregroundRgb = 0x1F2328,
-            backgroundRgb = 0xFFFFFF,
-            cursorRgb = 0x0969DA,
-            ansi16Rgb = intArrayOf(
-                0x24292F, 0xCF222E, 0x116329, 0x9A6700,
-                0x0969DA, 0x8250DF, 0x1B7C83, 0x6E7781,
-                0x57606A, 0xA40E26, 0x1A7F37, 0xBF8700,
-                0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F,
-            ),
-        )
+        val Light =
+            TerminalThemePalette(
+                foregroundRgb = 0x1F2328,
+                backgroundRgb = 0xFFFFFF,
+                cursorRgb = 0x0969DA,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x24292F,
+                        0xCF222E,
+                        0x116329,
+                        0x9A6700,
+                        0x0969DA,
+                        0x8250DF,
+                        0x1B7C83,
+                        0x6E7781,
+                        0x57606A,
+                        0xA40E26,
+                        0x1A7F37,
+                        0xBF8700,
+                        0x218BFF,
+                        0xA475F9,
+                        0x3192AA,
+                        0x8C959F,
+                    ),
+            )
 
         /**
          * Green phosphor for the Matrix app theme. The ANSI colors lean green but keep their hues,
          * so diffs, errors and prompts that rely on color still read.
          */
-        val Matrix = TerminalThemePalette(
-            foregroundRgb = 0x3FE06C,
-            backgroundRgb = 0x050B07,
-            cursorRgb = 0xEAFFEF,
-            ansi16Rgb = intArrayOf(
-                0x1C3A26, 0xFF4D4D, 0x2FC95C, 0xE6C229,
-                0x4AA3F0, 0xC792EA, 0x2EE6C8, 0xB5E8C1,
-                0x5C7A66, 0xFF8080, 0x3FE06C, 0xFFE566,
-                0x7CC4FF, 0xE0B8FF, 0x7DFFE6, 0xEAFFEF,
-            ),
-        )
+        val Matrix =
+            TerminalThemePalette(
+                foregroundRgb = 0x3FE06C,
+                backgroundRgb = 0x050B07,
+                cursorRgb = 0xEAFFEF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x1C3A26,
+                        0xFF4D4D,
+                        0x2FC95C,
+                        0xE6C229,
+                        0x4AA3F0,
+                        0xC792EA,
+                        0x2EE6C8,
+                        0xB5E8C1,
+                        0x5C7A66,
+                        0xFF8080,
+                        0x3FE06C,
+                        0xFFE566,
+                        0x7CC4FF,
+                        0xE0B8FF,
+                        0x7DFFE6,
+                        0xEAFFEF,
+                    ),
+            )
     }
 }
