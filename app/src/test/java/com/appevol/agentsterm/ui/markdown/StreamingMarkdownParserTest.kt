@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import androidx.compose.ui.graphics.Color
+import com.appevol.agentsterm.data.ChatMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +12,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -304,5 +307,96 @@ class StreamingMarkdownParserTest {
             ownerDispatcher.close()
             ownerExecutor.shutdownNow()
         }
+    }
+
+    @Test
+    fun chatMarkdownCachePrepareFrameParsesNewestWithinBudgetAndDefersOlderOffUiThread() = runTest {
+        val bgDispatcher = StandardTestDispatcher(testScheduler)
+        val cache = ChatMarkdownCache(
+            scope = this,
+            parseDispatcher = bgDispatcher,
+            syncThresholdChars = 220,
+        )
+        val messages = (1..5).map { idx ->
+            ChatMessage(
+                id = "m$idx",
+                tabId = "tab1",
+                role = "assistant",
+                text = "Message $idx: " + "a".repeat(88),
+                status = "complete",
+            )
+        }
+
+        // Total ~500 chars across 5 messages; budget=220 should sync-parse newest two (m5, m4) only.
+        cache.prepareFrame(messages)
+
+        assertTrue(
+            "Newest message m5 should parse synchronously",
+            cache.blocksFor("m5:text:0", messages[4].text, isStreaming = false, maxSyncChars = 0).isNotEmpty(),
+        )
+        assertTrue(
+            "Second newest message m4 should fit in remaining sync budget",
+            cache.blocksFor("m4:text:0", messages[3].text, isStreaming = false, maxSyncChars = 0).isNotEmpty(),
+        )
+        for (idx in 0..2) {
+            assertTrue(
+                "Older message m${idx + 1} should defer off-UI until background dispatcher drains",
+                cache.blocksFor("m${idx + 1}:text:0", messages[idx].text, isStreaming = false, maxSyncChars = 0).isEmpty(),
+            )
+        }
+
+        val commitBefore = cache.commitVersion
+        cache.flushPending(messages.mapTo(HashSet()) { it.id })
+        advanceUntilIdle()
+
+        assertTrue("Background commits should bump commitVersion", cache.commitVersion > commitBefore)
+        for (idx in messages.indices) {
+            assertEquals(
+                MarkdownParser.parse(messages[idx].text),
+                cache.blocksFor("m${idx + 1}:text:0", messages[idx].text, isStreaming = false, maxSyncChars = 0),
+            )
+        }
+    }
+
+    @Test
+    fun chatMarkdownCacheStoreRetainsLruTabsAndClearsEvictedOrClosedTabs() = runTest {
+        val bgDispatcher = StandardTestDispatcher(testScheduler)
+        val store = ChatMarkdownCacheStore(
+            scope = this,
+            parseDispatcher = bgDispatcher,
+            syncThresholdChars = 0,
+            maxTabs = 3,
+        )
+        val inlineStyle = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
+        val sampleInlines = (MarkdownParser.parse("Check `token`").single() as MdBlock.Paragraph).content
+
+        val cache1 = store.cacheFor("t1")
+        val cache2 = store.cacheFor("t2")
+        val cache3 = store.cacheFor("t3")
+        assertEquals(3, store.cachedTabCount)
+
+        // Populate cache2's inline cache and touch t1 so t2 becomes least-recently-used.
+        val builtBeforeEvict = cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle)
+        assertSame(cache1, store.cacheFor("t1"))
+
+        // Adding t4 evicts t2 and clears its inline cache.
+        val cache4 = store.cacheFor("t4")
+        assertEquals(3, store.cachedTabCount)
+        assertNotSame(builtBeforeEvict, cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle))
+        assertSame(cache1, store.cacheFor("t1"))
+        assertSame(cache3, store.cacheFor("t3"))
+        assertSame(cache4, store.cacheFor("t4"))
+
+        // Requesting t2 again allocates a fresh cache (evicting t1, now LRU).
+        val cache2Reloaded = store.cacheFor("t2")
+        assertNotSame(cache2, cache2Reloaded)
+
+        // retainTabs drops closed tabs; cancelAll clears everything.
+        store.retainTabs(setOf("t4"))
+        assertEquals(1, store.cachedTabCount)
+        assertSame(cache4, store.cacheFor("t4"))
+
+        store.cancelAll()
+        assertEquals(0, store.cachedTabCount)
     }
 }

@@ -475,8 +475,8 @@ internal fun ChatComposer(
     val clipboard = LocalClipboardManager.current
     var tabIdCopied by remember(state.tabId) { mutableStateOf(false) }
 
-    LaunchedEffect(tabIdCopied) {
-        if (tabIdCopied) {
+    if (tabIdCopied) {
+        LaunchedEffect(Unit) {
             delay(1800)
             tabIdCopied = false
         }

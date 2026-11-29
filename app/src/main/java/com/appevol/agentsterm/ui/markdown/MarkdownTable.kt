@@ -4,10 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.AlignmentLine
@@ -61,87 +61,98 @@ internal fun tableColumnWidths(min: IntArray, max: IntArray, available: Int, scr
 internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
     val columns = table.header.cells.size
     if (columns == 0) return
-    val rows = listOf(table.header) + table.rows
+    val rows = remember(table) { listOf(table.header) + table.rows }
     val shape = themedCorner(8.dp)
-    val cellStyle = style.body.copy(fontSize = 14.sp, lineHeight = 20.sp)
-    val headerStyle = cellStyle.copy(fontWeight = FontWeight.SemiBold)
-    BoxWithConstraints {
-        val available = constraints.maxWidth
-        Box(
-            modifier = Modifier
-                .clip(shape)
-                .border(1.dp, style.outlineColor, shape)
-                .horizontalScroll(rememberScrollState()),
-        ) {
-            Layout(
-                content = {
-                    rows.forEachIndexed { rowIndex, row ->
-                        for (column in 0 until columns) {
-                            MarkdownInlineText(
-                                // A row may have fewer cells than the header.
-                                content = row.cells.getOrNull(column).orEmpty(),
-                                textStyle = if (rowIndex == 0) headerStyle else cellStyle,
-                                style = style,
-                                textAlign = when (table.alignments.getOrNull(column)) {
-                                    MdAlign.Center -> TextAlign.Center
-                                    MdAlign.End -> TextAlign.End
-                                    else -> TextAlign.Start
-                                },
-                                modifier = Modifier.padding(CellPaddingHorizontal, CellPaddingVertical),
-                            )
+    val cellStyle = remember(style.body) { style.body.copy(fontSize = 14.sp, lineHeight = 20.sp) }
+    val headerStyle = remember(cellStyle) { cellStyle.copy(fontWeight = FontWeight.SemiBold) }
+    // Capture the parent's max width before horizontalScroll replaces it with Infinity, without
+    // using BoxWithConstraints (whose layout-phase subcomposition blocks LazyColumn prefetching).
+    val availableWidthRef = remember { IntArray(1) }
+    Layout(
+        content = {
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .border(1.dp, style.outlineColor, shape)
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                Layout(
+                    content = {
+                        rows.forEachIndexed { rowIndex, row ->
+                            for (column in 0 until columns) {
+                                MarkdownInlineText(
+                                    // A row may have fewer cells than the header.
+                                    content = row.cells.getOrNull(column).orEmpty(),
+                                    textStyle = if (rowIndex == 0) headerStyle else cellStyle,
+                                    style = style,
+                                    textAlign = when (table.alignments.getOrNull(column)) {
+                                        MdAlign.Center -> TextAlign.Center
+                                        MdAlign.End -> TextAlign.End
+                                        else -> TextAlign.Start
+                                    },
+                                    modifier = Modifier.padding(CellPaddingHorizontal, CellPaddingVertical),
+                                )
+                            }
                         }
-                    }
-                    Box(Modifier.background(style.headerBackground))
-                    // Lines between rows, then lines between columns.
-                    repeat(rows.size - 1 + columns - 1) { Box(Modifier.background(style.outlineColor)) }
-                },
-            ) { measurables, _ ->
-                val cellCount = rows.size * columns
-                val cells = measurables.subList(0, cellCount)
-                val headerBackground = measurables[cellCount]
-                val rowLines = measurables.subList(cellCount + 1, cellCount + rows.size)
-                val columnLines = measurables.subList(cellCount + rows.size, measurables.size)
+                        Box(Modifier.background(style.headerBackground))
+                        // Lines between rows, then lines between columns.
+                        repeat(rows.size - 1 + columns - 1) { Box(Modifier.background(style.outlineColor)) }
+                    },
+                ) { measurables, _ ->
+                    val available = availableWidthRef[0]
+                    val cellCount = rows.size * columns
+                    val cells = measurables.subList(0, cellCount)
+                    val headerBackground = measurables[cellCount]
+                    val rowLines = measurables.subList(cellCount + 1, cellCount + rows.size)
+                    val columnLines = measurables.subList(cellCount + rows.size, measurables.size)
 
-                val widths = measureColumnWidths(cells, columns, available)
-                val placeables = cells.mapIndexed { i, cell -> cell.measure(Constraints.fixedWidth(widths[i % columns])) }
-                // Cells of a row sit on a common baseline. Aligning their tops is not enough: a cell
-                // that holds only inline code has its baseline elsewhere than one with plain text.
-                val baselines = placeables.map { it[FirstBaseline].takeIf { line -> line != AlignmentLine.Unspecified } ?: 0 }
-                val rowBaselines = IntArray(rows.size) { row -> (0 until columns).maxOf { baselines[row * columns + it] } }
-                val rowHeights = IntArray(rows.size) { row ->
-                    (0 until columns).maxOf { column ->
-                        val cell = row * columns + column
-                        rowBaselines[row] - baselines[cell] + placeables[cell].height
-                    }
-                }
-                val width = widths.sum()
-                val height = rowHeights.sum()
-                val line = 1.dp.roundToPx()
-
-                val header = headerBackground.measure(Constraints.fixed(width, rowHeights[0]))
-                val horizontal = rowLines.map { it.measure(Constraints.fixed(width, line)) }
-                val vertical = columnLines.map { it.measure(Constraints.fixed(line, height)) }
-
-                layout(width, height) {
-                    header.place(0, 0, zIndex = -1f)
-                    var y = 0
-                    for (row in rows.indices) {
-                        var x = 0
-                        for (column in 0 until columns) {
+                    val widths = measureColumnWidths(cells, columns, available)
+                    val placeables = cells.mapIndexed { i, cell -> cell.measure(Constraints.fixedWidth(widths[i % columns])) }
+                    // Cells of a row sit on a common baseline. Aligning their tops is not enough: a cell
+                    // that holds only inline code has its baseline elsewhere than one with plain text.
+                    val baselines = placeables.map { it[FirstBaseline].takeIf { line -> line != AlignmentLine.Unspecified } ?: 0 }
+                    val rowBaselines = IntArray(rows.size) { row -> (0 until columns).maxOf { baselines[row * columns + it] } }
+                    val rowHeights = IntArray(rows.size) { row ->
+                        (0 until columns).maxOf { column ->
                             val cell = row * columns + column
-                            placeables[cell].place(x, y + rowBaselines[row] - baselines[cell])
-                            x += widths[column]
+                            rowBaselines[row] - baselines[cell] + placeables[cell].height
                         }
-                        y += rowHeights[row]
-                        horizontal.getOrNull(row)?.place(0, y)
                     }
-                    var x = 0
-                    for (column in 0 until columns - 1) {
-                        x += widths[column]
-                        vertical[column].place(x, 0)
+                    val width = widths.sum()
+                    val height = rowHeights.sum()
+                    val line = 1.dp.roundToPx()
+
+                    val header = headerBackground.measure(Constraints.fixed(width, rowHeights[0]))
+                    val horizontal = rowLines.map { it.measure(Constraints.fixed(width, line)) }
+                    val vertical = columnLines.map { it.measure(Constraints.fixed(line, height)) }
+
+                    layout(width, height) {
+                        header.place(0, 0, zIndex = -1f)
+                        var y = 0
+                        for (row in rows.indices) {
+                            var x = 0
+                            for (column in 0 until columns) {
+                                val cell = row * columns + column
+                                placeables[cell].place(x, y + rowBaselines[row] - baselines[cell])
+                                x += widths[column]
+                            }
+                            y += rowHeights[row]
+                            horizontal.getOrNull(row)?.place(0, y)
+                        }
+                        var x = 0
+                        for (column in 0 until columns - 1) {
+                            x += widths[column]
+                            vertical[column].place(x, 0)
+                        }
                     }
                 }
             }
+        },
+    ) { measurables, constraints ->
+        availableWidthRef[0] = constraints.maxWidth
+        val placeable = measurables[0].measure(constraints)
+        layout(placeable.width, placeable.height) {
+            placeable.place(0, 0)
         }
     }
 }

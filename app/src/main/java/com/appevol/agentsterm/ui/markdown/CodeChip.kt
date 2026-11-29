@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +76,19 @@ internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): L
     return chips
 }
 
+private class CodeChipCache {
+    var lastLayout: TextLayoutResult? = null
+    var lastCodeFontSizePx: Float = Float.NaN
+    var chips by mutableStateOf<List<CodeChip>>(emptyList())
+
+    fun update(layout: TextLayoutResult, codeFontSizePx: Float) {
+        if (layout == lastLayout && codeFontSizePx == lastCodeFontSizePx) return
+        lastLayout = layout
+        lastCodeFontSizePx = codeFontSizePx
+        chips = inlineCodeChips(layout, codeFontSizePx)
+    }
+}
+
 /** Markdown inline content as text, with chips behind inline code. */
 @Composable
 internal fun MarkdownInlineText(
@@ -84,24 +98,44 @@ internal fun MarkdownInlineText(
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
 ) {
-    val text = remember(content, style.inline) { buildInlineText(content, style.inline) }
-    val hasCode = remember(text) { text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length).isNotEmpty() }
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val inlineCache = LocalInlineTextCache.current
+    val built = remember(inlineCache, content, style.inline) {
+        inlineCache?.getOrBuild(content, style.inline) ?: buildInlineTextWithMeta(content, style.inline)
+    }
+    if (!built.hasCode) {
+        Text(
+            text = built.text,
+            style = textStyle,
+            color = style.textColor,
+            textAlign = textAlign,
+            modifier = modifier,
+        )
+        return
+    }
+    val density = LocalDensity.current
+    val codeFontSizePx = with(density) { textStyle.fontSize.toPx() * INLINE_CODE_EM }
+    val chipCache = remember { CodeChipCache() }
     val path = remember { Path() }
     Text(
-        text = text,
+        text = built.text,
         style = textStyle,
         color = style.textColor,
         textAlign = textAlign,
-        onTextLayout = { layout = it },
-        modifier = if (!hasCode) {
-            modifier
-        } else {
-            modifier.drawBehind {
-                val result = layout ?: return@drawBehind
-                val radius = CornerRadius(4.dp.toPx())
-                val flat = CornerRadius.Zero
-                for (chip in inlineCodeChips(result, textStyle.fontSize.toPx() * INLINE_CODE_EM)) {
+        onTextLayout = { result -> chipCache.update(result, codeFontSizePx) },
+        modifier = modifier.drawBehind {
+            val chips = chipCache.chips
+            if (chips.isEmpty()) return@drawBehind
+            val radius = CornerRadius(4.dp.toPx())
+            val flat = CornerRadius.Zero
+            for (chip in chips) {
+                if (!chip.openStart && !chip.openEnd) {
+                    drawRoundRect(
+                        color = style.codeBackground,
+                        topLeft = chip.rect.topLeft,
+                        size = chip.rect.size,
+                        cornerRadius = radius,
+                    )
+                } else {
                     val start = if (chip.openStart) flat else radius
                     val end = if (chip.openEnd) flat else radius
                     path.rewind()

@@ -60,7 +60,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -110,6 +113,10 @@ import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.newTabButtonLabel
 import com.appevol.agentsterm.ui.rememberThroughputLabels
 import com.appevol.agentsterm.ui.sidebarColor
@@ -316,6 +323,23 @@ internal fun WorkspaceScaffold(
             )
             formatModelChipLabel(activeTab.model, models, defaultModel)
         }
+    }
+    val markdownCacheScope = rememberCoroutineScope()
+    val parseDispatcher = LocalMarkdownParseDispatcher.current
+    val syncParseThreshold = LocalMarkdownSyncParseThreshold.current
+    val markdownCacheStore = remember(markdownCacheScope, parseDispatcher, syncParseThreshold) {
+        ChatMarkdownCacheStore(
+            scope = markdownCacheScope,
+            parseDispatcher = parseDispatcher,
+            syncThresholdChars = syncParseThreshold,
+        )
+    }
+    DisposableEffect(markdownCacheStore) {
+        onDispose { markdownCacheStore.cancelAll() }
+    }
+    val tabIds = remember(state.tabs) { state.tabs.mapTo(HashSet(state.tabs.size)) { it.id } }
+    LaunchedEffect(markdownCacheStore, tabIds) {
+        markdownCacheStore.retainTabs(tabIds)
     }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -801,24 +825,26 @@ internal fun WorkspaceScaffold(
                 )
             }
         } else {
-            ActiveTabChatContent(
-                throughput = rememberThroughputLabels(state.throughput, activeTab.agent),
-                tab = activeTab,
-                draft = requireNotNull(activeDraft),
-                activeMessagesFlow = activeMessagesFlow,
-                fallbackMessages = activeMessages,
-                activeArtifactsFlow = activeArtifactsFlow,
-                fallbackArtifacts = activeArtifacts,
-                isLoading = activeTab.id in state.loadingTabIds,
-                isConnected = state.connectionState == ConnectionState.CONNECTED,
-                modelLabel = activeModelInfo,
-                hasCustomModel = !activeTab.model.isNullOrBlank(),
-                onOpenModelPicker = if (activeTab.agent != "shell") actions.onChangeModel else null,
-                chatActions = chatActions,
-                attachments = composerAttachments,
-                skills = composerSkills,
-                modifier = Modifier.padding(innerPadding),
-            )
+            CompositionLocalProvider(LocalChatMarkdownCacheStore provides markdownCacheStore) {
+                ActiveTabChatContent(
+                    throughput = rememberThroughputLabels(state.throughput, activeTab.agent),
+                    tab = activeTab,
+                    draft = requireNotNull(activeDraft),
+                    activeMessagesFlow = activeMessagesFlow,
+                    fallbackMessages = activeMessages,
+                    activeArtifactsFlow = activeArtifactsFlow,
+                    fallbackArtifacts = activeArtifacts,
+                    isLoading = activeTab.id in state.loadingTabIds,
+                    isConnected = state.connectionState == ConnectionState.CONNECTED,
+                    modelLabel = activeModelInfo,
+                    hasCustomModel = !activeTab.model.isNullOrBlank(),
+                    onOpenModelPicker = if (activeTab.agent != "shell") actions.onChangeModel else null,
+                    chatActions = chatActions,
+                    attachments = composerAttachments,
+                    skills = composerSkills,
+                    modifier = Modifier.padding(innerPadding),
+                )
+            }
         }
     }
 

@@ -18,8 +18,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -33,6 +35,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -45,7 +48,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.FontStyle
 
-/**
+/*
  * Renders Markdown as the app shows it in chat.
  *
  * The pipeline has three parts, each on its own so it can be tested on its own:
@@ -57,6 +60,10 @@ import com.appevol.agentsterm.ui.theme.FontStyle
  * Nothing here knows about chat: this composable takes Markdown and a width and draws it. That is
  * what the golden screenshot tests render, with no app screen around it.
  */
+
+/** Shared [TextMeasurer] hoisted by `ChatWorkspace` / `MarkdownText` so list items don't allocate one each. */
+internal val LocalMarkdownTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
+
 @Composable
 fun MarkdownText(
     markdown: String,
@@ -65,9 +72,12 @@ fun MarkdownText(
     isStreaming: Boolean = false,
 ) {
     val blocks = rememberParsedMarkdownBlocks(markdown = markdown, isStreaming = isStreaming)
-    val style = rememberMarkdownStyle(textColor)
-    MarkdownSelectionContainer {
-        MarkdownBlocks(blocks = blocks, style = style, modifier = modifier)
+    val measurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
+    val style = rememberMarkdownStyle(textColor = textColor, measurer = measurer)
+    CompositionLocalProvider(LocalMarkdownTextMeasurer provides measurer) {
+        MarkdownSelectionContainer {
+            MarkdownBlocks(blocks = blocks, style = style, modifier = modifier)
+        }
     }
 }
 
@@ -83,17 +93,22 @@ internal data class MarkdownStyle(
     val body: TextStyle,
     val headings: List<TextStyle>,
     val inline: InlineTextStyle,
+    val bulletMarkerWidth: Dp = 8.dp,
 ) {
     fun heading(level: Int): TextStyle = headings[(level - 1).coerceIn(0, headings.lastIndex)]
 }
 
 @Composable
-internal fun rememberMarkdownStyle(textColor: Color): MarkdownStyle {
+internal fun rememberMarkdownStyle(
+    textColor: Color,
+    measurer: TextMeasurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer(),
+): MarkdownStyle {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val linkHandler = rememberMarkdownLinkHandler()
     val fonts = AppTheme.spec.fonts
-    return remember(colors, typography, textColor, linkHandler, fonts) {
+    val density = LocalDensity.current
+    return remember(colors, typography, textColor, linkHandler, fonts, density, measurer) {
         val (bodyFont, headingFont) = when (fonts) {
             FontStyle.BRAND -> MarkdownBodyFont to MarkdownHeadingFont
 
@@ -106,6 +121,7 @@ internal fun rememberMarkdownStyle(textColor: Color): MarkdownStyle {
         val bodySize = if (fonts == FontStyle.MONO) 14.sp else typography.bodyLarge.fontSize
         val body = typography.bodyLarge.copy(fontFamily = bodyFont, fontSize = bodySize, lineHeight = 23.sp)
         val title = typography.titleLarge.copy(fontFamily = headingFont, fontWeight = FontWeight.SemiBold)
+        val bulletWidth = with(density) { measurer.measure(bullets[0], body).size.width.toDp() }
         MarkdownStyle(
             textColor = textColor,
             mutedColor = colors.onSurfaceVariant,
@@ -125,6 +141,7 @@ internal fun rememberMarkdownStyle(textColor: Color): MarkdownStyle {
                 linkColor = colors.primary,
                 linkHandler = linkHandler,
             ),
+            bulletMarkerWidth = bulletWidth,
         )
     }
 }
@@ -165,9 +182,8 @@ internal fun MdBlock.contentType(): String = when (this) {
 }
 
 /**
- * Renders a single top-level [MdBlock] inside a [MarkdownSelectionContainer] so `ChatScreen` can
- * emit each top-level block as its own virtualized `LazyColumn` item while preserving text
- * selection and clean copy behavior.
+ * Renders a single top-level [MdBlock] inside a `LazyColumn` hosted within a single shared
+ * [MarkdownSelectionContainer] so scrolling does not allocate a SelectionContainer per block.
  */
 @Composable
 internal fun VirtualizedMarkdownBlock(
@@ -183,10 +199,49 @@ internal fun VirtualizedMarkdownBlock(
         )
     } else {
         Box(modifier = modifier) {
-            MarkdownSelectionContainer {
-                MarkdownBlockContent(block = block, isFirst = isFirst, style = style, listDepth = 0)
-            }
+            MarkdownBlockContent(block = block, isFirst = isFirst, style = style, listDepth = 0)
         }
+    }
+}
+
+/**
+ * Renders a single top-level [MdListItem] as its own virtualized `LazyColumn` item so long bullet
+ * or numbered lists do not compose and measure all items in a single scroll frame.
+ */
+@Composable
+internal fun VirtualizedMarkdownListItem(
+    item: MdListItem,
+    ordered: Boolean,
+    number: Int,
+    maxNumber: Int,
+    tight: Boolean,
+    style: MarkdownStyle,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val lineHeight = with(density) { style.body.lineHeight.toDp() }
+    val markerStyle = remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
+    val markerWidth = rememberListMarkerWidth(ordered = ordered, maxNumber = maxNumber, style = style)
+    val spacing = if (tight) TightSpacing else BlockSpacing
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val task = item.task
+        if (task != null) {
+            TaskMarker(checked = task, style = style, lineHeight = lineHeight)
+        } else {
+            Text(
+                text = if (ordered) "$number." else bullets[0],
+                style = markerStyle,
+                textAlign = if (ordered) TextAlign.End else TextAlign.Center,
+                modifier = Modifier.width(markerWidth),
+            )
+        }
+        MarkdownBlocks(
+            blocks = item.blocks,
+            style = style,
+            spacing = spacing,
+            listDepth = 1,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -279,17 +334,31 @@ private fun MarkdownQuote(quote: MdBlock.Quote, style: MarkdownStyle, listDepth:
 private val bullets = listOf("•", "◦", "▪")
 
 @Composable
+private fun rememberListMarkerWidth(
+    ordered: Boolean,
+    maxNumber: Int,
+    style: MarkdownStyle,
+): Dp {
+    if (!ordered) return style.bulletMarkerWidth
+    val density = LocalDensity.current
+    val measurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
+    return remember(maxNumber, style.body, density, measurer) {
+        with(density) { measurer.measure("$maxNumber.", style.body).size.width.toDp() }
+    }
+}
+
+@Composable
 private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth: Int) {
     val density = LocalDensity.current
     val lineHeight = with(density) { style.body.lineHeight.toDp() }
-    val markerStyle = style.body.copy(color = style.accentColor)
+    val markerStyle = remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
     // Every number gets the width of the widest, so the item texts line up and "9." and "10."
     // end at the same place.
-    val measurer = rememberTextMeasurer()
-    val markerWidth = remember(list.ordered, list.start, list.items.size, markerStyle, density) {
-        val widest = if (list.ordered) "${list.start + list.items.size - 1}." else bullets[0]
-        with(density) { measurer.measure(widest, markerStyle).size.width.toDp() }
-    }
+    val markerWidth = rememberListMarkerWidth(
+        ordered = list.ordered,
+        maxNumber = list.start + list.items.size - 1,
+        style = style,
+    )
     val spacing = if (list.tight) TightSpacing else BlockSpacing
     Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
         list.items.forEachIndexed { index, item ->

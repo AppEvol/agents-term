@@ -41,8 +41,8 @@ internal fun CodeBlockCard(language: String, code: String) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
 
-    LaunchedEffect(copied) {
-        if (copied) {
+    if (copied) {
+        LaunchedEffect(Unit) {
             delay(1800)
             copied = false
         }
