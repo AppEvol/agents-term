@@ -29,6 +29,7 @@ allure-results/
 allure-report/
 .allure-history/
 benchmark-results/
+macrobenchmark-results/
 .tmp/
 /tmp/
 /screenshot*.png

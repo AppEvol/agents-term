@@ -1,0 +1,109 @@
+package com.appevol.agentsterm.macrobenchmark
+
+import android.content.Intent
+import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.FrameTimingMetric
+import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.benchmark.macro.StartupMode
+import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+internal const val TARGET_PACKAGE_NAME = "com.aistudio.herdrmobile.k7x2qp"
+private const val BENCHMARK_ACTIVITY_ACTION = "com.appevol.agentsterm.BENCHMARK"
+private const val UI_WAIT_TIMEOUT_MS = 15_000L
+private const val FLING_SETTLE_TIMEOUT_MS = 1_500L
+private const val GESTURE_MARGIN_DIVISOR = 5
+
+@RunWith(AndroidJUnit4::class)
+class ChatScrollMacrobenchmark {
+    @get:Rule
+    val benchmarkRule = MacrobenchmarkRule()
+
+    @Test
+    fun heavyChatScroll() = benchmarkRule.measureRepeated(
+        packageName = TARGET_PACKAGE_NAME,
+        metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.None(),
+        iterations = 3,
+        startupMode = StartupMode.WARM,
+        setupBlock = {
+            launchSeededWorkspace()
+        },
+    ) {
+        val list = requireChatList()
+        // Chat opens pinned at the bottom: fling UP toward earlier messages through dense inline
+        // code chips, long bullet lists, tables, code blocks, and collapsed tool call runs.
+        repeat(4) {
+            list.fling(Direction.UP)
+            device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+        }
+        // Expand a visible tool call run card (if present) so expanded tool rows are exercised too.
+        device.findObject(By.res("tool_run_header"))?.let { header ->
+            header.click()
+            device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+        }
+        list.fling(Direction.UP)
+        device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+        // Fling back DOWN toward the latest turn.
+        repeat(5) {
+            list.fling(Direction.DOWN)
+            device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+        }
+    }
+
+    @Test
+    fun tabSwitchingAndScroll() = benchmarkRule.measureRepeated(
+        packageName = TARGET_PACKAGE_NAME,
+        metrics = listOf(FrameTimingMetric()),
+        compilationMode = CompilationMode.None(),
+        iterations = 3,
+        startupMode = StartupMode.WARM,
+        setupBlock = {
+            launchSeededWorkspace()
+        },
+    ) {
+        for (tabId in listOf("bench-tab-2", "bench-tab-3", "bench-tab-1")) {
+            val tabButton = checkNotNull(
+                device.wait(Until.findObject(By.res("quick_tab_$tabId")), UI_WAIT_TIMEOUT_MS),
+            ) { "Quick tab '$tabId' did not appear within ${UI_WAIT_TIMEOUT_MS}ms" }
+            tabButton.click()
+            device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+
+            val list = requireChatList()
+            repeat(2) {
+                list.fling(Direction.UP)
+                device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+            }
+            repeat(2) {
+                list.fling(Direction.DOWN)
+                device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+            }
+        }
+    }
+
+    private fun MacrobenchmarkScope.launchSeededWorkspace() {
+        pressHome()
+        val intent = Intent(BENCHMARK_ACTIVITY_ACTION).apply {
+            setPackage(TARGET_PACKAGE_NAME)
+        }
+        startActivityAndWait(intent)
+        val ready = device.wait(Until.hasObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS)
+        check(ready) { "Seeded chat_message_list did not appear within ${UI_WAIT_TIMEOUT_MS}ms" }
+        device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+    }
+
+    private fun MacrobenchmarkScope.requireChatList(): UiObject2 {
+        val list = checkNotNull(
+            device.wait(Until.findObject(By.res("chat_message_list")), UI_WAIT_TIMEOUT_MS),
+        ) { "chat_message_list not found" }
+        list.setGestureMargin(device.displayWidth / GESTURE_MARGIN_DIVISOR)
+        return list
+    }
+}

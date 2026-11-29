@@ -503,6 +503,88 @@ jobs:
           path: allure-results/android-microbenchmark/
           if-no-files-found: ignore
 
+  android-macrobenchmark:
+    name: Android Macrobenchmarks
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check, build-and-unit-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.daemon-change-check.result == 'success' &&
+      needs.build-and-unit-test.result == 'success'
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Ensure debug.keystore exists
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: scripts/ensure-debug-keystore.sh
+
+      - name: Install Android SDK components
+        run: scripts/install-android-sdk.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+
+      - name: Cache libghostty-vt 1.0.2 toolchain and static libraries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/agentsterm-ghostty-vt
+          key: ghostty-vt-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
+          restore-keys: |
+            ghostty-vt-${{ runner.os }}-
+
+      - name: Enable KVM group permissions
+        run: scripts/ci/enable_kvm.sh
+
+      - name: Run Jetpack Macrobenchmarks on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_9a
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 -W error::ResourceWarning scripts/ci/run_android_macrobenchmark.py
+
+      - name: Process macrobenchmark results and write step summary
+        env:
+          BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
+        run: python3 -W error::ResourceWarning scripts/ci/process_benchmarks.py --kind macro
+
+      - name: Upload macrobenchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: macrobenchmark-results
+          path: macrobenchmark-results/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Allure results (Android Macrobenchmarks)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-android-macrobenchmark
+          path: allure-results/android-macrobenchmark/
+          if-no-files-found: ignore
+
   allure-report:
     name: Allure 3 Test Report
     runs-on: ubuntu-latest
@@ -515,6 +597,7 @@ jobs:
       - docker-vm-e2e
       - e2e-tests
       - android-microbenchmark
+      - android-macrobenchmark
     if: always() && !cancelled()
     timeout-minutes: 10
     outputs:
@@ -564,13 +647,14 @@ jobs:
   publish-allure-pages:
     name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
     runs-on: ubuntu-latest
-    needs: [allure-report, android-microbenchmark]
+    needs: [allure-report, android-microbenchmark, android-macrobenchmark]
     if: >-
       always() &&
       !cancelled() &&
       needs.allure-report.result == 'success' &&
       needs.allure-report.outputs.has_report == 'true' &&
       (needs.android-microbenchmark.result == 'success' || needs.android-microbenchmark.result == 'skipped') &&
+      (needs.android-macrobenchmark.result == 'success' || needs.android-macrobenchmark.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
@@ -603,9 +687,17 @@ jobs:
           name: microbenchmark-results
           path: benchmark-results
 
+      - name: Download macrobenchmark results
+        if: needs.android-macrobenchmark.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: macrobenchmark-results
+          path: macrobenchmark-results
+
       - name: Stage GitHub Pages site (Allure 3 at /, benchmarks JSON, and HTML Artifact Viewer at /view/)
         env:
           BENCHMARK_RESULTS_DIR: benchmark-results
+          MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
         run: scripts/ci/stage_pages_site.sh
 
       - name: Configure GitHub Pages
@@ -643,6 +735,7 @@ jobs:
       - docker-vm-e2e
       - e2e-tests
       - android-microbenchmark
+      - android-macrobenchmark
       - allure-report
     if: always()
     timeout-minutes: 5
@@ -662,6 +755,7 @@ jobs:
           DOCKER_VM_E2E: ${{ needs.docker-vm-e2e.result }}
           E2E_TESTS: ${{ needs.e2e-tests.result }}
           ANDROID_MICROBENCHMARK: ${{ needs.android-microbenchmark.result }}
+          ANDROID_MACROBENCHMARK: ${{ needs.android-macrobenchmark.result }}
           ALLURE_REPORT: ${{ needs.allure-report.result }}
           RUN_ANDROID_BUILD: ${{ needs.daemon-change-check.outputs.run_android_build }}
         run: scripts/ci/ci_gate.sh
@@ -669,7 +763,7 @@ jobs:
   publish-apk:
     name: Publish Verified APK & Static Daemon Release
     runs-on: ubuntu-latest
-    needs: [static-checks, script-tests, daemon-change-check, rust-daemon-build-and-test, build-and-unit-test, e2e-tests, android-microbenchmark, installer-tests, docker-vm-e2e, allure-report]
+    needs: [static-checks, script-tests, daemon-change-check, rust-daemon-build-and-test, build-and-unit-test, e2e-tests, android-microbenchmark, android-macrobenchmark, installer-tests, docker-vm-e2e, allure-report]
     if: >-
       always() &&
       !cancelled() &&
@@ -682,6 +776,7 @@ jobs:
       needs.docker-vm-e2e.result == 'success' &&
       needs.e2e-tests.result == 'success' &&
       needs.android-microbenchmark.result == 'success' &&
+      needs.android-macrobenchmark.result == 'success' &&
       needs.allure-report.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

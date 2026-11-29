@@ -87,6 +87,7 @@ class AppUpdateController(
      * Runs a silent background check if this is a versioned build and the cooldown has elapsed.
      */
     fun checkIfDue() {
+        if (BuildConfig.BENCHMARK_HARNESS_ENABLED) return
         if (isLocalDev) return
         if (checkJob?.isActive == true) return
         val now = clockMs()

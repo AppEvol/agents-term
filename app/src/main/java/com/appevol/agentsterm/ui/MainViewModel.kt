@@ -87,7 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val lastControlNoticeMs = AtomicLong(0L)
 
     private val api = AgentsTermApiClient(debugRecorder)
-    private val repo = AgentsTermRepository(
+    internal val repo = AgentsTermRepository(
         api = api,
         settings = settings,
         debugRecorder = debugRecorder,
@@ -133,6 +133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _route = MutableStateFlow<AppRoute>(
         if (settings.loadConnection().isValid) AppRoute.Workspace else AppRoute.Connect(),
     )
+    internal val mutableRoute: MutableStateFlow<AppRoute> get() = _route
     val route: StateFlow<AppRoute> = _route.asStateFlow()
 
     private val _isTestingConnection = MutableStateFlow(false)
