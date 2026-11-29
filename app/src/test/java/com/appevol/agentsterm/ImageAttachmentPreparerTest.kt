@@ -6,6 +6,9 @@ import android.graphics.Color
 import com.appevol.agentsterm.data.AttachmentImageStore
 import com.appevol.agentsterm.data.ImageAttachmentException
 import com.appevol.agentsterm.data.ImageAttachmentPreparer
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -21,21 +24,22 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class ImageAttachmentPreparerTest {
 
-    @get:Rule
-    val tempFolder = TemporaryFolder()
+    @get:Rule val tempFolder = TemporaryFolder()
 
     private val maxBytes = 8L * 1024 * 1024
 
-    private fun encoded(width: Int, height: Int, format: Bitmap.CompressFormat, noisy: Boolean = false): ByteArray {
+    private fun encoded(
+        width: Int,
+        height: Int,
+        format: Bitmap.CompressFormat,
+        noisy: Boolean = false,
+    ): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         if (noisy) {
             // Noise does not compress, which stands in for the detail of a real photo.
@@ -109,17 +113,22 @@ class ImageAttachmentPreparerTest {
     fun imageThatCannotFitTheLimitIsRefusedWithAReason() {
         val source = encoded(3000, 3000, Bitmap.CompressFormat.JPEG, noisy = true)
 
-        val err = assertThrows(ImageAttachmentException::class.java) {
-            ImageAttachmentPreparer.prepare(source, maxBytes = 10_000)
-        }
+        val err =
+            assertThrows(ImageAttachmentException::class.java) {
+                ImageAttachmentPreparer.prepare(source, maxBytes = 10_000)
+            }
         assertEquals("That image is too large to attach", err.message)
     }
 
     @Test
     fun fileThatIsNotAnImageIsRefusedWithAReason() {
-        val err = assertThrows(ImageAttachmentException::class.java) {
-            ImageAttachmentPreparer.prepare("#!/bin/sh\necho not an image".toByteArray(), maxBytes)
-        }
+        val err =
+            assertThrows(ImageAttachmentException::class.java) {
+                ImageAttachmentPreparer.prepare(
+                    "#!/bin/sh\necho not an image".toByteArray(),
+                    maxBytes,
+                )
+            }
         assertEquals("That file is not an image the app can read", err.message)
     }
 
@@ -127,14 +136,15 @@ class ImageAttachmentPreparerTest {
     fun imageStoreDownloadsOnceThenServesFromTheCacheFolder() = runBlocking {
         val png = encoded(640, 480, Bitmap.CompressFormat.PNG)
         val downloads = mutableListOf<String>()
-        fun newStore() = AttachmentImageStore(
-            cacheDir = tempFolder.root,
-            ioDispatcher = Dispatchers.Unconfined,
-            download = { tabId, id ->
-                downloads += "$tabId/$id"
-                Result.success(png)
-            },
-        )
+        fun newStore() =
+            AttachmentImageStore(
+                cacheDir = tempFolder.root,
+                ioDispatcher = Dispatchers.Unconfined,
+                download = { tabId, id ->
+                    downloads += "$tabId/$id"
+                    Result.success(png)
+                },
+            )
 
         val store = newStore()
         assertNull(store.cachedThumbnail("att_01"))
@@ -151,11 +161,12 @@ class ImageAttachmentPreparerTest {
 
     @Test
     fun imageStoreReportsAMissingImageAsAbsentAndNeverWritesOutsideItsFolder() = runBlocking {
-        val store = AttachmentImageStore(
-            cacheDir = tempFolder.root,
-            ioDispatcher = Dispatchers.Unconfined,
-            download = { _, _ -> Result.failure(IOException("HTTP 404: Not Found")) },
-        )
+        val store =
+            AttachmentImageStore(
+                cacheDir = tempFolder.root,
+                ioDispatcher = Dispatchers.Unconfined,
+                download = { _, _ -> Result.failure(IOException("HTTP 404: Not Found")) },
+            )
         assertNull(store.thumbnail("tab_1", "att_gone"))
         assertNull(store.fullImage("tab_1", "../../escape"))
         assertTrue(tempFolder.root.walkTopDown().none { it.isFile })

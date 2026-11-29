@@ -97,7 +97,8 @@ class DaemonUpdateController(
             }
             return
         }
-        val key = "${config.host}:${config.port}|${serverInfo.buildHash.orEmpty()}|${serverInfo.protocolVersion ?: 0}"
+        val key =
+            "${config.host}:${config.port}|${serverInfo.buildHash.orEmpty()}|${serverInfo.protocolVersion ?: 0}"
         if (key == lastSyncedServerIdentity) return
         lastSyncedServerIdentity = key
         scope.launch {
@@ -116,9 +117,10 @@ class DaemonUpdateController(
             return
         }
         val cur = _uiState.value
-        if (cur.awaitingReconnectAfterRestart &&
-            connectionState == ConnectionState.CONNECTED &&
-            hasServerInfo
+        if (
+            cur.awaitingReconnectAfterRestart &&
+                connectionState == ConnectionState.CONNECTED &&
+                hasServerInfo
         ) {
             clearReconnectWatchdog()
         }
@@ -174,23 +176,26 @@ class DaemonUpdateController(
                     ),
                 )
             }
-            result.onSuccess { status ->
-                repo.updateDaemonUpdateStatus(status)
-                _uiState.update { it.copy(isSubmitting = false, localError = null) }
-                if (status.isRestarting) {
-                    markAwaitingReconnect()
-                } else if (status.isUpToDate) {
-                    repo.showBanner("VM daemon is already up to date.")
+            result
+                .onSuccess { status ->
+                    repo.updateDaemonUpdateStatus(status)
+                    _uiState.update { it.copy(isSubmitting = false, localError = null) }
+                    if (status.isRestarting) {
+                        markAwaitingReconnect()
+                    } else if (status.isUpToDate) {
+                        repo.showBanner("VM daemon is already up to date.")
+                    }
                 }
-            }.onFailure { err ->
-                if (err is CancellationException) throw err
-                _uiState.update {
-                    it.copy(
-                        isSubmitting = false,
-                        localError = formatDaemonRequestError(err, "Failed to start VM daemon update"),
-                    )
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            localError =
+                                formatDaemonRequestError(err, "Failed to start VM daemon update"),
+                        )
+                    }
                 }
-            }
         }
     }
 
@@ -198,8 +203,10 @@ class DaemonUpdateController(
         currentStatus: DaemonUpdateStatus?,
         compat: DaemonCompatibilityInfo,
     ) {
-        val version = currentStatus?.targetVersion?.takeIf { it.isNotBlank() } ?: compat.targetUpdateVersion
-        val expectedHash = currentStatus?.targetBuildHash?.takeIf { it.isNotBlank() } ?: compat.targetExpectedHash
+        val version =
+            currentStatus?.targetVersion?.takeIf { it.isNotBlank() } ?: compat.targetUpdateVersion
+        val expectedHash =
+            currentStatus?.targetBuildHash?.takeIf { it.isNotBlank() } ?: compat.targetExpectedHash
         startUpdate(version = version, expectedHash = expectedHash, whenBusy = "force")
     }
 
@@ -220,7 +227,11 @@ class DaemonUpdateController(
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
-                            localError = formatDaemonRequestError(err, "Failed to cancel pending daemon update"),
+                            localError =
+                                formatDaemonRequestError(
+                                    err,
+                                    "Failed to cancel pending daemon update",
+                                ),
                         )
                     }
                 }
@@ -233,7 +244,11 @@ class DaemonUpdateController(
         if (!cfg.isValid) return
         scope.launch {
             _uiState.update { it.copy(isSubmitting = true, localError = null) }
-            debugRecorder?.record("ui", "daemon_rollback_start", "Requesting daemon rollback whenBusy=$whenBusy")
+            debugRecorder?.record(
+                "ui",
+                "daemon_rollback_start",
+                "Requesting daemon rollback whenBusy=$whenBusy",
+            )
             runCatching { api.rollbackDaemon(cfg, DaemonRollbackRequest(whenBusy = whenBusy)) }
                 .onSuccess { status ->
                     repo.updateDaemonUpdateStatus(status)
@@ -247,7 +262,8 @@ class DaemonUpdateController(
                     _uiState.update {
                         it.copy(
                             isSubmitting = false,
-                            localError = formatDaemonRequestError(err, "Failed to revert VM daemon"),
+                            localError =
+                                formatDaemonRequestError(err, "Failed to revert VM daemon"),
                         )
                     }
                 }
@@ -284,36 +300,48 @@ class DaemonUpdateController(
                     onLog = { line -> appendSshRollbackLog(line) },
                 )
             }
-            result.onSuccess { sshResult ->
-                finishSshRollback(sshResult)
-            }.onFailure { err ->
-                handleSshRollbackFailure(err)
-            }
+            result
+                .onSuccess { sshResult ->
+                    finishSshRollback(sshResult)
+                }
+                .onFailure { err ->
+                    handleSshRollbackFailure(err)
+                }
         }
     }
 
     private suspend fun finishSshRollback(result: SshBootstrapResult) {
         val existingToken = repo.state.value.config.token
-        val targetConfig = if (result.connectionConfig.token.isBlank() && existingToken.isNotBlank()) {
-            result.connectionConfig.copy(token = existingToken)
-        } else {
-            result.connectionConfig
-        }
+        val targetConfig =
+            if (result.connectionConfig.token.isBlank() && existingToken.isNotBlank()) {
+                result.connectionConfig.copy(token = existingToken)
+            } else {
+                result.connectionConfig
+            }
         val connected = tryReconnectAfterRollback(targetConfig)
         if (connected) {
             clearReconnectWatchdog()
             _uiState.update {
-                it.copy(sshRollback = it.sshRollback.copy(isRunning = false, errorMessage = null, succeeded = true))
+                it.copy(
+                    sshRollback =
+                        it.sshRollback.copy(
+                            isRunning = false,
+                            errorMessage = null,
+                            succeeded = true,
+                        ),
+                )
             }
             repo.showBanner("Reverted VM daemon via SSH and reconnected.")
         } else {
             _uiState.update {
                 it.copy(
-                    sshRollback = it.sshRollback.copy(
-                        isRunning = false,
-                        errorMessage = "SSH rollback finished, but could not reconnect to " +
-                            "${targetConfig.host}:${targetConfig.port}. Tap Retry once the daemon is up.",
-                    ),
+                    sshRollback =
+                        it.sshRollback.copy(
+                            isRunning = false,
+                            errorMessage =
+                                "SSH rollback finished, but could not reconnect to " +
+                                    "${targetConfig.host}:${targetConfig.port}. Tap Retry once the daemon is up.",
+                        ),
                 )
             }
         }
@@ -327,10 +355,11 @@ class DaemonUpdateController(
         }
         _uiState.update {
             it.copy(
-                sshRollback = it.sshRollback.copy(
-                    isRunning = false,
-                    errorMessage = err.message ?: "SSH rollback failed",
-                ),
+                sshRollback =
+                    it.sshRollback.copy(
+                        isRunning = false,
+                        errorMessage = err.message ?: "SSH rollback failed",
+                    ),
             )
         }
     }
@@ -357,15 +386,17 @@ class DaemonUpdateController(
     }
 
     internal fun markAwaitingReconnect() {
-        val alreadyWatching = _uiState.value.awaitingReconnectAfterRestart && reconnectWatchdogJob?.isActive == true
+        val alreadyWatching =
+            _uiState.value.awaitingReconnectAfterRestart && reconnectWatchdogJob?.isActive == true
         _uiState.update { it.copy(awaitingReconnectAfterRestart = true) }
         if (alreadyWatching) return
         reconnectWatchdogJob?.cancel()
         reconnectWatchdogJob = scope.launch {
             delay(reconnectGraceTimeoutMs)
             val ws = repo.state.value
-            val stillDown = ws.connectionState != ConnectionState.CONNECTED ||
-                ws.daemonUpdateStatus?.isRestarting == true
+            val stillDown =
+                ws.connectionState != ConnectionState.CONNECTED ||
+                    ws.daemonUpdateStatus?.isRestarting == true
             if (stillDown) {
                 debugRecorder?.record(
                     "error",

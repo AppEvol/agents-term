@@ -56,10 +56,12 @@ internal fun CodeBlockCard(language: String, code: String) {
     ) {
         Column {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
-                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                        )
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -76,14 +78,16 @@ internal fun CodeBlockCard(language: String, code: String) {
                     },
                 ) {
                     Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        imageVector =
+                            if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = stringResource(R.string.action_copy_code),
                         modifier = Modifier.size(16.dp),
-                        tint = if (copied) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        tint =
+                            if (copied) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                     )
                 }
             }
@@ -93,10 +97,8 @@ internal fun CodeBlockCard(language: String, code: String) {
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp),
+                modifier =
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp),
             )
         }
     }

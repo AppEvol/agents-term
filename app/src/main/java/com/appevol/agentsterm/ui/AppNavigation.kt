@@ -5,8 +5,8 @@ import com.appevol.agentsterm.data.HtmlArtifact
 /**
  * Top-level screen route driven by [MainViewModel].
  *
- * [Settings] carries its [returnTo] route so opening Settings from [Connect] returns to
- * [Connect] on Back while preserving the `preferSsh` flag.
+ * [Settings] carries its [returnTo] route so opening Settings from [Connect] returns to [Connect]
+ * on Back while preserving the `preferSsh` flag.
  */
 sealed interface AppRoute {
     val screenName: String
@@ -24,27 +24,31 @@ sealed interface AppRoute {
     }
 }
 
-internal fun AppRoute.openConnect(preferSsh: Boolean = false): AppRoute = AppRoute.Connect(preferSsh = preferSsh)
+internal fun AppRoute.openConnect(preferSsh: Boolean = false): AppRoute =
+    AppRoute.Connect(preferSsh = preferSsh)
 
-internal fun AppRoute.openSettings(): AppRoute = if (this is AppRoute.Settings) {
-    this
-} else {
-    AppRoute.Settings(returnTo = this)
-}
+internal fun AppRoute.openSettings(): AppRoute =
+    if (this is AppRoute.Settings) {
+        this
+    } else {
+        AppRoute.Settings(returnTo = this)
+    }
 
 internal fun AppRoute.closeSettings(): AppRoute = if (this is AppRoute.Settings) returnTo else this
 
-internal fun AppRoute.closeConnect(): AppRoute = when (this) {
-    is AppRoute.Connect -> AppRoute.Workspace
+internal fun AppRoute.closeConnect(): AppRoute =
+    when (this) {
+        is AppRoute.Connect -> AppRoute.Workspace
 
-    is AppRoute.Settings -> if (returnTo is AppRoute.Connect) {
-        copy(returnTo = AppRoute.Workspace)
-    } else {
-        this
+        is AppRoute.Settings ->
+            if (returnTo is AppRoute.Connect) {
+                copy(returnTo = AppRoute.Workspace)
+            } else {
+                this
+            }
+
+        AppRoute.Workspace -> AppRoute.Workspace
     }
-
-    AppRoute.Workspace -> AppRoute.Workspace
-}
 
 /**
  * Mutually-exclusive blocking sheets and dialogs hosted by [AgentsTermApp].
@@ -54,13 +58,22 @@ internal fun AppRoute.closeConnect(): AppRoute = when (this) {
  */
 sealed interface WorkspaceModal {
     data object NewTab : WorkspaceModal
+
     data object RecentlyClosed : WorkspaceModal
+
     data object ModelPicker : WorkspaceModal
+
     data object RenameTab : WorkspaceModal
+
     data object PermissionMode : WorkspaceModal
+
     data object SystemPrompt : WorkspaceModal
+
     data class QuickDebugDump(val screenshotBase64: String?) : WorkspaceModal
+
     data object AppUpdate : WorkspaceModal
+
     data class ArtifactViewer(val artifact: HtmlArtifact) : WorkspaceModal
+
     data class ArtifactShare(val artifact: HtmlArtifact) : WorkspaceModal
 }

@@ -9,13 +9,15 @@ import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
  * implementing [BuiltInSkill] and listing it in [all].
  */
 object SkillRegistry {
-    val all: List<BuiltInSkill> = listOf(
-        HtmlArtifactsSkill,
-    )
+    val all: List<BuiltInSkill> =
+        listOf(
+            HtmlArtifactsSkill,
+        )
 
     private val byIdMap: Map<String, BuiltInSkill> = all.associateBy { it.id }
 
     fun byId(id: String): BuiltInSkill? = byIdMap[id]
 
-    fun resolveAll(ids: Iterable<String>): List<BuiltInSkill> = ids.mapNotNull { byIdMap[it] }.distinctBy { it.id }
+    fun resolveAll(ids: Iterable<String>): List<BuiltInSkill> =
+        ids.mapNotNull { byIdMap[it] }.distinctBy { it.id }
 }

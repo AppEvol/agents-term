@@ -28,14 +28,15 @@ data class ScreenRecording(
     /** Why it ended (`stopped`, `max_duration`, `user_stopped`, …); null while recording. */
     val stopReason: String? = null,
 ) {
-    val isFinished: Boolean get() = stopReason != null
+    val isFinished: Boolean
+        get() = stopReason != null
 }
 
 /** Captures the screen. Failures the agent should read are thrown as [AppStateCommandException]. */
 interface ScreenRecorder {
     /**
-     * Asks the user to approve the capture and returns once recording has begun. The recording
-     * ends by itself after [maxDurationMs]. Starting discards the previous recording.
+     * Asks the user to approve the capture and returns once recording has begun. The recording ends
+     * by itself after [maxDurationMs]. Starting discards the previous recording.
      */
     suspend fun start(maxDurationMs: Long): ScreenRecording
 
@@ -46,50 +47,63 @@ interface ScreenRecorder {
     fun current(): ScreenRecording?
 }
 
-/** Turns `record_start` / `record_stop` / `record_status` / `record_read` into [ScreenRecorder] calls. */
+/**
+ * Turns `record_start` / `record_stop` / `record_status` / `record_read` into [ScreenRecorder]
+ * calls.
+ */
 class ScreenRecordingCommands(
     private val recorder: ScreenRecorder,
     private val encodeBase64: (ByteArray) -> String,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
-    suspend fun handle(command: String, args: Map<String, Any?>): Map<String, Any?> = when (command) {
-        "record_start" -> {
-            val seconds = (args["maxDurationSec"] as? Number)?.toLong() ?: DEFAULT_MAX_DURATION_SEC
-            describe(recorder.start(seconds.coerceIn(1, MAX_DURATION_SEC) * 1000))
+    suspend fun handle(command: String, args: Map<String, Any?>): Map<String, Any?> =
+        when (command) {
+            "record_start" -> {
+                val seconds =
+                    (args["maxDurationSec"] as? Number)?.toLong() ?: DEFAULT_MAX_DURATION_SEC
+                describe(recorder.start(seconds.coerceIn(1, MAX_DURATION_SEC) * 1000))
+            }
+
+            "record_stop" -> describe(recorder.stop())
+
+            "record_status" -> recorder.current()?.let { describe(it) } ?: mapOf("state" to "idle")
+
+            "record_read" -> read(args)
+
+            else -> throw AppStateCommandException("Unknown recording command '$command'")
         }
 
-        "record_stop" -> describe(recorder.stop())
-
-        "record_status" -> recorder.current()?.let { describe(it) } ?: mapOf("state" to "idle")
-
-        "record_read" -> read(args)
-
-        else -> throw AppStateCommandException("Unknown recording command '$command'")
-    }
-
-    private fun describe(recording: ScreenRecording): Map<String, Any?> = mapOf(
-        "state" to if (recording.isFinished) "finished" else "recording",
-        "recordingId" to recording.id,
-        "startedAt" to recording.startedAtMs,
-        "durationMs" to (recording.durationMs ?: (clockMs() - recording.startedAtMs).coerceAtLeast(0)),
-        "maxDurationMs" to recording.maxDurationMs,
-        "width" to recording.width,
-        "height" to recording.height,
-        "stopReason" to recording.stopReason,
-        // The file is still being written while recording.
-        "bytes" to if (recording.isFinished) recording.file.length() else null,
-    )
+    private fun describe(recording: ScreenRecording): Map<String, Any?> =
+        mapOf(
+            "state" to if (recording.isFinished) "finished" else "recording",
+            "recordingId" to recording.id,
+            "startedAt" to recording.startedAtMs,
+            "durationMs" to
+                (recording.durationMs ?: (clockMs() - recording.startedAtMs).coerceAtLeast(0)),
+            "maxDurationMs" to recording.maxDurationMs,
+            "width" to recording.width,
+            "height" to recording.height,
+            "stopReason" to recording.stopReason,
+            // The file is still being written while recording.
+            "bytes" to if (recording.isFinished) recording.file.length() else null,
+        )
 
     private fun read(args: Map<String, Any?>): Map<String, Any?> {
-        val recording = recorder.current()?.takeIf { it.isFinished }
-            ?: throw AppStateCommandException("There is no finished recording to read; run record_stop first.")
+        val recording =
+            recorder.current()?.takeIf { it.isFinished }
+                ?: throw AppStateCommandException(
+                    "There is no finished recording to read; run record_stop first.",
+                )
         val wantedId = args["recordingId"] as? String
         if (wantedId != null && wantedId != recording.id) {
-            throw AppStateCommandException("Recording '$wantedId' is gone; a newer one replaced it.")
+            throw AppStateCommandException(
+                "Recording '$wantedId' is gone; a newer one replaced it.",
+            )
         }
         val total = recording.file.length()
         val offset = ((args["offset"] as? Number)?.toLong() ?: 0L).coerceIn(0, total)
-        val wanted = ((args["length"] as? Number)?.toInt() ?: MAX_CHUNK_BYTES).coerceIn(1, MAX_CHUNK_BYTES)
+        val wanted =
+            ((args["length"] as? Number)?.toInt() ?: MAX_CHUNK_BYTES).coerceIn(1, MAX_CHUNK_BYTES)
         val chunk = ByteArray(minOf(wanted.toLong(), total - offset).toInt())
         RandomAccessFile(recording.file, "r").use { input ->
             input.seek(offset)

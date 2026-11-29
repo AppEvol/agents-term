@@ -29,9 +29,9 @@ import androidx.compose.ui.unit.dp
  */
 
 /**
- * One line's piece of an inline code chip, in the text's coordinates. A chip that wraps is cut
- * flat where the line breaks ([openStart], [openEnd]) and rounded only at its real ends, so the
- * pieces read as one span that continues on the next line.
+ * One line's piece of an inline code chip, in the text's coordinates. A chip that wraps is cut flat
+ * where the line breaks ([openStart], [openEnd]) and rounded only at its real ends, so the pieces
+ * read as one span that continues on the next line.
  */
 internal data class CodeChip(val rect: Rect, val openStart: Boolean, val openEnd: Boolean)
 
@@ -42,8 +42,8 @@ private const val CODE_DESCENT = 0.3f
 /**
  * The chips for every inline code span in [layout]. [codeFontSizePx] is the code's font size.
  *
- * Ranges come from the layout's own text, so a layout that is one frame behind the latest
- * streamed text can never be indexed out of bounds.
+ * Ranges come from the layout's own text, so a layout that is one frame behind the latest streamed
+ * text can never be indexed out of bounds.
  */
 internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): List<CodeChip> {
     val text = layout.layoutInput.text
@@ -61,12 +61,13 @@ internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): L
             val baseline = layout.getLineBaseline(line)
             chips.add(
                 CodeChip(
-                    rect = Rect(
-                        left = minOf(first.left, last.left),
-                        top = baseline - codeFontSizePx * CODE_ASCENT,
-                        right = maxOf(first.right, last.right),
-                        bottom = baseline + codeFontSizePx * CODE_DESCENT,
-                    ),
+                    rect =
+                        Rect(
+                            left = minOf(first.left, last.left),
+                            top = baseline - codeFontSizePx * CODE_ASCENT,
+                            right = maxOf(first.right, last.right),
+                            bottom = baseline + codeFontSizePx * CODE_DESCENT,
+                        ),
                     openStart = from > range.start,
                     openEnd = to < range.end,
                 ),
@@ -99,9 +100,11 @@ internal fun MarkdownInlineText(
     textAlign: TextAlign = TextAlign.Start,
 ) {
     val inlineCache = LocalInlineTextCache.current
-    val built = remember(inlineCache, content, style.inline) {
-        inlineCache?.getOrBuild(content, style.inline) ?: buildInlineTextWithMeta(content, style.inline)
-    }
+    val built =
+        remember(inlineCache, content, style.inline) {
+            inlineCache?.getOrBuild(content, style.inline)
+                ?: buildInlineTextWithMeta(content, style.inline)
+        }
     if (!built.hasCode) {
         Text(
             text = built.text,
@@ -122,35 +125,36 @@ internal fun MarkdownInlineText(
         color = style.textColor,
         textAlign = textAlign,
         onTextLayout = { result -> chipCache.update(result, codeFontSizePx) },
-        modifier = modifier.drawBehind {
-            val chips = chipCache.chips
-            if (chips.isEmpty()) return@drawBehind
-            val radius = CornerRadius(4.dp.toPx())
-            val flat = CornerRadius.Zero
-            for (chip in chips) {
-                if (!chip.openStart && !chip.openEnd) {
-                    drawRoundRect(
-                        color = style.codeBackground,
-                        topLeft = chip.rect.topLeft,
-                        size = chip.rect.size,
-                        cornerRadius = radius,
-                    )
-                } else {
-                    val start = if (chip.openStart) flat else radius
-                    val end = if (chip.openEnd) flat else radius
-                    path.rewind()
-                    path.addRoundRect(
-                        RoundRect(
-                            rect = chip.rect,
-                            topLeft = start,
-                            bottomLeft = start,
-                            topRight = end,
-                            bottomRight = end,
-                        ),
-                    )
-                    drawPath(path, style.codeBackground)
+        modifier =
+            modifier.drawBehind {
+                val chips = chipCache.chips
+                if (chips.isEmpty()) return@drawBehind
+                val radius = CornerRadius(4.dp.toPx())
+                val flat = CornerRadius.Zero
+                for (chip in chips) {
+                    if (!chip.openStart && !chip.openEnd) {
+                        drawRoundRect(
+                            color = style.codeBackground,
+                            topLeft = chip.rect.topLeft,
+                            size = chip.rect.size,
+                            cornerRadius = radius,
+                        )
+                    } else {
+                        val start = if (chip.openStart) flat else radius
+                        val end = if (chip.openEnd) flat else radius
+                        path.rewind()
+                        path.addRoundRect(
+                            RoundRect(
+                                rect = chip.rect,
+                                topLeft = start,
+                                bottomLeft = start,
+                                topRight = end,
+                                bottomRight = end,
+                            ),
+                        )
+                        drawPath(path, style.codeBackground)
+                    }
                 }
-            }
-        },
+            },
     )
 }

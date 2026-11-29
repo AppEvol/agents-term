@@ -27,7 +27,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** Wire format, HTTP API, and repository tests for Shell exit codes, interactive stdin, and createTab errors. */
+/**
+ * Wire format, HTTP API, and repository tests for Shell exit codes, interactive stdin, and
+ * createTab errors.
+ */
 class ShellApiAndModelTest {
 
     private val server = MockWebServer()
@@ -37,7 +40,8 @@ class ShellApiAndModelTest {
     @Before
     fun setUp() {
         server.start()
-        config = ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
+        config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
     }
 
     @After
@@ -47,21 +51,24 @@ class ShellApiAndModelTest {
 
     @Test
     fun chatMessageDeserializesExitCodeZeroNonZeroAndAbsent() {
-        val okMsg = decodeAgentsTermJson<ChatMessage>(
-            """{"id":"m_ok","tabId":"t_sh","role":"assistant","text":"","status":"complete","exitCode":0}""",
-        )
+        val okMsg =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m_ok","tabId":"t_sh","role":"assistant","text":"","status":"complete","exitCode":0}""",
+            )
         assertEquals(0, okMsg.exitCode)
         assertEquals(okMsg, decodeAgentsTermJson<ChatMessage>(encodeAgentsTermJson(okMsg)))
 
-        val errMsg = decodeAgentsTermJson<ChatMessage>(
-            """{"id":"m_err","tabId":"t_sh","role":"assistant","text":"","status":"error","error":"Exited with code 1","exitCode":1}""",
-        )
+        val errMsg =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m_err","tabId":"t_sh","role":"assistant","text":"","status":"error","error":"Exited with code 1","exitCode":1}""",
+            )
         assertEquals(1, errMsg.exitCode)
         assertEquals("Exited with code 1", errMsg.error)
 
-        val legacyMsg = decodeAgentsTermJson<ChatMessage>(
-            """{"id":"m_legacy","tabId":"t_sh","role":"assistant","text":"hello","status":"complete"}""",
-        )
+        val legacyMsg =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m_legacy","tabId":"t_sh","role":"assistant","text":"hello","status":"complete"}""",
+            )
         assertNull(legacyMsg.exitCode)
     }
 
@@ -95,19 +102,21 @@ class ShellApiAndModelTest {
             decodeAgentsTermJson<SendStdinRequest>(eofReq.body.readUtf8()),
         )
 
-        val err = assertThrows(HttpStatusException::class.java) {
-            runBlocking { api.sendStdin(config, "tab_sh", data = "late\n", eof = false) }
-        }
+        val err =
+            assertThrows(HttpStatusException::class.java) {
+                runBlocking { api.sendStdin(config, "tab_sh", data = "late\n", eof = false) }
+            }
         assertEquals(409, err.statusCode)
         assertEquals("No running shell command accepts stdin", err.message)
     }
 
     @Test
     fun repositorySurfacesCreateTabAndSendStdinErrors() = runBlocking {
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemoryConnectionSettings(config),
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemoryConnectionSettings(config),
+            )
 
         server.enqueue(
             MockResponse()
@@ -116,7 +125,10 @@ class ShellApiAndModelTest {
         )
         val createRes = repo.createTab(CreateTabRequest(agent = "shell", cwd = "/bad/path"))
         assertTrue(createRes.isFailure)
-        assertEquals("Working directory does not exist: /bad/path", createRes.exceptionOrNull()?.message)
+        assertEquals(
+            "Working directory does not exist: /bad/path",
+            createRes.exceptionOrNull()?.message,
+        )
         assertEquals("Working directory does not exist: /bad/path", repo.state.value.bannerMessage)
         assertTrue(repo.state.value.tabs.isEmpty())
 
@@ -133,10 +145,11 @@ class ShellApiAndModelTest {
 
     @Test
     fun newTabControllerKeepsSheetOpenAndSurfacesErrorUntilClearedOrSucceeded() = runBlocking {
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemoryConnectionSettings(config),
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemoryConnectionSettings(config),
+            )
         val controller = NewTabController(repo = repo, scope = this)
         var createdCount = 0
 
@@ -152,9 +165,10 @@ class ShellApiAndModelTest {
             title = null,
             onCreated = { createdCount++ },
         )
-        val surfacedError = withTimeout(5_000L) {
-            controller.error.first { it != null }
-        }
+        val surfacedError =
+            withTimeout(5_000L) {
+                controller.error.first { it != null }
+            }
         withTimeout(5_000L) {
             controller.isCreating.first { !it }
         }
@@ -165,9 +179,10 @@ class ShellApiAndModelTest {
         assertNull(controller.error.value)
 
         server.enqueue(
-            MockResponse().setBody(
-                """{"tab":{"id":"tab_ok","title":"Shell","agent":"shell","cwd":"/home/ned","status":"idle"}}""",
-            ),
+            MockResponse()
+                .setBody(
+                    """{"tab":{"id":"tab_ok","title":"Shell","agent":"shell","cwd":"/home/ned","status":"idle"}}""",
+                ),
         )
         val created = CompletableDeferred<Unit>()
         controller.createTab(

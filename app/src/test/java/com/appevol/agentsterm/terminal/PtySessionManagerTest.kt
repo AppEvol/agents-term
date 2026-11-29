@@ -2,6 +2,11 @@ package com.appevol.agentsterm.terminal
 
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugRecorder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -17,16 +22,11 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
- * End-to-end JVM tests for [PtyTabSession] over a real [MockWebServer] WebSocket:
- * sequenced replay, outbound reply suppression during replay, live DSR replies,
- * reconnect resume, post-replay resize, and privacy (raw input never enters DebugRecorder).
+ * End-to-end JVM tests for [PtyTabSession] over a real [MockWebServer] WebSocket: sequenced replay,
+ * outbound reply suppression during replay, live DSR replies, reconnect resume, post-replay resize,
+ * and privacy (raw input never enters DebugRecorder).
  */
 class PtySessionManagerTest {
     private lateinit var server: MockWebServer
@@ -67,48 +67,52 @@ class PtySessionManagerTest {
         var serverSocket: WebSocket? = null
 
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        serverSocket = webSocket
-                        // Daemon reports 50x12 while Android view later wants 80x24.
-                        val replayText = "REPLAY:\u001b[6nOK\r\n"
-                        val replayLen = replayText.encodeToByteArray().size.toLong()
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_1","cols":50,"rows":12,""" +
-                                """"baseSeq":0,"nextSeq":$replayLen,"replayFrom":0,"truncated":false,"running":true}""",
-                        )
-                        // Replayed output includes a DSR query (\x1b[6n) which MUST NOT trigger a reply!
-                        webSocket.send(packOutput(0L, replayText))
-                        webSocket.send("""{"type":"replay_end","seq":$replayLen}""")
-                        serverOpened.countDown()
-                    }
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            // Daemon reports 50x12 while Android view later wants 80x24.
+                            val replayText = "REPLAY:\u001b[6nOK\r\n"
+                            val replayLen = replayText.encodeToByteArray().size.toLong()
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_1","cols":50,"rows":12,""" +
+                                    """"baseSeq":0,"nextSeq":$replayLen,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            // Replayed output includes a DSR query (\x1b[6n) which MUST NOT trigger
+                            // a reply!
+                            webSocket.send(packOutput(0L, replayText))
+                            webSocket.send("""{"type":"replay_end","seq":$replayLen}""")
+                            serverOpened.countDown()
+                        }
 
-                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                        receivedBinaries.add(bytes.utf8())
-                    }
+                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                            receivedBinaries.add(bytes.utf8())
+                        }
 
-                    override fun onMessage(webSocket: WebSocket, text: String) {
-                        receivedTexts.add(text)
-                    }
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            receivedTexts.add(text)
+                        }
 
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        webSocket.close(1000, null)
-                    }
-                },
-            ),
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
         )
 
         val recorder = DebugRecorder()
-        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
-        val session = PtyTabSession(
-            tabId = "tab_pty_1",
-            initialConfig = config,
-            initialPalette = TerminalThemePalette.Dark,
-            socketClient = OkHttpPtySocketClient(),
-            debugRecorder = recorder,
-            frameFlushIntervalMs = 5L,
-        )
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_1",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                debugRecorder = recorder,
+                frameFlushIntervalMs = 5L,
+            )
 
         try {
             session.resize(cols = 80, rows = 24)
@@ -121,22 +125,37 @@ class PtySessionManagerTest {
                     session.uiState.value.frame?.toPlainText()?.contains("REPLAY:OK") == true
             }
 
-            // Replay DSR must NOT have produced any binary reply, while post-replay resize WAS sent.
-            assertTrue("Expected no WRITE_PTY reply during replay, got $receivedBinaries", receivedBinaries.isEmpty())
-            waitUntil { receivedTexts.any { it.contains("\"type\":\"resize\"") && it.contains("\"cols\":80") } }
+            // Replay DSR must NOT have produced any binary reply, while post-replay resize WAS
+            // sent.
+            assertTrue(
+                "Expected no WRITE_PTY reply during replay, got $receivedBinaries",
+                receivedBinaries.isEmpty(),
+            )
+            waitUntil {
+                receivedTexts.any {
+                    it.contains("\"type\":\"resize\"") && it.contains("\"cols\":80")
+                }
+            }
 
             // Now send a live DSR query after replay_end -> MUST reply with CSI row;col R.
             serverSocket!!.send(packOutput(15L, "\u001b[6n"))
             waitUntil { receivedBinaries.any { it.startsWith("\u001b[") && it.endsWith("R") } }
 
-            // Send a disposable secret as raw user input; verify server receives it and DebugRecorder NEVER records it.
+            // Send a disposable secret as raw user input; verify server receives it and
+            // DebugRecorder NEVER records it.
             val secret = "s3cr3t-p4ss-141"
             session.sendText("$secret\n")
             waitUntil { receivedBinaries.any { it.contains(secret) } }
 
             val allDebugText = recorder.toNdjson()
-            assertFalse("Raw PTY input must never appear in debug logs", allDebugText.contains(secret))
-            assertFalse("Bearer token must never appear in debug logs", allDebugText.contains("tok_test"))
+            assertFalse(
+                "Raw PTY input must never appear in debug logs",
+                allDebugText.contains(secret),
+            )
+            assertFalse(
+                "Bearer token must never appear in debug logs",
+                allDebugText.contains("tok_test"),
+            )
         } finally {
             session.close()
             serverSocket?.close(1000, null)
@@ -151,56 +170,60 @@ class PtySessionManagerTest {
         var secondSocket: WebSocket? = null
 
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        firstSocket = webSocket
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_abc","cols":80,"rows":24,""" +
-                                """"baseSeq":0,"nextSeq":5,"replayFrom":0,"truncated":false,"running":true}""",
-                        )
-                        webSocket.send(packOutput(0L, "HELLO"))
-                        webSocket.send("""{"type":"replay_end","seq":5}""")
-                        firstOpened.countDown()
-                    }
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            firstSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_abc","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":5,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send(packOutput(0L, "HELLO"))
+                            webSocket.send("""{"type":"replay_end","seq":5}""")
+                            firstOpened.countDown()
+                        }
 
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        webSocket.close(1000, null)
-                    }
-                },
-            ),
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
         )
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        secondSocket = webSocket
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_abc","cols":80,"rows":24,""" +
-                                """"baseSeq":0,"nextSeq":11,"replayFrom":5,"truncated":false,"running":true}""",
-                        )
-                        webSocket.send(packOutput(5L, " WORLD"))
-                        webSocket.send("""{"type":"replay_end","seq":11}""")
-                        secondOpened.countDown()
-                    }
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            secondSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_abc","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":11,"replayFrom":5,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send(packOutput(5L, " WORLD"))
+                            webSocket.send("""{"type":"replay_end","seq":11}""")
+                            secondOpened.countDown()
+                        }
 
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        webSocket.close(1000, null)
-                    }
-                },
-            ),
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
         )
 
-        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
-        val session = PtyTabSession(
-            tabId = "tab_pty_2",
-            initialConfig = config,
-            initialPalette = TerminalThemePalette.Dark,
-            socketClient = OkHttpPtySocketClient(),
-            frameFlushIntervalMs = 5L,
-            reconnectBaseDelayMs = 50L,
-            reconnectMaxDelayMs = 100L,
-        )
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_2",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 5L,
+                reconnectBaseDelayMs = 50L,
+                reconnectMaxDelayMs = 100L,
+            )
 
         try {
             session.connect()
@@ -214,10 +237,18 @@ class PtySessionManagerTest {
             firstSocket!!.close(1011, "network blip")
             assertTrue("Expected automatic reconnect", secondOpened.await(5, TimeUnit.SECONDS))
             val req2 = server.takeRequest(5, TimeUnit.SECONDS)!!
-            assertTrue("Expected afterSeq=5 on reconnect, got ${req2.path}", req2.path!!.contains("afterSeq=5"))
-            assertTrue("Expected sessionId=sess_abc on reconnect, got ${req2.path}", req2.path!!.contains("sessionId=sess_abc"))
+            assertTrue(
+                "Expected afterSeq=5 on reconnect, got ${req2.path}",
+                req2.path!!.contains("afterSeq=5"),
+            )
+            assertTrue(
+                "Expected sessionId=sess_abc on reconnect, got ${req2.path}",
+                req2.path!!.contains("sessionId=sess_abc"),
+            )
 
-            waitUntil { session.uiState.value.frame?.toPlainText()?.contains("HELLO WORLD") == true }
+            waitUntil {
+                session.uiState.value.frame?.toPlainText()?.contains("HELLO WORLD") == true
+            }
             assertEquals(11L, session.uiState.value.appliedSeq)
         } finally {
             session.close()
@@ -229,27 +260,30 @@ class PtySessionManagerTest {
     fun serverErrorFramePreservesErrorWithoutReconnectLoop() {
         val opened = CountDownLatch(1)
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        webSocket.send("""{"type":"error","error":"PTY spawn failed"}""")
-                        webSocket.close(1000, "spawn error")
-                        opened.countDown()
-                    }
-                },
-            ),
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send("""{"type":"error","error":"PTY spawn failed"}""")
+                            webSocket.close(1000, "spawn error")
+                            opened.countDown()
+                        }
+                    },
+                ),
         )
 
-        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
-        val session = PtyTabSession(
-            tabId = "tab_pty_err",
-            initialConfig = config,
-            initialPalette = TerminalThemePalette.Dark,
-            socketClient = OkHttpPtySocketClient(),
-            frameFlushIntervalMs = 5L,
-            reconnectBaseDelayMs = 30L,
-            reconnectMaxDelayMs = 60L,
-        )
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_err",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 5L,
+                reconnectBaseDelayMs = 30L,
+                reconnectMaxDelayMs = 60L,
+            )
 
         try {
             session.connect()
@@ -272,15 +306,17 @@ class PtySessionManagerTest {
     fun httpNotFoundUpgradeIsNonRetryableError() {
         server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
 
-        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
-        val session = PtyTabSession(
-            tabId = "tab_pty_404",
-            initialConfig = config,
-            initialPalette = TerminalThemePalette.Dark,
-            socketClient = OkHttpPtySocketClient(),
-            reconnectBaseDelayMs = 30L,
-            reconnectMaxDelayMs = 60L,
-        )
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_404",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                reconnectBaseDelayMs = 30L,
+                reconnectMaxDelayMs = 60L,
+            )
 
         try {
             session.connect()
@@ -301,64 +337,69 @@ class PtySessionManagerTest {
         val secondTexts = CopyOnWriteArrayList<String>()
 
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_dead","cols":80,"rows":24,""" +
-                                """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":false,"exitCode":0}""",
-                        )
-                        webSocket.send("""{"type":"replay_end","seq":0}""")
-                        webSocket.close(1000, "idle exit")
-                    }
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_dead","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":false,"exitCode":0}""",
+                            )
+                            webSocket.send("""{"type":"replay_end","seq":0}""")
+                            webSocket.close(1000, "idle exit")
+                        }
 
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                        firstClosed.countDown()
-                    }
-                },
-            ),
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                            firstClosed.countDown()
+                        }
+                    },
+                ),
         )
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        secondSocket = webSocket
-                        // Daemon initially reattaches to the old exited session before reading client restart.
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_dead","cols":80,"rows":24,""" +
-                                """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":false,"exitCode":0}""",
-                        )
-                        webSocket.send("""{"type":"replay_end","seq":0}""")
-                    }
-
-                    override fun onMessage(webSocket: WebSocket, text: String) {
-                        secondTexts.add(text)
-                        if (text.contains("\"type\":\"restart\"")) {
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            secondSocket = webSocket
+                            // Daemon initially reattaches to the old exited session before reading
+                            // client restart.
                             webSocket.send(
-                                """{"type":"ready","sessionId":"sess_fresh","cols":80,"rows":24,""" +
-                                    """"baseSeq":0,"nextSeq":5,"replayFrom":0,"truncated":true,"running":true}""",
+                                """{"type":"ready","sessionId":"sess_dead","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":false,"exitCode":0}""",
                             )
-                            webSocket.send(packOutput(0L, "FRESH"))
-                            webSocket.send("""{"type":"replay_end","seq":5}""")
-                            secondRestartReceived.countDown()
+                            webSocket.send("""{"type":"replay_end","seq":0}""")
                         }
-                    }
 
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        webSocket.close(1000, null)
-                    }
-                },
-            ),
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            secondTexts.add(text)
+                            if (text.contains("\"type\":\"restart\"")) {
+                                webSocket.send(
+                                    """{"type":"ready","sessionId":"sess_fresh","cols":80,"rows":24,""" +
+                                        """"baseSeq":0,"nextSeq":5,"replayFrom":0,"truncated":true,"running":true}""",
+                                )
+                                webSocket.send(packOutput(0L, "FRESH"))
+                                webSocket.send("""{"type":"replay_end","seq":5}""")
+                                secondRestartReceived.countDown()
+                            }
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
         )
 
-        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
-        val session = PtyTabSession(
-            tabId = "tab_pty_restart",
-            initialConfig = config,
-            initialPalette = TerminalThemePalette.Dark,
-            socketClient = OkHttpPtySocketClient(),
-            frameFlushIntervalMs = 5L,
-        )
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_restart",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 5L,
+            )
 
         try {
             session.connect()
@@ -368,7 +409,10 @@ class PtySessionManagerTest {
             Thread.sleep(60)
 
             session.restart()
-            assertTrue("Expected restart payload on reconnect", secondRestartReceived.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Expected restart payload on reconnect",
+                secondRestartReceived.await(5, TimeUnit.SECONDS),
+            )
             assertTrue(secondTexts.any { it.contains("\"type\":\"restart\"") })
             waitUntil {
                 session.uiState.value.connectionState == PtyConnectionState.CONNECTED &&
@@ -386,23 +430,24 @@ class PtySessionManagerTest {
         val opened = CountDownLatch(1)
         val closed = CountDownLatch(1)
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_old","cols":80,"rows":24,""" +
-                                """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":true}""",
-                        )
-                        webSocket.send("""{"type":"replay_end","seq":0}""")
-                        opened.countDown()
-                    }
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_old","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send("""{"type":"replay_end","seq":0}""")
+                            opened.countDown()
+                        }
 
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        webSocket.close(1000, null)
-                        closed.countDown()
-                    }
-                },
-            ),
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                            closed.countDown()
+                        }
+                    },
+                ),
         )
 
         val manager = PtySessionManager(socketClient = OkHttpPtySocketClient())
@@ -416,7 +461,10 @@ class PtySessionManagerTest {
 
             // Switching server host/port closes the old session instead of reconnecting it.
             manager.updateConfig(cfgB)
-            assertTrue("Expected old PTY WebSocket to close on server switch", closed.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Expected old PTY WebSocket to close on server switch",
+                closed.await(5, TimeUnit.SECONDS),
+            )
 
             val newSession = manager.getOrCreate("tab_switch", cfgB, TerminalThemePalette.Dark)
             assertNotSame(oldSession, newSession)
@@ -432,36 +480,39 @@ class PtySessionManagerTest {
         var serverSocket: WebSocket? = null
 
         server.enqueue(
-            MockResponse().withWebSocketUpgrade(
-                object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) {
-                        serverSocket = webSocket
-                        webSocket.send(
-                            """{"type":"ready","sessionId":"sess_ctrl","cols":80,"rows":24,""" +
-                                """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":true}""",
-                        )
-                        webSocket.send("""{"type":"replay_end","seq":0}""")
-                        opened.countDown()
-                    }
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_ctrl","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send("""{"type":"replay_end","seq":0}""")
+                            opened.countDown()
+                        }
 
-                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                        receivedBytes.add(bytes.toByteArray())
-                    }
+                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                            receivedBytes.add(bytes.toByteArray())
+                        }
 
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                        webSocket.close(1000, null)
-                    }
-                },
-            ),
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
         )
 
-        val config = ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
-        val session = PtyTabSession(
-            tabId = "tab_pty_ctrl",
-            initialConfig = config,
-            initialPalette = TerminalThemePalette.Dark,
-            socketClient = OkHttpPtySocketClient(),
-        )
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_ctrl",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+            )
 
         try {
             session.connect()

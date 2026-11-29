@@ -85,7 +85,8 @@ internal fun WorkspaceModalHost(
         null -> Unit
 
         WorkspaceModal.RecentlyClosed -> {
-            val isRefreshingClosedTabs by viewModel.isRefreshingClosedTabs.collectAsStateWithLifecycle()
+            val isRefreshingClosedTabs by
+                viewModel.isRefreshingClosedTabs.collectAsStateWithLifecycle()
             val revivingTabId by viewModel.revivingTabId.collectAsStateWithLifecycle()
             RecentlyClosedTabsSheet(
                 closedTabs = state.closedTabs,
@@ -118,15 +119,18 @@ internal fun WorkspaceModalHost(
                 ptySupported = state.serverInfo?.supportsPtyShell == true,
                 createError = createTabError,
                 isCreating = isCreatingTab,
-                defaultCwd = resolvePreferredNewTabCwd(
-                    lastCwd = state.lastCwd,
-                    activeTabCwd = state.activeTab?.cwd,
-                    homeCwd = state.serverInfo?.defaultCwd,
-                ),
+                defaultCwd =
+                    resolvePreferredNewTabCwd(
+                        lastCwd = state.lastCwd,
+                        activeTabCwd = state.activeTab?.cwd,
+                        homeCwd = state.serverInfo?.defaultCwd,
+                    ),
                 defaultSystemPromptForMode = { mode ->
                     resolveDefaultSystemPrompt(state.serverInfo, permissionMode = mode)
                 },
-                onLoadInitialDirectories = { path -> viewModel.newTabController.loadInitialDirectories(path) },
+                onLoadInitialDirectories = { path ->
+                    viewModel.newTabController.loadInitialDirectories(path)
+                },
                 onLoadDirectories = { path -> viewModel.newTabController.loadDirectories(path) },
                 onDismiss = {
                     viewModel.newTabController.clearError()
@@ -154,10 +158,12 @@ internal fun WorkspaceModalHost(
             val current = state.activeTab
             if (current != null && current.agent != "shell") {
                 val isRefreshingModels by viewModel.isRefreshingModels.collectAsStateWithLifecycle()
-                val usageByAgent by viewModel.usageController.usageByAgent.collectAsStateWithLifecycle()
-                val (models, defaultModel) = remember(current.agent, state.serverInfo?.agents) {
-                    resolveAgentModelCatalog(current.agent, state.serverInfo?.agents.orEmpty())
-                }
+                val usageByAgent by
+                    viewModel.usageController.usageByAgent.collectAsStateWithLifecycle()
+                val (models, defaultModel) =
+                    remember(current.agent, state.serverInfo?.agents) {
+                        resolveAgentModelCatalog(current.agent, state.serverInfo?.agents.orEmpty())
+                    }
                 ModelPickerSheet(
                     throughput = rememberThroughputLabels(state.throughput, current.agent),
                     agentLabel = current.agentLabel,
@@ -171,7 +177,9 @@ internal fun WorkspaceModalHost(
                         onDismiss()
                         viewModel.openDaemonUpdate()
                     },
-                    onRefresh = { viewModel.refreshModelsForAgent(current.agent, forceRefresh = true) },
+                    onRefresh = {
+                        viewModel.refreshModelsForAgent(current.agent, forceRefresh = true)
+                    },
                     onSelectModel = { chosenModel ->
                         onDismiss()
                         viewModel.updateTabModel(current.id, chosenModel) {
@@ -217,10 +225,11 @@ internal fun WorkspaceModalHost(
         WorkspaceModal.SystemPrompt -> {
             val current = state.activeTab
             if (current != null && current.agent != "shell") {
-                val tabDefaultPrompt = resolveDefaultSystemPrompt(
-                    state.serverInfo,
-                    permissionMode = current.permissionMode,
-                )
+                val tabDefaultPrompt =
+                    resolveDefaultSystemPrompt(
+                        state.serverInfo,
+                        permissionMode = current.permissionMode,
+                    )
                 SystemPromptDialog(
                     tab = current,
                     tabDefaultPrompt = tabDefaultPrompt,
@@ -284,7 +293,8 @@ internal fun WorkspaceModalHost(
 
         is WorkspaceModal.ArtifactViewer -> {
             val activeArtifacts by viewModel.activeArtifacts.collectAsStateWithLifecycle()
-            val latestArtifact = activeArtifacts.firstOrNull { it.id == modal.artifact.id } ?: modal.artifact
+            val latestArtifact =
+                activeArtifacts.firstOrNull { it.id == modal.artifact.id } ?: modal.artifact
             val resolvedTabId = latestArtifact.tabId.ifBlank { state.activeTab?.id.orEmpty() }
             var showShareSheet by remember(modal.artifact.id) { mutableStateOf(false) }
 
@@ -302,7 +312,9 @@ internal fun WorkspaceModalHost(
                     artifact = latestArtifact,
                     gistPublishAvailable = state.serverInfo?.supportsGistPublish == true,
                     loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact) },
-                    onPublishGist = { viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id) },
+                    onPublishGist = {
+                        viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id)
+                    },
                     onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     onDismiss = { showShareSheet = false },
                 )
@@ -311,14 +323,17 @@ internal fun WorkspaceModalHost(
 
         is WorkspaceModal.ArtifactShare -> {
             val activeArtifacts by viewModel.activeArtifacts.collectAsStateWithLifecycle()
-            val latestArtifact = activeArtifacts.firstOrNull { it.id == modal.artifact.id } ?: modal.artifact
+            val latestArtifact =
+                activeArtifacts.firstOrNull { it.id == modal.artifact.id } ?: modal.artifact
             val resolvedTabId = latestArtifact.tabId.ifBlank { state.activeTab?.id.orEmpty() }
 
             HtmlArtifactShareSheet(
                 artifact = latestArtifact,
                 gistPublishAvailable = state.serverInfo?.supportsGistPublish == true,
                 loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact) },
-                onPublishGist = { viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id) },
+                onPublishGist = {
+                    viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id)
+                },
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 onDismiss = onDismiss,
             )
@@ -354,7 +369,9 @@ private fun RenameTabDialog(
                         onDismiss()
                     }
                 },
-            ) { Text(stringResource(R.string.action_save)) }
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
         },
         dismissButton = {
             ThemedTextButton(onClick = onDismiss) {
@@ -370,12 +387,13 @@ private fun PermissionModeDialog(
     onSelectMode: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val modes = listOf(
-        "full-access" to "Full Access (auto-approve tools)",
-        "accept-edits" to "Accept Edits",
-        "plan" to "Plan Only (read-only)",
-        "default" to "Default / Ask",
-    )
+    val modes =
+        listOf(
+            "full-access" to "Full Access (auto-approve tools)",
+            "accept-edits" to "Accept Edits",
+            "plan" to "Plan Only (read-only)",
+            "default" to "Default / Ask",
+        )
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_permission_title)) },
@@ -385,15 +403,16 @@ private fun PermissionModeDialog(
                     val selected = currentMode == value
                     Surface(
                         shape = themedCorner(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(themedCorner(10.dp))
-                            .clickable { onSelectMode(value) },
+                        color =
+                            if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                        modifier =
+                            Modifier.fillMaxWidth().clip(themedCorner(10.dp)).clickable {
+                                onSelectMode(value)
+                            },
                     ) {
                         Text(
                             text = label,
@@ -420,20 +439,20 @@ private fun SystemPromptDialog(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var includePrompt by remember(tab.id, tab.systemPrompt) {
-        mutableStateOf(!tab.systemPrompt.isNullOrBlank())
-    }
-    var promptInput by remember(tab.id, tab.systemPrompt) {
-        mutableStateOf(tab.systemPrompt.orEmpty())
-    }
+    var includePrompt by
+        remember(tab.id, tab.systemPrompt) {
+            mutableStateOf(!tab.systemPrompt.isNullOrBlank())
+        }
+    var promptInput by
+        remember(tab.id, tab.systemPrompt) {
+            mutableStateOf(tab.systemPrompt.orEmpty())
+        }
     ThemedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_system_prompt_title)) },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -473,9 +492,7 @@ private fun SystemPromptDialog(
                         maxLines = 8,
                         shape = themedCorner(12.dp),
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edit_tab_system_prompt_input"),
+                        modifier = Modifier.fillMaxWidth().testTag("edit_tab_system_prompt_input"),
                     )
                     if (promptInput.trim() != tabDefaultPrompt.trim()) {
                         ThemedTextButton(
@@ -538,7 +555,8 @@ private fun QuickDebugDumpDialog(
                     if (screenshotBase64 != null) add("screenshot")
                     if (debugSettings.includeLogcat) add("logcat")
                     if (hasLastCrash) add("crash trace")
-                }.joinToString(" · ")
+                }
+                    .joinToString(" · ")
                 Text(
                     text = "Included: $summaryParts",
                     style = MaterialTheme.typography.labelSmall,
@@ -551,10 +569,10 @@ private fun QuickDebugDumpDialog(
                     minLines = 2,
                     maxLines = 4,
                     label = { Text(stringResource(R.string.settings_debug_note_label)) },
-                    placeholder = { Text(stringResource(R.string.settings_debug_note_placeholder)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("quick_debug_note_input"),
+                    placeholder = {
+                        Text(stringResource(R.string.settings_debug_note_placeholder))
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("quick_debug_note_input"),
                 )
             }
         },
@@ -564,13 +582,21 @@ private fun QuickDebugDumpDialog(
                 onClick = {
                     val note = noteInput.trim().ifBlank { null }
                     onDismiss()
-                    viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = screenshotBase64) { res ->
+                    viewModel.uploadDebugDumpToVm(
+                        note = note,
+                        screenshotBase64 = screenshotBase64,
+                    ) { res ->
                         scope.launch {
                             res.onSuccess { uploaded ->
-                                snackbarHostState.showSnackbar("Uploaded debug dump to ${uploaded.remoteDir}")
-                            }.onFailure { err ->
-                                snackbarHostState.showSnackbar(err.message ?: "Debug upload failed")
-                            }
+                                    snackbarHostState.showSnackbar(
+                                        "Uploaded debug dump to ${uploaded.remoteDir}",
+                                    )
+                                }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.message ?: "Debug upload failed",
+                                    )
+                                }
                         }
                     }
                 },
@@ -586,7 +612,11 @@ private fun QuickDebugDumpDialog(
                         val note = noteInput.trim().ifBlank { null }
                         onDismiss()
                         scope.launch {
-                            viewModel.createOfflineDebugZip(note = note, screenshotBase64 = screenshotBase64)
+                            viewModel
+                                .createOfflineDebugZip(
+                                    note = note,
+                                    screenshotBase64 = screenshotBase64,
+                                )
                                 .onSuccess { file ->
                                     runCatching { shareDebugBundleFile(context, file) }
                                 }

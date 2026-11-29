@@ -78,11 +78,12 @@ import kotlinx.coroutines.launch
 internal fun newTabButtonLabel(
     canCreateTab: Boolean,
     @StringRes action: Int = R.string.action_new_tab,
-): String = if (canCreateTab) {
-    stringResource(action)
-} else {
-    stringResource(R.string.tab_limit_reached, MAX_OPEN_TABS)
-}
+): String =
+    if (canCreateTab) {
+        stringResource(action)
+    } else {
+        stringResource(R.string.tab_limit_reached, MAX_OPEN_TABS)
+    }
 
 internal fun resolveCwdBasename(path: String): String {
     val trimmed = path.trim()
@@ -100,19 +101,21 @@ fun NewTabSheet(
     canCreateTab: Boolean,
     ptySupported: Boolean = false,
     defaultSystemPromptForMode: (String) -> String = { mode ->
-        if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT else DEFAULT_AGENT_SYSTEM_PROMPT
+        if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
+        else DEFAULT_AGENT_SYSTEM_PROMPT
     },
     onLoadDirectories: suspend (String?) -> Result<FsListResponse>,
     onDismiss: () -> Unit,
-    onCreate: (
-        agent: String,
-        cwd: String,
-        permissionMode: String,
-        title: String,
-        model: String?,
-        systemPrompt: String?,
-        shellMode: String?,
-    ) -> Unit,
+    onCreate:
+        (
+            agent: String,
+            cwd: String,
+            permissionMode: String,
+            title: String,
+            model: String?,
+            systemPrompt: String?,
+            shellMode: String?,
+        ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     createError: String? = null,
     isCreating: Boolean = false,
@@ -149,41 +152,44 @@ internal fun NewTabSheetContent(
     canCreateTab: Boolean,
     ptySupported: Boolean = false,
     defaultSystemPromptForMode: (String) -> String = { mode ->
-        if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT else DEFAULT_AGENT_SYSTEM_PROMPT
+        if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
+        else DEFAULT_AGENT_SYSTEM_PROMPT
     },
     onLoadDirectories: suspend (String?) -> Result<FsListResponse>,
-    onCreate: (
-        agent: String,
-        cwd: String,
-        permissionMode: String,
-        title: String,
-        model: String?,
-        systemPrompt: String?,
-        shellMode: String?,
-    ) -> Unit,
+    onCreate:
+        (
+            agent: String,
+            cwd: String,
+            permissionMode: String,
+            title: String,
+            model: String?,
+            systemPrompt: String?,
+            shellMode: String?,
+        ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
 ) {
-    val effectiveAgents = remember(agents) {
-        if (agents.isNotEmpty()) {
-            agents
-        } else {
-            listOf(
-                AvailableAgentInfo("agy", "Antigravity", "Antigravity CLI", "agy", true),
-                AvailableAgentInfo("claude", "Claude Code", "Claude CLI", "claude", true),
-                AvailableAgentInfo("codex", "Codex", "Codex CLI", "codex", true),
-                AvailableAgentInfo(
-                    "shell",
-                    "Shell",
-                    "Persistent bash (keeps directory, env vars, and stdin)",
-                    "bash",
-                    true,
-                ),
-            )
+    val effectiveAgents =
+        remember(agents) {
+            if (agents.isNotEmpty()) {
+                agents
+            } else {
+                listOf(
+                    AvailableAgentInfo("agy", "Antigravity", "Antigravity CLI", "agy", true),
+                    AvailableAgentInfo("claude", "Claude Code", "Claude CLI", "claude", true),
+                    AvailableAgentInfo("codex", "Codex", "Codex CLI", "codex", true),
+                    AvailableAgentInfo(
+                        "shell",
+                        "Shell",
+                        "Persistent bash (keeps directory, env vars, and stdin)",
+                        "bash",
+                        true,
+                    ),
+                )
+            }
         }
-    }
 
     val initialCwd = remember { defaultCwd }
     var selectedAgent by remember {
@@ -209,53 +215,59 @@ internal fun NewTabSheetContent(
     val scope = rememberCoroutineScope()
 
     fun setCwdWithEndSelection(path: String) {
-        cwdField = TextFieldValue(
-            text = path,
-            selection = TextRange(path.length),
-        )
+        cwdField =
+            TextFieldValue(
+                text = path,
+                selection = TextRange(path.length),
+            )
     }
 
     LaunchedEffect(initialCwd) {
         fsError = null
         val loader = onLoadInitialDirectories ?: onLoadDirectories
-        loader(initialCwd).onSuccess {
-            fsListing = it
-            setCwdWithEndSelection(it.path)
-            fsError = null
-        }.onFailure { err ->
-            fsError = err.message ?: err::class.java.simpleName
-        }
+        loader(initialCwd)
+            .onSuccess {
+                fsListing = it
+                setCwdWithEndSelection(it.path)
+                fsError = null
+            }
+            .onFailure { err ->
+                fsError = err.message ?: err::class.java.simpleName
+            }
     }
 
     fun browseTo(targetPath: String) {
         setCwdWithEndSelection(targetPath)
         fsError = null
         scope.launch {
-            onLoadDirectories(targetPath).onSuccess {
-                fsListing = it
-                setCwdWithEndSelection(it.path)
-                fsError = null
-            }.onFailure { err ->
-                fsError = err.message ?: err::class.java.simpleName
-            }
+            onLoadDirectories(targetPath)
+                .onSuccess {
+                    fsListing = it
+                    setCwdWithEndSelection(it.path)
+                    fsError = null
+                }
+                .onFailure { err ->
+                    fsError = err.message ?: err::class.java.simpleName
+                }
         }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text(
-            text = if (selectedAgent == "shell") {
-                stringResource(R.string.new_tab_shell_sheet_title)
-            } else {
-                stringResource(R.string.new_tab_sheet_title)
-            },
+            text =
+                if (selectedAgent == "shell") {
+                    stringResource(R.string.new_tab_shell_sheet_title)
+                } else {
+                    stringResource(R.string.new_tab_sheet_title)
+                },
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.testTag("new_tab_sheet_title"),
@@ -278,40 +290,51 @@ internal fun NewTabSheetContent(
                             val isSelected = selectedAgent == agent.type
                             Surface(
                                 shape = themedCorner(14.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
-                                },
-                                border = if (isSelected) {
-                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                } else {
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        if (selectedAgent != agent.type) {
-                                            selectedAgent = agent.type
-                                            selectedModel = null
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                border =
+                                    if (isSelected) {
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                    } else {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    },
+                                modifier =
+                                    Modifier.weight(1f)
+                                        .clickable {
+                                            if (selectedAgent != agent.type) {
+                                                selectedAgent = agent.type
+                                                selectedModel = null
+                                            }
                                         }
-                                    }
-                                    .testTag("agent_option_${agent.type}"),
+                                        .testTag("agent_option_${agent.type}"),
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Icon(
-                                        imageVector = when (agent.type) {
-                                            "agy" -> ImageVector.vectorResource(R.drawable.ic_antigravity)
-                                            "claude" -> ImageVector.vectorResource(R.drawable.ic_claudecode)
-                                            "codex" -> ImageVector.vectorResource(R.drawable.ic_codex)
-                                            else -> Icons.Rounded.Terminal
-                                        },
+                                        imageVector =
+                                            when (agent.type) {
+                                                "agy" ->
+                                                    ImageVector.vectorResource(
+                                                        R.drawable.ic_antigravity,
+                                                    )
+                                                "claude" ->
+                                                    ImageVector.vectorResource(
+                                                        R.drawable.ic_claudecode,
+                                                    )
+                                                "codex" ->
+                                                    ImageVector.vectorResource(R.drawable.ic_codex)
+                                                else -> Icons.Rounded.Terminal
+                                            },
                                         contentDescription = null,
-                                        tint = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        tint =
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Spacer(Modifier.height(6.dp))
@@ -328,11 +351,12 @@ internal fun NewTabSheetContent(
                                         fontFamily = MonoFontFamily,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = if (agent.available) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.error
-                                        },
+                                        color =
+                                            if (agent.available) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            },
                                     )
                                 }
                             }
@@ -373,25 +397,27 @@ internal fun NewTabSheetContent(
                 }
             }
             val shellInfo = effectiveAgents.firstOrNull { it.type == "shell" }
-            val shellDescription = if (isPtyMode) {
-                stringResource(R.string.new_tab_shell_pty_description)
-            } else {
-                shellInfo?.description?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.new_tab_shell_description_fallback)
-            }
-            val shellDetail = if (isPtyMode) {
-                stringResource(R.string.new_tab_shell_pty_capabilities_detail)
-            } else {
-                stringResource(R.string.new_tab_shell_capabilities_detail)
-            }
+            val shellDescription =
+                if (isPtyMode) {
+                    stringResource(R.string.new_tab_shell_pty_description)
+                } else {
+                    shellInfo?.description?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.new_tab_shell_description_fallback)
+                }
+            val shellDetail =
+                if (isPtyMode) {
+                    stringResource(R.string.new_tab_shell_pty_capabilities_detail)
+                } else {
+                    stringResource(R.string.new_tab_shell_capabilities_detail)
+                }
             Surface(
                 shape = themedCorner(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics(mergeDescendants = true) {}
-                    .testTag("new_tab_shell_description"),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("new_tab_shell_description"),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -402,9 +428,7 @@ internal fun NewTabSheetContent(
                         imageVector = Icons.Rounded.Terminal,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(18.dp),
+                        modifier = Modifier.padding(top = 2.dp).size(18.dp),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -443,10 +467,10 @@ internal fun NewTabSheetContent(
                         shape = themedCorner(8.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .widthIn(max = 180.dp)
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("new_tab_cwd_basename"),
+                        modifier =
+                            Modifier.widthIn(max = 180.dp)
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("new_tab_cwd_basename"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -480,13 +504,13 @@ internal fun NewTabSheetContent(
                     value = cwdField,
                     onValueChange = { cwdField = it },
                     singleLine = true,
-                    isError = !createError.isNullOrBlank() &&
-                        createError.contains("directory", ignoreCase = true),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("new_tab_cwd_input"),
+                    isError =
+                        !createError.isNullOrBlank() &&
+                            createError.contains("directory", ignoreCase = true),
+                    modifier = Modifier.weight(1f).testTag("new_tab_cwd_input"),
                     shape = themedCorner(12.dp),
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                    textStyle =
+                        MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
                 )
                 if (fsListing?.parent != null) {
                     IconButton(
@@ -538,16 +562,18 @@ internal fun NewTabSheetContent(
 
         // Model selector (coding agents only)
         if (selectedAgent != "shell") {
-            val (availableModels, defaultModel) = remember(selectedAgent, effectiveAgents) {
-                resolveAgentModelCatalog(selectedAgent, effectiveAgents)
-            }
-            val rates = rememberThroughputLabels(throughput, selectedAgent)
-            val defaultChipText = remember(defaultModel, availableModels) {
-                val defName = defaultModel?.let { defId ->
-                    availableModels.firstOrNull { it.id == defId }?.name ?: defId
+            val (availableModels, defaultModel) =
+                remember(selectedAgent, effectiveAgents) {
+                    resolveAgentModelCatalog(selectedAgent, effectiveAgents)
                 }
-                if (defName != null) "Default ($defName)" else "Default"
-            }
+            val rates = rememberThroughputLabels(throughput, selectedAgent)
+            val defaultChipText =
+                remember(defaultModel, availableModels) {
+                    val defName = defaultModel?.let { defId ->
+                        availableModels.firstOrNull { it.id == defId }?.name ?: defId
+                    }
+                    if (defName != null) "Default ($defName)" else "Default"
+                }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = stringResource(R.string.new_tab_model_label),
@@ -555,22 +581,32 @@ internal fun NewTabSheetContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ThemedFilterChip(
                         selected = selectedModel == null,
                         onClick = { selectedModel = null },
-                        label = { Text(listOfNotNull(defaultChipText, rates[defaultModel]).joinToString(" · "), maxLines = 1) },
+                        label = {
+                            Text(
+                                listOfNotNull(defaultChipText, rates[defaultModel])
+                                    .joinToString(" · "),
+                                maxLines = 1,
+                            )
+                        },
                         modifier = Modifier.testTag("new_tab_model_default"),
                     )
                     for (option in availableModels) {
                         ThemedFilterChip(
                             selected = selectedModel == option.id,
                             onClick = { selectedModel = option.id },
-                            label = { Text(listOfNotNull(option.name, rates[option.id]).joinToString(" · "), maxLines = 1) },
+                            label = {
+                                Text(
+                                    listOfNotNull(option.name, rates[option.id])
+                                        .joinToString(" · "),
+                                    maxLines = 1,
+                                )
+                            },
                             modifier = Modifier.testTag("new_tab_model_${option.id}"),
                         )
                     }
@@ -586,19 +622,21 @@ internal fun NewTabSheetContent(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                val modes = listOf(
-                    "full-access" to "Full Access",
-                    "accept-edits" to "Accept Edits",
-                    "plan" to "Plan Only",
-                    "default" to "Ask / Safe",
-                )
+                val modes =
+                    listOf(
+                        "full-access" to "Full Access",
+                        "accept-edits" to "Accept Edits",
+                        "plan" to "Plan Only",
+                        "default" to "Ask / Safe",
+                    )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((value, label) in modes) {
                         ThemedFilterChip(
                             selected = permissionMode == value,
                             onClick = {
                                 if (permissionMode != value) {
-                                    val prevDefault = defaultSystemPromptForMode(permissionMode).trim()
+                                    val prevDefault =
+                                        defaultSystemPromptForMode(permissionMode).trim()
                                     permissionMode = value
                                     if (systemPromptText.trim() == prevDefault) {
                                         systemPromptText = defaultSystemPromptForMode(value)
@@ -618,7 +656,8 @@ internal fun NewTabSheetContent(
             val activeDefaultSystemPrompt = defaultSystemPromptForMode(permissionMode)
             val trimmedPrompt = systemPromptText.trim()
             val isEmptyEffective = !includeSystemPrompt || trimmedPrompt.isEmpty()
-            val isDefaultPrompt = includeSystemPrompt && trimmedPrompt == activeDefaultSystemPrompt.trim()
+            val isDefaultPrompt =
+                includeSystemPrompt && trimmedPrompt == activeDefaultSystemPrompt.trim()
             Surface(
                 shape = themedCorner(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -641,11 +680,21 @@ internal fun NewTabSheetContent(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = when {
-                                    isEmptyEffective -> stringResource(R.string.new_tab_system_prompt_empty_hint)
-                                    isDefaultPrompt -> stringResource(R.string.new_tab_system_prompt_default_hint)
-                                    else -> stringResource(R.string.new_tab_system_prompt_custom_hint)
-                                },
+                                text =
+                                    when {
+                                        isEmptyEffective ->
+                                            stringResource(
+                                                R.string.new_tab_system_prompt_empty_hint,
+                                            )
+                                        isDefaultPrompt ->
+                                            stringResource(
+                                                R.string.new_tab_system_prompt_default_hint,
+                                            )
+                                        else ->
+                                            stringResource(
+                                                R.string.new_tab_system_prompt_custom_hint,
+                                            )
+                                    },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -676,19 +725,21 @@ internal fun NewTabSheetContent(
                                 modifier = Modifier.testTag("new_tab_system_prompt_toggle_editor"),
                             ) {
                                 Text(
-                                    text = if (showSystemPromptEditor) {
-                                        stringResource(R.string.new_tab_system_prompt_hide)
-                                    } else {
-                                        stringResource(R.string.new_tab_system_prompt_edit)
-                                    },
+                                    text =
+                                        if (showSystemPromptEditor) {
+                                            stringResource(R.string.new_tab_system_prompt_hide)
+                                        } else {
+                                            stringResource(R.string.new_tab_system_prompt_edit)
+                                        },
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Icon(
-                                    imageVector = if (showSystemPromptEditor) {
-                                        Icons.Rounded.ExpandLess
-                                    } else {
-                                        Icons.Rounded.ExpandMore
-                                    },
+                                    imageVector =
+                                        if (showSystemPromptEditor) {
+                                            Icons.Rounded.ExpandLess
+                                        } else {
+                                            Icons.Rounded.ExpandMore
+                                        },
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -714,9 +765,8 @@ internal fun NewTabSheetContent(
                                 maxLines = 7,
                                 shape = themedCorner(12.dp),
                                 textStyle = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("new_tab_system_prompt_input"),
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag("new_tab_system_prompt_input"),
                             )
                         }
                     }
@@ -730,9 +780,7 @@ internal fun NewTabSheetContent(
             label = { Text(stringResource(R.string.new_tab_name_label)) },
             placeholder = { Text(stringResource(R.string.new_tab_name_placeholder)) },
             singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("new_tab_name_input"),
+            modifier = Modifier.fillMaxWidth().testTag("new_tab_name_input"),
             shape = themedCorner(12.dp),
         )
 
@@ -741,10 +789,10 @@ internal fun NewTabSheetContent(
                 shape = themedCorner(12.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics(mergeDescendants = true) {}
-                    .testTag("new_tab_create_error"),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("new_tab_create_error"),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -768,18 +816,20 @@ internal fun NewTabSheetContent(
 
         ThemedButton(
             onClick = {
-                val effectiveSystemPrompt = if (selectedAgent == "shell") {
-                    null
-                } else if (includeSystemPrompt) {
-                    systemPromptText.trim()
-                } else {
-                    ""
-                }
-                val effectiveShellMode = if (selectedAgent == "shell" && ptySupported) {
-                    selectedShellMode
-                } else {
-                    null
-                }
+                val effectiveSystemPrompt =
+                    if (selectedAgent == "shell") {
+                        null
+                    } else if (includeSystemPrompt) {
+                        systemPromptText.trim()
+                    } else {
+                        ""
+                    }
+                val effectiveShellMode =
+                    if (selectedAgent == "shell" && ptySupported) {
+                        selectedShellMode
+                    } else {
+                        null
+                    }
                 onCreate(
                     selectedAgent,
                     cwdField.text.trim(),
@@ -791,18 +841,16 @@ internal fun NewTabSheetContent(
                 )
             },
             enabled = canCreateTab && !isCreating,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("create_tab_button"),
+            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("create_tab_button"),
             shape = themedCorner(14.dp),
         ) {
             Text(
-                text = if (isCreating) {
-                    stringResource(R.string.new_tab_creating_button)
-                } else {
-                    newTabButtonLabel(canCreateTab, R.string.new_tab_create_button)
-                },
+                text =
+                    if (isCreating) {
+                        stringResource(R.string.new_tab_creating_button)
+                    } else {
+                        newTabButtonLabel(canCreateTab, R.string.new_tab_create_button)
+                    },
                 fontWeight = FontWeight.SemiBold,
             )
         }

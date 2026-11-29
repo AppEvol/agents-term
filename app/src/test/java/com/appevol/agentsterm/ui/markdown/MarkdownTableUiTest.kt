@@ -25,25 +25,24 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36], qualifiers = "w448dp-h915dp-420dpi")
 class MarkdownTableUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     @Test
     fun markdownTableRelayoutsColumnsWhenParentWidthChanges() {
-        val markdown = """
+        val markdown =
+            """
             | Column One | Column Two |
             | --- | --- |
             | Alpha beta gamma delta | Epsilon zeta eta theta |
             | Iota kappa lambda mu | Nu xi omicron pi |
-        """.trimIndent()
+            """
+                .trimIndent()
         var containerWidth by mutableStateOf(420.dp)
 
         composeRule.setContent {
             AgentsTermTheme {
                 Box(
-                    modifier = Modifier
-                        .width(containerWidth)
-                        .testTag("table_container"),
+                    modifier = Modifier.width(containerWidth).testTag("table_container"),
                 ) {
                     MarkdownText(markdown = markdown)
                 }
@@ -51,12 +50,15 @@ class MarkdownTableUiTest {
         }
         composeRule.waitForIdle()
 
-        val wideBounds = composeRule.onNodeWithTag("table_container").fetchSemanticsNode().boundsInRoot
+        val wideBounds =
+            composeRule.onNodeWithTag("table_container").fetchSemanticsNode().boundsInRoot
 
-        // Narrow the parent container: cells must wrap into taller rows instead of keeping stale wide widths.
+        // Narrow the parent container: cells must wrap into taller rows instead of keeping stale
+        // wide widths.
         containerWidth = 220.dp
         composeRule.waitForIdle()
-        val narrowBounds = composeRule.onNodeWithTag("table_container").fetchSemanticsNode().boundsInRoot
+        val narrowBounds =
+            composeRule.onNodeWithTag("table_container").fetchSemanticsNode().boundsInRoot
         assertTrue(
             "Expected table height to increase when parent width narrows from 420dp to 220dp " +
                 "(wide=${wideBounds.height}, narrow=${narrowBounds.height})",
@@ -66,7 +68,8 @@ class MarkdownTableUiTest {
         // Widening back must re-measure and restore the original shorter height.
         containerWidth = 420.dp
         composeRule.waitForIdle()
-        val restoredBounds = composeRule.onNodeWithTag("table_container").fetchSemanticsNode().boundsInRoot
+        val restoredBounds =
+            composeRule.onNodeWithTag("table_container").fetchSemanticsNode().boundsInRoot
         assertEquals(wideBounds.height, restoredBounds.height, 1f)
     }
 }

@@ -31,6 +31,7 @@ import com.appevol.agentsterm.data.AndroidUiDriver
 import com.appevol.agentsterm.data.AppStateCommandException
 import com.appevol.agentsterm.data.AppUiController
 import com.appevol.agentsterm.data.UiNode
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,16 +44,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import kotlin.coroutines.EmptyCoroutineContext
 
-/** Drives a real Compose screen through [AndroidUiDriver]: semantics in, touch and key events out. */
+/**
+ * Drives a real Compose screen through [AndroidUiDriver]: semantics in, touch and key events out.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 class AndroidUiDriverTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private var clicks by mutableIntStateOf(0)
     private var switchOn by mutableStateOf(false)
@@ -64,10 +65,13 @@ class AndroidUiDriverTest {
     private var dialogOpen by mutableStateOf(false)
     private var backPresses by mutableIntStateOf(0)
     private lateinit var listState: LazyListState
-    private val firstVisibleRow: Int get() = listState.firstVisibleItemIndex
+    private val firstVisibleRow: Int
+        get() = listState.firstVisibleItemIndex
 
-    // The test runs on the main thread, so the driver stays on it instead of hopping to Dispatchers.Main.
-    private val driver = AndroidUiDriver(activity = { composeRule.activity }, uiContext = EmptyCoroutineContext)
+    // The test runs on the main thread, so the driver stays on it instead of hopping to
+    // Dispatchers.Main.
+    private val driver =
+        AndroidUiDriver(activity = { composeRule.activity }, uiContext = EmptyCoroutineContext)
     private val controller = AppUiController(driver)
 
     private fun setContent() {
@@ -76,8 +80,14 @@ class AndroidUiDriverTest {
             listState = state
             BackHandler { backPresses++ }
             Column(Modifier.fillMaxSize()) {
-                Button(onClick = { clicks++ }, modifier = Modifier.testTag("count_button")) { Text("Clicked $clicks") }
-                Switch(checked = switchOn, onCheckedChange = { switchOn = it }, modifier = Modifier.testTag("a_switch"))
+                Button(onClick = { clicks++ }, modifier = Modifier.testTag("count_button")) {
+                    Text("Clicked $clicks")
+                }
+                Switch(
+                    checked = switchOn,
+                    onCheckedChange = { switchOn = it },
+                    modifier = Modifier.testTag("a_switch"),
+                )
                 TextField(
                     value = message,
                     onValueChange = { message = it },
@@ -92,7 +102,9 @@ class AndroidUiDriverTest {
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.testTag("secret_input"),
                 )
-                Button(onClick = { menuOpen = true }, modifier = Modifier.testTag("menu_button")) { Text("Menu") }
+                Button(onClick = { menuOpen = true }, modifier = Modifier.testTag("menu_button")) {
+                    Text("Menu")
+                }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("Menu item") },
@@ -103,7 +115,12 @@ class AndroidUiDriverTest {
                         modifier = Modifier.testTag("menu_item"),
                     )
                 }
-                Button(onClick = { dialogOpen = true }, modifier = Modifier.testTag("dialog_button")) { Text("Dialog") }
+                Button(
+                    onClick = { dialogOpen = true },
+                    modifier = Modifier.testTag("dialog_button"),
+                ) {
+                    Text("Dialog")
+                }
                 LazyColumn(state = state, modifier = Modifier.height(300.dp).testTag("rows")) {
                     items(100) { Text("Row $it", Modifier.height(40.dp)) }
                 }
@@ -112,7 +129,12 @@ class AndroidUiDriverTest {
                 AlertDialog(
                     onDismissRequest = { dialogOpen = false },
                     confirmButton = {
-                        Button(onClick = { dialogOpen = false }, modifier = Modifier.testTag("dialog_ok")) { Text("OK") }
+                        Button(
+                            onClick = { dialogOpen = false },
+                            modifier = Modifier.testTag("dialog_ok"),
+                        ) {
+                            Text("OK")
+                        }
                     },
                     text = { Text("Are you sure?") },
                 )
@@ -144,7 +166,12 @@ class AndroidUiDriverTest {
         val button = snap.nodes.single { it.tag == "count_button" }
         assertEquals("Clicked 0", button.text)
         assertTrue(button.clickable)
-        assertTrue(button.right <= 1080 && button.bottom <= snap.height && button.left >= 0 && button.right > button.left)
+        assertTrue(
+            button.right <= 1080 &&
+                button.bottom <= snap.height &&
+                button.left >= 0 &&
+                button.right > button.left,
+        )
 
         assertEquals("off", snap.nodes.single { it.tag == "a_switch" }.toggle)
         val input = snap.nodes.single { it.tag == "message_input" }
@@ -153,7 +180,11 @@ class AndroidUiDriverTest {
         val secretField = snap.nodes.single { it.tag == "secret_input" }
         assertTrue(secretField.password)
         assertNull("password content must not leave the app", secretField.value)
-        assertFalse(snap.nodes.any { it.text?.contains("hunter2") == true || it.value?.contains("hunter2") == true })
+        assertFalse(
+            snap.nodes.any {
+                it.text?.contains("hunter2") == true || it.value?.contains("hunter2") == true
+            },
+        )
         assertTrue(snap.nodes.single { it.tag == "rows" }.scrollable)
         assertNotNull(snap.nodes.firstOrNull { it.text == "Row 0" })
     }
@@ -231,7 +262,10 @@ class AndroidUiDriverTest {
         setContent()
         run("tap", mapOf("tag" to "dialog_button"))
         assertTrue(dialogOpen)
-        assertEquals(listOf("activity", "dialog"), runBlocking { driver.snapshot() }.windows.map { it.type })
+        assertEquals(
+            listOf("activity", "dialog"),
+            runBlocking { driver.snapshot() }.windows.map { it.type },
+        )
         assertNotNull(nodes().firstOrNull { it.text == "Are you sure?" })
         run("tap", mapOf("tag" to "dialog_ok"))
         assertFalse(dialogOpen)
@@ -252,7 +286,10 @@ class AndroidUiDriverTest {
         assertEquals(0, firstVisibleRow)
         val result = run("scroll", mapOf("direction" to "down"))
         assertEquals("rows", (result["node"] as Map<*, *>)["tag"])
-        assertTrue("list should have scrolled, first visible row = $firstVisibleRow", firstVisibleRow > 0)
+        assertTrue(
+            "list should have scrolled, first visible row = $firstVisibleRow",
+            firstVisibleRow > 0,
+        )
         val after = firstVisibleRow
         run("scroll", mapOf("direction" to "up", "tag" to "rows"))
         assertTrue(firstVisibleRow < after)
@@ -260,13 +297,15 @@ class AndroidUiDriverTest {
 
     @Test
     fun aBackgroundedAppIsReportedNotDriven() {
-        val noActivity = AppUiController(AndroidUiDriver(activity = { null }, uiContext = EmptyCoroutineContext))
-        val error = try {
-            runBlocking { noActivity.handle("tap", mapOf("x" to 1, "y" to 1)) }
-            null
-        } catch (e: AppStateCommandException) {
-            e.message
-        }
+        val noActivity =
+            AppUiController(AndroidUiDriver(activity = { null }, uiContext = EmptyCoroutineContext))
+        val error =
+            try {
+                runBlocking { noActivity.handle("tap", mapOf("x" to 1, "y" to 1)) }
+                null
+            } catch (e: AppStateCommandException) {
+                e.message
+            }
         assertTrue(error.orEmpty().contains("background"))
     }
 }

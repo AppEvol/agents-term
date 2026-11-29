@@ -121,39 +121,44 @@ internal fun ModelPickerSheetContent(
         mutableStateOf(if (isCustom) currentModel.orEmpty() else "")
     }
 
-    val availableModels = remember(models, throughput.keys, currentModel) {
-        val unlisted = throughput.keys - models.map { it.id }.toSet() - setOfNotNull(currentModel)
-        models + unlisted.map { AgentModelOption(id = it, name = it) }
-    }
-    val filteredModels = remember(availableModels, filterQuery) {
-        val q = filterQuery.trim()
-        if (q.isEmpty()) {
-            availableModels
-        } else {
-            availableModels.filter {
-                it.id.contains(q, ignoreCase = true) ||
-                    it.name.contains(q, ignoreCase = true) ||
-                    (it.description?.contains(q, ignoreCase = true) == true)
+    val availableModels =
+        remember(models, throughput.keys, currentModel) {
+            val unlisted =
+                throughput.keys - models.map { it.id }.toSet() - setOfNotNull(currentModel)
+            models + unlisted.map { AgentModelOption(id = it, name = it) }
+        }
+    val filteredModels =
+        remember(availableModels, filterQuery) {
+            val q = filterQuery.trim()
+            if (q.isEmpty()) {
+                availableModels
+            } else {
+                availableModels.filter {
+                    it.id.contains(q, ignoreCase = true) ||
+                        it.name.contains(q, ignoreCase = true) ||
+                        (it.description?.contains(q, ignoreCase = true) == true)
+                }
             }
         }
-    }
 
-    val defaultDisplayName = remember(defaultModel, models) {
-        defaultModel?.let { defId ->
-            models.firstOrNull { it.id == defId }?.name ?: defId
+    val defaultDisplayName =
+        remember(defaultModel, models) {
+            defaultModel?.let { defId ->
+                models.firstOrNull { it.id == defId }?.name ?: defId
+            }
         }
-    }
 
     val usageItems = usageState.response?.items.orEmpty()
-    val showUsagePanel = usageState.isLoading || usageState.response != null || usageState.error != null
+    val showUsagePanel =
+        usageState.isLoading || usageState.response != null || usageState.error != null
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -178,9 +183,7 @@ internal fun ModelPickerSheetContent(
                 enabled = !usageState.isLoading,
                 shape = themedCorner(10.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .height(34.dp)
-                    .testTag("model_picker_usage_button"),
+                modifier = Modifier.height(34.dp).testTag("model_picker_usage_button"),
             ) {
                 if (usageState.isLoading) {
                     CircularProgressIndicator(
@@ -241,25 +244,25 @@ internal fun ModelPickerSheetContent(
                 },
                 singleLine = true,
                 shape = themedCorner(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("model_picker_search_input"),
+                modifier = Modifier.fillMaxWidth().testTag("model_picker_search_input"),
             )
         }
 
         // Default (CLI default) option
         ModelOptionCard(
             title = stringResource(R.string.model_picker_default_title),
-            subtitle = if (defaultDisplayName != null) {
-                stringResource(R.string.model_picker_default_with_name, defaultDisplayName)
-            } else {
-                stringResource(R.string.model_picker_default_subtitle)
-            },
+            subtitle =
+                if (defaultDisplayName != null) {
+                    stringResource(R.string.model_picker_default_with_name, defaultDisplayName)
+                } else {
+                    stringResource(R.string.model_picker_default_subtitle)
+                },
             modelId = null,
             throughput = throughput[defaultModel],
-            usageBadge = defaultModel?.let { defId ->
-                formatInlineUsageBadge(findUsageForModel(defId, usageItems), nowMs)
-            },
+            usageBadge =
+                defaultModel?.let { defId ->
+                    formatInlineUsageBadge(findUsageForModel(defId, usageItems), nowMs)
+                },
             selected = currentModel.isNullOrBlank(),
             onClick = { onSelectModel(null) },
             modifier = Modifier.testTag("model_option_default"),
@@ -272,7 +275,8 @@ internal fun ModelPickerSheetContent(
                 subtitle = stringResource(R.string.model_picker_custom_active),
                 modelId = currentModel,
                 throughput = throughput[currentModel],
-                usageBadge = formatInlineUsageBadge(findUsageForModel(currentModel, usageItems), nowMs),
+                usageBadge =
+                    formatInlineUsageBadge(findUsageForModel(currentModel, usageItems), nowMs),
                 selected = true,
                 onClick = { onSelectModel(currentModel) },
                 modifier = Modifier.testTag("model_option_custom_active"),
@@ -323,9 +327,7 @@ internal fun ModelPickerSheetContent(
                 singleLine = true,
                 shape = themedCorner(12.dp),
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("custom_model_input"),
+                modifier = Modifier.weight(1f).testTag("custom_model_input"),
             )
             ThemedButton(
                 onClick = {
@@ -336,9 +338,7 @@ internal fun ModelPickerSheetContent(
                 },
                 enabled = customModelInput.trim().isNotEmpty(),
                 shape = themedCorner(12.dp),
-                modifier = Modifier
-                    .height(52.dp)
-                    .testTag("custom_model_apply_button"),
+                modifier = Modifier.height(52.dp).testTag("custom_model_apply_button"),
             ) {
                 Text(stringResource(R.string.action_apply))
             }
@@ -360,14 +360,10 @@ private fun ModelUsagePanel(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("model_picker_usage_panel"),
+        modifier = Modifier.fillMaxWidth().testTag("model_picker_usage_panel"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -452,15 +448,17 @@ private fun ModelUsageRow(
     nowMs: Long,
 ) {
     val barColor = usageAccentColor(item.remainingPercent)
-    val pctText = stringResource(R.string.model_picker_usage_left, formatUsagePercent(item.remainingPercent))
-    val resetText = formatTimeUntilReset(item.resetsAtMs, nowMs)
-        ?: if (item.usedPercent <= 0.0) stringResource(R.string.model_picker_usage_window_inactive) else null
+    val pctText =
+        stringResource(R.string.model_picker_usage_left, formatUsagePercent(item.remainingPercent))
+    val resetText =
+        formatTimeUntilReset(item.resetsAtMs, nowMs)
+            ?: if (item.usedPercent <= 0.0)
+                stringResource(R.string.model_picker_usage_window_inactive)
+            else null
     val progress = (item.remainingPercent / 100.0).toFloat().coerceIn(0f, 1f)
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("model_usage_row_${item.id}"),
+        modifier = Modifier.fillMaxWidth().testTag("model_usage_row_${item.id}"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -497,10 +495,7 @@ private fun ModelUsageRow(
             progress = { progress },
             color = barColor,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(themedCorner(4.dp)),
+            modifier = Modifier.fillMaxWidth().height(5.dp).clip(themedCorner(4.dp)),
         )
         if (!resetText.isNullOrBlank()) {
             Text(
@@ -513,11 +508,12 @@ private fun ModelUsageRow(
 }
 
 @Composable
-private fun usageAccentColor(remainingPercent: Double): Color = when {
-    remainingPercent < 20.0 -> MaterialTheme.colorScheme.error
-    remainingPercent < 50.0 -> MaterialTheme.colorScheme.tertiary
-    else -> MaterialTheme.colorScheme.primary
-}
+private fun usageAccentColor(remainingPercent: Double): Color =
+    when {
+        remainingPercent < 20.0 -> MaterialTheme.colorScheme.error
+        remainingPercent < 50.0 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
 
 private fun formatInlineUsageBadge(item: AgentUsageItem?, nowMs: Long): String? {
     if (item == null) return null
@@ -539,35 +535,37 @@ private fun ModelOptionCard(
 ) {
     Surface(
         shape = themedCorner(14.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
-        border = if (selected) {
-            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        },
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(themedCorner(14.dp))
-            .clickable(onClick = onClick),
+        color =
+            if (selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+        border =
+            if (selected) {
+                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            } else {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            },
+        modifier = modifier.fillMaxWidth().clip(themedCorner(14.dp)).clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint =
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,

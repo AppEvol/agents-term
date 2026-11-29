@@ -32,7 +32,9 @@ interface BuiltInSkill {
     /** Vector icon rendered in the Skills picker, composer chips, and chat pills. */
     val icon: ImageVector
 
-    /** Detailed instructions injected by the daemon into the agent prompt for the next turn only. */
+    /**
+     * Detailed instructions injected by the daemon into the agent prompt for the next turn only.
+     */
     val instructions: String
 
     /** Hint shown when [isAvailable] returns false for the connected daemon. */
@@ -42,16 +44,18 @@ interface BuiltInSkill {
     /** Whether the connected daemon satisfies this skill's capability requirements. */
     fun isAvailable(serverInfo: ServerInfo?): Boolean = serverInfo?.supportsSkills == true
 
-    fun toWirePayload(): MessageSkillPayload = MessageSkillPayload(
-        id = id,
-        name = name,
-        instructions = instructions,
-    )
+    fun toWirePayload(): MessageSkillPayload =
+        MessageSkillPayload(
+            id = id,
+            name = name,
+            instructions = instructions,
+        )
 
-    fun toSkillRef(): MessageSkillRef = MessageSkillRef(
-        id = id,
-        name = name,
-    )
+    fun toSkillRef(): MessageSkillRef =
+        MessageSkillRef(
+            id = id,
+            name = name,
+        )
 
     companion object {
         const val DEFAULT_UNAVAILABLE_HINT = "Update daemon to use"
@@ -64,9 +68,9 @@ interface BuiltInSkill {
 fun skillsEnabledForTab(tab: TabRecord?): Boolean = tab != null && tab.agent != "shell"
 
 /**
- * Holds pending next-message-only skill selections per tab.
- * Switching tabs preserves each tab's pending selection; sending, queueing, or interrupt-sending
- * atomically consumes and clears the tab's selection via [takeActive].
+ * Holds pending next-message-only skill selections per tab. Switching tabs preserves each tab's
+ * pending selection; sending, queueing, or interrupt-sending atomically consumes and clears the
+ * tab's selection via [takeActive].
  */
 class SkillController(
     private val registry: List<BuiltInSkill> = SkillRegistry.all,
@@ -75,14 +79,13 @@ class SkillController(
     private val _activeIdsByTab = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val activeIdsByTab: StateFlow<Map<String, List<String>>> = _activeIdsByTab.asStateFlow()
 
-    fun activeSkills(tabId: String, serverInfo: ServerInfo? = null): List<BuiltInSkill> = resolveIds(
-        _activeIdsByTab.value[tabId].orEmpty(),
-        serverInfo,
-    )
+    fun activeSkills(tabId: String, serverInfo: ServerInfo? = null): List<BuiltInSkill> =
+        resolveIds(
+            _activeIdsByTab.value[tabId].orEmpty(),
+            serverInfo,
+        )
 
-    /**
-     * Toggles [skillId] for [tabId]. Returns true if the skill is now active, false otherwise.
-     */
+    /** Toggles [skillId] for [tabId]. Returns true if the skill is now active, false otherwise. */
     fun toggle(
         tabId: String,
         skillId: String,
@@ -138,8 +141,9 @@ class SkillController(
             if (tabId in all) all - tabId else all
         }
         val resolved = resolveIds(takenIds, serverInfo)
-        val maxCount = (serverInfo?.skills?.maxPerMessage ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE)
-            .coerceAtLeast(1)
+        val maxCount =
+            (serverInfo?.skills?.maxPerMessage ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE)
+                .coerceAtLeast(1)
         return resolved.take(maxCount)
     }
 
@@ -153,7 +157,8 @@ class SkillController(
     fun resolveAvailablePayloads(
         refs: List<MessageSkillRef>,
         serverInfo: ServerInfo?,
-    ): List<MessageSkillPayload> = resolveIds(refs.map { it.id }, serverInfo).map { it.toWirePayload() }
+    ): List<MessageSkillPayload> =
+        resolveIds(refs.map { it.id }, serverInfo).map { it.toWirePayload() }
 
     private fun resolveIds(ids: List<String>, serverInfo: ServerInfo?): List<BuiltInSkill> {
         if (ids.isEmpty()) return emptyList()
@@ -179,5 +184,6 @@ data class ComposerSkills(
     val onRemove: (String) -> Unit,
 ) {
     fun isAvailable(skill: BuiltInSkill): Boolean = skill.isAvailable(serverInfo)
+
     fun isSelected(skillId: String): Boolean = active.any { it.id == skillId }
 }

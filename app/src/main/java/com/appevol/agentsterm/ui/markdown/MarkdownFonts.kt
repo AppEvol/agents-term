@@ -12,17 +12,20 @@ import com.appevol.agentsterm.R
  * Android slants the upright font.
  */
 
-internal val MarkdownBodyFont = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
-)
+internal val MarkdownBodyFont =
+    FontFamily(
+        Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+        Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    )
 
-internal val MarkdownHeadingFont = FontFamily(
-    Font(R.font.space_grotesk, FontWeight.Normal),
-    Font(R.font.space_grotesk_semibold, FontWeight.SemiBold),
-)
+internal val MarkdownHeadingFont =
+    FontFamily(
+        Font(R.font.space_grotesk, FontWeight.Normal),
+        Font(R.font.space_grotesk_semibold, FontWeight.SemiBold),
+    )
 
-internal val MarkdownMonoFont = FontFamily(
-    Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
-)
+internal val MarkdownMonoFont =
+    FontFamily(
+        Font(R.font.jetbrains_mono, FontWeight.Normal),
+        Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
+    )

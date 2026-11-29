@@ -12,13 +12,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlin.math.roundToInt
 
 /**
- * A vertical gradient with any number of unevenly placed stops, drawn as a stack of two-color
- * bands rather than as one multi-stop shader.
+ * A vertical gradient with any number of unevenly placed stops, drawn as a stack of two-color bands
+ * rather than as one multi-stop shader.
  *
- * Do not replace this with `Brush.verticalGradient(colorStops = ...)`: a gradient with more than
- * a few stops takes a different shader path that crashes the software GPU of the CI emulator
- * (`-gpu swiftshader_indirect`), which takes the whole instrumented test run down with it.
- * Plain two- and three-color gradients are fine.
+ * Do not replace this with `Brush.verticalGradient(colorStops = ...)`: a gradient with more than a
+ * few stops takes a different shader path that crashes the software GPU of the CI emulator (`-gpu
+ * swiftshader_indirect`), which takes the whole instrumented test run down with it. Plain two- and
+ * three-color gradients are fine.
  */
 @Immutable
 class BandedGradient(private vararg val stops: Pair<Float, Color>) {
@@ -32,7 +32,8 @@ class BandedGradient(private vararg val stops: Pair<Float, Color>) {
             val bottom = topLeft.y + (size.height * toStop).roundToInt()
             if (bottom <= top) continue
             scope.drawRect(
-                brush = Brush.verticalGradient(listOf(fromColor, toColor), startY = top, endY = bottom),
+                brush =
+                    Brush.verticalGradient(listOf(fromColor, toColor), startY = top, endY = bottom),
                 topLeft = Offset(topLeft.x, top),
                 size = Size(size.width, bottom - top),
             )
@@ -43,4 +44,5 @@ class BandedGradient(private vararg val stops: Pair<Float, Color>) {
 fun Modifier.background(gradient: BandedGradient): Modifier = drawBehind { gradient.draw(this) }
 
 /** Paints a bar's background: its banded gradient if it has one, otherwise its brush. */
-fun Modifier.barBackground(style: BarStyle): Modifier = if (style.bands != null) background(style.bands) else background(style.background)
+fun Modifier.barBackground(style: BarStyle): Modifier =
+    if (style.bands != null) background(style.bands) else background(style.background)

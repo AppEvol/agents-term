@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -44,19 +43,19 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class QuickTabStripUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private fun makeTabs(count: Int): List<TabRecord> = (1..count).map { index ->
-        TabRecord(
-            id = "tab_$index",
-            title = "Workspace tab $index",
-            agent = "agy",
-            cwd = "/home/ned/projects/agents-term",
-            status = if (index % 2 == 0) "working" else "idle",
-            unread = index == 2,
-        )
-    }
+    private fun makeTabs(count: Int): List<TabRecord> =
+        (1..count).map { index ->
+            TabRecord(
+                id = "tab_$index",
+                title = "Workspace tab $index",
+                agent = "agy",
+                cwd = "/home/ned/projects/agents-term",
+                status = if (index % 2 == 0) "working" else "idle",
+                unread = index == 2,
+            )
+        }
 
     @Test
     fun computeScrollTargetBringsOffScreenAndClippedTabsIntoView() {
@@ -181,10 +180,13 @@ class QuickTabStripUiTest {
 
         val activeBounds = composeRule.onNodeWithTag("quick_tab_tab_6").getBoundsInRoot()
         composeRule.onNodeWithTag("quick_tab_tab_6").assertIsSelected().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true)
+            .assertIsDisplayed()
         assertTrue(
             "Expected newly created tab_6 ($activeBounds) to be within strip bounds ($stripBounds)",
-            activeBounds.left >= stripBounds.left - 1.dp && activeBounds.right <= stripBounds.right + 1.dp,
+            activeBounds.left >= stripBounds.left - 1.dp &&
+                activeBounds.right <= stripBounds.right + 1.dp,
         )
     }
 
@@ -205,10 +207,13 @@ class QuickTabStripUiTest {
         val stripBounds = composeRule.onNodeWithTag("quick_tab_strip").getBoundsInRoot()
         val activeBounds = composeRule.onNodeWithTag("quick_tab_tab_6").getBoundsInRoot()
         composeRule.onNodeWithTag("quick_tab_tab_6").assertIsSelected().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true)
+            .assertIsDisplayed()
         assertTrue(
             "Expected initial active tab_6 ($activeBounds) to be within strip ($stripBounds)",
-            activeBounds.left >= stripBounds.left - 1.dp && activeBounds.right <= stripBounds.right + 1.dp,
+            activeBounds.left >= stripBounds.left - 1.dp &&
+                activeBounds.right <= stripBounds.right + 1.dp,
         )
     }
 
@@ -229,9 +234,12 @@ class QuickTabStripUiTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true)
+            .assertIsDisplayed()
         assertTrue(
-            composeRule.onAllNodesWithTag("quick_tab_indicator_tab_1", useUnmergedTree = true)
+            composeRule
+                .onAllNodesWithTag("quick_tab_indicator_tab_1", useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .isEmpty(),
         )
@@ -244,27 +252,37 @@ class QuickTabStripUiTest {
         val tab1Bounds = composeRule.onNodeWithTag("quick_tab_tab_1").getBoundsInRoot()
         composeRule.onNodeWithTag("quick_tab_tab_1").assertIsSelected().assertIsDisplayed()
         composeRule.onNodeWithTag("quick_tab_tab_6").assertIsNotSelected()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_1", useUnmergedTree = true)
+            .assertIsDisplayed()
         assertTrue(
-            composeRule.onAllNodesWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true)
+            composeRule
+                .onAllNodesWithTag("quick_tab_indicator_tab_6", useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .isEmpty(),
         )
         assertTrue(
             "Expected tab_1 ($tab1Bounds) to scroll back into strip ($stripBounds)",
-            tab1Bounds.left >= stripBounds.left - 1.dp && tab1Bounds.right <= stripBounds.right + 1.dp,
+            tab1Bounds.left >= stripBounds.left - 1.dp &&
+                tab1Bounds.right <= stripBounds.right + 1.dp,
         )
 
-        // Switching to a middle finished tab centers it into view and keeps both done icon & indicator
+        // Switching to a middle finished tab centers it into view and keeps both done icon &
+        // indicator
         composeRule.runOnIdle { activeId = "tab_3" }
         composeRule.waitForIdle()
         val tab3Bounds = composeRule.onNodeWithTag("quick_tab_tab_3").getBoundsInRoot()
         composeRule.onNodeWithTag("quick_tab_tab_3").assertIsSelected().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_tab_done_icon_tab_3", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_3", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_done_icon_tab_3", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_3", useUnmergedTree = true)
+            .assertIsDisplayed()
         assertTrue(
             "Expected middle tab_3 ($tab3Bounds) to be fully within strip ($stripBounds)",
-            tab3Bounds.left >= stripBounds.left - 1.dp && tab3Bounds.right <= stripBounds.right + 1.dp,
+            tab3Bounds.left >= stripBounds.left - 1.dp &&
+                tab3Bounds.right <= stripBounds.right + 1.dp,
         )
     }
 
@@ -306,12 +324,13 @@ class QuickTabStripUiTest {
             AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
                 Column {
                     WorkspaceScaffold(
-                        state = WorkspaceChromeState(
-                            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
-                            connectionState = ConnectionState.CONNECTED,
-                            tabs = tabs,
-                            selectedTabId = selectedId,
-                        ),
+                        state =
+                            WorkspaceChromeState(
+                                config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+                                connectionState = ConnectionState.CONNECTED,
+                                tabs = tabs,
+                                selectedTabId = selectedId,
+                            ),
                         isExpanded = false,
                         snackbarHostState = remember { SnackbarHostState() },
                         actions = WorkspaceActions(onSelectTab = { selectedId = it }),
@@ -322,11 +341,15 @@ class QuickTabStripUiTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quick_tab_tab_5").assertIsSelected().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_5", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_5", useUnmergedTree = true)
+            .assertIsDisplayed()
 
         composeRule.onNodeWithTag("quick_tab_tab_4").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quick_tab_tab_4").assertIsSelected().assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_tab_indicator_tab_4", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_indicator_tab_4", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }

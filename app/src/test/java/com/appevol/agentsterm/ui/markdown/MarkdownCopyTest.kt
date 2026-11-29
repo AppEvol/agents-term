@@ -30,9 +30,9 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 
 /**
- * #39: selecting a message and tapping "Copy" must give the message's own text. The no-break
- * spaces that pad inline code chips and the zero-width break hints are layout only; in a copied
- * shell command they would be invisible and break it.
+ * #39: selecting a message and tapping "Copy" must give the message's own text. The no-break spaces
+ * that pad inline code chips and the zero-width break hints are layout only; in a copied shell
+ * command they would be invisible and break it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], shadows = [MarkdownCopyTest.NoMagnifier::class])
@@ -48,19 +48,17 @@ class MarkdownCopyTest {
         @Implementation
         fun show(sourceX: Float, sourceY: Float, magnifierX: Float, magnifierY: Float) = Unit
 
-        @Implementation
-        fun dismiss() = Unit
+        @Implementation fun dismiss() = Unit
 
-        @Implementation
-        fun update() = Unit
+        @Implementation fun update() = Unit
     }
 
-    @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private class FakeClipboard(private val real: Clipboard) : Clipboard {
         var copied: String? = null
-        override val nativeClipboard get() = real.nativeClipboard
+        override val nativeClipboard
+            get() = real.nativeClipboard
 
         override suspend fun getClipEntry(): ClipEntry? = null
 
@@ -76,20 +74,23 @@ class MarkdownCopyTest {
 
         fun action(key: Any): (() -> Unit)? {
             val activeSession = session ?: return null
-            val item = dataProvider?.data()?.components
-                ?.filterIsInstance<TextContextMenuItem>()
-                ?.firstOrNull { it.key == key }
-                ?: return null
+            val item =
+                dataProvider
+                    ?.data()
+                    ?.components
+                    ?.filterIsInstance<TextContextMenuItem>()
+                    ?.firstOrNull { it.key == key } ?: return null
             return { item.onClick.invoke(activeSession) }
         }
 
         override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
             val closed = CompletableDeferred<Unit>()
-            val activeSession = object : TextContextMenuSession {
-                override fun close() {
-                    closed.complete(Unit)
+            val activeSession =
+                object : TextContextMenuSession {
+                    override fun close() {
+                        closed.complete(Unit)
+                    }
                 }
-            }
             this.dataProvider = dataProvider
             this.session = activeSession
             try {
@@ -115,7 +116,9 @@ class MarkdownCopyTest {
                 LocalTextContextMenuToolbarProvider provides toolbar,
             ) {
                 AgentsTermTheme {
-                    MarkdownText(markdown = "Run `gradle :app:connectedDebugAndroidTest --stacktrace` now")
+                    MarkdownText(
+                        markdown = "Run `gradle :app:connectedDebugAndroidTest --stacktrace` now",
+                    )
                 }
             }
         }

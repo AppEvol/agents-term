@@ -43,8 +43,12 @@ internal class PendingDeltaBuffer(
             if (textChunk == null && thinkingChunk == null) return null
             return msg.copy(
                 text = if (textChunk != null) msg.text + textChunk else msg.text,
-                thinking = if (thinkingChunk != null) msg.thinking.orEmpty() + thinkingChunk else msg.thinking,
-                segments = if (textChunk != null) appendTextDeltaToSegments(msg.segments, textChunk) else msg.segments,
+                thinking =
+                    if (thinkingChunk != null) msg.thinking.orEmpty() + thinkingChunk
+                    else msg.thinking,
+                segments =
+                    if (textChunk != null) appendTextDeltaToSegments(msg.segments, textChunk)
+                    else msg.segments,
             )
         }
     }
@@ -67,7 +71,9 @@ internal class PendingDeltaBuffer(
         val tabId = envelope.tabId ?: return
         val messageId = envelope.messageId ?: return
         if (envelope.textDelta == null && envelope.thinkingDelta == null) return
-        entries.getOrPut(Key(tabId, messageId)) { Entry() }.append(envelope.textDelta, envelope.thinkingDelta)
+        entries
+            .getOrPut(Key(tabId, messageId)) { Entry() }
+            .append(envelope.textDelta, envelope.thinkingDelta)
         if (tabId != activeTabId) return
         val now = clockMs()
         val elapsed = now - lastActiveFlushMs
@@ -114,34 +120,41 @@ internal class PendingDeltaBuffer(
         }
     }
 
-    fun prepareStateForEvent(current: WorkspaceState, envelope: WsServerEnvelope): WorkspaceState = when (envelope.type) {
-        "snapshot" -> {
-            clear()
-            current
-        }
-
-        "tab_deleted" -> {
-            envelope.tabId?.let { clear(tabId = it) }
-            current
-        }
-
-        "tool_update", "message_updated", "message_created" -> {
-            envelope.tabId?.let { applyTo(current, tabId = it, consume = true) } ?: current
-        }
-
-        "tab_updated" -> {
-            val tab = envelope.tab
-            if (tab != null && tab.status != "working") {
-                applyTo(current, tabId = tab.id, consume = true)
-            } else {
+    fun prepareStateForEvent(current: WorkspaceState, envelope: WsServerEnvelope): WorkspaceState =
+        when (envelope.type) {
+            "snapshot" -> {
+                clear()
                 current
             }
+
+            "tab_deleted" -> {
+                envelope.tabId?.let { clear(tabId = it) }
+                current
+            }
+
+            "tool_update",
+            "message_updated",
+            "message_created" -> {
+                envelope.tabId?.let { applyTo(current, tabId = it, consume = true) } ?: current
+            }
+
+            "tab_updated" -> {
+                val tab = envelope.tab
+                if (tab != null && tab.status != "working") {
+                    applyTo(current, tabId = tab.id, consume = true)
+                } else {
+                    current
+                }
+            }
+
+            else -> current
         }
 
-        else -> current
-    }
-
-    fun applyTo(state: WorkspaceState, tabId: String? = null, consume: Boolean = true): WorkspaceState {
+    fun applyTo(
+        state: WorkspaceState,
+        tabId: String? = null,
+        consume: Boolean = true,
+    ): WorkspaceState {
         if (entries.isEmpty()) return state
         val matched = collectMatching(tabId, consume)
         if (matched.isEmpty()) return state
@@ -161,7 +174,10 @@ internal class PendingDeltaBuffer(
         return matched
     }
 
-    private fun applyEntriesToState(state: WorkspaceState, matched: List<Pair<Key, Entry>>): WorkspaceState {
+    private fun applyEntriesToState(
+        state: WorkspaceState,
+        matched: List<Pair<Key, Entry>>,
+    ): WorkspaceState {
         val byTab = matched.groupBy({ it.first.tabId }, { it.first.messageId to it.second })
         var updatedMap: MutableMap<String, List<ChatMessage>>? = null
         for ((targetTabId, msgDeltas) in byTab) {

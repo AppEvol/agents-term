@@ -5,10 +5,15 @@ import androidx.core.content.edit
 
 interface ConnectionSettings {
     fun loadConnection(): ConnectionConfig
+
     fun saveConnection(config: ConnectionConfig)
+
     fun loadLastTabId(): String?
+
     fun saveLastTabId(tabId: String?)
+
     fun loadLastCwd(host: String): String? = null
+
     fun saveLastCwd(host: String, cwd: String?) {}
 }
 
@@ -20,24 +25,25 @@ data class CachedAppUpdateState(
 
 interface AppUpdatePreferences {
     fun loadAppUpdateState(): CachedAppUpdateState
+
     fun saveLastAppUpdateCheck(latestTag: String, checkedAtMs: Long)
+
     fun saveDismissedAppUpdateTag(tag: String?)
 }
 
-class SettingsStore(context: Context) :
-    ConnectionSettings,
-    AppUpdatePreferences {
+class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences {
     /** Non-secret preferences eligible for Android Auto Backup across reinstalls. */
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     /** Device-local pairing credentials excluded from Android Auto Backup. */
     private val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
 
-    override fun loadConnection(): ConnectionConfig = ConnectionConfig(
-        host = localPrefs.getString(KEY_HOST, "").orEmpty(),
-        port = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT),
-        token = localPrefs.getString(KEY_TOKEN, "").orEmpty(),
-    )
+    override fun loadConnection(): ConnectionConfig =
+        ConnectionConfig(
+            host = localPrefs.getString(KEY_HOST, "").orEmpty(),
+            port = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT),
+            token = localPrefs.getString(KEY_TOKEN, "").orEmpty(),
+        )
 
     override fun saveConnection(config: ConnectionConfig) {
         localPrefs.edit {
@@ -56,9 +62,9 @@ class SettingsStore(context: Context) :
     override fun loadLastCwd(host: String): String? {
         val normalizedHost = cleanHost(host)
         if (normalizedHost.isBlank()) return null
-        return prefs.getString(lastCwdPrefKey(normalizedHost), null)
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        return prefs.getString(lastCwdPrefKey(normalizedHost), null)?.trim()?.takeIf {
+            it.isNotEmpty()
+        }
     }
 
     override fun saveLastCwd(host: String, cwd: String?) {
@@ -76,13 +82,13 @@ class SettingsStore(context: Context) :
     }
 
     /**
-     * Loads non-secret SSH fields (host, port, username, auth mode, daemon port).
-     * Passwords and private keys are intentionally never stored on disk.
+     * Loads non-secret SSH fields (host, port, username, auth mode, daemon port). Passwords and
+     * private keys are intentionally never stored on disk.
      */
     fun loadSshProfile(): SshProfile {
-        val host = prefs.getString(KEY_SSH_HOST, null)
-            ?.takeIf { it.isNotBlank() }
-            ?: localPrefs.getString(KEY_HOST, "").orEmpty()
+        val host =
+            prefs.getString(KEY_SSH_HOST, null)?.takeIf { it.isNotBlank() }
+                ?: localPrefs.getString(KEY_HOST, "").orEmpty()
         val normalizedHost = cleanHost(host)
         return SshProfile(
             host = host,
@@ -95,7 +101,8 @@ class SettingsStore(context: Context) :
     }
 
     fun saveSshProfile(profile: SshProfile) {
-        prefs.edit()
+        prefs
+            .edit()
             .putString(KEY_SSH_HOST, profile.host.trim())
             .putInt(KEY_SSH_PORT, profile.sshPort)
             .putString(KEY_SSH_USERNAME, profile.username.trim())
@@ -104,7 +111,8 @@ class SettingsStore(context: Context) :
             .apply()
     }
 
-    fun getTrustedHostFingerprint(host: String, port: Int): String? = prefs.getString(hostKeyPrefKey(host, port), null)
+    fun getTrustedHostFingerprint(host: String, port: Int): String? =
+        prefs.getString(hostKeyPrefKey(host, port), null)
 
     fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String) {
         prefs.edit().putString(hostKeyPrefKey(host, port), fingerprint).apply()
@@ -140,18 +148,20 @@ class SettingsStore(context: Context) :
         prefs.edit { putString(KEY_APP_THEME, theme.storageKey) }
     }
 
-    fun loadDebugSharingSettings(): DebugSharingSettings = DebugSharingSettings(
-        enabled = prefs.getBoolean(KEY_DEBUG_SHARING_ENABLED, false),
-        includeScreenshot = prefs.getBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, true),
-        includeLogcat = prefs.getBoolean(KEY_DEBUG_INCLUDE_LOGCAT, true),
-        autoUploadOnError = prefs.getBoolean(KEY_DEBUG_AUTO_UPLOAD_ERRORS, false),
-        remoteInspectionEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_INSPECTION, false),
-        remoteControlEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_CONTROL, false),
-        remoteRecordingEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_RECORDING, false),
-    )
+    fun loadDebugSharingSettings(): DebugSharingSettings =
+        DebugSharingSettings(
+            enabled = prefs.getBoolean(KEY_DEBUG_SHARING_ENABLED, false),
+            includeScreenshot = prefs.getBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, true),
+            includeLogcat = prefs.getBoolean(KEY_DEBUG_INCLUDE_LOGCAT, true),
+            autoUploadOnError = prefs.getBoolean(KEY_DEBUG_AUTO_UPLOAD_ERRORS, false),
+            remoteInspectionEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_INSPECTION, false),
+            remoteControlEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_CONTROL, false),
+            remoteRecordingEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_RECORDING, false),
+        )
 
     fun saveDebugSharingSettings(settings: DebugSharingSettings) {
-        prefs.edit()
+        prefs
+            .edit()
             .putBoolean(KEY_DEBUG_SHARING_ENABLED, settings.enabled)
             .putBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, settings.includeScreenshot)
             .putBoolean(KEY_DEBUG_INCLUDE_LOGCAT, settings.includeLogcat)
@@ -176,7 +186,8 @@ class SettingsStore(context: Context) :
     }
 
     fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long) {
-        prefs.edit()
+        prefs
+            .edit()
             .putString(KEY_DEBUG_LAST_DUMP_ID, response.dumpId)
             .putString(KEY_DEBUG_LAST_REMOTE_DIR, response.remoteDir)
             .putString(KEY_DEBUG_LAST_SYMLINK, response.latestSymlink)
@@ -184,11 +195,18 @@ class SettingsStore(context: Context) :
             .apply()
     }
 
-    override fun loadAppUpdateState(): CachedAppUpdateState = CachedAppUpdateState(
-        latestTag = localPrefs.getString(KEY_APP_UPDATE_LATEST_TAG, null)?.trim()?.takeIf { it.isNotEmpty() },
-        lastSuccessCheckMs = localPrefs.getLong(KEY_APP_UPDATE_LAST_CHECK_MS, 0L),
-        dismissedTag = localPrefs.getString(KEY_APP_UPDATE_DISMISSED_TAG, null)?.trim()?.takeIf { it.isNotEmpty() },
-    )
+    override fun loadAppUpdateState(): CachedAppUpdateState =
+        CachedAppUpdateState(
+            latestTag =
+                localPrefs.getString(KEY_APP_UPDATE_LATEST_TAG, null)?.trim()?.takeIf {
+                    it.isNotEmpty()
+                },
+            lastSuccessCheckMs = localPrefs.getLong(KEY_APP_UPDATE_LAST_CHECK_MS, 0L),
+            dismissedTag =
+                localPrefs.getString(KEY_APP_UPDATE_DISMISSED_TAG, null)?.trim()?.takeIf {
+                    it.isNotEmpty()
+                },
+        )
 
     override fun saveLastAppUpdateCheck(latestTag: String, checkedAtMs: Long) {
         localPrefs.edit {
@@ -208,9 +226,11 @@ class SettingsStore(context: Context) :
         }
     }
 
-    private fun hostKeyPrefKey(host: String, port: Int): String = "${KEY_HOST_KEY_PREFIX}${cleanHost(host)}:$port"
+    private fun hostKeyPrefKey(host: String, port: Int): String =
+        "${KEY_HOST_KEY_PREFIX}${cleanHost(host)}:$port"
 
-    private fun lastCwdPrefKey(normalizedHost: String): String = "${KEY_LAST_CWD_PREFIX}$normalizedHost"
+    private fun lastCwdPrefKey(normalizedHost: String): String =
+        "${KEY_LAST_CWD_PREFIX}$normalizedHost"
 
     companion object {
         const val PREFS_NAME = "herdr_mobile_prefs"

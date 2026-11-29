@@ -17,9 +17,11 @@ object HtmlArtifactsSkill : BuiltInSkill {
     override val icon: ImageVector = Icons.Rounded.Code
     override val unavailableHint: String = "Update daemon to use"
 
-    override fun isAvailable(serverInfo: ServerInfo?): Boolean = serverInfo?.supportsSkills == true && serverInfo.supportsArtifacts
+    override fun isAvailable(serverInfo: ServerInfo?): Boolean =
+        serverInfo?.supportsSkills == true && serverInfo.supportsArtifacts
 
-    override val instructions: String = """
+    override val instructions: String =
+        """
         The user enabled the HTML Artifacts skill for this message. Fulfill their request by building
         a polished, self-contained HTML artifact and registering it with the AgentsTerm daemon so it
         appears as an interactive preview card in this chat.
@@ -44,5 +46,6 @@ object HtmlArtifactsSkill : BuiltInSkill {
           `agentsterm-daemon artifact update <artifactId> --file <path.html>`
           (`agentsterm-daemon artifact list` shows the IDs. If `update` is not a known subcommand, the VM daemon is older: create a new artifact.)
         - After registering, summarize briefly what you built so the user can tap Open to preview or Share to send it.
-    """.trimIndent()
+        """
+            .trimIndent()
 }

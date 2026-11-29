@@ -1,9 +1,9 @@
 package com.appevol.agentsterm.ui.markdown
 
 /**
- * Incrementally parses streaming chat Markdown using parser-provided [org.commonmark.node.SourceSpan]
- * boundaries so earlier completed top-level blocks are parsed once and reused by reference while
- * only the live tail is re-parsed on each delta.
+ * Incrementally parses streaming chat Markdown using parser-provided
+ * [org.commonmark.node.SourceSpan] boundaries so earlier completed top-level blocks are parsed once
+ * and reused by reference while only the live tail is re-parsed on each delta.
  *
  * Also fast-paths open top-level fenced code blocks in O(delta) time without re-parsing Markdown
  * until a candidate closing fence line arrives.
@@ -28,14 +28,17 @@ class StreamingMarkdownState {
     val frozenBlockCount: Int
         get() = frozenBlocks.size
 
-    /** Number of streaming updates satisfied by the O(1) open-fence fast path; exposed for tests. */
+    /**
+     * Number of streaming updates satisfied by the O(1) open-fence fast path; exposed for tests.
+     */
     var openFenceFastPathHits: Int = 0
         private set
 
     val currentBlocks: List<MdBlock>
         get() = cachedBlocks
 
-    fun isUpToDate(markdown: String, isStreaming: Boolean): Boolean = markdown == lastMarkdown && isStreaming == wasStreaming
+    fun isUpToDate(markdown: String, isStreaming: Boolean): Boolean =
+        markdown == lastMarkdown && isStreaming == wasStreaming
 
     /**
      * Estimates how many characters will be parsed by [update], so callers can decide whether to
@@ -47,7 +50,8 @@ class StreamingMarkdownState {
         if (!isStreaming) {
             return if (markdown == lastMarkdown && frozenOffset == 0) 0 else markdown.length
         }
-        val canAppend = wasStreaming && markdown.startsWith(lastMarkdown) && markdown.length >= frozenOffset
+        val canAppend =
+            wasStreaming && markdown.startsWith(lastMarkdown) && markdown.length >= frozenOffset
         if (!canAppend || hasLinkRefDef) return markdown.length
         val fence = activeOpenFence
         if (fence != null) {
@@ -112,7 +116,8 @@ class StreamingMarkdownState {
         val tail = if (frozenOffset == 0) markdown else markdown.substring(frozenOffset)
         val parsed = MarkdownParser.parseDocument(tail)
         if (parsed.hasLinkReferenceDefinition) {
-            // A link reference definition can retroactively resolve `[ref]` links in earlier blocks.
+            // A link reference definition can retroactively resolve `[ref]` links in earlier
+            // blocks.
             if (frozenOffset > 0) {
                 reset()
                 hasLinkRefDef = true
@@ -133,18 +138,22 @@ class StreamingMarkdownState {
             frozenOffset += parsed.blocks[freezeCount].startOffset
         }
 
-        val tailBlocks = if (freezeCount == 0) {
-            parsed.blocks.map { it.block }
-        } else {
-            parsed.blocks.subList(freezeCount, parsed.blocks.size).map { it.block }
-        }
-        activeOpenFence = maybeCreateOpenFence(
-            markdown = markdown,
-            tailStartOffset = frozenOffset,
-            tailBlockCount = tailBlocks.size,
-            parsedTailBaseOffset = frozenOffset - if (freezeCount > 0) parsed.blocks[freezeCount].startOffset else 0,
-            openFenceInfo = parsed.trailingOpenFence,
-        )
+        val tailBlocks =
+            if (freezeCount == 0) {
+                parsed.blocks.map { it.block }
+            } else {
+                parsed.blocks.subList(freezeCount, parsed.blocks.size).map { it.block }
+            }
+        activeOpenFence =
+            maybeCreateOpenFence(
+                markdown = markdown,
+                tailStartOffset = frozenOffset,
+                tailBlockCount = tailBlocks.size,
+                parsedTailBaseOffset =
+                    frozenOffset -
+                        if (freezeCount > 0) parsed.blocks[freezeCount].startOffset else 0,
+                openFenceInfo = parsed.trailingOpenFence,
+            )
         cachedBlocks = combineBlocks(frozenBlocks, tailBlocks)
         lastMarkdown = markdown
         wasStreaming = true
@@ -168,8 +177,8 @@ class StreamingMarkdownState {
     }
 
     /**
-     * Tracks an open top-level fenced code block and appends incoming lines in O(delta) time
-     * until a candidate closing fence arrives.
+     * Tracks an open top-level fenced code block and appends incoming lines in O(delta) time until
+     * a candidate closing fence arrives.
      */
     private class ActiveOpenFence(
         private val fenceChar: Char,
@@ -181,12 +190,13 @@ class StreamingMarkdownState {
         private val codeBuilder = StringBuilder()
         var lineStartOffset: Int = bodyStartOffset
             private set
+
         private var currentLineCodeStart: Int = 0
 
         /**
-         * Scans newly arrived lines from [lineStartOffset] to `markdown.length`.
-         * Returns the updated [MdBlock.CodeBlock], or `null` if a candidate closing fence or
-         * uncommon case requires falling back to commonmark-java.
+         * Scans newly arrived lines from [lineStartOffset] to `markdown.length`. Returns the
+         * updated [MdBlock.CodeBlock], or `null` if a candidate closing fence or uncommon case
+         * requires falling back to commonmark-java.
          */
         fun tryAppend(markdown: String): MdBlock.CodeBlock? {
             if (markdown.isNotEmpty() && markdown[markdown.length - 1] == '\r') {
@@ -199,7 +209,8 @@ class StreamingMarkdownState {
                 val nlIdx = markdown.indexOf('\n', pos)
                 val lineEnd = if (nlIdx == -1) len else nlIdx
                 val hasNewline = nlIdx != -1
-                val contentEnd = if (lineEnd > pos && markdown[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
+                val contentEnd =
+                    if (lineEnd > pos && markdown[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
                 if (!appendCodeLine(markdown, pos, contentEnd, hasNewline)) {
                     return null
                 }
@@ -226,7 +237,9 @@ class StreamingMarkdownState {
             if (containsSpecialChar(markdown, lineStart, contentEnd)) {
                 return false
             }
-            if (isCandidateClosingFence(markdown, lineStart, contentEnd, fenceChar, openingLength)) {
+            if (
+                isCandidateClosingFence(markdown, lineStart, contentEnd, fenceChar, openingLength)
+            ) {
                 return false
             }
             var strippedStart = lineStart
@@ -238,7 +251,8 @@ class StreamingMarkdownState {
                         stripped++
                         strippedStart++
                     } else if (ch == '\t') {
-                        // CommonMark expands tabs to tab-stop 4 when stripping fence indent; let parser handle it.
+                        // CommonMark expands tabs to tab-stop 4 when stripping fence indent; let
+                        // parser handle it.
                         return false
                     } else {
                         break
@@ -256,18 +270,19 @@ class StreamingMarkdownState {
     companion object {
         private const val MAX_CLOSING_FENCE_INDENT = 3
 
-        private fun combineBlocks(prefix: List<MdBlock>, tail: List<MdBlock>): List<MdBlock> = when {
-            prefix.isEmpty() -> tail
-            tail.isEmpty() -> prefix
-            else -> prefix + tail
-        }
+        private fun combineBlocks(prefix: List<MdBlock>, tail: List<MdBlock>): List<MdBlock> =
+            when {
+                prefix.isEmpty() -> tail
+                tail.isEmpty() -> prefix
+                else -> prefix + tail
+            }
 
         /**
          * Returns how many leading blocks of [blocks] are permanently finalized and safe to freeze.
          *
          * Requiring a `\n` at or after the next block's start offset guarantees that the next
-         * block's first line is complete and can never mutate into a list marker (`2.` / `• `),
-         * a backtick-invalidated fence info string, or a non-interrupting thematic break that
+         * block's first line is complete and can never mutate into a list marker (`2.` / `• `), a
+         * backtick-invalidated fence info string, or a non-interrupting thematic break that
          * retroactively merges back into the preceding block.
          */
         private fun findSafeFreezeCount(tail: String, blocks: List<TopLevelBlock>): Int {
@@ -298,13 +313,14 @@ class StreamingMarkdownState {
             val absBlockStart = parsedTailBaseOffset + openFenceInfo.blockStartOffset
             if (absBlockStart < tailStartOffset) return null
             val absBodyStart = parsedTailBaseOffset + relBodyStart
-            val fence = ActiveOpenFence(
-                fenceChar = openFenceInfo.fenceChar,
-                openingLength = openFenceInfo.openingLength,
-                indent = openFenceInfo.indent,
-                language = openFenceInfo.language,
-                bodyStartOffset = absBodyStart,
-            )
+            val fence =
+                ActiveOpenFence(
+                    fenceChar = openFenceInfo.fenceChar,
+                    openingLength = openFenceInfo.openingLength,
+                    indent = openFenceInfo.indent,
+                    language = openFenceInfo.language,
+                    bodyStartOffset = absBodyStart,
+                )
             return if (fence.tryAppend(markdown) != null) fence else null
         }
 

@@ -128,8 +128,8 @@ internal data class ChatComposerActions(
 )
 
 /**
- * The composer's text field. It is built on the state-based text field because that is the one
- * that can receive images pasted from the clipboard or inserted by the keyboard.
+ * The composer's text field. It is built on the state-based text field because that is the one that
+ * can receive images pasted from the clipboard or inserted by the keyboard.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,22 +147,27 @@ private fun ComposerTextField(
     // into the old draft.
     key(draft, keyboard) {
         val interactionSource = remember { MutableInteractionSource() }
-        val colors = TextFieldDefaults.colors(
-            focusedContainerColor = Color.Transparent,
-            unfocusedContainerColor = Color.Transparent,
-            disabledContainerColor = Color.Transparent,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-        )
+        val colors =
+            TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            )
         val currentOnImages by rememberUpdatedState(onImages)
-        val imageModifier = if (onImages != null) {
-            Modifier.receiveImages { uris -> currentOnImages?.invoke(uris) }
-        } else {
-            Modifier
-        }
+        val imageModifier =
+            if (onImages != null) {
+                Modifier.receiveImages { uris -> currentOnImages?.invoke(uris) }
+            } else {
+                Modifier
+            }
         BasicTextField(
             state = draft,
-            textStyle = keyboard.textStyle(LocalTextStyle.current.merge(color = MaterialTheme.colorScheme.onSurface)),
+            textStyle =
+                keyboard.textStyle(
+                    LocalTextStyle.current.merge(color = MaterialTheme.colorScheme.onSurface),
+                ),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = keyboard.keyboardOptions,
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
@@ -185,10 +190,11 @@ private fun ComposerTextField(
                     colors = colors,
                 )
             },
-            modifier = modifier
-                .defaultMinSize(minHeight = TextFieldDefaults.MinHeight)
-                .then(imageModifier)
-                .testTag("composer_input"),
+            modifier =
+                modifier
+                    .defaultMinSize(minHeight = TextFieldDefaults.MinHeight)
+                    .then(imageModifier)
+                    .testTag("composer_input"),
         )
     }
 }
@@ -213,9 +219,7 @@ private fun QueuedMessagesTray(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, AppTheme.colors.info.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("queued_messages_tray"),
+        modifier = Modifier.fillMaxWidth().testTag("queued_messages_tray"),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -240,11 +244,12 @@ private fun QueuedMessagesTray(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = if (isWorking) {
-                        stringResource(R.string.queue_hint_hold_to_run)
-                    } else {
-                        stringResource(R.string.queue_hint_tap_to_run)
-                    },
+                    text =
+                        if (isWorking) {
+                            stringResource(R.string.queue_hint_hold_to_run)
+                        } else {
+                            stringResource(R.string.queue_hint_tap_to_run)
+                        },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -252,17 +257,16 @@ private fun QueuedMessagesTray(
                 )
             }
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 128.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .heightIn(max = 128.dp)
+                        .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 queuedMessages.forEachIndexed { idx, item ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("queued_message_item_${item.id}"),
+                        modifier =
+                            Modifier.fillMaxWidth().testTag("queued_message_item_${item.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -300,11 +304,11 @@ private fun QueuedMessagesTray(
                         }
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable { onRemove(item.id) }
-                                .testTag("remove_queued_${item.id}"),
+                            modifier =
+                                Modifier.size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onRemove(item.id) }
+                                    .testTag("remove_queued_${item.id}"),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -329,10 +333,8 @@ private fun ShellRunningControlRow(
 ) {
     val eofDescription = stringResource(R.string.action_send_stdin_eof)
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp)
-            .testTag("shell_running_controls"),
+        modifier =
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("shell_running_controls"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -371,9 +373,9 @@ private fun ShellRunningControlRow(
                         fontWeight = FontWeight.SemiBold,
                     )
                 },
-                modifier = Modifier
-                    .semantics { contentDescription = eofDescription }
-                    .testTag("shell_stdin_eof_button"),
+                modifier =
+                    Modifier.semantics { contentDescription = eofDescription }
+                        .testTag("shell_stdin_eof_button"),
             )
         }
     }
@@ -420,10 +422,13 @@ internal fun ChatComposer(
 
     val currentDraft by rememberUpdatedState(draft)
     val currentAttachments by rememberUpdatedState(attachments)
-    val isShellStdinActive = state.showShellStdinControls && state.shellComposerMode == ShellComposerMode.STDIN
+    val isShellStdinActive =
+        state.showShellStdinControls && state.shellComposerMode == ShellComposerMode.STDIN
     // There is something to send once there is text or an uploaded image. Sending waits for
     // images that are still uploading, so a message never leaves without one of its images.
-    val hasContent = (draft.text.isNotBlank() || attachments?.hasReady == true) && attachments?.isUploading != true
+    val hasContent =
+        (draft.text.isNotBlank() || attachments?.hasReady == true) &&
+            attachments?.isUploading != true
     val canSendWhileWorking = hasContent || isShellStdinActive
     val currentIsWorking by rememberUpdatedState(state.isWorking)
     val currentIsShellStdinActive by rememberUpdatedState(isShellStdinActive)
@@ -434,41 +439,44 @@ internal fun ChatComposer(
 
     fun liveHasContent(): Boolean {
         val current = currentAttachments
-        return (currentDraft.text.isNotBlank() || current?.hasReady == true) && current?.isUploading != true
+        return (currentDraft.text.isNotBlank() || current?.hasReady == true) &&
+            current?.isUploading != true
     }
 
     fun liveCanSendWhileWorking(): Boolean = liveHasContent() || currentIsShellStdinActive
 
-    fun handlePrimaryTap(): Boolean = when {
-        !currentIsWorking -> {
-            if (liveHasContent()) {
+    fun handlePrimaryTap(): Boolean =
+        when {
+            !currentIsWorking -> {
+                if (liveHasContent()) {
+                    currentOnSend()
+                    true
+                } else if (currentHasQueued) {
+                    currentOnForceInterrupt(null)
+                    true
+                } else {
+                    false
+                }
+            }
+
+            liveCanSendWhileWorking() -> {
                 currentOnSend()
                 true
-            } else if (currentHasQueued) {
-                currentOnForceInterrupt(null)
+            }
+
+            else -> {
+                currentOnShowHoldHint()
                 true
-            } else {
-                false
             }
         }
 
-        liveCanSendWhileWorking() -> {
-            currentOnSend()
-            true
-        }
-
-        else -> {
-            currentOnShowHoldHint()
-            true
-        }
-    }
-
     fun handleForceInterrupt() {
-        val textToInclude = if (currentIsShellStdinActive) {
-            null
-        } else {
-            currentDraft.text.toString().trim().takeIf { it.isNotEmpty() }
-        }
+        val textToInclude =
+            if (currentIsShellStdinActive) {
+                null
+            } else {
+                currentDraft.text.toString().trim().takeIf { it.isNotEmpty() }
+            }
         currentOnForceInterrupt(textToInclude)
     }
 
@@ -490,9 +498,7 @@ internal fun ChatComposer(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding(),
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -507,14 +513,14 @@ internal fun ChatComposer(
                     )
                 }
 
-                val showModelChip = actions.onOpenModelPicker != null && !state.modelLabel.isNullOrBlank()
+                val showModelChip =
+                    actions.onOpenModelPicker != null && !state.modelLabel.isNullOrBlank()
                 val hasHoldBanner = isHolding || showHoldHint
-                val showMetaRow = showModelChip || !state.statusDetail.isNullOrBlank() || hasHoldBanner
+                val showMetaRow =
+                    showModelChip || !state.statusDetail.isNullOrBlank() || hasHoldBanner
                 if (showMetaRow) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -523,55 +529,65 @@ internal fun ChatComposer(
                             val label = requireNotNull(state.modelLabel)
                             Surface(
                                 shape = themedCorner(16.dp),
-                                color = if (state.hasCustomModel) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = BorderStroke(
-                                    1.dp,
+                                color =
                                     if (state.hasCustomModel) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(
+                                            alpha = 0.72f,
+                                        )
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
                                     },
-                                ),
-                                modifier = Modifier
-                                    .clip(themedCorner(16.dp))
-                                    .clickable(onClick = openPicker)
-                                    .testTag("model_picker_chip"),
+                                border =
+                                    BorderStroke(
+                                        1.dp,
+                                        if (state.hasCustomModel) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                    ),
+                                modifier =
+                                    Modifier.clip(themedCorner(16.dp))
+                                        .clickable(onClick = openPicker)
+                                        .testTag("model_picker_chip"),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier =
+                                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = null,
-                                        tint = if (state.hasCustomModel) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
+                                        tint =
+                                            if (state.hasCustomModel) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (state.hasCustomModel) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (state.hasCustomModel) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
+                                        fontWeight =
+                                            if (state.hasCustomModel) FontWeight.SemiBold
+                                            else FontWeight.Medium,
+                                        color =
+                                            if (state.hasCustomModel) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.widthIn(max = 200.dp),
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.ExpandMore,
-                                        contentDescription = stringResource(R.string.action_change_model),
+                                        contentDescription =
+                                            stringResource(R.string.action_change_model),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -582,11 +598,12 @@ internal fun ChatComposer(
                         if (isHolding) {
                             val hasPendingToRun = hasContent || state.queuedMessages.isNotEmpty()
                             Text(
-                                text = if (hasPendingToRun) {
-                                    stringResource(R.string.holding_interrupt_run_status)
-                                } else {
-                                    stringResource(R.string.holding_interrupt_status)
-                                },
+                                text =
+                                    if (hasPendingToRun) {
+                                        stringResource(R.string.holding_interrupt_run_status)
+                                    } else {
+                                        stringResource(R.string.holding_interrupt_status)
+                                    },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AppTheme.colors.danger,
@@ -596,19 +613,18 @@ internal fun ChatComposer(
                             )
                         } else if (showHoldHint) {
                             Text(
-                                text = if (state.queuedMessages.isNotEmpty()) {
-                                    stringResource(R.string.hold_hint_interrupt_run)
-                                } else {
-                                    stringResource(R.string.hold_hint_stop)
-                                },
+                                text =
+                                    if (state.queuedMessages.isNotEmpty()) {
+                                        stringResource(R.string.hold_hint_interrupt_run)
+                                    } else {
+                                        stringResource(R.string.hold_hint_stop)
+                                    },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
                                 color = AppTheme.colors.warning,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("hold_to_interrupt_hint"),
+                                modifier = Modifier.weight(1f).testTag("hold_to_interrupt_hint"),
                             )
                         } else if (!state.statusDetail.isNullOrBlank()) {
                             Text(
@@ -618,21 +634,20 @@ internal fun ChatComposer(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("composer_status_detail"),
+                                modifier = Modifier.weight(1f).testTag("composer_status_detail"),
                             )
                         }
                     }
                 }
 
-                val composerBorderColor = if (state.isWorking && isHolding) {
-                    AppTheme.colors.danger.copy(alpha = 0.85f)
-                } else if (isLunaControls) {
-                    LunaInputBorder
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                }
+                val composerBorderColor =
+                    if (state.isWorking && isHolding) {
+                        AppTheme.colors.danger.copy(alpha = 0.85f)
+                    } else if (isLunaControls) {
+                        LunaInputBorder
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
 
                 if (attachments != null && attachments.pending.isNotEmpty()) {
                     PendingAttachmentsRow(
@@ -661,14 +676,20 @@ internal fun ChatComposer(
 
                 Surface(
                     shape = themedCorner(26.dp),
-                    color = if (isLunaControls) Color.White else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(if (state.isWorking && isHolding) 1.25.dp else 1.dp, composerBorderColor),
+                    color =
+                        if (isLunaControls) Color.White
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border =
+                        BorderStroke(
+                            if (state.isWorking && isHolding) 1.25.dp else 1.dp,
+                            composerBorderColor,
+                        ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         if (attachments != null || skills != null) {
@@ -683,11 +704,12 @@ internal fun ChatComposer(
                         ComposerTextField(
                             draft = draft,
                             keyboard = keyboard,
-                            placeholder = if (state.isConnected) {
-                                state.placeholder
-                            } else {
-                                stringResource(R.string.composer_reconnecting)
-                            },
+                            placeholder =
+                                if (state.isConnected) {
+                                    state.placeholder
+                                } else {
+                                    stringResource(R.string.composer_reconnecting)
+                                },
                             onImages = attachments?.onAttach,
                             modifier = Modifier.weight(1f),
                         )
@@ -696,121 +718,166 @@ internal fun ChatComposer(
 
                         val hasDraft = hasContent
                         val hasQueued = state.queuedMessages.isNotEmpty()
-                        val canSendIdle = !state.isWorking && (hasDraft || hasQueued) && state.isConnected
+                        val canSendIdle =
+                            !state.isWorking && (hasDraft || hasQueued) && state.isConnected
                         val showStopIcon = state.isWorking && !canSendWhileWorking && !hasQueued
-                        val buttonBg = when {
-                            !state.isConnected -> MaterialTheme.colorScheme.surfaceContainerHighest
-                            state.isWorking && isHolding -> AppTheme.colors.danger.copy(alpha = 0.22f + 0.78f * holdProgress.value)
-                            state.isWorking && canSendWhileWorking -> MaterialTheme.colorScheme.primary
-                            state.isWorking && hasQueued -> MaterialTheme.colorScheme.primaryContainer
-                            state.isWorking -> AppTheme.colors.danger.copy(alpha = 0.14f)
-                            canSendIdle -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                        }
-                        val buttonBorder = when {
-                            !state.isConnected -> null
+                        val buttonBg =
+                            when {
+                                !state.isConnected ->
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                state.isWorking && isHolding ->
+                                    AppTheme.colors.danger.copy(
+                                        alpha = 0.22f + 0.78f * holdProgress.value,
+                                    )
+                                state.isWorking && canSendWhileWorking ->
+                                    MaterialTheme.colorScheme.primary
+                                state.isWorking && hasQueued ->
+                                    MaterialTheme.colorScheme.primaryContainer
+                                state.isWorking -> AppTheme.colors.danger.copy(alpha = 0.14f)
+                                canSendIdle -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+                            }
+                        val buttonBorder =
+                            when {
+                                !state.isConnected -> null
 
-                            state.isWorking && !isHolding && !canSendWhileWorking && hasQueued ->
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                state.isWorking &&
+                                    !isHolding &&
+                                    !canSendWhileWorking &&
+                                    hasQueued ->
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                    )
 
-                            state.isWorking && !isHolding && !canSendWhileWorking && !hasQueued ->
-                                BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.45f))
+                                state.isWorking &&
+                                    !isHolding &&
+                                    !canSendWhileWorking &&
+                                    !hasQueued ->
+                                    BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.45f))
 
-                            else -> null
-                        }
-                        val iconTint = when {
-                            !state.isConnected -> MaterialTheme.colorScheme.onSurfaceVariant
-                            state.isWorking && isHolding -> if (holdProgress.value > 0.35f) Color.White else AppTheme.colors.danger
-                            state.isWorking && canSendWhileWorking -> MaterialTheme.colorScheme.onPrimary
-                            state.isWorking && hasQueued -> MaterialTheme.colorScheme.onPrimaryContainer
-                            state.isWorking -> AppTheme.colors.danger
-                            canSendIdle -> MaterialTheme.colorScheme.onPrimary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        val buttonDescription = when {
-                            isShellStdinActive -> stringResource(R.string.action_send_stdin)
-                            state.isWorking && hasDraft -> stringResource(R.string.action_queue_message)
-                            state.isWorking && hasQueued -> stringResource(R.string.action_hold_interrupt_queue)
-                            state.isWorking -> stringResource(R.string.action_stop_agent)
-                            else -> stringResource(R.string.action_send)
-                        }
+                                else -> null
+                            }
+                        val iconTint =
+                            when {
+                                !state.isConnected -> MaterialTheme.colorScheme.onSurfaceVariant
+                                state.isWorking && isHolding ->
+                                    if (holdProgress.value > 0.35f) Color.White
+                                    else AppTheme.colors.danger
+                                state.isWorking && canSendWhileWorking ->
+                                    MaterialTheme.colorScheme.onPrimary
+                                state.isWorking && hasQueued ->
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                state.isWorking -> AppTheme.colors.danger
+                                canSendIdle -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        val buttonDescription =
+                            when {
+                                isShellStdinActive -> stringResource(R.string.action_send_stdin)
+                                state.isWorking && hasDraft ->
+                                    stringResource(R.string.action_queue_message)
+                                state.isWorking && hasQueued ->
+                                    stringResource(R.string.action_hold_interrupt_queue)
+                                state.isWorking -> stringResource(R.string.action_stop_agent)
+                                else -> stringResource(R.string.action_send)
+                            }
                         val holdActionLabel = stringResource(R.string.action_hold_interrupt_queue)
                         // XP has no round buttons.
-                        val sendButtonShape = if (isLunaControls) themedCorner(4.dp) else CircleShape
+                        val sendButtonShape =
+                            if (isLunaControls) themedCorner(4.dp) else CircleShape
 
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .padding(bottom = 2.dp)
-                                .size(48.dp)
-                                .clip(sendButtonShape)
-                                .semantics {
-                                    contentDescription = buttonDescription
-                                    if (state.isConnected) {
-                                        onClick(label = buttonDescription) { handlePrimaryTap() }
-                                        if (state.isWorking) {
-                                            onLongClick(label = holdActionLabel) {
-                                                handleForceInterrupt()
-                                                true
-                                            }
-                                        }
-                                    }
-                                }
-                                .pointerInput(state.isWorking, state.isConnected) {
-                                    if (!state.isConnected) return@pointerInput
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        if (!state.isWorking) {
-                                            val up = waitForUpOrCancellation()
-                                            if (up != null) {
+                            modifier =
+                                Modifier.padding(bottom = 2.dp)
+                                    .size(48.dp)
+                                    .clip(sendButtonShape)
+                                    .semantics {
+                                        contentDescription = buttonDescription
+                                        if (state.isConnected) {
+                                            onClick(label = buttonDescription) {
                                                 handlePrimaryTap()
                                             }
-                                            return@awaitEachGesture
-                                        }
-
-                                        val holdMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(400L)
-                                        isHolding = true
-                                        val progressJob = scope.launch {
-                                            holdProgress.snapTo(0f)
-                                            holdProgress.animateTo(
-                                                targetValue = 1f,
-                                                animationSpec = tween(
-                                                    durationMillis = holdMs.toInt(),
-                                                    easing = LinearEasing,
-                                                ),
-                                            )
-                                        }
-                                        val slop = viewConfiguration.touchSlop
-                                        val releasedBeforeTimeout = withTimeoutOrNull(holdMs) {
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes.firstOrNull { it.id == down.id }
-                                                if (change == null || !change.pressed) {
-                                                    return@withTimeoutOrNull true
-                                                }
-                                                if (isOutsideTouchBounds(change.position, size.width, size.height, slop)) {
-                                                    return@withTimeoutOrNull false
+                                            if (state.isWorking) {
+                                                onLongClick(label = holdActionLabel) {
+                                                    handleForceInterrupt()
+                                                    true
                                                 }
                                             }
-                                        }
-                                        progressJob.cancel()
-                                        isHolding = false
-                                        scope.launch { holdProgress.snapTo(0f) }
-
-                                        when (releasedBeforeTimeout) {
-                                            null -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                handleForceInterrupt()
-                                                waitForUpOrCancellation()
-                                            }
-
-                                            true -> handlePrimaryTap()
-
-                                            false -> Unit
                                         }
                                     }
-                                }
-                                .testTag("send_button"),
+                                    .pointerInput(state.isWorking, state.isConnected) {
+                                        if (!state.isConnected) return@pointerInput
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            if (!state.isWorking) {
+                                                val up = waitForUpOrCancellation()
+                                                if (up != null) {
+                                                    handlePrimaryTap()
+                                                }
+                                                return@awaitEachGesture
+                                            }
+
+                                            val holdMs =
+                                                viewConfiguration.longPressTimeoutMillis
+                                                    .coerceAtLeast(400L)
+                                            isHolding = true
+                                            val progressJob = scope.launch {
+                                                holdProgress.snapTo(0f)
+                                                holdProgress.animateTo(
+                                                    targetValue = 1f,
+                                                    animationSpec =
+                                                        tween(
+                                                            durationMillis = holdMs.toInt(),
+                                                            easing = LinearEasing,
+                                                        ),
+                                                )
+                                            }
+                                            val slop = viewConfiguration.touchSlop
+                                            val releasedBeforeTimeout =
+                                                withTimeoutOrNull(holdMs) {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        val change =
+                                                            event.changes.firstOrNull {
+                                                                it.id == down.id
+                                                            }
+                                                        if (change == null || !change.pressed) {
+                                                            return@withTimeoutOrNull true
+                                                        }
+                                                        if (
+                                                            isOutsideTouchBounds(
+                                                                change.position,
+                                                                size.width,
+                                                                size.height,
+                                                                slop,
+                                                            )
+                                                        ) {
+                                                            return@withTimeoutOrNull false
+                                                        }
+                                                    }
+                                                }
+                                            progressJob.cancel()
+                                            isHolding = false
+                                            scope.launch { holdProgress.snapTo(0f) }
+
+                                            when (releasedBeforeTimeout) {
+                                                null -> {
+                                                    haptic.performHapticFeedback(
+                                                        HapticFeedbackType.LongPress,
+                                                    )
+                                                    handleForceInterrupt()
+                                                    waitForUpOrCancellation()
+                                                }
+
+                                                true -> handlePrimaryTap()
+
+                                                false -> Unit
+                                            }
+                                        }
+                                    }
+                                    .testTag("send_button"),
                         ) {
                             Surface(
                                 shape = sendButtonShape,
@@ -820,7 +887,9 @@ internal fun ChatComposer(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (showStopIcon) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                                        imageVector =
+                                            if (showStopIcon) Icons.Rounded.Stop
+                                            else Icons.Rounded.ArrowUpward,
                                         contentDescription = null,
                                         tint = iconTint,
                                         modifier = Modifier.size(22.dp),
@@ -842,20 +911,21 @@ internal fun ChatComposer(
             }
             Text(
                 text = if (tabIdCopied) stringResource(R.string.tab_id_copied) else state.tabId,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .combinedClickable(
-                        onClick = copyTabId,
-                        onLongClick = copyTabId,
-                        onLongClickLabel = stringResource(R.string.action_copy_tab_id),
-                    )
-                    .padding(horizontal = 16.dp, vertical = 7.dp)
-                    .testTag("chat_tab_id"),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = MonoFontFamily,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                ),
+                modifier =
+                    Modifier.align(Alignment.CenterHorizontally)
+                        .combinedClickable(
+                            onClick = copyTabId,
+                            onLongClick = copyTabId,
+                            onLongClickLabel = stringResource(R.string.action_copy_tab_id),
+                        )
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                        .testTag("chat_tab_id"),
+                style =
+                    MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                    ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )

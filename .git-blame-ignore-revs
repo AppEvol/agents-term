@@ -3,3 +3,6 @@
 
 # style: apply ktlint and ruff formatting
 2d828a5e725d0597131703686114c0ccaf923b1d
+
+# style: format Kotlin sources with ktfmt (--kotlinlang-style)
+7b6aac25802394c681a6bdd38c1adee29ad884ac

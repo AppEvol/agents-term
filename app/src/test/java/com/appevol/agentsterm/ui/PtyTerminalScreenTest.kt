@@ -36,37 +36,39 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w360dp-h800dp")
 class PtyTerminalScreenTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     private fun sampleFrame(): TerminalFrame {
-        val row0 = TerminalRow(
-            "user@vm:~$ ls".map { ch ->
-                TerminalCell(
-                    text = ch.toString(),
-                    fgArgb = 0xFFE6EDF3.toInt(),
-                    bgArgb = 0,
-                    styleFlags = 0,
-                    wide = GhosttyCellWide.NARROW,
-                )
-            },
-        )
+        val row0 =
+            TerminalRow(
+                "user@vm:~$ ls"
+                    .map { ch ->
+                        TerminalCell(
+                            text = ch.toString(),
+                            fgArgb = 0xFFE6EDF3.toInt(),
+                            bgArgb = 0,
+                            styleFlags = 0,
+                            wide = GhosttyCellWide.NARROW,
+                        )
+                    },
+            )
         return TerminalFrame(
             cols = 40,
             rows = 8,
             defaultFgArgb = 0xFFE6EDF3.toInt(),
             defaultBgArgb = 0xFF0D1117.toInt(),
             cursorArgb = 0xFF58A6FF.toInt(),
-            cursor = TerminalCursor(
-                visible = true,
-                inViewport = true,
-                x = 13,
-                y = 0,
-                style = GhosttyCursorStyle.BLOCK,
-                blinking = false,
-                passwordInput = false,
-                wideTail = false,
-            ),
+            cursor =
+                TerminalCursor(
+                    visible = true,
+                    inViewport = true,
+                    x = 13,
+                    y = 0,
+                    style = GhosttyCursorStyle.BLOCK,
+                    blinking = false,
+                    passwordInput = false,
+                    wideTail = false,
+                ),
             isAlternateScreen = false,
             bellRung = false,
             title = "bash",
@@ -85,23 +87,26 @@ class PtyTerminalScreenTest {
         composeRule.setContent {
             AgentsTermTheme {
                 PtyTerminalContent(
-                    uiState = PtyTabUiState(
-                        connectionState = PtyConnectionState.EXITED,
-                        frame = sampleFrame(),
-                        exitCode = 0,
-                    ),
-                    display = PtyTerminalDisplayState(
-                        palette = TerminalThemePalette.Dark,
-                        fontSizeSp = 13f,
-                        ctrlLatched = ctrlLatched,
-                        altLatched = false,
-                    ),
-                    actions = PtyTerminalActions(
-                        onToggleCtrl = { ctrlLatched = !ctrlLatched },
-                        onSpecialKey = { key, mods, _, _ -> sentKeys.add(key to mods) },
-                        onToolbarKey = { key, mods, _ -> sentKeys.add(key to mods) },
-                        onRestart = { restartCount++ },
-                    ),
+                    uiState =
+                        PtyTabUiState(
+                            connectionState = PtyConnectionState.EXITED,
+                            frame = sampleFrame(),
+                            exitCode = 0,
+                        ),
+                    display =
+                        PtyTerminalDisplayState(
+                            palette = TerminalThemePalette.Dark,
+                            fontSizeSp = 13f,
+                            ctrlLatched = ctrlLatched,
+                            altLatched = false,
+                        ),
+                    actions =
+                        PtyTerminalActions(
+                            onToggleCtrl = { ctrlLatched = !ctrlLatched },
+                            onSpecialKey = { key, mods, _, _ -> sentKeys.add(key to mods) },
+                            onToolbarKey = { key, mods, _ -> sentKeys.add(key to mods) },
+                            onRestart = { restartCount++ },
+                        ),
                 )
             }
         }

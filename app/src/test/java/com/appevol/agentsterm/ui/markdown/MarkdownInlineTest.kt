@@ -30,10 +30,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class MarkdownInlineTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val style = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
+    private val style =
+        InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
 
     private fun parse(text: String): AnnotatedString {
         val paragraph = MarkdownParser.parse(text).single() as MdBlock.Paragraph
@@ -45,29 +45,36 @@ class MarkdownInlineTest {
 
     private data class Link(val text: String, val target: String)
 
-    private fun AnnotatedString.visible(start: Int, end: Int): String = withoutLayoutOnlyChars(text.substring(start, end))
+    private fun AnnotatedString.visible(start: Int, end: Int): String =
+        withoutLayoutOnlyChars(text.substring(start, end))
 
-    private fun links(s: AnnotatedString): List<Link> = s.getLinkAnnotations(0, s.length).map {
-        val target = when (val item = it.item) {
-            is LinkAnnotation.Url -> item.url
-            is LinkAnnotation.Clickable -> item.tag
-            else -> error("unexpected link $item")
+    private fun links(s: AnnotatedString): List<Link> =
+        s.getLinkAnnotations(0, s.length).map {
+            val target =
+                when (val item = it.item) {
+                    is LinkAnnotation.Url -> item.url
+                    is LinkAnnotation.Clickable -> item.tag
+                    else -> error("unexpected link $item")
+                }
+            Link(s.visible(it.start, it.end), target)
         }
-        Link(s.visible(it.start, it.end), target)
-    }
 
     @Test
     fun webLinkShowsOnlyItsLabel() {
         val s = parse("See [PR #11](https://github.com/nedn/agents-term/pull/11) for details.")
         assertEquals("See PR #11 for details.", s.text)
-        assertEquals(listOf(Link("PR #11", "https://github.com/nedn/agents-term/pull/11")), links(s))
+        assertEquals(
+            listOf(Link("PR #11", "https://github.com/nedn/agents-term/pull/11")),
+            links(s),
+        )
     }
 
     @Test
     fun fileLinkShowsOnlyItsLabelInsideParentheses() {
-        val s = parse(
-            "([AgentsTermE2ETest.kt](file:///home/me/projects/app/AgentsTermE2ETest.kt#L10-L20)) all passed.",
-        )
+        val s =
+            parse(
+                "([AgentsTermE2ETest.kt](file:///home/me/projects/app/AgentsTermE2ETest.kt#L10-L20)) all passed.",
+            )
         assertEquals("(AgentsTermE2ETest.kt) all passed.", s.text)
         assertEquals(listOf(Link("AgentsTermE2ETest.kt", FILE_LINK_TAG)), links(s))
     }
@@ -105,7 +112,9 @@ class MarkdownInlineTest {
         assertEquals("file.kt", s.visible(code.start, code.end))
     }
 
-    /** #39: the chip padding was literal spaces, which showed as gaps and ended up in copied text. */
+    /**
+     * #39: the chip padding was literal spaces, which showed as gaps and ended up in copied text.
+     */
     @Test
     fun inlineCodeIsAnnotatedAndCopiesWithoutItsPadding() {
         val s = parse("run `ls -la` then **bold** and `pwd`.")
@@ -116,7 +125,8 @@ class MarkdownInlineTest {
         assertTrue(code.all { s.text[it.start] == '\u00A0' && s.text[it.end - 1] == '\u00A0' })
         // A no-break space the author wrote is not padding and stays.
         assertEquals("10\u00A0km and x", parse("10\u00A0km and `x`").visible())
-        // The chip is drawn from the annotation. A background span would fill the whole line height.
+        // The chip is drawn from the annotation. A background span would fill the whole line
+        // height.
         assertTrue(s.spanStyles.none { it.item.background != Color.Unspecified })
     }
 
@@ -147,7 +157,8 @@ class MarkdownInlineTest {
 
     @Test
     fun nonLinksStayVerbatim() {
-        for (text in listOf("array[0] (x)", "[a] (b)", "[x](has space)", "`https://in.code`", "a[b](c")) {
+        for (text in
+            listOf("array[0] (x)", "[a] (b)", "[x](has space)", "`https://in.code`", "a[b](c")) {
             assertTrue(text, links(parse(text)).isEmpty())
         }
         assertEquals("array[0] (x)", parse("array[0] (x)").text)
@@ -158,11 +169,12 @@ class MarkdownInlineTest {
         val opened = mutableListOf<String>()
         compose.setContent {
             CompositionLocalProvider(
-                LocalUriHandler provides object : UriHandler {
-                    override fun openUri(uri: String) {
-                        opened.add(uri)
-                    }
-                },
+                LocalUriHandler provides
+                    object : UriHandler {
+                        override fun openUri(uri: String) {
+                            opened.add(uri)
+                        }
+                    },
             ) {
                 AgentsTermTheme { MarkdownText(markdown = "[here](https://example.com/x)") }
             }
@@ -174,9 +186,13 @@ class MarkdownInlineTest {
     @Test
     fun inlineTextCacheReusesByIdentityEvictsLruAndTracksHasCode() {
         val cache = InlineTextCache(maxEntries = 2)
-        val plain = (MarkdownParser.parse("Plain **bold** text").single() as MdBlock.Paragraph).content
-        val withCode = (MarkdownParser.parse("Run `ls -la` now").single() as MdBlock.Paragraph).content
-        val nestedCode = (MarkdownParser.parse("[`file.kt`](file:///a/file.kt)").single() as MdBlock.Paragraph).content
+        val plain =
+            (MarkdownParser.parse("Plain **bold** text").single() as MdBlock.Paragraph).content
+        val withCode =
+            (MarkdownParser.parse("Run `ls -la` now").single() as MdBlock.Paragraph).content
+        val nestedCode =
+            (MarkdownParser.parse("[`file.kt`](file:///a/file.kt)").single() as MdBlock.Paragraph)
+                .content
 
         val builtPlain1 = cache.getOrBuild(plain, style)
         val builtPlain2 = cache.getOrBuild(plain, style)
@@ -190,7 +206,8 @@ class MarkdownInlineTest {
         assertNotSame(builtPlain1, builtPlainOtherStyle)
         assertEquals(2, cache.buildCount)
 
-        // Touch plain+style to make plain+otherStyle the LRU entry, then insert withCode to evict it.
+        // Touch plain+style to make plain+otherStyle the LRU entry, then insert withCode to evict
+        // it.
         assertSame(builtPlain1, cache.getOrBuild(plain, style))
         val builtCode = cache.getOrBuild(withCode, style)
         assertTrue(builtCode.hasCode)
@@ -218,14 +235,18 @@ class MarkdownInlineTest {
         assertTrue("Expected NO_BREAK guards after '-' and '/'", shortFlag.text.contains('\u2060'))
 
         val multiWord = parse("Run `git commit --amend app/src/main/java/MarkdownText.kt`")
-        assertEquals("Run git commit --amend app/src/main/java/MarkdownText.kt", multiWord.visible())
+        assertEquals(
+            "Run git commit --amend app/src/main/java/MarkdownText.kt",
+            multiWord.visible(),
+        )
         assertTrue(multiWord.text.count { it == '\u200B' } >= 4)
     }
 
     @Test
     fun markdownInlineTextReadsProvidedLocalInlineTextCache() {
         val cache = InlineTextCache()
-        val paragraph = MarkdownParser.parse("Check `inline_code_chip` here").single() as MdBlock.Paragraph
+        val paragraph =
+            MarkdownParser.parse("Check `inline_code_chip` here").single() as MdBlock.Paragraph
         compose.setContent {
             CompositionLocalProvider(LocalInlineTextCache provides cache) {
                 AgentsTermTheme {

@@ -36,12 +36,12 @@ import com.appevol.agentsterm.terminal.GhosttyStyleFlags
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalCell
 import com.appevol.agentsterm.terminal.TerminalFrame
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private const val TERMINAL_PADDING_DP = 6
 private const val RESIZE_DEBOUNCE_MS = 120L
@@ -63,22 +63,25 @@ private fun rememberTerminalFontMetrics(fontSizeSp: Float): TerminalFontMetrics 
     val density = LocalDensity.current
     val textSizePx = with(density) { fontSizeSp.sp.toPx() }
 
-    val baseRegular = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull()
-            ?: Typeface.MONOSPACE
-    }
-    val baseBold = remember(context, baseRegular) {
-        runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono_bold) }.getOrNull()
-            ?: Typeface.create(baseRegular, Typeface.BOLD)
-    }
+    val baseRegular =
+        remember(context) {
+            runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull()
+                ?: Typeface.MONOSPACE
+        }
+    val baseBold =
+        remember(context, baseRegular) {
+            runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono_bold) }.getOrNull()
+                ?: Typeface.create(baseRegular, Typeface.BOLD)
+        }
     val baseItalic = remember(baseRegular) { Typeface.create(baseRegular, Typeface.ITALIC) }
     val baseBoldItalic = remember(baseBold) { Typeface.create(baseBold, Typeface.BOLD_ITALIC) }
 
     return remember(baseRegular, baseBold, baseItalic, baseBoldItalic, textSizePx) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = baseRegular
-            textSize = textSizePx
-        }
+        val paint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = baseRegular
+                textSize = textSizePx
+            }
         val fm = paint.fontMetrics
         val cellWidth = max(4f, paint.measureText("M"))
         val cellHeight = max(8f, ceil((fm.descent - fm.ascent + fm.leading).toDouble()).toFloat())
@@ -117,63 +120,72 @@ internal fun TerminalGridCanvas(
     val latestScrollLines by rememberUpdatedState(onScrollLines)
     val latestAltScroll by rememberUpdatedState(onAltScreenScrollKey)
 
-    val textPaint = remember(metrics) {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = metrics.regularTypeface
-            textSize = metrics.textSizePx
+    val textPaint =
+        remember(metrics) {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = metrics.regularTypeface
+                textSize = metrics.textSizePx
+            }
         }
-    }
     val bgPaint = remember { Paint() }
     val decoPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
 
-    val screenAccessibilityText = remember(frame?.revision) {
-        frame?.toPlainText().orEmpty()
-    }
+    val screenAccessibilityText =
+        remember(frame?.revision) {
+            frame?.toPlainText().orEmpty()
+        }
 
     BoxWithConstraints(
-        modifier = modifier
-            .background(fallbackBgColor)
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { latestOnTapTerminal() })
-            }
-            .pointerInput(metrics.cellHeightPx) {
-                var accumPx = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { accumPx = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        accumPx += dragAmount
-                        val threshold = metrics.cellHeightPx.coerceAtLeast(12f)
-                        val steps = (accumPx / threshold).toInt()
-                        if (steps != 0) {
-                            accumPx -= steps * threshold
-                            val isAlt = latestFrame?.isAlternateScreen == true
-                            if (isAlt) {
-                                val count = abs(steps).coerceAtMost(5)
-                                repeat(count) {
-                                    latestAltScroll(steps > 0)
-                                }
-                            } else {
-                                // Dragging finger down reveals older lines (negative Ghostty delta).
-                                latestScrollLines(-steps)
-                            }
-                        }
-                    },
-                )
-            }
-            .semantics {
-                contentDescription = "Interactive terminal"
-                if (screenAccessibilityText.isNotEmpty()) {
-                    text = AnnotatedString(screenAccessibilityText)
+        modifier =
+            modifier
+                .background(fallbackBgColor)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { latestOnTapTerminal() })
                 }
-            }
-            .testTag("pty_terminal_canvas"),
+                .pointerInput(metrics.cellHeightPx) {
+                    var accumPx = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { accumPx = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            accumPx += dragAmount
+                            val threshold = metrics.cellHeightPx.coerceAtLeast(12f)
+                            val steps = (accumPx / threshold).toInt()
+                            if (steps != 0) {
+                                accumPx -= steps * threshold
+                                val isAlt = latestFrame?.isAlternateScreen == true
+                                if (isAlt) {
+                                    val count = abs(steps).coerceAtMost(5)
+                                    repeat(count) {
+                                        latestAltScroll(steps > 0)
+                                    }
+                                } else {
+                                    // Dragging finger down reveals older lines (negative Ghostty
+                                    // delta).
+                                    latestScrollLines(-steps)
+                                }
+                            }
+                        },
+                    )
+                }
+                .semantics {
+                    contentDescription = "Interactive terminal"
+                    if (screenAccessibilityText.isNotEmpty()) {
+                        text = AnnotatedString(screenAccessibilityText)
+                    }
+                }
+                .testTag("pty_terminal_canvas"),
     ) {
         val availWidthPx = (constraints.maxWidth - (padPx * 2f)).coerceAtLeast(metrics.cellWidthPx)
-        val availHeightPx = (constraints.maxHeight - (padPx * 2f)).coerceAtLeast(metrics.cellHeightPx)
-        val computedCols = floor((availWidthPx / metrics.cellWidthPx).toDouble()).toInt()
-            .coerceIn(PtyTabSession.MIN_COLS, PtyTabSession.MAX_COLS)
-        val computedRows = floor((availHeightPx / metrics.cellHeightPx).toDouble()).toInt()
-            .coerceIn(PtyTabSession.MIN_ROWS, PtyTabSession.MAX_ROWS)
+        val availHeightPx =
+            (constraints.maxHeight - (padPx * 2f)).coerceAtLeast(metrics.cellHeightPx)
+        val computedCols =
+            floor((availWidthPx / metrics.cellWidthPx).toDouble())
+                .toInt()
+                .coerceIn(PtyTabSession.MIN_COLS, PtyTabSession.MAX_COLS)
+        val computedRows =
+            floor((availHeightPx / metrics.cellHeightPx).toDouble())
+                .toInt()
+                .coerceIn(PtyTabSession.MIN_ROWS, PtyTabSession.MAX_ROWS)
 
         var hasSentInitialResize by remember(resizeKey) { mutableStateOf(false) }
         val cellWidthPxInt = metrics.cellWidthPx.roundToInt().coerceAtLeast(1)
@@ -233,9 +245,10 @@ internal fun TerminalGridCanvas(
                 col = 0
                 while (col < cells.size) {
                     val cell = cells[col]
-                    if (cell.wide == GhosttyCellWide.SPACER_TAIL ||
-                        cell.wide == GhosttyCellWide.SPACER_HEAD ||
-                        cell.isInvisible
+                    if (
+                        cell.wide == GhosttyCellWide.SPACER_TAIL ||
+                            cell.wide == GhosttyCellWide.SPACER_HEAD ||
+                            cell.isInvisible
                     ) {
                         col++
                         continue
@@ -252,12 +265,13 @@ internal fun TerminalGridCanvas(
                     val flags = cell.styleFlags
                     val startCol = col
 
-                    textPaint.typeface = when {
-                        cell.isBold && cell.isItalic -> metrics.boldItalicTypeface
-                        cell.isBold -> metrics.boldTypeface
-                        cell.isItalic -> metrics.italicTypeface
-                        else -> metrics.regularTypeface
-                    }
+                    textPaint.typeface =
+                        when {
+                            cell.isBold && cell.isItalic -> metrics.boldItalicTypeface
+                            cell.isBold -> metrics.boldTypeface
+                            cell.isItalic -> metrics.italicTypeface
+                            else -> metrics.regularTypeface
+                        }
                     textPaint.color = if (cell.isFaint) applyFaintAlpha(fg) else fg
 
                     if (!cell.isCoalescableAscii()) {
@@ -271,13 +285,14 @@ internal fun TerminalGridCanvas(
                                 paint = decoPaint,
                                 fg = textPaint.color,
                                 flags = flags,
-                                bounds = CellDecorationBounds(
-                                    left = padPx + startCol * cw,
-                                    right = padPx + (startCol + spanCols) * cw,
-                                    topY = topY,
-                                    baselineY = baselineY,
-                                    cellHeight = ch,
-                                ),
+                                bounds =
+                                    CellDecorationBounds(
+                                        left = padPx + startCol * cw,
+                                        right = padPx + (startCol + spanCols) * cw,
+                                        topY = topY,
+                                        baselineY = baselineY,
+                                        cellHeight = ch,
+                                    ),
                             )
                         }
                         col += 1
@@ -298,13 +313,14 @@ internal fun TerminalGridCanvas(
                                 paint = decoPaint,
                                 fg = textPaint.color,
                                 flags = flags,
-                                bounds = CellDecorationBounds(
-                                    left = left,
-                                    right = right,
-                                    topY = topY,
-                                    baselineY = baselineY,
-                                    cellHeight = ch,
-                                ),
+                                bounds =
+                                    CellDecorationBounds(
+                                        left = left,
+                                        right = right,
+                                        topY = topY,
+                                        baselineY = baselineY,
+                                        cellHeight = ch,
+                                    ),
                             )
                         }
                     }
@@ -315,8 +331,9 @@ internal fun TerminalGridCanvas(
             val cur = f.cursor
             if (cur.visible && cur.inViewport && cur.y in f.grid.indices) {
                 val cursorCol = if (cur.wideTail) (cur.x - 1).coerceAtLeast(0) else cur.x
-                val isWideCursor = cur.wideTail ||
-                    f.grid[cur.y].cells.getOrNull(cursorCol)?.wide == GhosttyCellWide.WIDE
+                val isWideCursor =
+                    cur.wideTail ||
+                        f.grid[cur.y].cells.getOrNull(cursorCol)?.wide == GhosttyCellWide.WIDE
                 val cx = padPx + cursorCol * cw
                 val cy = padPx + cur.y * ch
                 val cursorWidth = if (isWideCursor) cw * 2f else cw
@@ -369,7 +386,8 @@ private fun TerminalCell.isCoalescableAscii(): Boolean {
     return wide == GhosttyCellWide.NARROW && !isInvisible && singleAscii
 }
 
-private fun TerminalCell.canCoalesceWith(fg: Int, flags: Int): Boolean = fgArgb == fg && styleFlags == flags && isCoalescableAscii()
+private fun TerminalCell.canCoalesceWith(fg: Int, flags: Int): Boolean =
+    fgArgb == fg && styleFlags == flags && isCoalescableAscii()
 
 private fun drawCellDecorations(
     canvas: android.graphics.Canvas,
@@ -382,7 +400,10 @@ private fun drawCellDecorations(
     paint.style = Paint.Style.FILL
     val thickness = max(1.5f, bounds.cellHeight * 0.07f)
     if (GhosttyStyleFlags.underlineStyle(flags) != 0) {
-        val y = (bounds.baselineY + thickness * 1.4f).coerceAtMost(bounds.topY + bounds.cellHeight - thickness)
+        val y =
+            (bounds.baselineY + thickness * 1.4f).coerceAtMost(
+                bounds.topY + bounds.cellHeight - thickness,
+            )
         canvas.drawRect(bounds.left, y, bounds.right, y + thickness, paint)
     }
     if ((flags and GhosttyStyleFlags.STRIKETHROUGH) != 0) {

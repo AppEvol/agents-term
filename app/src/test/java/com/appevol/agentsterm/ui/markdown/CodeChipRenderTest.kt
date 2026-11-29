@@ -2,6 +2,7 @@ package com.appevol.agentsterm.ui.markdown
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,10 +28,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.FileOutputStream
-import kotlin.math.abs
-import android.graphics.Color as AndroidColor
 
 /**
  * Renders [MarkdownText] to real pixels (Robolectric native graphics) at phone width.
@@ -41,8 +41,7 @@ import android.graphics.Color as AndroidColor
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h900dp-420dpi")
 class CodeChipRenderTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val message =
         "3. **Check from the VM:** `python3 app_state_cli/app_state_cli.py status` should report " +
@@ -60,8 +59,7 @@ class CodeChipRenderTest {
                 background = MaterialTheme.colorScheme.background.toArgb()
                 codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
                 Box(
-                    Modifier
-                        .testTag("root")
+                    Modifier.testTag("root")
                         .width(411.dp)
                         .background(MaterialTheme.colorScheme.background)
                         .padding(16.dp),
@@ -77,15 +75,18 @@ class CodeChipRenderTest {
         compose.runOnUiThread { view.draw(Canvas(full)) }
         val offset = IntArray(2)
         compose.runOnUiThread {
-            compose.activity.findViewById<android.view.View>(android.R.id.content).getLocationInWindow(offset)
+            compose.activity
+                .findViewById<android.view.View>(android.R.id.content)
+                .getLocationInWindow(offset)
         }
-        val cropped = Bitmap.createBitmap(
-            full,
-            offset[0] + bounds.left.toInt(),
-            offset[1] + bounds.top.toInt(),
-            bounds.width.toInt().coerceAtMost(full.width - offset[0]),
-            bounds.height.toInt().coerceAtMost(full.height - offset[1]),
-        )
+        val cropped =
+            Bitmap.createBitmap(
+                full,
+                offset[0] + bounds.left.toInt(),
+                offset[1] + bounds.top.toInt(),
+                bounds.width.toInt().coerceAtMost(full.width - offset[0]),
+                bounds.height.toInt().coerceAtMost(full.height - offset[1]),
+            )
         // Set MARKDOWN_RENDER_DUMP=/some/dir to save the rendering for a visual check.
         System.getenv("MARKDOWN_RENDER_DUMP")?.let { dir ->
             FileOutputStream(File(dir, "markdown-${if (darkTheme) "dark" else "light"}.png")).use {
@@ -101,8 +102,8 @@ class CodeChipRenderTest {
     }
 
     /**
-     * Heights of the vertical bands of rows that contain code background. Each text line with inline
-     * code should be its own band, separated from the next by rows of pure page color.
+     * Heights of the vertical bands of rows that contain code background. Each text line with
+     * inline code should be its own band, separated from the next by rows of pure page color.
      */
     private fun chipBandHeights(r: Rendered): List<Int> {
         val row = IntArray(r.bitmap.width)
@@ -136,8 +137,10 @@ class CodeChipRenderTest {
     }
 
     @Test
-    fun wrappedInlineCodeRendersAsSeparateChipsInDarkTheme() = assertWrappedCodeRendersAsSeparateChips(darkTheme = true)
+    fun wrappedInlineCodeRendersAsSeparateChipsInDarkTheme() =
+        assertWrappedCodeRendersAsSeparateChips(darkTheme = true)
 
     @Test
-    fun wrappedInlineCodeRendersAsSeparateChipsInLightTheme() = assertWrappedCodeRendersAsSeparateChips(darkTheme = false)
+    fun wrappedInlineCodeRendersAsSeparateChipsInLightTheme() =
+        assertWrappedCodeRendersAsSeparateChips(darkTheme = false)
 }

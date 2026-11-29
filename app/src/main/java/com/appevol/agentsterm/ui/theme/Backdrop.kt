@@ -32,7 +32,10 @@ private val RainColumnSpacing = 22.dp
 private val RainGlyphSize = 12.sp
 private val RainLineHeight = 15.sp
 
-/** Streams are laid out over this height whatever the screen's, so they stay put when the keyboard opens. */
+/**
+ * Streams are laid out over this height whatever the screen's, so they stay put when the keyboard
+ * opens.
+ */
 private val RainFieldHeight = 1000.dp
 
 /** Text is read on top of the rain, so even the head of a stream is faint. */
@@ -63,23 +66,35 @@ fun Modifier.screenBackdrop(): Modifier {
 }
 
 /** The same streams every time for a given width: the backdrop is a still, not an animation. */
-private fun rainStreams(measurer: TextMeasurer, density: Density, width: Float): List<RainStream> = with(density) {
-    val random = Random(RAIN_SEED)
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = RainGlyphSize, lineHeight = RainLineHeight)
-    val spacing = RainColumnSpacing.toPx()
-    val fieldHeight = RainFieldHeight.toPx()
-    val streams = mutableListOf<RainStream>()
-    var x = spacing / 2
-    while (x < width) {
-        // Draw the numbers for a column even when it stays empty, so columns do not depend on each other.
-        val count = if (random.nextFloat() < RAIN_COLUMN_CHANCE) random.nextInt(1, RAIN_MAX_STREAMS + 1) else 0
-        repeat(count) {
-            val length = random.nextInt(RAIN_MIN_LENGTH, RAIN_MAX_LENGTH + 1)
-            val text = (1..length).map { RAIN_GLYPHS[random.nextInt(RAIN_GLYPHS.length)] }.joinToString("\n")
-            val y = random.nextFloat() * fieldHeight - RainLineHeight.toPx() * length / 2
-            streams += RainStream(measurer.measure(text, style), Offset(x, y))
+private fun rainStreams(measurer: TextMeasurer, density: Density, width: Float): List<RainStream> =
+    with(density) {
+        val random = Random(RAIN_SEED)
+        val style =
+            TextStyle(
+                fontFamily = FontFamily.Monospace,
+                fontSize = RainGlyphSize,
+                lineHeight = RainLineHeight,
+            )
+        val spacing = RainColumnSpacing.toPx()
+        val fieldHeight = RainFieldHeight.toPx()
+        val streams = mutableListOf<RainStream>()
+        var x = spacing / 2
+        while (x < width) {
+            // Draw the numbers for a column even when it stays empty, so columns do not depend on
+            // each other.
+            val count =
+                if (random.nextFloat() < RAIN_COLUMN_CHANCE) random.nextInt(1, RAIN_MAX_STREAMS + 1)
+                else 0
+            repeat(count) {
+                val length = random.nextInt(RAIN_MIN_LENGTH, RAIN_MAX_LENGTH + 1)
+                val text =
+                    (1..length)
+                        .map { RAIN_GLYPHS[random.nextInt(RAIN_GLYPHS.length)] }
+                        .joinToString("\n")
+                val y = random.nextFloat() * fieldHeight - RainLineHeight.toPx() * length / 2
+                streams += RainStream(measurer.measure(text, style), Offset(x, y))
+            }
+            x += spacing
         }
-        x += spacing
+        streams
     }
-    streams
-}

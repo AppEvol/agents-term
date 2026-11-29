@@ -24,16 +24,18 @@ import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 
-class MainActivity :
-    ComponentActivity(),
-    ScreenCaptureConsentHost {
+class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
     private val viewModel: MainViewModel by viewModels()
 
     private val screenCaptureConsent =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { ScreenCaptureConsent.deliver(it) }
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            ScreenCaptureConsent.deliver(it)
+        }
 
     override fun launchScreenCaptureConsent() {
-        screenCaptureConsent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        screenCaptureConsent.launch(
+            getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(),
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +46,9 @@ class MainActivity :
             val theme by viewModel.appTheme.collectAsStateWithLifecycle()
             AgentsTermTheme(theme = theme) {
                 SystemBarIcons()
-                CompositionLocalProvider(LocalAttachmentImages provides viewModel.attachmentImages) {
+                CompositionLocalProvider(
+                    LocalAttachmentImages provides viewModel.attachmentImages,
+                ) {
                     AgentsTermApp(viewModel = viewModel)
                 }
             }
@@ -64,11 +68,12 @@ class MainActivity :
         }
     }
 
-    private fun systemBarStyle(lightIcons: Boolean): SystemBarStyle = if (lightIcons) {
-        SystemBarStyle.dark(Color.TRANSPARENT)
-    } else {
-        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-    }
+    private fun systemBarStyle(lightIcons: Boolean): SystemBarStyle =
+        if (lightIcons) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -97,7 +102,7 @@ class MainActivity :
         val data = intent?.dataString ?: return
         if (
             data.startsWith("agentsterm://", ignoreCase = true) ||
-            data.startsWith("herdr://", ignoreCase = true)
+                data.startsWith("herdr://", ignoreCase = true)
         ) {
             viewModel.handleIncomingPairingUri(data)
         }
