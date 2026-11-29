@@ -13,6 +13,9 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.font.FontWeight
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -166,5 +169,82 @@ class MarkdownInlineTest {
         }
         compose.onNodeWithText("here").performFirstLinkClick()
         assertEquals(listOf("https://example.com/x"), opened)
+    }
+
+    @Test
+    fun inlineTextCacheReusesByIdentityEvictsLruAndTracksHasCode() {
+        val cache = InlineTextCache(maxEntries = 2)
+        val plain = (MarkdownParser.parse("Plain **bold** text").single() as MdBlock.Paragraph).content
+        val withCode = (MarkdownParser.parse("Run `ls -la` now").single() as MdBlock.Paragraph).content
+        val nestedCode = (MarkdownParser.parse("[`file.kt`](file:///a/file.kt)").single() as MdBlock.Paragraph).content
+
+        val builtPlain1 = cache.getOrBuild(plain, style)
+        val builtPlain2 = cache.getOrBuild(plain, style)
+        assertSame(builtPlain1, builtPlain2)
+        assertFalse(builtPlain1.hasCode)
+        assertEquals(1, cache.buildCount)
+
+        // Different style (e.g. theme color change) misses even for the same inline list instance.
+        val otherStyle = style.copy(codeColor = Color.Red)
+        val builtPlainOtherStyle = cache.getOrBuild(plain, otherStyle)
+        assertNotSame(builtPlain1, builtPlainOtherStyle)
+        assertEquals(2, cache.buildCount)
+
+        // Touch plain+style to make plain+otherStyle the LRU entry, then insert withCode to evict it.
+        assertSame(builtPlain1, cache.getOrBuild(plain, style))
+        val builtCode = cache.getOrBuild(withCode, style)
+        assertTrue(builtCode.hasCode)
+        assertEquals(3, cache.buildCount)
+
+        // plain+style survived; plain+otherStyle was evicted.
+        assertSame(builtPlain1, cache.getOrBuild(plain, style))
+        assertEquals(3, cache.buildCount)
+        cache.getOrBuild(plain, otherStyle)
+        assertEquals(4, cache.buildCount)
+
+        // Code nested inside a link sets hasCode = true, and clear() flushes all entries.
+        val builtNested = cache.getOrBuild(nestedCode, style)
+        assertTrue(builtNested.hasCode)
+        cache.clear()
+        val rebuiltNested = cache.getOrBuild(nestedCode, style)
+        assertNotSame(builtNested, rebuiltNested)
+    }
+
+    @Test
+    fun shortAndMultiWordCodeSpansAddNoBreakAfterSlashAndHyphenAndCleanCopy() {
+        val shortFlag = parse("Use `--flag` and `/tmp/s.png`")
+        assertEquals("Use --flag and /tmp/s.png", shortFlag.visible())
+        assertEquals(0, shortFlag.text.count { it == '\u200B' })
+        assertTrue("Expected NO_BREAK guards after '-' and '/'", shortFlag.text.contains('\u2060'))
+
+        val multiWord = parse("Run `git commit --amend app/src/main/java/MarkdownText.kt`")
+        assertEquals("Run git commit --amend app/src/main/java/MarkdownText.kt", multiWord.visible())
+        assertTrue(multiWord.text.count { it == '\u200B' } >= 4)
+    }
+
+    @Test
+    fun markdownInlineTextReadsProvidedLocalInlineTextCache() {
+        val cache = InlineTextCache()
+        val paragraph = MarkdownParser.parse("Check `inline_code_chip` here").single() as MdBlock.Paragraph
+        compose.setContent {
+            CompositionLocalProvider(LocalInlineTextCache provides cache) {
+                AgentsTermTheme {
+                    val mdStyle = rememberMarkdownStyle(Color.White)
+                    MarkdownInlineText(
+                        content = paragraph.content,
+                        textStyle = mdStyle.body,
+                        style = mdStyle,
+                    )
+                    // Second composable using the same parsed list instance hits the shared cache.
+                    MarkdownInlineText(
+                        content = paragraph.content,
+                        textStyle = mdStyle.body,
+                        style = mdStyle,
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1, cache.buildCount)
     }
 }

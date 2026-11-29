@@ -651,6 +651,112 @@ class ModelsAndStateTest {
     }
 
     @Test
+    fun formatToolCallSummarySkipsLargeNonSummaryPayloads() {
+        val hugeContent = "x".repeat(200_000)
+
+        assertEquals(
+            "Write big file",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_huge_desc",
+                    name = "Write",
+                    inputSummary = "",
+                    inputJson = """{"Content":"$hugeContent","nested":{"a":[1,2,3]},"description":"Write big file"}""",
+                    status = "done",
+                ),
+            ),
+        )
+        assertEquals(
+            "/src/Main.kt",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_huge_detail",
+                    name = "Write",
+                    inputSummary = "",
+                    inputJson = """{"Content":"$hugeContent","url":"https://example.com","file_path":"/src/Main.kt"}""",
+                    status = "done",
+                ),
+            ),
+        )
+        assertEquals(
+            "Fast short-circuit",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_short_circuit",
+                    name = "Write",
+                    inputSummary = "fallback",
+                    inputJson = """{"description":"Fast short-circuit","Content":"truncated""",
+                    status = "running",
+                ),
+            ),
+        )
+        assertEquals(
+            "fallback summary",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_malformed",
+                    name = "Write",
+                    inputSummary = "fallback summary",
+                    inputJson = """{"Content":"truncated""",
+                    status = "running",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun formatToolCallSummaryRespectsKeyPriorityAndTypeGuards() {
+        assertEquals(
+            "Highest rank description",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_prio_desc",
+                    name = "Bash",
+                    inputSummary = "fallback",
+                    inputJson = """{"title":"T","summary":"S","toolSummary":"TS","description":"Highest rank description"}""",
+                    status = "done",
+                ),
+            ),
+        )
+        assertEquals(
+            "Tool summary wins over title",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_prio_blank",
+                    name = "Bash",
+                    inputSummary = "fallback",
+                    inputJson = """{"description":"   ","title":"Title","toolSummary":"Tool summary wins over title"}""",
+                    status = "done",
+                ),
+            ),
+        )
+        assertEquals(
+            "git status",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_non_string",
+                    name = "Bash",
+                    inputSummary = "",
+                    inputJson = """{"description":42,"command":["ls"],"CommandLine":"cd /repo && git status"}""",
+                    status = "done",
+                ),
+            ),
+        )
+        assertEquals(
+            "existing summary",
+            formatToolCallSummary(
+                ToolCallItem(
+                    id = "t_keep_summary",
+                    name = "Read",
+                    inputSummary = "existing summary",
+                    inputJson = """{"file_path":"/ignored/when/summary/present.kt"}""",
+                    status = "done",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun toolRunSummaryAndDisplayBlocksGroupAndInterleaveCalls() {
         val t1 = ToolCallItem("t1", "Bash", "git status", status = "done", durationMs = 100L)
         val t2 = ToolCallItem("t2", "Bash", "git diff", status = "done", durationMs = 150L)

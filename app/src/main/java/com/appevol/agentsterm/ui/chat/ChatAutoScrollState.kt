@@ -22,12 +22,34 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private data class ChatScrollSnapshot(
-    val firstVisibleItemIndex: Int,
-    val firstVisibleItemScrollOffset: Int,
-    val canScrollForward: Boolean,
-    val isScrollInProgress: Boolean,
-)
+private const val SCROLL_INDEX_MASK = 0x3FFF_FFFFL
+private const val SCROLL_OFFSET_MASK = 0x3FFF_FFFFL
+private const val SCROLL_OFFSET_SHIFT = 30
+private const val SCROLL_CAN_FORWARD_BIT = 1L shl 60
+private const val SCROLL_IN_PROGRESS_BIT = 1L shl 61
+
+/** Packs LazyList scroll metrics into a single unboxed [Long] to avoid per-frame allocations. */
+internal fun packScrollSnapshot(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    canScrollForward: Boolean,
+    isScrollInProgress: Boolean,
+): Long {
+    val idx = firstVisibleItemIndex.toLong().coerceAtLeast(0L) and SCROLL_INDEX_MASK
+    val off = firstVisibleItemScrollOffset.toLong().coerceAtLeast(0L) and SCROLL_OFFSET_MASK
+    var packed = idx or (off shl SCROLL_OFFSET_SHIFT)
+    if (canScrollForward) packed = packed or SCROLL_CAN_FORWARD_BIT
+    if (isScrollInProgress) packed = packed or SCROLL_IN_PROGRESS_BIT
+    return packed
+}
+
+internal fun unpackScrollIndex(packed: Long): Int = (packed and SCROLL_INDEX_MASK).toInt()
+
+internal fun unpackScrollOffset(packed: Long): Int = ((packed ushr SCROLL_OFFSET_SHIFT) and SCROLL_OFFSET_MASK).toInt()
+
+internal fun unpackCanScrollForward(packed: Long): Boolean = (packed and SCROLL_CAN_FORWARD_BIT) != 0L
+
+internal fun unpackIsScrollInProgress(packed: Long): Boolean = (packed and SCROLL_IN_PROGRESS_BIT) != 0L
 
 private data class ChatAutoScrollSignal(
     val messageCount: Int,
@@ -130,24 +152,28 @@ internal fun rememberChatAutoScrollState(
         var prevIndex = listState.firstVisibleItemIndex
         var prevOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow {
-            ChatScrollSnapshot(
+            packScrollSnapshot(
                 firstVisibleItemIndex = listState.firstVisibleItemIndex,
                 firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
                 canScrollForward = listState.canScrollForward,
                 isScrollInProgress = listState.isScrollInProgress,
             )
-        }.collect { snap ->
-            val movedBackward = snap.firstVisibleItemIndex < prevIndex ||
-                (snap.firstVisibleItemIndex == prevIndex && snap.firstVisibleItemScrollOffset < prevOffset)
+        }.collect { packed ->
+            val index = unpackScrollIndex(packed)
+            val offset = unpackScrollOffset(packed)
+            val canScrollForward = unpackCanScrollForward(packed)
+            val isScrollInProgress = unpackIsScrollInProgress(packed)
+            val movedBackward = index < prevIndex ||
+                (index == prevIndex && offset < prevOffset)
             if (!scrollState.isProgrammaticScroll) {
-                if (!snap.canScrollForward && !snap.isScrollInProgress) {
+                if (!canScrollForward && !isScrollInProgress) {
                     scrollState.autoScrollPinned = true
-                } else if (snap.canScrollForward && movedBackward) {
+                } else if (canScrollForward && movedBackward) {
                     scrollState.autoScrollPinned = false
                 }
             }
-            prevIndex = snap.firstVisibleItemIndex
-            prevOffset = snap.firstVisibleItemScrollOffset
+            prevIndex = index
+            prevOffset = offset
         }
     }
 

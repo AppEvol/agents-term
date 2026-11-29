@@ -1,5 +1,8 @@
 package com.appevol.agentsterm.data
 
+import com.squareup.moshi.JsonReader
+import okio.Buffer
+
 private val WHITESPACE_RE = Regex("\\s+")
 private val CODE_FENCE_RE = Regex("```[^\\n]*\\n?(.*?)```", setOf(RegexOption.DOT_MATCHES_ALL))
 private val MARKDOWN_LINK_RE = Regex("\\[([^\\]]+)]\\([^)]+\\)")
@@ -52,35 +55,98 @@ fun summarizeCommandForDisplay(command: String): String {
     return truncateSingleLine(current, 120)
 }
 
-@Suppress("UNCHECKED_CAST")
+private enum class SummaryFieldKind { DESCRIPTION, COMMAND, DETAIL }
+
+private class SummaryFieldMatch(val kind: SummaryFieldKind, val rank: Int)
+
+private class ToolSummaryAccumulator(private val needDetail: Boolean) {
+    var description: String? = null
+        private set
+    private var descriptionRank = Int.MAX_VALUE
+    var command: String? = null
+        private set
+    private var commandRank = Int.MAX_VALUE
+    var detail: String? = null
+        private set
+    private var detailRank = Int.MAX_VALUE
+
+    val isBestPossible: Boolean
+        get() = descriptionRank == 0
+
+    fun matchKey(key: String): SummaryFieldMatch? {
+        val descRank = DESCRIPTION_KEYS.indexOf(key)
+        if (descRank in 0 until descriptionRank) {
+            return SummaryFieldMatch(SummaryFieldKind.DESCRIPTION, descRank)
+        }
+        if (description != null) return null
+        val cmdRank = COMMAND_KEYS.indexOf(key)
+        if (cmdRank in 0 until commandRank) {
+            return SummaryFieldMatch(SummaryFieldKind.COMMAND, cmdRank)
+        }
+        if (command != null || !needDetail) return null
+        val detRank = DETAIL_KEYS.indexOf(key)
+        if (detRank in 0 until detailRank) {
+            return SummaryFieldMatch(SummaryFieldKind.DETAIL, detRank)
+        }
+        return null
+    }
+
+    fun record(match: SummaryFieldMatch, value: String) {
+        when (match.kind) {
+            SummaryFieldKind.DESCRIPTION -> {
+                description = value
+                descriptionRank = match.rank
+            }
+
+            SummaryFieldKind.COMMAND -> {
+                command = value
+                commandRank = match.rank
+            }
+
+            SummaryFieldKind.DETAIL -> {
+                detail = value
+                detailRank = match.rank
+            }
+        }
+    }
+
+    fun toSummary(): String? = description?.let { truncateSingleLine(it, 120) }
+        ?: command?.let(::summarizeCommandForDisplay)
+        ?: detail?.takeIf { needDetail }?.let { truncateSingleLine(it, 120) }
+}
+
+/**
+ * Streams top-level string fields from [rawJson] using [JsonReader] and skips large non-summary
+ * payloads (such as file contents or nested arrays) without materializing a full JSON object graph.
+ */
+private fun extractToolJsonSummary(rawJson: String, needDetail: Boolean): String? {
+    val reader = JsonReader.of(Buffer().writeUtf8(rawJson))
+    reader.isLenient = true
+    if (reader.peek() != JsonReader.Token.BEGIN_OBJECT) return null
+    reader.beginObject()
+    val acc = ToolSummaryAccumulator(needDetail = needDetail)
+    while (reader.hasNext()) {
+        val match = acc.matchKey(reader.nextName())
+        if (match == null || reader.peek() != JsonReader.Token.STRING) {
+            reader.skipValue()
+            continue
+        }
+        val value = reader.nextString().trim()
+        if (value.isNotEmpty()) {
+            acc.record(match, value)
+            if (acc.isBestPossible) break
+        }
+    }
+    return acc.toSummary()
+}
+
 fun formatToolCallSummary(toolCall: ToolCallItem): String {
     val rawJson = toolCall.inputJson?.trim()
     if (!rawJson.isNullOrEmpty() && rawJson.startsWith("{")) {
-        val parsed = runCatching {
-            AgentsTermMoshi.adapter(Any::class.java).lenient().fromJson(rawJson) as? Map<String, Any?>
+        val summary = runCatching {
+            extractToolJsonSummary(rawJson, needDetail = toolCall.inputSummary.isBlank())
         }.getOrNull()
-        if (parsed != null) {
-            for (key in DESCRIPTION_KEYS) {
-                val value = (parsed[key] as? String)?.trim()
-                if (!value.isNullOrEmpty()) {
-                    return truncateSingleLine(value, 120)
-                }
-            }
-            for (key in COMMAND_KEYS) {
-                val value = (parsed[key] as? String)?.trim()
-                if (!value.isNullOrEmpty()) {
-                    return summarizeCommandForDisplay(value)
-                }
-            }
-            if (toolCall.inputSummary.isBlank()) {
-                for (key in DETAIL_KEYS) {
-                    val value = (parsed[key] as? String)?.trim()
-                    if (!value.isNullOrEmpty()) {
-                        return truncateSingleLine(value, 120)
-                    }
-                }
-            }
-        }
+        if (summary != null) return summary
     }
     if (toolCall.inputSummary.isBlank()) return ""
     return summarizeCommandForDisplay(toolCall.inputSummary)

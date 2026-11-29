@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -15,6 +17,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import java.net.URLDecoder
+import java.util.LinkedHashMap
 
 /** Marks an inline code span, padding included. [MarkdownInlineText] draws a chip behind it. */
 internal const val INLINE_CODE_TAG = "md-inline-code"
@@ -74,11 +77,62 @@ internal fun interface MarkdownLinkHandler {
     fun onLink(target: String, isWeb: Boolean)
 }
 
-internal class InlineTextStyle(
+@Immutable
+internal data class InlineTextStyle(
     val codeColor: Color,
     val linkColor: Color,
     val linkHandler: MarkdownLinkHandler?,
 )
+
+@Immutable
+internal data class BuiltInlineText(
+    val text: AnnotatedString,
+    val hasCode: Boolean,
+)
+
+/**
+ * Bounded LRU cache of built [BuiltInlineText] instances keyed by inline-list object identity +
+ * [InlineTextStyle]. Because [ChatMarkdownCache] preserves [MdBlock] instances across LazyColumn
+ * recycling and tab switches, scrolling back over already-seen paragraphs hits O(1) without
+ * rebuilding [AnnotatedString] or scanning for inline code annotations.
+ */
+internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
+    private val map = object : LinkedHashMap<IdentityKey, BuiltInlineText>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<IdentityKey, BuiltInlineText>?): Boolean = size > maxEntries
+    }
+
+    /** Number of cache misses (fresh [buildInlineText] calls); exposed for tests. */
+    internal var buildCount: Int = 0
+        private set
+
+    fun getOrBuild(content: List<MdInline>, style: InlineTextStyle): BuiltInlineText {
+        val key = IdentityKey(content, style)
+        map[key]?.let { return it }
+        buildCount++
+        val built = buildInlineTextWithMeta(content, style)
+        map[key] = built
+        return built
+    }
+
+    fun clear() {
+        map.clear()
+    }
+
+    private class IdentityKey(
+        private val content: List<MdInline>,
+        private val style: InlineTextStyle,
+    ) {
+        override fun equals(other: Any?): Boolean = other is IdentityKey && content === other.content && style == other.style
+
+        override fun hashCode(): Int = System.identityHashCode(content) * 31 + style.hashCode()
+    }
+
+    companion object {
+        private const val DEFAULT_MAX_ENTRIES = 512
+    }
+}
+
+internal val LocalInlineTextCache = staticCompositionLocalOf<InlineTextCache?> { null }
 
 private val webSchemes = listOf("https://", "http://", "mailto:")
 
@@ -94,17 +148,27 @@ internal fun vmPathFromLink(url: String): String {
     return path.substringBefore('#')
 }
 
+private fun isCodeBreakBoundary(prev: Char, cur: Char): Boolean {
+    val afterSeparator = prev in BREAK_AFTER && cur.isLetterOrDigit()
+    val camelHump = prev.isLowerCase() && cur.isUpperCase()
+    return afterSeparator || camelHump
+}
+
 /**
  * Where a long code word may break: after a separator (`/`, `.`, `_`, …) and at camelCase humps.
  * Returns the indices a break may come before.
  */
 internal fun codeBreakPoints(word: String): List<Int> {
     if (word.length < BREAKABLE_WORD_LENGTH) return emptyList()
-    return (MIN_BREAK_FRAGMENT..word.length - MIN_BREAK_FRAGMENT).filter { i ->
-        val prev = word[i - 1]
-        val cur = word[i]
-        (prev in BREAK_AFTER && cur.isLetterOrDigit()) || (prev.isLowerCase() && cur.isUpperCase())
+    val end = word.length - MIN_BREAK_FRAGMENT
+    var out: MutableList<Int>? = null
+    for (i in MIN_BREAK_FRAGMENT..end) {
+        if (isCodeBreakBoundary(word[i - 1], word[i])) {
+            val list = out ?: ArrayList<Int>(4).also { out = it }
+            list.add(i)
+        }
     }
+    return out ?: emptyList()
 }
 
 /**
@@ -123,9 +187,11 @@ private fun AnnotatedString.Builder.appendBreakableCode(code: String) {
         while (end < code.length && !code[end].isWhitespace()) end++
         val word = code.substring(i, end)
         val breakPoints = codeBreakPoints(word)
+        var bpIdx = 0
         for (at in word.indices) {
-            if (at in breakPoints) {
+            if (bpIdx < breakPoints.size && breakPoints[bpIdx] == at) {
                 append(BREAK_HINT)
+                bpIdx++
             } else if (at > 0 && word[at - 1] in NATIVE_BREAK_AFTER) {
                 append(NO_BREAK)
             }
@@ -147,7 +213,7 @@ private fun AnnotatedString.Builder.appendCode(code: String, style: InlineTextSt
     pop()
 }
 
-private fun AnnotatedString.Builder.appendLink(link: MdInline.Link, style: InlineTextStyle) {
+private fun AnnotatedString.Builder.appendLink(link: MdInline.Link, style: InlineTextStyle): Boolean {
     val target = link.target
     val web = isWebUrl(target)
     val styles = TextLinkStyles(
@@ -176,37 +242,73 @@ private fun AnnotatedString.Builder.appendLink(link: MdInline.Link, style: Inlin
             linkInteractionListener = handler?.let { h -> LinkInteractionListener { h.onLink(path, false) } },
         )
     }
-    withLink(annotation) { appendInlines(link.children, style) }
+    var hasCode = false
+    withLink(annotation) { hasCode = appendInlines(link.children, style) }
+    return hasCode
 }
 
-private fun AnnotatedString.Builder.appendInlines(content: List<MdInline>, style: InlineTextStyle) {
-    for (inline in content) {
-        when (inline) {
-            is MdInline.Text -> append(inline.text)
+private fun emphasisSpanStyle(emphasis: MdEmphasis): SpanStyle = when (emphasis) {
+    MdEmphasis.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
+    MdEmphasis.Bold -> SpanStyle(fontWeight = FontWeight.SemiBold)
+    MdEmphasis.Strikethrough -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+}
 
-            is MdInline.Code -> appendCode(inline.code, style)
+private fun AnnotatedString.Builder.appendInline(inline: MdInline, style: InlineTextStyle): Boolean = when (inline) {
+    is MdInline.Text -> {
+        append(inline.text)
+        false
+    }
 
-            is MdInline.Styled -> withStyle(
-                when (inline.emphasis) {
-                    MdEmphasis.Italic -> SpanStyle(fontStyle = FontStyle.Italic)
-                    MdEmphasis.Bold -> SpanStyle(fontWeight = FontWeight.SemiBold)
-                    MdEmphasis.Strikethrough -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-                },
-            ) { appendInlines(inline.children, style) }
-
-            is MdInline.Link -> if (inline.target.isEmpty()) {
-                appendInlines(inline.children, style)
-            } else {
-                appendLink(inline, style)
-            }
-
-            MdInline.LineBreak -> append('\n')
+    is MdInline.Code -> {
+        if (inline.code.isEmpty()) {
+            false
+        } else {
+            appendCode(inline.code, style)
+            true
         }
+    }
+
+    is MdInline.Styled -> {
+        var styledHasCode = false
+        withStyle(emphasisSpanStyle(inline.emphasis)) {
+            styledHasCode = appendInlines(inline.children, style)
+        }
+        styledHasCode
+    }
+
+    is MdInline.Link -> if (inline.target.isEmpty()) {
+        appendInlines(inline.children, style)
+    } else {
+        appendLink(inline, style)
+    }
+
+    MdInline.LineBreak -> {
+        append('\n')
+        false
     }
 }
 
-internal fun buildInlineText(content: List<MdInline>, style: InlineTextStyle): AnnotatedString = buildAnnotatedString {
-    appendInlines(content, style)
+private fun AnnotatedString.Builder.appendInlines(content: List<MdInline>, style: InlineTextStyle): Boolean {
+    var hasCode = false
+    for (inline in content) {
+        if (appendInline(inline, style)) {
+            hasCode = true
+        }
+    }
+    return hasCode
+}
+
+internal fun buildInlineText(
+    content: List<MdInline>,
+    style: InlineTextStyle,
+): AnnotatedString = buildInlineTextWithMeta(content, style).text
+
+internal fun buildInlineTextWithMeta(content: List<MdInline>, style: InlineTextStyle): BuiltInlineText {
+    var hasCode = false
+    val text = buildAnnotatedString {
+        hasCode = appendInlines(content, style)
+    }
+    return BuiltInlineText(text = text, hasCode = hasCode)
 }
 
 /** What the user should get when copying [text]: the message without padding and break hints. */

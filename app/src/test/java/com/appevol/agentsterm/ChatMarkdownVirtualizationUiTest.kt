@@ -8,7 +8,10 @@ import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMen
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
@@ -22,15 +25,24 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -242,5 +254,157 @@ class ChatMarkdownVirtualizationUiTest {
         composeRule.runOnUiThread { checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke() }
         composeRule.waitForIdle()
         assertEquals("Run gradle :app:testDebugUnitTest now", clipboard.copied)
+    }
+
+    @Test
+    fun longTopLevelBulletListVirtualizesOffscreenItems() {
+        val longBulletList = (1..50).joinToString("\n") { idx ->
+            val tag = "LIST_ITEM_${idx.toString().padStart(2, '0')}"
+            "- $tag: Detailed checklist item with `code_$idx` spanning lines on mobile."
+        }
+        val messages = listOf(
+            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "List all items"),
+            ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = longBulletList, status = "complete"),
+        )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = testTab,
+                    messages = messages,
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Pinned to bottom: tail list item is visible while item 01 stays virtualized offscreen.
+        composeRule.onNodeWithText("LIST_ITEM_50", substring = true).assertIsDisplayed()
+        assertTrue(
+            "Expected first item of a 50-item top-level list to stay uncomposed while scrolled to bottom",
+            composeRule.onAllNodesWithText("LIST_ITEM_01", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+
+        repeat(16) {
+            composeRule.onNodeWithTag("chat_message_list").performTouchInput {
+                swipeDown(startY = height * 0.2f, endY = height * 0.9f, durationMillis = 120)
+            }
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText("LIST_ITEM_01", substring = true).assertIsDisplayed()
+        assertTrue(
+            "Expected last list item to be recycled offscreen after scrolling to top",
+            composeRule.onAllNodesWithText("LIST_ITEM_50", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+    }
+
+    @Test
+    fun hoistedSelectionCopiesAcrossMarkdownBlocksAndExcludesNonMarkdownChrome() {
+        lateinit var clipboard: FakeClipboard
+        val toolbar = FakeTextContextMenuProvider()
+        val messages = listOf(
+            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "USER_PROMPT_EXCLUDED"),
+            ChatMessage(
+                id = "a1",
+                tabId = testTab.id,
+                role = "assistant",
+                text = "First `alpha_code` paragraph\n\n- Second `beta_code` item",
+                status = "complete",
+                usage = UsageStats(inputTokens = 123L, outputTokens = 456L),
+            ),
+        )
+
+        composeRule.setContent {
+            val real = LocalClipboard.current
+            clipboard = remember { FakeClipboard(real) }
+            CompositionLocalProvider(
+                LocalClipboard provides clipboard,
+                LocalTextContextMenuToolbarProvider provides toolbar,
+            ) {
+                AgentsTermTheme {
+                    ChatWorkspace(
+                        tab = testTab,
+                        messages = messages,
+                        isLoading = false,
+                        isConnected = true,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("First", substring = true).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        val selectAll = composeRule.runOnUiThread { toolbar.action(TextContextMenuKeys.SelectAllKey) }
+        assertNotNull("Expected SelectAll action inside hoisted MarkdownSelectionContainer", selectAll)
+        composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
+        composeRule.waitForIdle()
+        composeRule.runOnUiThread { checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke() }
+        composeRule.waitForIdle()
+
+        val copied = checkNotNull(clipboard.copied)
+        assertTrue("Expected first paragraph without layout-only chars: $copied", copied.contains("First alpha_code paragraph"))
+        assertTrue("Expected flattened list item without layout-only chars: $copied", copied.contains("Second beta_code item"))
+        assertFalse("User message should be wrapped in DisableSelection: $copied", copied.contains("USER_PROMPT_EXCLUDED"))
+        assertFalse("Assistant header should be wrapped in DisableSelection: $copied", copied.contains("Antigravity"))
+        assertFalse("Assistant footer should be wrapped in DisableSelection: $copied", copied.contains("123 in"))
+    }
+
+    @Test
+    fun switchingTabsWithSharedCacheStorePreservesInlineTextCache() {
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val store = ChatMarkdownCacheStore(scope = storeScope, parseDispatcher = Dispatchers.Default)
+        val tabA = testTab.copy(id = "tab_a", title = "Tab A")
+        val tabB = testTab.copy(id = "tab_b", title = "Tab B")
+        val msgsA = listOf(
+            ChatMessage(id = "ma1", tabId = tabA.id, role = "assistant", text = "Tab A `alpha_token`", status = "complete"),
+        )
+        val msgsB = listOf(
+            ChatMessage(id = "mb1", tabId = tabB.id, role = "assistant", text = "Tab B `beta_token`", status = "complete"),
+        )
+        var activeTab by mutableStateOf(tabA)
+        var activeMsgs by mutableStateOf(msgsA)
+
+        try {
+            composeRule.setContent {
+                CompositionLocalProvider(LocalChatMarkdownCacheStore provides store) {
+                    AgentsTermTheme {
+                        ChatWorkspace(
+                            tab = activeTab,
+                            messages = activeMsgs,
+                            isLoading = false,
+                            isConnected = true,
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            val cacheA = store.cacheFor(tabA.id)
+            val initialBuildsA = cacheA.inlineTextCache.buildCount
+            assertTrue("Expected Tab A inline text to build once", initialBuildsA >= 1)
+
+            // Switch to Tab B and then back to Tab A.
+            activeTab = tabB
+            activeMsgs = msgsB
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Tab B", substring = true).assertIsDisplayed()
+
+            activeTab = tabA
+            activeMsgs = msgsA
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Tab A", substring = true).assertIsDisplayed()
+
+            assertSame(cacheA, store.cacheFor(tabA.id))
+            assertEquals(
+                "Returning to Tab A should hit retained InlineTextCache without rebuilding",
+                initialBuildsA,
+                cacheA.inlineTextCache.buildCount,
+            )
+        } finally {
+            store.cancelAll()
+            storeScope.cancel()
+        }
     }
 }
