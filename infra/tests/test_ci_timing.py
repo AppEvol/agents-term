@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -130,6 +131,8 @@ class CiTimingTest(unittest.TestCase):
         self.assertIn("| Emulator tests | E2E | 8m 40s |", markdown)
         self.assertIn("| Checkout repository | 2 | 5s |", markdown)
 
+    # CI sets GITHUB_RUN_ATTEMPT etc. for the real run; the parser defaults must not see them.
+    @mock.patch.dict("os.environ", {"GITHUB_RUN_ATTEMPT": "", "GITHUB_RUN_ID": "", "GITHUB_STEP_SUMMARY": ""})
     def test_main_writes_json_summary_and_step_summary(self) -> None:
         gh = FakeGh(RUN, JOBS)
         with tempfile.TemporaryDirectory() as tmp:
@@ -149,6 +152,7 @@ class CiTimingTest(unittest.TestCase):
         self.assertEqual(gh.calls[1][:4], ["gh", "api", "--paginate", "--slurp"])
         self.assertTrue(gh.calls[1][-1].startswith("repos/o/r/actions/runs/42/attempts/2/jobs"))
 
+    @mock.patch.dict("os.environ", {"GITHUB_RUN_ATTEMPT": "", "GITHUB_RUN_ID": "", "GITHUB_STEP_SUMMARY": ""})
     def test_main_reports_api_errors_and_missing_run_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             args = ["--repo", "o/r", "--output-dir", tmp, "--step-summary", ""]
