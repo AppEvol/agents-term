@@ -10,7 +10,8 @@
     "mimeType": "text/html",
     "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "tabId": "tab_abc123",
-    "title": "Build Metrics Dashboard"
+    "title": "Build Metrics Dashboard",
+    "updatedAt": 1700000009000
   },
   "gistId": "a1b2c3d4e5f60718",
   "gistUrl": "https://gist.github.com/octocat/a1b2c3d4e5f60718"

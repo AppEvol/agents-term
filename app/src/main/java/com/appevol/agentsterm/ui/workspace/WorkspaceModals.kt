@@ -291,7 +291,7 @@ internal fun WorkspaceModalHost(
             HtmlArtifactViewerDialog(
                 artifact = latestArtifact,
                 daemonHost = state.config.host,
-                loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact.id) },
+                loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact) },
                 onShare = { showShareSheet = true },
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 onDismiss = onDismiss,
@@ -301,7 +301,7 @@ internal fun WorkspaceModalHost(
                 HtmlArtifactShareSheet(
                     artifact = latestArtifact,
                     gistPublishAvailable = state.serverInfo?.supportsGistPublish == true,
-                    loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact.id) },
+                    loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact) },
                     onPublishGist = { viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id) },
                     onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     onDismiss = { showShareSheet = false },
@@ -317,7 +317,7 @@ internal fun WorkspaceModalHost(
             HtmlArtifactShareSheet(
                 artifact = latestArtifact,
                 gistPublishAvailable = state.serverInfo?.supportsGistPublish == true,
-                loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact.id) },
+                loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact) },
                 onPublishGist = { viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id) },
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 onDismiss = onDismiss,

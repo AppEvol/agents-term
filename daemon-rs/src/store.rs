@@ -1042,6 +1042,44 @@ impl StateStore {
         self.schedule_save();
         Some(updated)
     }
+
+    /// Replaces every stored copy of `artifact` (matched by ID) in the tab's messages and
+    /// returns the messages that changed. Messages that do not show the artifact are untouched.
+    pub fn refresh_message_artifact(
+        &self,
+        tab_id: &str,
+        artifact: &crate::protocol::HtmlArtifact,
+    ) -> Vec<ChatMessage> {
+        let changed = {
+            let mut inner = lock_or_recover(&self.inner);
+            let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) else {
+                return Vec::new();
+            };
+            let now = now_ms();
+            let mut changed = Vec::new();
+            for msg in msgs.iter_mut() {
+                let mut touched = false;
+                for existing in msg.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
+                    if existing != artifact {
+                        *existing = artifact.clone();
+                        touched = true;
+                    }
+                }
+                if touched {
+                    msg.updated_at = now;
+                    changed.push(msg.clone());
+                }
+            }
+            if !changed.is_empty() {
+                inner.mark_messages_dirty(tab_id);
+            }
+            changed
+        };
+        if !changed.is_empty() {
+            self.schedule_save();
+        }
+        changed
+    }
 }
 
 pub(crate) fn apply_message_delta(

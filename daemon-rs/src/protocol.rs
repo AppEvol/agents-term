@@ -192,6 +192,9 @@ pub struct HtmlArtifact {
     pub sha256: Option<String>,
     #[serde(default)]
     pub created_at: i64,
+    /// Set when the HTML was replaced after creation (`artifact update`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
     #[serde(default)]
     pub gist_id: Option<String>,
     #[serde(default)]
@@ -752,6 +755,20 @@ pub struct CreateArtifactRequest {
     pub html: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub message_id: Option<String>,
+}
+
+/// Body of `PUT /api/tabs/:id/artifacts/:artifactId`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateArtifactRequest {
+    #[serde(default)]
+    pub html: Option<String>,
+    /// Blank or missing keeps the current title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Reply to show the updated artifact on, in addition to the message that created it.
     #[serde(default)]
     pub message_id: Option<String>,
 }
@@ -1374,6 +1391,7 @@ mod contract_tests {
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
             ),
             created_at: 1_700_000_004_000,
+            updated_at: Some(1_700_000_009_000),
             gist_id: Some("a1b2c3d4e5f60718".to_string()),
             gist_url: Some("https://gist.github.com/octocat/a1b2c3d4e5f60718".to_string()),
         }

@@ -2929,7 +2929,7 @@ fn html_artifacts_rest_security_headers_and_ws_events() {
         "{head}"
     );
     assert!(
-        head_lower.contains("cache-control: private, max-age=31536000, immutable"),
+        head_lower.contains("cache-control: private, no-cache"),
         "{head}"
     );
     assert_eq!(body, html.as_bytes());
@@ -3117,6 +3117,141 @@ printf '{{"type":"result","session_id":"sess-art"}}\n'
     assert!(String::from_utf8_lossy(&content).contains("<main>Dashboard</main>"));
 
     drop(daemon2);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Waits until the tab's agent turn has finished and returns the tab's messages response.
+fn wait_for_artifact_turn(daemon: &TestDaemon, tab_id: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let (st, resp) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+        assert_eq!(st, 200);
+        let tab_status = resp["tab"]["status"].as_str().unwrap_or("");
+        if tab_status == "idle" || tab_status == "done" {
+            return resp;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("Timed out waiting for agent turn to complete");
+}
+
+#[test]
+fn agent_turn_updates_html_artifact_in_place_via_cli() {
+    let home = make_temp_dir("agentsterm-rs-artifacts-update");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let html_file = home.join("deck.html");
+    let id_file = home.join("artifact-id.txt");
+    let daemon_bin = bin_path();
+
+    // The first turn creates the artifact and remembers its ID. The second turn replaces its
+    // HTML with `artifact update`, relying on the injected tab and message IDs.
+    write_exec(
+        &fake_bin.join("claude"),
+        &format!(
+            r#"#!/usr/bin/env sh
+set -eu
+if [ -f "{id_file}" ]; then
+  printf '<html><body><main>Version two</main></body></html>' > "{html}"
+  "{daemon}" artifact update "$(cat "{id_file}")" --file "{html}" > /dev/null
+else
+  printf '<html><body><main>Version one</main></body></html>' > "{html}"
+  "{daemon}" artifact create --title "Deck" --file "{html}" \
+    | sed -n 's/.*"id":"\(art_[0-9a-f]*\)".*/\1/p' > "{id_file}"
+fi
+printf '{{"type":"stream_event","session_id":"sess-upd","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Done."}}}}}}\n'
+printf '{{"type":"result","session_id":"sess-upd"}}\n'
+"#,
+            html = html_file.display(),
+            id_file = id_file.display(),
+            daemon = daemon_bin.display(),
+        ),
+    );
+
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let tab_id = daemon.create_tab("claude", &home);
+    let messages_path = format!("/api/tabs/{tab_id}/messages");
+
+    let (st, sent) = daemon.api("POST", &messages_path, Some(json!({ "text": "Build it" })));
+    assert_eq!(st, 200, "send message failed: {sent}");
+    let first_msg_id = sent["assistantMessage"]["id"].as_str().unwrap().to_string();
+    let after_create = wait_for_artifact_turn(&daemon, &tab_id);
+    let created = after_create["artifacts"][0].clone();
+    let art_id = created["id"].as_str().unwrap().to_string();
+    assert!(created.get("updatedAt").is_none(), "{created}");
+
+    let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let _snapshot = read_ws_event_of_type(&mut ws, "snapshot");
+
+    let (st, sent) = daemon.api("POST", &messages_path, Some(json!({ "text": "Fix it" })));
+    assert_eq!(st, 200, "send message failed: {sent}");
+    let second_msg_id = sent["assistantMessage"]["id"].as_str().unwrap().to_string();
+    let ws_ev = read_ws_event_of_type(&mut ws, "artifact_updated");
+    assert_eq!(ws_ev["artifact"]["id"].as_str(), Some(art_id.as_str()));
+    let after_update = wait_for_artifact_turn(&daemon, &tab_id);
+
+    // Still one artifact with the same ID, title and owning message, but new content.
+    let artifacts = after_update["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 1, "{artifacts:?}");
+    let updated = &artifacts[0];
+    assert_eq!(updated["id"].as_str(), Some(art_id.as_str()));
+    assert_eq!(updated["title"].as_str(), Some("Deck"));
+    assert_eq!(updated["messageId"].as_str(), Some(first_msg_id.as_str()));
+    assert_eq!(updated["createdAt"], created["createdAt"]);
+    assert_ne!(updated["sha256"], created["sha256"]);
+    assert!(updated["updatedAt"].as_i64().is_some(), "{updated}");
+
+    // Both the original reply and the reply that fixed it show the new version.
+    for msg_id in [&first_msg_id, &second_msg_id] {
+        let msg = after_update["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"].as_str() == Some(msg_id.as_str()))
+            .expect("assistant message present");
+        let shown = msg["artifacts"].as_array().expect("message artifacts");
+        assert_eq!(shown.len(), 1, "{msg}");
+        assert_eq!(shown[0]["id"].as_str(), Some(art_id.as_str()));
+        assert_eq!(shown[0]["sha256"], updated["sha256"]);
+    }
+
+    let content_path = format!("/api/tabs/{tab_id}/artifacts/{art_id}/content");
+    let (st, _, content) = daemon.api_raw("GET", &content_path, Some(&daemon.token), None);
+    assert_eq!(st, 200);
+    assert_eq!(
+        String::from_utf8_lossy(&content),
+        "<html><body><main>Version two</main></body></html>"
+    );
+
+    // Validation: unknown artifact, empty HTML, missing auth.
+    let artifact_path = format!("/api/tabs/{tab_id}/artifacts/{art_id}");
+    let (st, _) = daemon.api(
+        "PUT",
+        &format!("/api/tabs/{tab_id}/artifacts/art_0000000000000000"),
+        Some(json!({ "html": "<h1>x</h1>" })),
+    );
+    assert_eq!(st, 404);
+    let (st, _) = daemon.api("PUT", &artifact_path, Some(json!({ "html": "  " })));
+    assert_eq!(st, 400);
+    let (st, _, _) = daemon.api_raw(
+        "PUT",
+        &artifact_path,
+        None,
+        Some(b"{\"html\":\"<p>x</p>\"}"),
+    );
+    assert_eq!(st, 401);
+
+    // An explicit title replaces the old one.
+    let (st, retitled) = daemon.api(
+        "PUT",
+        &artifact_path,
+        Some(json!({ "html": "<p>three</p>", "title": "Deck v3" })),
+    );
+    assert_eq!(st, 200, "{retitled}");
+    assert_eq!(retitled["artifact"]["title"].as_str(), Some("Deck v3"));
+
+    drop(ws);
+    drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
 

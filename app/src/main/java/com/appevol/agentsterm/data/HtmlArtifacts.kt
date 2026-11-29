@@ -24,6 +24,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.Deflater
 import java.util.zip.Inflater
@@ -247,8 +248,10 @@ object HtmlArtifactCodec {
 }
 
 /**
- * Caches immutable HTML artifact contents in memory and in the app's cache folder so re-opening
- * or sharing an artifact never needs to re-download it from the VM daemon.
+ * Caches HTML artifact contents in memory and in the app's cache folder so re-opening or sharing
+ * an artifact does not download it again. An artifact's HTML can be replaced on the VM
+ * (`artifact update`), so a cached copy is only used while it still matches the artifact's
+ * current `sha256`.
  */
 class ArtifactContentStore(
     private val cacheDir: File?,
@@ -262,26 +265,35 @@ class ArtifactContentStore(
         ): Boolean = size > MEMORY_CACHE_ENTRIES
     }
 
-    fun cachedContent(artifactId: String): String? = synchronized(memoryLock) { memory[artifactId] }
+    private fun memoryKey(artifactId: String, sha256: String?): String = if (sha256.isNullOrBlank()) artifactId else "$artifactId@$sha256"
 
-    private fun putMemory(artifactId: String, html: String) {
-        synchronized(memoryLock) { memory[artifactId] = html }
+    private fun putMemory(artifactId: String, sha256: String?, html: String) {
+        synchronized(memoryLock) { memory[memoryKey(artifactId, sha256)] = html }
     }
 
-    suspend fun loadContent(tabId: String, artifactId: String): Result<String> {
-        cachedContent(artifactId)?.let { return Result.success(it) }
+    /**
+     * Returns the HTML of [artifactId]. [sha256] is the artifact's current content hash; when it
+     * is known, a cached copy with a different hash is discarded and downloaded again.
+     */
+    suspend fun loadContent(tabId: String, artifactId: String, sha256: String? = null): Result<String> {
+        val inMemory = synchronized(memoryLock) { memory[memoryKey(artifactId, sha256)] }
+        if (inMemory != null) return Result.success(inMemory)
         val diskFile = cacheFile(artifactId)
         if (diskFile != null) {
             val onDisk = withContext(ioDispatcher) {
-                runCatching { diskFile.takeIf { it.isFile }?.readText(Charsets.UTF_8) }.getOrNull()
+                runCatching {
+                    diskFile.takeIf { it.isFile }?.readBytes()?.takeIf { bytes ->
+                        sha256.isNullOrBlank() || sha256Hex(bytes).equals(sha256, ignoreCase = true)
+                    }?.toString(Charsets.UTF_8)
+                }.getOrNull()
             }
             if (onDisk != null) {
-                putMemory(artifactId, onDisk)
+                putMemory(artifactId, sha256, onDisk)
                 return Result.success(onDisk)
             }
         }
         return download(tabId, artifactId).onSuccess { html ->
-            putMemory(artifactId, html)
+            putMemory(artifactId, sha256, html)
             if (diskFile != null) {
                 withContext(ioDispatcher) {
                     runCatching {
@@ -310,6 +322,11 @@ class ArtifactContentStore(
         return File(File(dir, CACHE_FOLDER), "$artifactId.html")
     }
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     companion object {
         const val CACHE_FOLDER = "html_artifacts"
         private const val MEMORY_CACHE_ENTRIES = 16
@@ -336,7 +353,10 @@ class HtmlArtifactController(
         }
     }
 
-    suspend fun loadContent(tabId: String, artifactId: String): Result<String> = contentStore.loadContent(tabId, artifactId)
+    suspend fun loadContent(tabId: String, artifact: HtmlArtifact): Result<String> {
+        val currentHash = artifact.sha256
+        return contentStore.loadContent(tabId, artifact.id, currentHash)
+    }
 
     suspend fun publishGist(
         tabId: String,
