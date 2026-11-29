@@ -1,4 +1,4 @@
-- **Matrix theme** (PR link pending):
+- **Matrix theme** ([PR #246](https://github.com/AppEvol/agents-term/pull/246)):
   - Added a "Matrix" option to Settings > Appearance: green phosphor on near-black, squared corners and a glowing green title.
   - All text, including chat Markdown, is set in the bundled JetBrains Mono.
   - With the PTY shell theme on "Follow app theme", the terminal gets a matching green palette whose ANSI colors keep their hues.
