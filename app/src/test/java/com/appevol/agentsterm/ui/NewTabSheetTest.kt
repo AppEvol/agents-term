@@ -223,9 +223,9 @@ class NewTabSheetTest {
     }
 
     @Test
-    fun lunaThemeAndOddAgentCountRenderCleanly() {
+    fun retroThemeAndOddAgentCountRenderCleanly() {
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
                 Box(modifier = Modifier.width(360.dp)) {
                     NewTabSheetContent(
                         agents = defaultAgents.take(3),

@@ -76,20 +76,23 @@ import androidx.compose.ui.unit.dp
  * instead of `Button`, `Switch` and friends, and a theme with its own `ControlStyle` restyles them.
  */
 
-private val LunaButtonShape = RoundedCornerShape(3.dp)
+private val RetroButtonShape = RoundedCornerShape(3.dp)
 
 /** How faded a disabled Start or caption button is. */
 private const val DISABLED_ALPHA = 0.5f
-private val LunaFieldShape = RoundedCornerShape(1.dp)
+private val RetroFieldShape = RoundedCornerShape(1.dp)
 
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
 
-/** True when the current theme draws Windows XP controls. */
-val isLunaControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.controls == ControlStyle.LUNA
+/** True when the current theme draws retro desktop controls. */
+val isRetroControls: Boolean
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.controls == ControlStyle.RETRO
 
-/** A filled button. Set [isDefault] on the one a screen expects you to press, as XP dialogs do. */
+/**
+ * A filled button. Set [isDefault] on the one a screen expects you to press, as old desktop dialogs
+ * do.
+ */
 @Composable
 fun ThemedButton(
     onClick: () -> Unit,
@@ -101,8 +104,8 @@ fun ThemedButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isLunaControls) {
-        LunaPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
+    if (isRetroControls) {
+        RetroPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
     } else {
         Button(
             onClick,
@@ -127,8 +130,8 @@ fun ThemedOutlinedButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isLunaControls) {
-        LunaPushButton(
+    if (isRetroControls) {
+        RetroPushButton(
             onClick,
             modifier,
             enabled,
@@ -159,9 +162,10 @@ fun ThemedTextButton(
     isDefault: Boolean = LocalIsDefaultButton.current,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isLunaControls) {
-        // XP has no borderless buttons: the buttons of a dialog are ordinary push buttons.
-        LunaPushButton(
+    if (isRetroControls) {
+        // The retro look has no borderless buttons: the buttons of a dialog are ordinary push
+        // buttons.
+        RetroPushButton(
             onClick = onClick,
             modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
             enabled = enabled,
@@ -175,7 +179,9 @@ fun ThemedTextButton(
     }
 }
 
-/** A chip that is one of a set of choices. In the XP look it is a small button that stays down. */
+/**
+ * A chip that is one of a set of choices. In the retro look it is a small button that stays down.
+ */
 @Composable
 fun ThemedFilterChip(
     selected: Boolean,
@@ -184,7 +190,7 @@ fun ThemedFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: @Composable (() -> Unit)? = null,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
         return
     }
@@ -193,12 +199,12 @@ fun ThemedFilterChip(
             modifier
                 .padding(vertical = 4.dp)
                 .defaultMinSize(minHeight = 34.dp)
-                .clip(LunaButtonShape)
+                .clip(RetroButtonShape)
                 .then(
-                    if (selected) Modifier.background(LunaSelectionSoft)
-                    else Modifier.background(LunaButtonFaceBands),
+                    if (selected) Modifier.background(RetroSelectionSoft)
+                    else Modifier.background(RetroButtonFaceBands),
                 )
-                .border(1.dp, if (selected) LunaSelection else LunaButtonBorder, LunaButtonShape)
+                .border(1.dp, if (selected) RetroSelection else RetroButtonBorder, RetroButtonShape)
                 .selectable(
                     selected = selected,
                     interactionSource = remember { MutableInteractionSource() },
@@ -210,7 +216,7 @@ fun ThemedFilterChip(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(LocalContentColor provides if (selected) LunaNavy else LunaInk) {
+        CompositionLocalProvider(LocalContentColor provides if (selected) RetroNavy else RetroInk) {
             val weight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = weight)) {
                 leadingIcon?.invoke()
@@ -220,7 +226,7 @@ fun ThemedFilterChip(
     }
 }
 
-/** The app's main call to action, "New tab". In the XP look it is the green Start button. */
+/** The app's main call to action, "New tab". In the retro look it is the green Start button. */
 @Composable
 fun PrimaryActionButton(
     onClick: () -> Unit,
@@ -228,7 +234,7 @@ fun PrimaryActionButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         val glow = AppTheme.chrome.primaryActionGlow?.takeIf { enabled }
         val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
         Button(
@@ -254,16 +260,16 @@ fun PrimaryActionButton(
     val style =
         MaterialTheme.typography.titleMedium.copy(
             fontWeight = FontWeight.SemiBold,
-            shadow = Shadow(color = LunaStartTextShadow, offset = Offset(1f, 1f), blurRadius = 2f),
+            shadow = Shadow(color = RetroStartTextShadow, offset = Offset(1f, 1f), blurRadius = 2f),
         )
     Row(
         modifier =
             modifier
                 .shadow(2.dp, shape)
                 .clip(shape)
-                .background(LunaStartBands)
+                .background(RetroStartBands)
                 .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.18f)) }
-                .border(1.dp, LunaStartBorder, shape)
+                .border(1.dp, RetroStartBorder, shape)
                 .alpha(if (enabled) 1f else DISABLED_ALPHA)
                 .clickable(
                     interaction,
@@ -298,7 +304,7 @@ private fun DrawScope.drawGlow(color: Color, corner: Dp) {
 }
 
 @Composable
-private fun LunaPushButton(
+private fun RetroPushButton(
     onClick: () -> Unit,
     modifier: Modifier,
     enabled: Boolean,
@@ -313,19 +319,19 @@ private fun LunaPushButton(
         modifier =
             modifier
                 .defaultMinSize(minWidth = 64.dp, minHeight = minHeight)
-                .clip(LunaButtonShape)
+                .clip(RetroButtonShape)
                 .drawBehind {
                     when {
-                        !enabled -> drawRect(LunaButtonFaceDisabled)
-                        pressed -> LunaButtonPressedBands.draw(this)
-                        else -> LunaButtonFaceBands.draw(this)
+                        !enabled -> drawRect(RetroButtonFaceDisabled)
+                        pressed -> RetroButtonPressedBands.draw(this)
+                        else -> RetroButtonFaceBands.draw(this)
                     }
                     if (enabled && isDefault && !pressed) drawDefaultRing()
                 }
                 .border(
                     1.dp,
-                    if (enabled) LunaButtonBorder else LunaButtonBorderDisabled,
-                    LunaButtonShape,
+                    if (enabled) RetroButtonBorder else RetroButtonBorderDisabled,
+                    RetroButtonShape,
                 )
                 .clickable(
                     interaction,
@@ -339,7 +345,7 @@ private fun LunaPushButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CompositionLocalProvider(
-            LocalContentColor provides if (enabled) LunaInk else LunaInkDisabled,
+            LocalContentColor provides if (enabled) RetroInk else RetroInkDisabled,
         ) {
             ProvideTextStyle(
                 MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
@@ -355,7 +361,7 @@ private fun DrawScope.drawDefaultRing() {
     val width = 2.dp.toPx()
     val inset = 1.dp.toPx() + width / 2
     drawRoundRect(
-        brush = Brush.verticalGradient(LunaDefaultRingColors),
+        brush = Brush.verticalGradient(RetroDefaultRingColors),
         topLeft = Offset(inset, inset),
         size = Size(size.width - 2 * inset, size.height - 2 * inset),
         cornerRadius = CornerRadius(2.dp.toPx()),
@@ -363,7 +369,7 @@ private fun DrawScope.drawDefaultRing() {
     )
 }
 
-/** An on/off setting. XP has no switches, so there it is a check box. */
+/** An on/off setting. The retro look has no switches, so there it is a check box. */
 @Composable
 fun ThemedSwitch(
     checked: Boolean,
@@ -371,7 +377,7 @@ fun ThemedSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         Switch(checked, onCheckedChange, modifier, enabled = enabled)
         return
     }
@@ -392,12 +398,12 @@ fun ThemedSwitch(
         Canvas(Modifier.size(20.dp)) {
             val stroke = 1.dp.toPx()
             if (enabled) {
-                drawRect(Brush.linearGradient(LunaCheckFaceColors))
+                drawRect(Brush.linearGradient(RetroCheckFaceColors))
             } else {
                 drawRect(Color.White)
             }
             drawRect(
-                color = if (enabled) LunaCheckBorder else LunaCheckBorderDisabled,
+                color = if (enabled) RetroCheckBorder else RetroCheckBorderDisabled,
                 topLeft = Offset(stroke / 2, stroke / 2),
                 size = Size(size.width - stroke, size.height - stroke),
                 style = Stroke(stroke),
@@ -411,7 +417,7 @@ fun ThemedSwitch(
                     }
                 drawPath(
                     path = mark,
-                    color = if (enabled) LunaCheckMark else LunaCheckBorderDisabled,
+                    color = if (enabled) RetroCheckMark else RetroCheckBorderDisabled,
                     style =
                         Stroke(
                             width = 3.dp.toPx(),
@@ -427,15 +433,15 @@ fun ThemedSwitch(
 /** Shows whether an option is the chosen one. The row around it is expected to take the tap. */
 @Composable
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         RadioButton(selected = selected, onClick = null, modifier = modifier)
         return
     }
     Canvas(modifier.size(20.dp)) {
         val stroke = 1.dp.toPx()
-        drawCircle(Brush.linearGradient(LunaCheckFaceColors))
+        drawCircle(Brush.linearGradient(RetroCheckFaceColors))
         drawCircle(
-            LunaCheckBorder,
+            RetroCheckBorder,
             radius = (size.minDimension - stroke) / 2,
             style = Stroke(stroke),
         )
@@ -443,7 +449,7 @@ fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
             drawCircle(
                 brush =
                     Brush.radialGradient(
-                        colors = listOf(Color(0xFF7BE47D), LunaCheckMark),
+                        colors = listOf(Color(0xFF7BE47D), RetroCheckMark),
                         center = Offset(size.width * 0.42f, size.height * 0.42f),
                         radius = size.minDimension * 0.3f,
                     ),
@@ -454,7 +460,8 @@ fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
 }
 
 /**
- * An icon button on a title bar. In the XP look it is a caption button, like minimize and maximize.
+ * An icon button on a title bar. In the retro look it is a caption button, like minimize and
+ * maximize.
  */
 @Composable
 fun TitleBarIconButton(
@@ -463,7 +470,7 @@ fun TitleBarIconButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
         return
     }
@@ -488,7 +495,7 @@ fun TitleBarIconButton(
             modifier =
                 Modifier.size(34.dp)
                     .clip(shape)
-                    .background(Brush.linearGradient(LunaCaptionButtonColors))
+                    .background(Brush.linearGradient(RetroCaptionButtonColors))
                     .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.25f)) }
                     .border(1.dp, Color.White.copy(alpha = 0.9f), shape),
             contentAlignment = Alignment.Center,
@@ -498,7 +505,7 @@ fun TitleBarIconButton(
     }
 }
 
-/** [base] as the title on a title bar: XP sets it in bold with a dark drop shadow. */
+/** [base] as the title on a title bar: the retro look sets it in bold with a dark drop shadow. */
 @Composable
 @ReadOnlyComposable
 fun titleBarTitleStyle(base: TextStyle): TextStyle {
@@ -507,14 +514,17 @@ fun titleBarTitleStyle(base: TextStyle): TextStyle {
     return base.copy(fontWeight = FontWeight.Bold, shadow = shadow)
 }
 
-/** The color of a section or group heading. XP writes the caption of a group box in blue. */
+/**
+ * The color of a section or group heading. The retro look writes the caption of a group box in
+ * blue.
+ */
 val sectionTitleColor: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (isLunaControls) LunaGroupTitle else MaterialTheme.colorScheme.onSurface
+    get() = if (isRetroControls) RetroGroupTitle else MaterialTheme.colorScheme.onSurface
 
 /**
- * A text box. In the XP look it is a white well with a thin steel-blue edge, and its label stays
+ * A text box. In the retro look it is a white well with a thin steel-blue edge, and its label stays
  * inside the box instead of sitting in a notch on the border.
  */
 @Composable
@@ -539,7 +549,7 @@ fun ThemedTextField(
     minLines: Int = 1,
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -568,14 +578,14 @@ fun ThemedTextField(
     val edge =
         when {
             isError -> MaterialTheme.colorScheme.error
-            !enabled -> LunaButtonBorderDisabled
-            focused -> LunaBlue
-            else -> LunaInputBorder
+            !enabled -> RetroButtonBorderDisabled
+            focused -> RetroBlue
+            else -> RetroInputBorder
         }
     TextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.border(1.dp, edge, LunaFieldShape),
+        modifier = modifier.border(1.dp, edge, RetroFieldShape),
         enabled = enabled,
         readOnly = readOnly,
         textStyle = textStyle,
@@ -592,19 +602,19 @@ fun ThemedTextField(
         maxLines = maxLines,
         minLines = minLines,
         interactionSource = interaction,
-        shape = LunaFieldShape,
+        shape = RetroFieldShape,
         colors =
             TextFieldDefaults.colors(
                 focusedContainerColor = Color.White,
                 unfocusedContainerColor = Color.White,
                 errorContainerColor = Color.White,
-                disabledContainerColor = LunaButtonFaceDisabled,
+                disabledContainerColor = RetroButtonFaceDisabled,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
                 disabledIndicatorColor = Color.Transparent,
                 errorIndicatorColor = Color.Transparent,
-                unfocusedLabelColor = LunaInkMuted,
-                disabledTextColor = LunaInkDisabled,
+                unfocusedLabelColor = RetroInkMuted,
+                disabledTextColor = RetroInkDisabled,
             ),
     )
 }
@@ -634,7 +644,7 @@ fun ThemedTextField(
     minLines: Int = 1,
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -663,14 +673,14 @@ fun ThemedTextField(
     val edge =
         when {
             isError -> MaterialTheme.colorScheme.error
-            !enabled -> LunaButtonBorderDisabled
-            focused -> LunaBlue
-            else -> LunaInputBorder
+            !enabled -> RetroButtonBorderDisabled
+            focused -> RetroBlue
+            else -> RetroInputBorder
         }
     TextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.border(1.dp, edge, LunaFieldShape),
+        modifier = modifier.border(1.dp, edge, RetroFieldShape),
         enabled = enabled,
         readOnly = readOnly,
         textStyle = textStyle,
@@ -687,64 +697,64 @@ fun ThemedTextField(
         maxLines = maxLines,
         minLines = minLines,
         interactionSource = interaction,
-        shape = LunaFieldShape,
+        shape = RetroFieldShape,
         colors =
             TextFieldDefaults.colors(
                 focusedContainerColor = Color.White,
                 unfocusedContainerColor = Color.White,
                 errorContainerColor = Color.White,
-                disabledContainerColor = LunaButtonFaceDisabled,
+                disabledContainerColor = RetroButtonFaceDisabled,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
                 disabledIndicatorColor = Color.Transparent,
                 errorIndicatorColor = Color.Transparent,
-                unfocusedLabelColor = LunaInkMuted,
-                disabledTextColor = LunaInkDisabled,
+                unfocusedLabelColor = RetroInkMuted,
+                disabledTextColor = RetroInkDisabled,
             ),
     )
 }
 
-private val LunaTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
+private val RetroTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
 
-/** Draws an XP tab behind the content. The selected tab is paler and wears an orange cap. */
-fun Modifier.lunaTab(selected: Boolean): Modifier =
-    this.clip(LunaTabShape)
+/** Draws a retro tab behind the content. The selected tab is paler and wears an orange cap. */
+fun Modifier.retroTab(selected: Boolean): Modifier =
+    this.clip(RetroTabShape)
         .then(
-            if (selected) Modifier.background(LunaTabPage)
-            else Modifier.background(LunaTabFaceBands),
+            if (selected) Modifier.background(RetroTabPage)
+            else Modifier.background(RetroTabFaceBands),
         )
-        .border(1.dp, if (selected) LunaTabPageBorder else LunaTabBorder, LunaTabShape)
+        .border(1.dp, if (selected) RetroTabPageBorder else RetroTabBorder, RetroTabShape)
         .drawWithContent {
             drawContent()
             if (selected) {
-                drawRect(LunaTabCap, size = Size(size.width, 3.dp.toPx()))
-                drawRect(LunaTabCapEdge, size = Size(size.width, 1.dp.toPx()))
+                drawRect(RetroTabCap, size = Size(size.width, 3.dp.toPx()))
+                drawRect(RetroTabCapEdge, size = Size(size.width, 1.dp.toPx()))
             }
         }
 
-/** The line a row of XP tabs stands on. */
-fun Modifier.lunaTabBaseline(): Modifier = drawBehind {
+/** The line a row of retro tabs stands on. */
+fun Modifier.retroTabBaseline(): Modifier = drawBehind {
     val stroke = 1.dp.toPx()
     drawRect(
-        LunaTabPageBorder,
+        RetroTabPageBorder,
         topLeft = Offset(0f, size.height - stroke),
         size = Size(size.width, stroke),
     )
 }
 
 /**
- * XP's "busy" progress bar: a short train of green blocks crossing a white track. [phase] runs from
- * 0 to 1 for one crossing.
+ * The retro "busy" progress bar: a short train of green blocks crossing a white track. [phase] runs
+ * from 0 to 1 for one crossing.
  */
 @Composable
-fun LunaMarquee(phase: Float, modifier: Modifier = Modifier) {
+fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(3.dp)
     Canvas(
         modifier
             .size(width = 46.dp, height = 11.dp)
             .clip(shape)
             .background(Color.White)
-            .border(1.dp, LunaProgressBorder, shape),
+            .border(1.dp, RetroProgressBorder, shape),
     ) {
         val inset = 2.dp.toPx()
         val block = 5.dp.toPx()
@@ -759,7 +769,7 @@ fun LunaMarquee(phase: Float, modifier: Modifier = Modifier) {
             val from = left.coerceAtLeast(inset)
             val to = (left + block).coerceAtMost(size.width - inset)
             if (to > from)
-                LunaProgressBands.draw(
+                RetroProgressBands.draw(
                     this,
                     Offset(from, inset),
                     Size(to - from, size.height - 2 * inset),
@@ -769,16 +779,16 @@ fun LunaMarquee(phase: Float, modifier: Modifier = Modifier) {
 }
 
 /**
- * A backdrop in the spirit of XP's default wallpaper: a deep blue sky with a few clouds over a
+ * A backdrop in the spirit of an old desktop wallpaper: a deep blue sky with a few clouds over a
  * rolling green hill. Drawn rather than bundled, so it scales to any size.
  */
 @Composable
-fun LunaHillBackdrop(modifier: Modifier = Modifier) {
+fun RetroHillBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        drawRect(Brush.verticalGradient(LunaSkyColors))
-        for ((cx, cy, r) in LunaClouds) {
+        drawRect(Brush.verticalGradient(RetroSkyColors))
+        for ((cx, cy, r) in RetroClouds) {
             drawCircle(
                 brush =
                     Brush.radialGradient(
@@ -799,7 +809,7 @@ fun LunaHillBackdrop(modifier: Modifier = Modifier) {
                 lineTo(0f, h)
                 close()
             }
-        drawPath(farHill, Brush.verticalGradient(LunaFarHillColors, startY = h * 0.6f, endY = h))
+        drawPath(farHill, Brush.verticalGradient(RetroFarHillColors, startY = h * 0.6f, endY = h))
         val nearHill =
             Path().apply {
                 moveTo(0f, h * 0.96f)
@@ -808,6 +818,9 @@ fun LunaHillBackdrop(modifier: Modifier = Modifier) {
                 lineTo(0f, h)
                 close()
             }
-        drawPath(nearHill, Brush.verticalGradient(LunaNearHillColors, startY = h * 0.58f, endY = h))
+        drawPath(
+            nearHill,
+            Brush.verticalGradient(RetroNearHillColors, startY = h * 0.58f, endY = h),
+        )
     }
 }

@@ -156,7 +156,7 @@ class QuickTabStripUiTest {
         var activeId by mutableStateOf("tab_1")
 
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     QuickTabStrip(
                         tabs = tabs,
@@ -290,7 +290,7 @@ class QuickTabStripUiTest {
     fun manualHorizontalScrollIsNotOverriddenWhileActiveTabStaysUnchanged() {
         val tabs = makeTabs(6)
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
                 QuickTabStrip(
                     tabs = tabs,
                     activeTabId = "tab_6",
@@ -321,7 +321,7 @@ class QuickTabStripUiTest {
         var selectedId by mutableStateOf("tab_5")
 
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
                 Column {
                     WorkspaceScaffold(
                         state =

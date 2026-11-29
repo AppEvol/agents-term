@@ -40,9 +40,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.LunaMarquee
+import com.appevol.agentsterm.ui.theme.RetroMarquee
 import com.appevol.agentsterm.ui.theme.SemanticColors
-import com.appevol.agentsterm.ui.theme.isLunaControls
+import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.statusColor
 import kotlin.math.PI
 import kotlin.math.sin
@@ -130,8 +130,8 @@ fun WorkingPulseDots(
                 ),
             label = "working_dots_phase",
         )
-    if (isLunaControls) {
-        LunaMarquee(phase = phase, modifier = modifier)
+    if (isRetroControls) {
+        RetroMarquee(phase = phase, modifier = modifier)
         return
     }
     Row(

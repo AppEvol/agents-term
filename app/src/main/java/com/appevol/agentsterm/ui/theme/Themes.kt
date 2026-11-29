@@ -72,41 +72,42 @@ private val DaylightColors =
         error = LightError,
     )
 
-// White content panes and menus on beige window chrome, with the pale-blue XP selection highlight.
-private val LunaColors =
+// White content panes and menus on beige window chrome, with the pale-blue retro selection
+// highlight.
+private val RetroColors =
     lightColorScheme(
-        primary = LunaBlue,
+        primary = RetroBlue,
         onPrimary = Color.White,
-        primaryContainer = LunaSelectionSoft,
-        onPrimaryContainer = LunaNavy,
-        inversePrimary = LunaBlue,
-        secondary = LunaSelection,
+        primaryContainer = RetroSelectionSoft,
+        onPrimaryContainer = RetroNavy,
+        inversePrimary = RetroBlue,
+        secondary = RetroSelection,
         onSecondary = Color.White,
-        secondaryContainer = LunaSelectionSoft,
-        onSecondaryContainer = LunaNavy,
-        tertiary = LunaGreen,
+        secondaryContainer = RetroSelectionSoft,
+        onSecondaryContainer = RetroNavy,
+        tertiary = RetroGreen,
         onTertiary = Color.White,
-        background = LunaBeige,
-        onBackground = LunaInk,
-        surface = LunaBeige,
-        onSurface = LunaInk,
-        surfaceVariant = LunaBeigeDeep,
-        onSurfaceVariant = LunaInkMuted,
+        background = RetroBeige,
+        onBackground = RetroInk,
+        surface = RetroBeige,
+        onSurface = RetroInk,
+        surfaceVariant = RetroBeigeDeep,
+        onSurfaceVariant = RetroInkMuted,
         // Raised surfaces stay beige instead of picking up a blue cast.
-        surfaceTint = LunaBeige,
-        // Snackbars look like XP's pale-yellow tooltips.
-        inverseSurface = LunaTooltip,
-        inverseOnSurface = LunaInk,
+        surfaceTint = RetroBeige,
+        // Snackbars look like pale-yellow tooltips.
+        inverseSurface = RetroTooltip,
+        inverseOnSurface = RetroInk,
         surfaceBright = Color.White,
-        surfaceDim = LunaBeigeDeeper,
+        surfaceDim = RetroBeigeDeeper,
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = LunaBeigeLight,
+        surfaceContainerLow = RetroBeigeLight,
         surfaceContainer = Color.White,
-        surfaceContainerHigh = LunaBeigeDeep,
-        surfaceContainerHighest = LunaBeigeDeeper,
-        outline = LunaInputBorder,
-        outlineVariant = LunaGroupBorder,
-        error = LunaRed,
+        surfaceContainerHigh = RetroBeigeDeep,
+        surfaceContainerHighest = RetroBeigeDeeper,
+        outline = RetroInputBorder,
+        outlineVariant = RetroGroupBorder,
+        error = RetroRed,
         onError = Color.White,
     )
 
@@ -168,15 +169,15 @@ private val DaylightSemantic =
         idle = LightIdle,
     )
 
-private val LunaSemantic =
+private val RetroSemantic =
     SemanticColors(
-        info = LunaBlue,
-        success = LunaGreen,
-        warning = LunaOrange,
+        info = RetroBlue,
+        success = RetroGreen,
+        warning = RetroOrange,
         onWarning = Color.White,
-        danger = LunaRed,
-        accent = LunaPurple,
-        idle = LunaIdle,
+        danger = RetroRed,
+        accent = RetroPurple,
+        idle = RetroIdle,
     )
 
 private val Hacking90sSemantic =
@@ -190,15 +191,15 @@ private val Hacking90sSemantic =
         idle = Hacking90sPhosphorDim,
     )
 
-private val LunaTitleBarSemantic =
+private val RetroTitleBarSemantic =
     SemanticColors(
-        info = LunaTitleInfo,
-        success = LunaTitleSuccess,
-        warning = LunaTitleWarning,
+        info = RetroTitleInfo,
+        success = RetroTitleSuccess,
+        warning = RetroTitleWarning,
         onWarning = Color.Black,
-        danger = LunaTitleDanger,
-        accent = LunaTitleAccent,
-        idle = LunaTitleIdle,
+        danger = RetroTitleDanger,
+        accent = RetroTitleAccent,
+        idle = RetroTitleIdle,
     )
 
 private val RoundedShapes =
@@ -209,15 +210,15 @@ private val RoundedShapes =
         extraLarge = RoundedCornerShape(26.dp),
     )
 
-private val LunaMaxCorner = 4.dp
+private val RetroMaxCorner = 4.dp
 
-// XP windows are square with barely rounded controls; only the window's top corners are rounder.
-private val LunaShapes =
+// Retro windows are square with barely rounded controls; only the window's top corners are rounder.
+private val RetroShapes =
     Shapes(
         extraSmall = RoundedCornerShape(2.dp),
         small = RoundedCornerShape(3.dp),
-        medium = RoundedCornerShape(LunaMaxCorner),
-        large = RoundedCornerShape(LunaMaxCorner),
+        medium = RoundedCornerShape(RetroMaxCorner),
+        large = RoundedCornerShape(RetroMaxCorner),
         extraLarge = RoundedCornerShape(8.dp),
     )
 
@@ -258,14 +259,15 @@ private fun flatChrome(scheme: ColorScheme, semantic: SemanticColors, isDark: Bo
         lightStatusBarIcons = isDark,
     )
 
-private val LunaBar =
+private val RetroBar =
     BarStyle(
-        background = Brush.verticalGradient(LunaTitleBarFallbackColors),
-        bands = LunaTitleBarBands,
+        background = Brush.verticalGradient(RetroTitleBarFallbackColors),
+        bands = RetroTitleBarBands,
         content = Color.White,
-        mutedContent = LunaOnTitleBarMuted,
-        semantic = LunaTitleBarSemantic,
-        titleShadow = Shadow(color = LunaTitleTextShadow, offset = Offset(2f, 2f), blurRadius = 1f),
+        mutedContent = RetroOnTitleBarMuted,
+        semantic = RetroTitleBarSemantic,
+        titleShadow =
+            Shadow(color = RetroTitleTextShadow, offset = Offset(2f, 2f), blurRadius = 1f),
     )
 
 val MidnightTheme =
@@ -290,35 +292,35 @@ val DaylightTheme =
         shapes = RoundedShapes,
     )
 
-val XpLunaTheme =
+val RetroDesktopTheme =
     AppThemeSpec(
-        id = AppThemeId.XP_LUNA,
+        id = AppThemeId.RETRO_DESKTOP,
         isDark = false,
-        colorScheme = LunaColors,
-        colors = LunaSemantic,
+        colorScheme = RetroColors,
+        colors = RetroSemantic,
         chrome =
             ChromeStyle(
-                titleBar = LunaBar,
-                controls = ControlStyle.LUNA,
-                // XP's blue selection bar, with the gloss of its title bars.
+                titleBar = RetroBar,
+                controls = ControlStyle.RETRO,
+                // The retro look's blue selection bar, with the gloss of its title bars.
                 selectedRow =
                     BarStyle(
-                        background = SolidColor(LunaSelection),
-                        bands = LunaSelectedRowBands,
+                        background = SolidColor(RetroSelection),
+                        bands = RetroSelectedRowBands,
                         content = Color.White,
-                        mutedContent = LunaOnTitleBarMuted,
-                        semantic = LunaTitleBarSemantic,
+                        mutedContent = RetroOnTitleBarMuted,
+                        semantic = RetroTitleBarSemantic,
                     ),
-                panelHeader = LunaBar,
+                panelHeader = RetroBar,
                 // The green of the Start button.
-                primaryAction = LunaStartGreen,
+                primaryAction = RetroStartGreen,
                 onPrimaryAction = Color.White,
-                maxCorner = LunaMaxCorner,
+                maxCorner = RetroMaxCorner,
                 lightStatusBarIcons = true,
             ),
-        // XP set its UI in Tahoma; the platform sans-serif is the closest font every phone has.
+        // A plain sans-serif suits an old desktop, and every phone has the platform one.
         typography = appTypography(display = FontFamily.SansSerif, body = FontFamily.SansSerif),
-        shapes = LunaShapes,
+        shapes = RetroShapes,
         fonts = FontStyle.SYSTEM,
     )
 
@@ -361,7 +363,7 @@ val Hacking90sTheme =
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
 fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
-        AppThemeId.XP_LUNA -> XpLunaTheme
+        AppThemeId.RETRO_DESKTOP -> RetroDesktopTheme
         AppThemeId.MIDNIGHT -> MidnightTheme
         AppThemeId.DAYLIGHT -> DaylightTheme
         AppThemeId.HACKING_90S -> Hacking90sTheme

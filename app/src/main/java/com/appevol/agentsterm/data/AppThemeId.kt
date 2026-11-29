@@ -5,8 +5,8 @@ package com.appevol.agentsterm.data
  * stable.
  */
 enum class AppThemeId(val storageKey: String) {
-    /** Windows XP "Luna" look: blue gradient title bars, beige windows, squared-off controls. */
-    XP_LUNA("xp_luna"),
+    /** Retro desktop look: blue gradient title bars, beige windows, squared-off controls. */
+    RETRO_DESKTOP("retro_desktop"),
 
     /** The original dark palette. */
     MIDNIGHT("midnight"),
@@ -21,7 +21,7 @@ enum class AppThemeId(val storageKey: String) {
     SYSTEM("system");
 
     companion object {
-        val Default = XP_LUNA
+        val Default = RETRO_DESKTOP
 
         fun fromStorageKey(key: String?): AppThemeId =
             entries.firstOrNull { it.storageKey == key } ?: Default

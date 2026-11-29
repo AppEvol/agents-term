@@ -90,10 +90,10 @@ import com.appevol.agentsterm.skills.ComposerPlusButton
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.QueuedSkillBadges
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.LunaInputBorder
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.RetroInputBorder
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
-import com.appevol.agentsterm.ui.theme.isLunaControls
+import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -643,8 +643,8 @@ internal fun ChatComposer(
                 val composerBorderColor =
                     if (state.isWorking && isHolding) {
                         AppTheme.colors.danger.copy(alpha = 0.85f)
-                    } else if (isLunaControls) {
-                        LunaInputBorder
+                    } else if (isRetroControls) {
+                        RetroInputBorder
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     }
@@ -677,7 +677,7 @@ internal fun ChatComposer(
                 Surface(
                     shape = themedCorner(26.dp),
                     color =
-                        if (isLunaControls) Color.White
+                        if (isRetroControls) Color.White
                         else MaterialTheme.colorScheme.surfaceContainerHigh,
                     border =
                         BorderStroke(
@@ -783,9 +783,9 @@ internal fun ChatComposer(
                                 else -> stringResource(R.string.action_send)
                             }
                         val holdActionLabel = stringResource(R.string.action_hold_interrupt_queue)
-                        // XP has no round buttons.
+                        // The retro look has no round buttons.
                         val sendButtonShape =
-                            if (isLunaControls) themedCorner(4.dp) else CircleShape
+                            if (isRetroControls) themedCorner(4.dp) else CircleShape
 
                         Box(
                             contentAlignment = Alignment.Center,

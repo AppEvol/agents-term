@@ -1,0 +1,3 @@
+- **Retro Desktop theme rename** (PR link pending):
+  - Renamed the default theme to "Retro Desktop" and removed every mention of the operating system it was modeled on from the app, code, tests and feature logs.
+  - Its saved setting key changed. It is the default theme, so people who had it selected keep the same look.
