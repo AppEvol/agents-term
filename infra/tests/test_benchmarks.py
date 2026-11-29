@@ -12,6 +12,7 @@ from unittest import mock
 
 from infra import REPO_ROOT
 from infra.ci import benchmarks
+from infra.reporters import benchmarks_page
 from infra.runners import android_microbenchmark
 
 SAMPLE_JETPACK_JSON = {
@@ -239,8 +240,62 @@ class BenchmarkParsingTests(unittest.TestCase):
             fetch_hist.assert_called_once()
             self.assertTrue((out_dir / "benchmarks.json").is_file())
             self.assertTrue((out_dir / "benchmark-history.jsonl").is_file())
+            self.assertTrue((out_dir / "benchmarks.html").is_file())
+            self.assertTrue((out_dir / "benchmarks.svg").is_file())
             self.assertEqual(len((out_dir / "benchmark-history.jsonl").read_text(encoding="utf-8").splitlines()), 2)
-            self.assertIn("MarkdownMicrobenchmark.parseRichChatReply", summary.read_text(encoding="utf-8"))
+            summary_text = summary.read_text(encoding="utf-8")
+            self.assertIn("MarkdownMicrobenchmark.parseRichChatReply", summary_text)
+            self.assertIn("https://appevol.github.io/agents-term/benchmarks.html", summary_text)
+            self.assertIn("2 tracked", (out_dir / "benchmarks.svg").read_text(encoding="utf-8"))
+
+    def test_render_benchmarks_html_includes_svg_charts_deltas_and_escapes_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a-benchmarkData.json").write_text(json.dumps(SAMPLE_JETPACK_JSON), encoding="utf-8")
+            report, _ = benchmarks.collect_benchmarks(
+                root,
+                commit_sha="abc1234567",
+                ref_name="main",
+                run_url="https://github.com/AppEvol/agents-term/actions/runs/77",
+                updated_at="2026-11-29T04:00:00Z",
+            )
+        report["device"]["model"] = "emu<script>"
+        history = [
+            {
+                "commit": "1111111",
+                "updated_at": "2026-11-28T04:00:00Z",
+                "benchmarks": {
+                    "com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark.parseRichChatReply": {
+                        "median_ns": 1_000_000.0,
+                        "min_ns": 900_000.0,
+                        "max_ns": 1_100_000.0,
+                        "allocation_median": 850.0,
+                    },
+                    "com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark.streamMarkdownOpenFenceFastPath": {
+                        "median_ns": 60_000.0,
+                        "min_ns": 55_000.0,
+                        "max_ns": 65_000.0,
+                        "allocation_median": 120.0,
+                    },
+                },
+            },
+            benchmarks.build_history_entry(report),
+        ]
+
+        page = benchmarks_page.render_benchmarks_html(report, history)
+        self.assertIn("<title>Android Microbenchmark Performance</title>", page)
+        self.assertIn("<polyline ", page)
+        self.assertIn("<polygon ", page)
+        self.assertIn("+25.0%", page)
+        self.assertIn("-19.2%", page)
+        self.assertIn("delta-bad", page)
+        self.assertIn("delta-good", page)
+        self.assertNotIn("<script>", page)
+        self.assertIn("emu&lt;script&gt;", page)
+
+        single_page = benchmarks_page.render_benchmarks_html(report, [benchmarks.build_history_entry(report)])
+        self.assertIn("1 run recorded so far", single_page)
+        self.assertIn('class="whisker"', single_page)
 
 
 class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):

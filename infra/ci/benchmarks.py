@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from infra import REPO_ROOT
+from infra.analytics.badges import render_svg_badge
 from infra.analytics.history import filter_valid_jsonl_lines
+from infra.reporters.benchmarks_page import format_time_ns, write_benchmarks_page
 
 SCHEMA_VERSION = 1
 DEFAULT_INPUT_DIR = "microbenchmark/build/outputs/connected_android_test_additional_output"
@@ -154,17 +156,6 @@ def collect_benchmarks(
     return report, files
 
 
-def format_time_ns(value_ns: float) -> str:
-    """Format a nanosecond duration into a readable unit (ns, µs, ms, or s)."""
-    if value_ns < 1_000.0:
-        return f"{value_ns:.0f} ns"
-    if value_ns < 1_000_000.0:
-        return f"{value_ns / 1_000.0:.1f} µs"
-    if value_ns < 1_000_000_000.0:
-        return f"{value_ns / 1_000_000.0:.2f} ms"
-    return f"{value_ns / 1_000_000_000.0:.2f} s"
-
-
 def _format_delta_pct(current: float, baseline: Optional[float]) -> str:
     if baseline is None or baseline <= 0.0:
         return "—"
@@ -183,6 +174,7 @@ def build_benchmark_markdown(
     report: Mapping[str, Any],
     *,
     baseline: Optional[Mapping[str, Any]] = None,
+    dashboard_url: str = "",
 ) -> str:
     """Render a compact Markdown summary table for ``$GITHUB_STEP_SUMMARY``."""
     baseline_medians: Dict[str, float] = {}
@@ -235,6 +227,9 @@ def build_benchmark_markdown(
             lines.append(f"| `{short_name}` | {med_str} | {min_str} | {max_str} | {delta_str} |")
 
     lines.append("")
+    if dashboard_url:
+        lines.append(f"Dashboard: [Performance Dashboard]({dashboard_url})")
+        lines.append("")
     lines.append("_CI emulator timings are noisy; use trends across runs rather than single-run absolute values._")
     lines.append("")
     return "\n".join(lines)
@@ -336,6 +331,24 @@ def write_benchmark_outputs(
         encoding="utf-8",
     )
 
+    parsed_history: List[Dict[str, Any]] = []
+    for raw_line in lines:
+        try:
+            item = json.loads(raw_line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            parsed_history.append(item)
+    write_benchmarks_page(output_dir / "benchmarks.html", report, parsed_history)
+
+    count = int(report.get("benchmark_count") or len(report.get("benchmarks") or ()))
+    badge_value = f"{count} tracked" if count > 0 else "no results"
+    badge_color = "#0969da" if count > 0 else "#6e7781"
+    (output_dir / "benchmarks.svg").write_text(
+        render_svg_badge("benchmarks", badge_value, badge_color),
+        encoding="utf-8",
+    )
+
 
 def _resolve_path(raw: str, repo_root: Path) -> Path:
     path = Path(raw)
@@ -390,7 +403,8 @@ def process_ci_benchmarks(
         max_history_entries=max_history,
     )
 
-    markdown = build_benchmark_markdown(report, baseline=baseline)
+    dashboard_url = f"{pages_url.rstrip('/')}/benchmarks.html" if pages_url else ""
+    markdown = build_benchmark_markdown(report, baseline=baseline, dashboard_url=dashboard_url)
     sys.stdout.write(markdown)
     if step_summary is not None:
         step_summary.parent.mkdir(parents=True, exist_ok=True)

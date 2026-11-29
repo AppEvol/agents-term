@@ -1,0 +1,3 @@
+- **Android microbenchmark HTML performance dashboard** ([PR #242](https://github.com/AppEvol/agents-term/pull/242)):
+  - Added `infra/reporters/benchmarks_page.py` to generate a standalone, dark/light-aware `benchmarks.html` dashboard with inline SVG median/min-max trend charts and delta indicators over the retained 30-run `benchmark-history.jsonl`, plus a self-hosted `badges/benchmarks.svg` badge.
+  - Staged `benchmarks.html` and `badges/benchmarks.svg` into GitHub Pages (`https://appevol.github.io/agents-term/benchmarks.html`) and linked the dashboard from `README.md` and `$GITHUB_STEP_SUMMARY`.
