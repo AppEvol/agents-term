@@ -7,6 +7,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::config::{enriched_path, resolve_binary};
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 use crate::usage::{
     clamp_percent, epoch_secs_to_iso, error_response, format_window_label, https_request,
     ok_response, read_json_file,
@@ -14,7 +15,7 @@ use crate::usage::{
 use crate::util::now_ms;
 
 fn push_codex_window(
-    items: &mut Vec<Value>,
+    items: &mut Vec<AgentUsageItem>,
     id: String,
     prefix_label: Option<&str>,
     window: &Value,
@@ -60,20 +61,20 @@ fn push_codex_window(
     let resets_at = reset_secs.and_then(epoch_secs_to_iso);
     let resets_at_ms = reset_secs.map(|s| s * 1000);
 
-    items.push(json!({
-        "id": id,
-        "label": label,
-        "subtitle": subtitle,
-        "remainingPercent": remaining_pct,
-        "usedPercent": used_pct,
-        "resetsAt": resets_at,
-        "resetsAtMs": resets_at_ms,
-        "modelIds": model_ids,
-        "modelPrefixes": [],
-    }));
+    items.push(AgentUsageItem {
+        id,
+        label,
+        subtitle,
+        remaining_percent: remaining_pct,
+        used_percent: used_pct,
+        resets_at,
+        resets_at_ms,
+        model_ids,
+        model_prefixes: Vec::new(),
+    });
 }
 
-pub fn parse_codex_usage(data: &Value) -> (Option<String>, Vec<Value>) {
+pub fn parse_codex_usage(data: &Value) -> (Option<String>, Vec<AgentUsageItem>) {
     let plan = data
         .get("plan_type")
         .and_then(Value::as_str)
@@ -154,7 +155,7 @@ pub fn parse_codex_usage(data: &Value) -> (Option<String>, Vec<Value>) {
     (plan, items)
 }
 
-pub fn parse_codex_rpc_usage(result: &Value) -> (Option<String>, Vec<Value>) {
+pub fn parse_codex_rpc_usage(result: &Value) -> (Option<String>, Vec<AgentUsageItem>) {
     let mut plan: Option<String> = None;
     let mut items = Vec::new();
 
@@ -228,7 +229,7 @@ pub fn parse_codex_rpc_usage(result: &Value) -> (Option<String>, Vec<Value>) {
     (plan, items)
 }
 
-async fn fetch_usage_via_rpc() -> Result<(Option<String>, Vec<Value>), String> {
+async fn fetch_usage_via_rpc() -> Result<(Option<String>, Vec<AgentUsageItem>), String> {
     let Some(binary) = resolve_binary("codex") else {
         return Err("Codex CLI not found on PATH".to_string());
     };
@@ -306,7 +307,7 @@ async fn fetch_usage_via_rpc() -> Result<(Option<String>, Vec<Value>), String> {
     }
 }
 
-pub(crate) async fn fetch_usage(home: &Path) -> Value {
+pub(crate) async fn fetch_usage(home: &Path) -> AgentUsageResponse {
     let auth_path = home.join(".codex").join("auth.json");
     if let Some(auth) = read_json_file(&auth_path) {
         if let Some(tokens) = auth.get("tokens").and_then(Value::as_object) {
@@ -389,11 +390,11 @@ mod tests {
         let (plan, items) = parse_codex_usage(&http_sample);
         assert_eq!(plan.as_deref(), Some("pro"));
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["label"], "Weekly limit");
-        assert_eq!(items[0]["remainingPercent"], 88.0);
-        assert_eq!(items[0]["resetsAtMs"], 1796238718000_i64);
-        assert_eq!(items[1]["label"], "5-hour limit");
-        assert_eq!(items[1]["remainingPercent"], 95.0);
+        assert_eq!(items[0].label, "Weekly limit");
+        assert_eq!(items[0].remaining_percent, 88.0);
+        assert_eq!(items[0].resets_at_ms, Some(1796238718000_i64));
+        assert_eq!(items[1].label, "5-hour limit");
+        assert_eq!(items[1].remaining_percent, 95.0);
 
         let rpc_sample = json!({
             "rateLimitsByLimitId": {
@@ -413,7 +414,7 @@ mod tests {
         let (rpc_plan, rpc_items) = parse_codex_rpc_usage(&rpc_sample);
         assert_eq!(rpc_plan.as_deref(), Some("pro"));
         assert_eq!(rpc_items.len(), 1);
-        assert_eq!(rpc_items[0]["label"], "Weekly limit");
-        assert_eq!(rpc_items[0]["remainingPercent"], 98.0);
+        assert_eq!(rpc_items[0].label, "Weekly limit");
+        assert_eq!(rpc_items[0].remaining_percent, 98.0);
     }
 }

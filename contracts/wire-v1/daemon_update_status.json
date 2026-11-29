@@ -1,0 +1,17 @@
+{
+  "activeTabIds": [
+    "tab_abc123"
+  ],
+  "activeTurnsCount": 1,
+  "currentBuildHash": "0123456789abcdef0123456789abcdef01234567",
+  "detail": "Waiting for 1 active turn",
+  "error": null,
+  "lastError": null,
+  "previousBuildHash": "fedcba9876543210fedcba9876543210fedcba98",
+  "rollbackAvailable": true,
+  "state": "pending_restart",
+  "targetBuildHash": "1111222233334444555566667777888899990000",
+  "targetVersion": "v0.3.42",
+  "updatedAt": 1700000020000,
+  "whenBusy": "defer"
+}

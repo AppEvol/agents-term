@@ -6,7 +6,6 @@
 //! The shell agent is not a harness: it runs a persistent PTY and has no models or usage.
 
 use futures_util::future::BoxFuture;
-use serde_json::Value;
 use std::path::Path;
 
 mod agy;
@@ -14,13 +13,14 @@ mod claude;
 mod codex;
 pub(crate) mod turn;
 
+use crate::protocol::{AgentModelOption, AgentUsageResponse};
 use turn::{PreparedTurn, TurnRequest};
 
 /// The models a harness offers and the one its CLI uses by default.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ModelList {
     pub default_model: Option<String>,
-    pub models: Vec<Value>,
+    pub models: Vec<AgentModelOption>,
 }
 
 /// The strategy every coding-agent harness implements.
@@ -42,7 +42,7 @@ pub trait Harness: Send + Sync {
     /// Builds the CLI arguments for one turn and the parser for the CLI's output.
     fn prepare_turn(&self, req: TurnRequest) -> PreparedTurn;
     /// Fetches the signed-in account's remaining usage, as the `/api/agents/{agent}/usage` body.
-    fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, Value>;
+    fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, AgentUsageResponse>;
 }
 
 static REGISTRY: &[&dyn Harness] = &[&agy::Agy, &claude::Claude, &codex::Codex];

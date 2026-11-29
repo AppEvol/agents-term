@@ -1,10 +1,14 @@
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
 
+use crate::protocol::{
+    AppClientSummary, AppCommandSuccessResponse, AppHelloReporter, AppStatusResponse,
+    WsClientMessage, WsServerEvent,
+};
 use crate::util::{lock_or_recover, now_ms, rand_hex};
 
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 15_000;
@@ -56,40 +60,23 @@ struct HelloInfo {
     recording_enabled: bool,
 }
 
-fn str_or_none(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+fn non_empty_trimmed(raw: Option<String>) -> Option<String> {
+    raw.and_then(|s| {
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    })
 }
 
-fn str_vec(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn parse_hello(raw: Option<&Value>) -> HelloInfo {
-    let obj = raw.and_then(Value::as_object);
+fn parse_hello(raw: Option<AppHelloReporter>) -> HelloInfo {
+    let r = raw.unwrap_or_default();
     HelloInfo {
-        enabled: obj.and_then(|o| o.get("enabled")).and_then(Value::as_bool) == Some(true),
-        app_version: str_or_none(obj.and_then(|o| o.get("appVersion"))),
-        device: str_or_none(obj.and_then(|o| o.get("device"))),
-        commands: str_vec(obj.and_then(|o| o.get("commands"))),
-        control_enabled: obj
-            .and_then(|o| o.get("controlEnabled"))
-            .and_then(Value::as_bool)
-            == Some(true),
-        control_commands: str_vec(obj.and_then(|o| o.get("controlCommands"))),
-        recording_enabled: obj
-            .and_then(|o| o.get("recordingEnabled"))
-            .and_then(Value::as_bool)
-            == Some(true),
+        enabled: r.enabled,
+        app_version: non_empty_trimmed(r.app_version),
+        device: non_empty_trimmed(r.device),
+        commands: r.commands,
+        control_enabled: r.control_enabled,
+        control_commands: r.control_commands,
+        recording_enabled: r.recording_enabled,
     }
 }
 
@@ -103,26 +90,26 @@ struct ClientEntry {
 }
 
 impl ClientEntry {
-    fn summary(&self) -> Value {
+    fn summary(&self) -> AppClientSummary {
         let hello = self.hello.as_ref();
         let enabled = hello.map(|h| h.enabled).unwrap_or(false);
         let control_enabled = enabled && hello.map(|h| h.control_enabled).unwrap_or(false);
         let supports_control = hello
             .map(|h| !h.control_commands.is_empty())
             .unwrap_or(false);
-        json!({
-            "clientId": self.client_id,
-            "connectedAt": self.connected_at,
-            "helloAt": self.hello_at,
-            "enabled": enabled,
-            "supportsReporter": self.hello.is_some(),
-            "appVersion": hello.and_then(|h| h.app_version.clone()),
-            "device": hello.and_then(|h| h.device.clone()),
-            "commands": hello.map(|h| h.commands.clone()).unwrap_or_default(),
-            "supportsControl": supports_control,
-            "controlEnabled": control_enabled,
-            "recordingEnabled": enabled && hello.map(|h| h.recording_enabled).unwrap_or(false),
-        })
+        AppClientSummary {
+            client_id: self.client_id.clone(),
+            connected_at: self.connected_at,
+            hello_at: self.hello_at,
+            enabled,
+            supports_reporter: self.hello.is_some(),
+            app_version: hello.and_then(|h| h.app_version.clone()),
+            device: hello.and_then(|h| h.device.clone()),
+            commands: hello.map(|h| h.commands.clone()).unwrap_or_default(),
+            supports_control,
+            control_enabled,
+            recording_enabled: enabled && hello.map(|h| h.recording_enabled).unwrap_or(false),
+        }
     }
 }
 
@@ -130,7 +117,7 @@ struct PendingRequest {
     client_id: String,
     command: String,
     started_at: i64,
-    tx: oneshot::Sender<Result<Value, AppStateError>>,
+    tx: oneshot::Sender<Result<AppCommandSuccessResponse, AppStateError>>,
 }
 
 struct BrokerInner {
@@ -211,71 +198,73 @@ impl AppStateBroker {
     }
 
     pub fn handle_message(&self, id: u64, raw: &str) -> bool {
-        let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(raw) else {
+        let Ok(msg) = serde_json::from_str::<WsClientMessage>(raw) else {
             return false;
         };
-        let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
-        if msg_type == "app_hello" {
-            let mut inner = lock_or_recover(&self.inner);
-            if let Some(client) = inner.clients.get_mut(&id) {
-                client.hello = Some(parse_hello(msg.get("reporter")));
-                client.hello_at = Some(now_ms());
-                self.clients_changed.notify_waiters();
-                return true;
-            }
-            return false;
-        }
-        if msg_type == "app_state_response" {
-            let request_id = msg.get("requestId").and_then(Value::as_str).unwrap_or("");
-            let pending = {
+        match msg {
+            WsClientMessage::AppHello { reporter } => {
                 let mut inner = lock_or_recover(&self.inner);
-                let client_id = inner.clients.get(&id).map(|c| c.client_id.clone());
-                let Some(cid) = client_id else {
-                    return false;
-                };
-                if inner
-                    .pending
-                    .get(request_id)
-                    .map(|p| p.client_id == cid)
-                    .unwrap_or(false)
-                {
-                    inner.pending.remove(request_id)
-                } else {
+                if let Some(client) = inner.clients.get_mut(&id) {
+                    client.hello = Some(parse_hello(reporter));
+                    client.hello_at = Some(now_ms());
+                    self.clients_changed.notify_waiters();
                     return true;
                 }
-            };
-            if let Some(req) = pending {
-                let ok = msg.get("ok").and_then(Value::as_bool) == Some(true);
-                let elapsed_ms = (now_ms() - req.started_at).max(0);
-                if ok {
-                    let result = msg.get("result").cloned().unwrap_or(Value::Null);
-                    let _ = req.tx.send(Ok(json!({
-                        "clientId": req.client_id,
-                        "command": req.command,
-                        "elapsedMs": elapsed_ms,
-                        "result": result,
-                    })));
-                } else {
-                    let err_msg = str_or_none(msg.get("error"))
-                        .unwrap_or_else(|| format!("App rejected '{}'", req.command));
-                    let code_str = msg
-                        .get("code")
-                        .and_then(Value::as_str)
-                        .unwrap_or("app_error");
-                    let code: &'static str = match code_str {
-                        "inspection_disabled" => "inspection_disabled",
-                        "control_disabled" => "control_disabled",
-                        "recording_disabled" => "recording_disabled",
-                        "bad_request" => "bad_request",
-                        "timeout" => "timeout",
-                        _ => "app_error",
-                    };
-                    let _ = req.tx.send(Err(AppStateError::new(code, err_msg)));
-                }
+                false
             }
-            return true;
+            WsClientMessage::AppStateResponse {
+                request_id,
+                ok,
+                result,
+                error,
+                code,
+            } => {
+                let pending = {
+                    let mut inner = lock_or_recover(&self.inner);
+                    let client_id = inner.clients.get(&id).map(|c| c.client_id.clone());
+                    let Some(cid) = client_id else {
+                        return false;
+                    };
+                    if inner
+                        .pending
+                        .get(&request_id)
+                        .map(|p| p.client_id == cid)
+                        .unwrap_or(false)
+                    {
+                        inner.pending.remove(&request_id)
+                    } else {
+                        return true;
+                    }
+                };
+                if let Some(req) = pending {
+                    let elapsed_ms = (now_ms() - req.started_at).max(0);
+                    if ok {
+                        let _ = req.tx.send(Ok(AppCommandSuccessResponse {
+                            ok: true,
+                            client_id: req.client_id,
+                            command: req.command,
+                            elapsed_ms,
+                            result: result.unwrap_or(Value::Null),
+                        }));
+                    } else {
+                        let err_msg = non_empty_trimmed(error)
+                            .unwrap_or_else(|| format!("App rejected '{}'", req.command));
+                        let code_static: &'static str = match code.as_deref().unwrap_or("app_error")
+                        {
+                            "inspection_disabled" => "inspection_disabled",
+                            "control_disabled" => "control_disabled",
+                            "recording_disabled" => "recording_disabled",
+                            "bad_request" => "bad_request",
+                            "timeout" => "timeout",
+                            _ => "app_error",
+                        };
+                        let _ = req.tx.send(Err(AppStateError::new(code_static, err_msg)));
+                    }
+                }
+                true
+            }
+            WsClientMessage::SendStdin { .. } => false,
         }
-        false
     }
 
     /// Waits while the only connected clients are ones that connected moments
@@ -309,12 +298,12 @@ impl AppStateBroker {
         }
     }
 
-    pub fn status(&self) -> Value {
+    pub fn status(&self) -> AppStatusResponse {
         let inner = lock_or_recover(&self.inner);
         let mut clients: Vec<&ClientEntry> = inner.clients.values().collect();
         clients.sort_by_key(|c| c.seq);
 
-        let summaries: Vec<Value> = clients.iter().map(|c| c.summary()).collect();
+        let summaries: Vec<AppClientSummary> = clients.iter().map(|c| c.summary()).collect();
         let ready_client = clients
             .iter()
             .rev()
@@ -354,15 +343,15 @@ impl AppStateBroker {
             Some("unsupported_app")
         };
 
-        json!({
-            "connectedClients": clients.len(),
-            "ready": ready_client.is_some(),
-            "reason": reason,
-            "activeClient": ready_client.map(|c| c.summary()),
-            "controlReady": control_client.is_some(),
-            "controlReason": control_reason,
-            "clients": summaries,
-        })
+        AppStatusResponse {
+            connected_clients: clients.len(),
+            ready: ready_client.is_some(),
+            reason: reason.map(str::to_string),
+            active_client: ready_client.map(|c| c.summary()),
+            control_ready: control_client.is_some(),
+            control_reason: control_reason.map(str::to_string),
+            clients: summaries,
+        }
     }
 
     pub async fn request(
@@ -370,7 +359,7 @@ impl AppStateBroker {
         command: &str,
         args: Value,
         timeout_ms: u64,
-    ) -> Result<Value, AppStateError> {
+    ) -> Result<AppCommandSuccessResponse, AppStateError> {
         if !command_name_re().is_match(command) {
             return Err(AppStateError::new(
                 "bad_request",
@@ -440,13 +429,13 @@ impl AppStateBroker {
             (orx, ws_tx)
         };
 
-        let frame = json!({
-            "type": "app_state_request",
-            "requestId": request_id,
-            "command": command,
-            "args": args,
-        });
-        if tx_ws.try_send(frame.to_string()).is_err() {
+        let frame = WsServerEvent::AppStateRequest {
+            request_id: request_id.clone(),
+            command: command.to_string(),
+            args,
+        };
+        let frame_text = serde_json::to_string(&frame).unwrap_or_default();
+        if tx_ws.try_send(frame_text).is_err() {
             let mut inner = lock_or_recover(&self.inner);
             inner.pending.remove(&request_id);
             return Err(AppStateError::new(
@@ -478,6 +467,7 @@ impl AppStateBroker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::time::Instant;
 
     const HELLO: &str = r#"{"type":"app_hello","reporter":{"enabled":true,"commands":["state"]}}"#;
@@ -509,7 +499,7 @@ mod tests {
 
         let started = Instant::now();
         let res = broker.request("state", json!({}), 5_000).await.unwrap();
-        assert_eq!(res["result"]["screen"], json!("chat"));
+        assert_eq!(res.result["screen"], json!("chat"));
         // It went on as soon as the hello arrived, not at the end of the grace period.
         assert!(started.elapsed() < Duration::from_millis(4_000));
         app_task.await.unwrap();
@@ -521,9 +511,13 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
         assert!(broker.handle_message(id, HELLO));
-        assert_eq!(
-            broker.status()["activeClient"]["recordingEnabled"],
-            json!(false)
+        assert!(
+            !broker
+                .status()
+                .active_client
+                .as_ref()
+                .unwrap()
+                .recording_enabled
         );
 
         let app = broker.clone();
@@ -548,9 +542,13 @@ mod tests {
 
         let hello = r#"{"type":"app_hello","reporter":{"enabled":true,"recordingEnabled":true}}"#;
         assert!(broker.handle_message(id, hello));
-        assert_eq!(
-            broker.status()["activeClient"]["recordingEnabled"],
-            json!(true)
+        assert!(
+            broker
+                .status()
+                .active_client
+                .as_ref()
+                .unwrap()
+                .recording_enabled
         );
     }
 
@@ -560,7 +558,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
         // Before the hello the client is indistinguishable from an old app.
-        assert_eq!(broker.status()["reason"], json!("unsupported_app"));
+        assert_eq!(broker.status().reason.as_deref(), Some("unsupported_app"));
 
         let app = broker.clone();
         tokio::spawn(async move {
@@ -569,8 +567,8 @@ mod tests {
         });
         broker.wait_for_hello().await;
         let status = broker.status();
-        assert_eq!(status["ready"], json!(true));
-        assert_eq!(status["reason"], Value::Null);
+        assert!(status.ready);
+        assert_eq!(status.reason, None);
     }
 
     #[tokio::test]
@@ -590,7 +588,7 @@ mod tests {
         let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "unsupported_app");
         assert!(started.elapsed() < Duration::from_millis(100));
-        assert_eq!(broker.status()["reason"], json!("unsupported_app"));
+        assert_eq!(broker.status().reason.as_deref(), Some("unsupported_app"));
     }
 
     #[tokio::test]

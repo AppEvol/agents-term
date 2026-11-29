@@ -4,7 +4,6 @@
 //! references it. The agent is then handed the file path in its prompt and opens the file
 //! itself, which works the same way for every agent CLI.
 
-use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -13,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::config::{ensure_dir_0700, tab_attachments_dir};
+use crate::protocol::{AttachmentRef, ChatMessage, MessageAttachment, TabRecord};
 use crate::util::rand_hex;
 
 pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
@@ -70,19 +70,19 @@ pub fn is_safe_attachment_id(id: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn describe(id: &str, ext: &str, mime: &str, bytes: u64, path: &Path) -> Value {
-    json!({
-        "id": id,
-        "name": format!("{id}.{ext}"),
-        "mimeType": mime,
-        "bytes": bytes,
-        "path": path.to_string_lossy(),
-    })
+fn describe(id: &str, ext: &str, mime: &str, bytes: u64, path: &Path) -> MessageAttachment {
+    MessageAttachment {
+        id: id.to_string(),
+        name: format!("{id}.{ext}"),
+        mime_type: mime.to_string(),
+        bytes,
+        path: Some(path.to_string_lossy().into_owned()),
+    }
 }
 
 /// Writes an uploaded image into the tab's attachment folder and returns its description.
 /// The file name is chosen here, never by the client, and an existing file is never replaced.
-pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<Value, StageError> {
+pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<MessageAttachment, StageError> {
     if bytes.is_empty() {
         return Err(StageError::Empty);
     }
@@ -109,7 +109,7 @@ pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<Value, StageError>
 }
 
 /// Finds a staged attachment of a tab by id.
-pub fn find_attachment(tab_id: &str, id: &str) -> Option<Value> {
+pub fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
     if !is_safe_attachment_id(id) {
         return None;
     }
@@ -124,18 +124,14 @@ pub fn find_attachment(tab_id: &str, id: &str) -> Option<Value> {
 
 /// Resolves the attachment ids of a message into descriptions, in order and without
 /// duplicates. Fails with a user-facing reason if an id is unknown or there are too many.
-pub fn resolve_attachments(tab_id: &str, raw: Option<&Value>) -> Result<Vec<Value>, String> {
-    let Some(items) = raw.and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
+pub fn resolve_attachments(
+    tab_id: &str,
+    items: &[AttachmentRef],
+) -> Result<Vec<MessageAttachment>, String> {
     let mut seen = HashSet::new();
     let mut resolved = Vec::new();
     for item in items {
-        let id = item
-            .as_str()
-            .or_else(|| item.get("id").and_then(Value::as_str))
-            .map(str::trim)
-            .unwrap_or("");
+        let id = item.id().trim();
         if id.is_empty() || !seen.insert(id.to_string()) {
             continue;
         }
@@ -152,56 +148,36 @@ pub fn resolve_attachments(tab_id: &str, raw: Option<&Value>) -> Result<Vec<Valu
 }
 
 /// Keeps only well-formed attachment descriptions from persisted state.
-pub fn normalize_attachments(raw: Option<&Value>) -> Vec<Value> {
-    raw.and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter(|a| {
-                    a.get("id")
-                        .and_then(Value::as_str)
-                        .map(is_safe_attachment_id)
-                        .unwrap_or(false)
-                })
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn attachment_ids(attachments: Option<&Value>, into: &mut HashSet<String>) {
-    for att in attachments.and_then(Value::as_array).into_iter().flatten() {
-        if let Some(id) = att.get("id").and_then(Value::as_str) {
-            into.insert(id.to_string());
-        }
-    }
+pub fn normalize_attachments(items: Vec<MessageAttachment>) -> Vec<MessageAttachment> {
+    items
+        .into_iter()
+        .filter(|a| is_safe_attachment_id(&a.id))
+        .collect()
 }
 
 /// Ids of every attachment a tab's history or queue still refers to.
-pub fn referenced_attachment_ids(tab: &Value, messages: &[Value]) -> HashSet<String> {
+pub fn referenced_attachment_ids(tab: &TabRecord, messages: &[ChatMessage]) -> HashSet<String> {
     let mut ids = HashSet::new();
     for msg in messages {
-        attachment_ids(msg.get("attachments"), &mut ids);
+        for att in &msg.attachments {
+            ids.insert(att.id.clone());
+        }
     }
-    for queued in tab
-        .get("queuedMessages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        attachment_ids(queued.get("attachments"), &mut ids);
+    for queued in &tab.queued_messages {
+        for att in &queued.attachments {
+            ids.insert(att.id.clone());
+        }
     }
     ids
 }
 
 /// Deletes the files of attachments that will never be sent (e.g. a removed queued message).
-pub fn remove_attachment_files(tab_id: &str, attachments: Option<&Value>) {
+pub fn remove_attachment_files(tab_id: &str, attachments: &[MessageAttachment]) {
     let Some(dir) = tab_attachments_dir(tab_id) else {
         return;
     };
-    let mut ids = HashSet::new();
-    attachment_ids(attachments, &mut ids);
-    for id in ids.iter().filter(|id| is_safe_attachment_id(id)) {
+    let ids: HashSet<&str> = attachments.iter().map(|a| a.id.as_str()).collect();
+    for id in ids.into_iter().filter(|id| is_safe_attachment_id(id)) {
         for (ext, _) in IMAGE_TYPES {
             let _ = fs::remove_file(dir.join(format!("{id}.{ext}")));
         }
@@ -239,10 +215,10 @@ fn sweep_dir_older_than(dir: &Path, referenced: &HashSet<String>, max_age: Durat
 }
 
 /// The prompt handed to the agent CLI: the user's text followed by the image file paths.
-pub fn prompt_with_attachments(text: &str, attachments: &[Value]) -> String {
+pub fn prompt_with_attachments(text: &str, attachments: &[MessageAttachment]) -> String {
     let paths: Vec<&str> = attachments
         .iter()
-        .filter_map(|a| a.get("path").and_then(Value::as_str))
+        .filter_map(|a| a.path.as_deref())
         .collect();
     if paths.is_empty() {
         return text.to_string();
@@ -310,8 +286,20 @@ mod tests {
     #[test]
     fn prompt_lists_image_paths_after_the_text() {
         let atts = vec![
-            json!({ "path": "/x/att_1.png" }),
-            json!({ "path": "/x/att_2.jpg" }),
+            MessageAttachment {
+                id: "att_1".to_string(),
+                name: "att_1.png".to_string(),
+                mime_type: "image/png".to_string(),
+                bytes: 10,
+                path: Some("/x/att_1.png".to_string()),
+            },
+            MessageAttachment {
+                id: "att_2".to_string(),
+                name: "att_2.jpg".to_string(),
+                mime_type: "image/jpeg".to_string(),
+                bytes: 20,
+                path: Some("/x/att_2.jpg".to_string()),
+            },
         ];
         let prompt = prompt_with_attachments("What is wrong here?", &atts);
         assert!(prompt.starts_with("What is wrong here?\n\n"));

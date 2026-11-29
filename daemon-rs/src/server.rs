@@ -8,7 +8,9 @@ use base64::Engine;
 use chrono::{TimeZone, Utc};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
-use serde_json::{json, Map, Value};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -37,10 +39,21 @@ use crate::config::{
 };
 use crate::log::{log_info, log_warn};
 use crate::models::{get_agent_models, warm_agent_models_cache};
+use crate::protocol::{
+    AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse, AttachmentRef,
+    ClosedTabsResponse, CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest,
+    DaemonUpdateRequest, DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse,
+    DebugDumpsListResponse, DeleteTabResponse, ErrorResponse, FsDirectoryEntry, FsListResponse,
+    InterruptTabRequest, MessageAttachment, OkResponse, PatchOption, PtyClientCommand,
+    PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
+    ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
+    SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord, UpdateTabRequest,
+    UploadAttachmentResponse, WsClientMessage, WsServerEvent,
+};
 use crate::pty::{
     encode_output_frame, PtyManager, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS,
 };
-use crate::runner::AgentRunner;
+use crate::runner::{AgentRunner, BroadcastFn};
 use crate::store::{
     resolve_abs_path, validate_working_dir, CreateTabError, ReviveTabError, StateStore,
     MAX_OPEN_TABS,
@@ -59,8 +72,8 @@ fn dump_segment_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"[^A-Za-z0-9._-]+").unwrap())
 }
 
-fn sanitize_dump_segment(raw: Option<&Value>) -> String {
-    let s = raw.and_then(Value::as_str).unwrap_or("").trim();
+fn sanitize_dump_segment(raw: Option<&str>) -> String {
+    let s = raw.unwrap_or("").trim();
     let cleaned = dump_segment_re().replace_all(s, "_");
     let trimmed = cleaned.trim_matches('_');
     let truncated: String = trimmed.chars().take(64).collect();
@@ -87,25 +100,17 @@ fn iso_ms(epoch_ms: i64) -> String {
         .to_string()
 }
 
-fn nonblank(v: Option<&Value>) -> bool {
-    v.and_then(Value::as_str)
-        .map(|s| !s.trim().is_empty())
-        .unwrap_or(false)
+fn nonblank(v: Option<&str>) -> bool {
+    v.map(|s| !s.trim().is_empty()).unwrap_or(false)
 }
 
-pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
+pub fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadResponse {
     let _ = ensure_config_dir();
     let root = debug_dumps_root();
     let _ = ensure_dir_0700(&root);
 
-    let created_at = payload
-        .get("createdAt")
-        .and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_f64().filter(|f| f.is_finite()).map(|f| f as i64))
-        })
-        .unwrap_or_else(now_ms);
-    let safe_id = sanitize_dump_segment(payload.get("dumpId"));
+    let created_at = payload.created_at.unwrap_or_else(now_ms);
+    let safe_id = sanitize_dump_segment(payload.dump_id.as_deref());
     let dir_name = format!("{}_{safe_id}", utc_stamp(created_at));
     let remote_dir = root.join(&dir_name);
     let _ = fs::create_dir_all(&remote_dir);
@@ -125,27 +130,36 @@ pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
         }
     };
 
-    let events_ndjson = payload
-        .get("eventsNdjson")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let events_ndjson = payload.events_ndjson.as_deref().unwrap_or("");
     let event_count = events_ndjson
         .lines()
         .filter(|l| !l.trim().is_empty())
         .count();
-    let has_logcat = nonblank(payload.get("logcat"));
-    let has_last_crash = nonblank(payload.get("lastCrash"));
-    let has_screenshot = nonblank(payload.get("screenshotPngBase64"));
+    let has_logcat = nonblank(payload.logcat.as_deref());
+    let has_last_crash = nonblank(payload.last_crash.as_deref());
+    let has_screenshot = nonblank(payload.screenshot_png_base64.as_deref());
+    let created_at_iso = iso_ms(created_at);
+    let app_version = payload
+        .app_version
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown");
+    let device_info = payload
+        .device_info
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown");
+    let connection_summary = payload.connection_summary.as_deref().unwrap_or("");
 
     let meta = json!({
         "dumpId": safe_id,
         "dirName": dir_name,
         "createdAt": created_at,
-        "createdAtIso": iso_ms(created_at),
-        "note": payload.get("note").cloned().unwrap_or(Value::Null),
-        "appVersion": payload.get("appVersion").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("unknown"),
-        "deviceInfo": payload.get("deviceInfo").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("unknown"),
-        "connectionSummary": payload.get("connectionSummary").and_then(Value::as_str).unwrap_or(""),
+        "createdAtIso": created_at_iso,
+        "note": payload.note,
+        "appVersion": app_version,
+        "deviceInfo": device_info,
+        "connectionSummary": connection_summary,
         "eventCount": event_count,
         "hasLogcat": has_logcat,
         "hasLastCrash": has_last_crash,
@@ -162,8 +176,8 @@ pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
     );
 
     if let Some(state_json) = payload
-        .get("workspaceStateJson")
-        .and_then(Value::as_str)
+        .workspace_state_json
+        .as_deref()
         .filter(|s| !s.trim().is_empty())
     {
         let formatted = match serde_json::from_str::<Value>(state_json) {
@@ -181,23 +195,19 @@ pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
         "events.ndjson",
         format!("{}\n", events_ndjson.trim_end()).as_bytes(),
     );
-    if let Some(logcat) = payload
-        .get("logcat")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
+    if let Some(logcat) = payload.logcat.as_deref().filter(|s| !s.trim().is_empty()) {
         write_file(&mut files, "logcat.txt", logcat.as_bytes());
     }
     if let Some(crash) = payload
-        .get("lastCrash")
-        .and_then(Value::as_str)
+        .last_crash
+        .as_deref()
         .filter(|s| !s.trim().is_empty())
     {
         write_file(&mut files, "crash.txt", crash.as_bytes());
     }
     if let Some(b64) = payload
-        .get("screenshotPngBase64")
-        .and_then(Value::as_str)
+        .screenshot_png_base64
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
@@ -218,24 +228,16 @@ pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
     let mut summary = vec![
         format!("# AgentsTerm Android Debug Dump ({safe_id})"),
         String::new(),
-        format!(
-            "- **Captured (UTC):** {}",
-            meta["createdAtIso"].as_str().unwrap_or("")
-        ),
-        format!(
-            "- **App Version:** {}",
-            meta["appVersion"].as_str().unwrap_or("unknown")
-        ),
-        format!(
-            "- **Device:** {}",
-            meta["deviceInfo"].as_str().unwrap_or("unknown")
-        ),
+        format!("- **Captured (UTC):** {created_at_iso}"),
+        format!("- **App Version:** {app_version}"),
+        format!("- **Device:** {device_info}"),
         format!(
             "- **Connection:** {}",
-            meta["connectionSummary"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("n/a")
+            if connection_summary.is_empty() {
+                "n/a"
+            } else {
+                connection_summary
+            }
         ),
         format!("- **Buffered Events:** {event_count}"),
         format!(
@@ -252,8 +254,9 @@ pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
         ),
         String::new(),
     ];
-    if let Some(note) = meta["note"]
-        .as_str()
+    if let Some(note) = payload
+        .note
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
@@ -281,21 +284,24 @@ pub fn save_debug_dump(payload: &Map<String, Value>) -> Value {
         let _ = fs::rename(&tmp_link, &latest);
     }
 
-    json!({
-        "ok": true,
-        "dumpId": safe_id,
-        "remoteDir": remote_dir.to_string_lossy(),
-        "latestSymlink": latest.to_string_lossy(),
-        "files": files,
-    })
+    DebugDumpUploadResponse {
+        ok: true,
+        dump_id: safe_id,
+        remote_dir: remote_dir.to_string_lossy().into_owned(),
+        latest_symlink: Some(latest.to_string_lossy().into_owned()),
+        files,
+    }
 }
 
-pub fn list_debug_dumps() -> Value {
+pub fn list_debug_dumps() -> DebugDumpsListResponse {
     let root = debug_dumps_root();
     if !root.exists() {
-        return json!({ "root": root.to_string_lossy(), "dumps": [] });
+        return DebugDumpsListResponse {
+            root: root.to_string_lossy().into_owned(),
+            dumps: Vec::new(),
+        };
     }
-    let mut dumps: Vec<(String, Value)> = Vec::new();
+    let mut dumps: Vec<DebugDumpSummary> = Vec::new();
     if let Ok(entries) = fs::read_dir(&root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -315,22 +321,22 @@ pub fn list_debug_dumps() -> Value {
                 })
                 .unwrap_or_default();
             files.sort();
-            dumps.push((
-                name.clone(),
-                json!({
-                    "dirName": name,
-                    "remoteDir": entry.path().to_string_lossy(),
-                    "files": files,
-                }),
-            ));
+            dumps.push(DebugDumpSummary {
+                dir_name: name,
+                remote_dir: entry.path().to_string_lossy().into_owned(),
+                files,
+            });
         }
     }
-    dumps.sort_by(|a, b| b.0.cmp(&a.0));
-    let out: Vec<Value> = dumps.into_iter().take(25).map(|(_, v)| v).collect();
-    json!({ "root": root.to_string_lossy(), "dumps": out })
+    dumps.sort_by(|a, b| b.dir_name.cmp(&a.dir_name));
+    dumps.truncate(25);
+    DebugDumpsListResponse {
+        root: root.to_string_lossy().into_owned(),
+        dumps,
+    }
 }
 
-pub fn list_directories(requested: Option<&str>) -> Value {
+pub fn list_directories(requested: Option<&str>) -> FsListResponse {
     let target = match requested.map(str::trim).filter(|s| !s.is_empty()) {
         Some(r) => resolve_abs_path(r),
         None => home_dir().to_string_lossy().to_string(),
@@ -340,7 +346,7 @@ pub fn list_directories(requested: Option<&str>) -> Value {
         .parent()
         .filter(|p| *p != target_path)
         .map(|p| p.to_string_lossy().to_string());
-    let mut dirs: Vec<(String, Value)> = Vec::new();
+    let mut directories: Vec<FsDirectoryEntry> = Vec::new();
     if let Ok(entries) = fs::read_dir(target_path) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -349,25 +355,26 @@ pub fn list_directories(requested: Option<&str>) -> Value {
             }
             let p = entry.path();
             if fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false) {
-                dirs.push((
-                    name.clone(),
-                    json!({ "name": name, "path": p.to_string_lossy() }),
-                ));
+                directories.push(FsDirectoryEntry {
+                    name,
+                    path: p.to_string_lossy().into_owned(),
+                });
             }
         }
     }
-    dirs.sort_by(|a, b| {
-        a.0.to_lowercase()
-            .cmp(&b.0.to_lowercase())
-            .then_with(|| a.0.cmp(&b.0))
+    directories.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
     });
-    let directories: Vec<Value> = dirs.into_iter().map(|(_, v)| v).collect();
-    json!({
-        "path": target,
-        "parent": parent,
-        "directories": directories,
-        "exists": target_path.is_dir(),
-    })
+    let exists = target_path.is_dir();
+    FsListResponse {
+        path: target,
+        parent,
+        directories,
+        exists,
+    }
 }
 
 struct WsClientHandle {
@@ -442,18 +449,41 @@ impl AppState {
             self.app_state.remove_socket(id);
         }
     }
+    fn broadcast_event(&self, event: &WsServerEvent) {
+        if let Ok(raw) = serde_json::to_string(event) {
+            self.broadcast_raw(raw);
+        }
+    }
 }
 
 fn unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,
-        Json(json!({ "error": "Invalid bearer token" })),
+        Json(ErrorResponse::new("Invalid bearer token")),
     )
         .into_response()
 }
 
-fn json_status(status: StatusCode, val: Value) -> Response {
+fn json_status<T: Serialize>(status: StatusCode, val: T) -> Response {
     (status, Json(val)).into_response()
+}
+
+fn error_status(status: StatusCode, message: impl Into<String>) -> Response {
+    json_status(status, ErrorResponse::new(message))
+}
+
+fn parse_optional_json<T: DeserializeOwned + Default>(body: &[u8]) -> Result<T, Box<Response>> {
+    if body.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(T::default());
+    }
+    serde_json::from_slice::<Option<T>>(body)
+        .map(Option::unwrap_or_default)
+        .map_err(|err| {
+            Box::new(error_status(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid JSON body: {err}"),
+            ))
+        })
 }
 
 async fn get_info(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -482,33 +512,28 @@ async fn post_daemon_update(
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    if parsed.contains_key("releaseBaseUrl")
-        || parsed.contains_key("release_base_url")
-        || parsed.contains_key("url")
-    {
+    let req: DaemonUpdateRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    if req.has_custom_url() {
         return json_status(
             StatusCode::BAD_REQUEST,
-            json!({
-                "error": "Custom release URLs are not allowed via HTTP",
-                "code": "custom_url_not_allowed",
-            }),
+            ErrorResponse::with_code(
+                "Custom release URLs are not allowed via HTTP",
+                "custom_url_not_allowed",
+            ),
         );
     }
-    let version = parsed.get("version").and_then(Value::as_str);
-    let expected_hash = parsed.get("expectedHash").and_then(Value::as_str);
-    let when_busy = parsed.get("whenBusy").and_then(Value::as_str);
-    let force = parsed
-        .get("force")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
 
     match st
         .update_manager
-        .start_update(version, expected_hash, when_busy, force)
+        .start_update(
+            req.version.as_deref(),
+            req.expected_hash.as_deref(),
+            req.when_busy.as_deref(),
+            req.force.unwrap_or(false),
+        )
         .await
     {
         Ok((code, payload)) => {
@@ -545,12 +570,15 @@ async fn post_daemon_rollback(
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let when_busy = parsed.get("whenBusy").and_then(Value::as_str);
-    match st.update_manager.start_rollback(when_busy).await {
+    let req: DaemonRollbackRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    match st
+        .update_manager
+        .start_rollback(req.when_busy.as_deref())
+        .await
+    {
         Ok(payload) => json_status(StatusCode::ACCEPTED, payload),
         Err(err) => {
             let status =
@@ -598,9 +626,12 @@ async fn get_fs(
     let req_path = params.get("path").cloned();
     let res = tokio::task::spawn_blocking(move || list_directories(req_path.as_deref()))
         .await
-        .unwrap_or_else(
-            |_| json!({ "path": "/", "parent": Value::Null, "directories": [], "exists": false }),
-        );
+        .unwrap_or_else(|_| FsListResponse {
+            path: "/".to_string(),
+            parent: None,
+            directories: Vec::new(),
+            exists: false,
+        });
     json_status(StatusCode::OK, res)
 }
 
@@ -610,7 +641,10 @@ async fn get_dumps(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Respo
     }
     let res = tokio::task::spawn_blocking(list_debug_dumps)
         .await
-        .unwrap_or_else(|_| json!({ "root": "", "dumps": [] }));
+        .unwrap_or_else(|_| DebugDumpsListResponse {
+            root: String::new(),
+            dumps: Vec::new(),
+        });
     json_status(StatusCode::OK, res)
 }
 
@@ -622,14 +656,14 @@ async fn post_dumps(
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let res = tokio::task::spawn_blocking(move || save_debug_dump(&parsed))
-        .await
-        .unwrap_or_else(|_| json!({ "ok": false }));
-    json_status(StatusCode::OK, res)
+    let req: DebugDumpUploadRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    match tokio::task::spawn_blocking(move || save_debug_dump(&req)).await {
+        Ok(res) => json_status(StatusCode::OK, res),
+        Err(_) => json_status(StatusCode::OK, OkResponse { ok: false }),
+    }
 }
 
 async fn get_app_status(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -648,41 +682,29 @@ async fn post_app_command(
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let command = parsed
-        .get("command")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    let args = parsed
-        .get("args")
-        .filter(|v| v.is_object())
-        .cloned()
+    let req: AppCommandRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let command = req.command.as_deref().map(str::trim).unwrap_or("");
+    let args = req
+        .args
+        .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
-    let timeout_ms = parsed
-        .get("timeoutMs")
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_f64().filter(|f| *f > 0.0).map(|f| f as u64))
-        })
-        .unwrap_or(DEFAULT_COMMAND_TIMEOUT_MS);
+    let timeout_ms = req.timeout_ms.unwrap_or(DEFAULT_COMMAND_TIMEOUT_MS);
 
     match st.app_state.request(command, args, timeout_ms).await {
-        Ok(mut res) => {
-            if let Some(obj) = res.as_object_mut() {
-                obj.insert("ok".into(), json!(true));
-            }
-            json_status(StatusCode::OK, res)
-        }
+        Ok(res) => json_status(StatusCode::OK, res),
         Err(err) => {
             let status =
                 StatusCode::from_u16(err.http_status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             json_status(
                 status,
-                json!({ "ok": false, "code": err.code, "error": err.message }),
+                AppCommandErrorResponse {
+                    ok: false,
+                    code: err.code.to_string(),
+                    error: err.message,
+                },
             )
         }
     }
@@ -703,42 +725,38 @@ async fn post_tabs(
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let Some(agent) = parsed
-        .get("agent")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    else {
-        return json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "Missing required field: agent" }),
-        );
+    let req: CreateTabRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let Some(agent) = req.agent.as_deref().filter(|s| !s.is_empty()) else {
+        return error_status(StatusCode::BAD_REQUEST, "Missing required field: agent");
     };
     let tab = match st.store.create_tab(
         agent,
-        parsed.get("title"),
-        parsed.get("cwd"),
-        parsed.get("permissionMode"),
-        parsed.get("model"),
-        parsed.get("systemPrompt"),
-        parsed.get("shellMode"),
+        req.title.as_deref(),
+        req.cwd.as_deref(),
+        req.permission_mode.as_deref(),
+        req.model.as_deref(),
+        req.system_prompt.as_deref(),
+        req.shell_mode.as_deref(),
     ) {
         Ok(tab) => tab,
         Err(CreateTabError::InvalidCwd(err)) | Err(CreateTabError::InvalidShellMode(err)) => {
-            return json_status(StatusCode::BAD_REQUEST, json!({ "error": err }));
+            return error_status(StatusCode::BAD_REQUEST, err);
         }
         Err(CreateTabError::OpenTabLimitReached) => {
-            return json_status(
+            return error_status(
                 StatusCode::CONFLICT,
-                json!({ "error": format!("The limit is {MAX_OPEN_TABS} open tabs. Close a tab to make room.") }),
+                format!("The limit is {MAX_OPEN_TABS} open tabs. Close a tab to make room."),
             );
         }
     };
-    st.broadcast_raw(json!({ "type": "tab_created", "tab": tab }).to_string());
-    json_status(StatusCode::OK, json!({ "tab": tab }))
+    st.broadcast_event(&WsServerEvent::TabCreated {
+        tab: tab.clone(),
+        closed_tabs: None,
+    });
+    json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 
 async fn patch_tab(
@@ -751,95 +769,79 @@ async fn patch_tab(
         return unauthorized();
     }
     let Some(existing) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let req: UpdateTabRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
 
-    let mut patch = Map::new();
-    if let Some(title) = parsed.get("title").filter(|v| !v.is_null()) {
-        let Some(title_str) = title.as_str() else {
-            return json_status(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "Field 'title' must be a string" }),
-            );
-        };
-        let trimmed = title_str.trim();
-        if !trimmed.is_empty() {
-            patch.insert("title".into(), Value::String(trimmed.to_string()));
-        }
-    }
-    let mut cwd_changed = false;
-    if let Some(cwd) = parsed
-        .get("cwd")
-        .and_then(Value::as_str)
+    let mut patch = TabPatch::default();
+    if let Some(title) = req
+        .title
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        patch.title = Some(title.to_string());
+    }
+    let mut cwd_changed = false;
+    if let Some(cwd) = req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         match validate_working_dir(cwd) {
             Ok(valid) => {
-                let prev = existing.get("cwd").and_then(Value::as_str).unwrap_or("");
-                cwd_changed = valid != prev;
-                patch.insert("cwd".into(), json!(valid));
+                cwd_changed = valid != existing.cwd;
+                patch.cwd = Some(valid);
             }
             Err(err) => {
-                return json_status(StatusCode::BAD_REQUEST, json!({ "error": err }));
+                return error_status(StatusCode::BAD_REQUEST, err);
             }
         }
     }
-    if let Some(pm) = parsed.get("permissionMode").filter(|v| !v.is_null()) {
-        let Some(pm_str) = pm.as_str() else {
-            return json_status(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "Field 'permissionMode' must be a string" }),
-            );
-        };
-        let trimmed = pm_str.trim();
-        if !trimmed.is_empty() {
-            patch.insert("permissionMode".into(), Value::String(trimmed.to_string()));
+    if let Some(pm) = req
+        .permission_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        patch.permission_mode = Some(pm.to_string());
+    }
+    match req.model {
+        PatchOption::Absent => {}
+        PatchOption::Null => patch.model = Some(None),
+        PatchOption::Value(s) => {
+            let trimmed = s.trim();
+            patch.model = Some((!trimmed.is_empty()).then(|| trimmed.to_string()));
         }
     }
-    if let Some(model_val) = parsed.get("model") {
-        let cleaned = model_val
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| Value::String(s.to_string()))
-            .unwrap_or(Value::Null);
-        patch.insert("model".into(), cleaned);
-    }
     let mut system_prompt_changed = false;
-    if let Some(sp_val) = parsed.get("systemPrompt") {
-        let new_sp = if existing.get("agent").and_then(Value::as_str) == Some("shell") {
-            Value::Null
-        } else {
-            sp_val
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| Value::String(s.to_string()))
-                .unwrap_or(Value::Null)
-        };
-        let prev_sp = existing.get("systemPrompt").cloned().unwrap_or(Value::Null);
-        system_prompt_changed = new_sp != prev_sp;
-        patch.insert("systemPrompt".into(), new_sp);
+    match req.system_prompt {
+        PatchOption::Absent => {}
+        PatchOption::Null => {
+            system_prompt_changed = existing.system_prompt.is_some();
+            patch.system_prompt = Some(None);
+        }
+        PatchOption::Value(s) => {
+            let new_sp = if existing.is_shell() {
+                None
+            } else {
+                let trimmed = s.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            };
+            system_prompt_changed = new_sp != existing.system_prompt;
+            patch.system_prompt = Some(new_sp);
+        }
     }
-    if let Some(status_s) = parsed.get("status").and_then(Value::as_str) {
+    if let Some(status_s) = req.status.as_deref() {
         if matches!(status_s, "done" | "idle")
             && !st.runner.is_running(&tab_id)
-            && existing.get("agent").and_then(Value::as_str) != Some("shell")
+            && !existing.is_shell()
         {
-            patch.insert("status".into(), json!(status_s));
-            patch.insert(
-                "statusDetail".into(),
-                if status_s == "done" {
-                    json!("Task finished")
-                } else {
-                    Value::Null
-                },
-            );
+            patch.status = Some(status_s.to_string());
+            patch.status_detail = Some(if status_s == "done" {
+                Some("Task finished".to_string())
+            } else {
+                None
+            });
         }
     }
 
@@ -847,13 +849,15 @@ async fn patch_tab(
         if system_prompt_changed {
             st.runner.mark_system_prompt_updated(&tab_id);
         }
-        if cwd_changed && is_shell_tab(&existing) && !st.runner.is_running(&tab_id) {
+        if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
             st.runner.reset_shell_session(&tab_id);
         }
-        st.broadcast_raw(json!({ "type": "tab_updated", "tab": updated }).to_string());
-        json_status(StatusCode::OK, json!({ "tab": updated }))
+        st.broadcast_event(&WsServerEvent::TabUpdated {
+            tab: updated.clone(),
+        });
+        json_status(StatusCode::OK, SingleTabResponse { tab: updated })
     } else {
-        json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }))
+        error_status(StatusCode::NOT_FOUND, "Tab not found")
     }
 }
 
@@ -869,22 +873,18 @@ async fn delete_tab(
     let closed_tab = st.store.delete_tab(&tab_id);
     st.pty.kill_and_remove(&tab_id);
     let closed_tabs = st.store.list_closed_tabs();
-    st.broadcast_raw(
-        json!({
-            "type": "tab_deleted",
-            "tabId": tab_id,
-            "closedTab": closed_tab,
-            "closedTabs": closed_tabs,
-        })
-        .to_string(),
-    );
+    st.broadcast_event(&WsServerEvent::TabDeleted {
+        tab_id,
+        closed_tab: closed_tab.clone(),
+        closed_tabs: closed_tabs.clone(),
+    });
     json_status(
         StatusCode::OK,
-        json!({
-            "ok": true,
-            "closedTab": closed_tab,
-            "closedTabs": closed_tabs,
-        }),
+        DeleteTabResponse {
+            ok: true,
+            closed_tab,
+            closed_tabs,
+        },
     )
 }
 
@@ -894,7 +894,9 @@ async fn get_closed_tabs(State(st): State<Arc<AppState>>, headers: HeaderMap) ->
     }
     json_status(
         StatusCode::OK,
-        json!({ "closedTabs": st.store.list_closed_tabs() }),
+        ClosedTabsResponse {
+            closed_tabs: st.store.list_closed_tabs(),
+        },
     )
 }
 
@@ -914,32 +916,27 @@ async fn post_revive_closed_tab(
             let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tid_for_art))
                 .await
                 .unwrap_or_default();
-            st.broadcast_raw(
-                json!({
-                    "type": "tab_created",
-                    "tab": tab,
-                    "closedTabs": closed_tabs,
-                })
-                .to_string(),
-            );
+            st.broadcast_event(&WsServerEvent::TabCreated {
+                tab: tab.clone(),
+                closed_tabs: Some(closed_tabs.clone()),
+            });
             json_status(
                 StatusCode::OK,
-                json!({
-                    "tab": tab,
-                    "messages": messages,
-                    "artifacts": artifacts,
-                    "closedTabs": closed_tabs,
-                }),
+                ReviveTabResponse {
+                    tab,
+                    messages,
+                    artifacts,
+                    closed_tabs,
+                },
             )
         }
-        Err(ReviveTabError::OpenTabLimitReached) => json_status(
+        Err(ReviveTabError::OpenTabLimitReached) => error_status(
             StatusCode::CONFLICT,
-            json!({ "error": format!("The limit is {MAX_OPEN_TABS} open tabs. Close a tab to make room.") }),
+            format!("The limit is {MAX_OPEN_TABS} open tabs. Close a tab to make room."),
         ),
-        Err(ReviveTabError::NotFound) => json_status(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Closed tab not found or expired" }),
-        ),
+        Err(ReviveTabError::NotFound) => {
+            error_status(StatusCode::NOT_FOUND, "Closed tab not found or expired")
+        }
     }
 }
 
@@ -952,7 +949,7 @@ async fn get_tab_messages(
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
     let messages = st.store.get_messages(&tab_id);
     let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tab_id))
@@ -960,7 +957,11 @@ async fn get_tab_messages(
         .unwrap_or_default();
     json_status(
         StatusCode::OK,
-        json!({ "tab": tab, "messages": messages, "artifacts": artifacts }),
+        TabMessagesResponse {
+            tab,
+            messages,
+            artifacts,
+        },
     )
 }
 
@@ -974,53 +975,42 @@ async fn post_tab_messages(
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if is_pty_shell_tab(&tab) {
-        return json_status(
+    if tab.is_pty_shell() {
+        return error_status(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Interactive PTY tabs use the PTY WebSocket stream" }),
+            "Interactive PTY tabs use the PTY WebSocket stream",
         );
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let text = parsed
-        .get("text")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
-    let attachments = match message_attachments(&tab, parsed.get("attachments")) {
+    let req: SendMessageRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let text = req.text.as_deref().map(str::trim).unwrap_or("");
+    let attachments = match message_attachments(&tab, req.attachments.as_deref().unwrap_or(&[])) {
         Ok(found) => found,
-        Err(reason) => return json_status(StatusCode::BAD_REQUEST, json!({ "error": reason })),
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };
     if text.is_empty() && attachments.is_empty() {
-        return json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "Message text cannot be empty" }),
-        );
+        return error_status(StatusCode::BAD_REQUEST, "Message text cannot be empty");
     }
-    let override_mode = parsed.get("overridePermissionMode").and_then(Value::as_str);
-    let result = st
-        .runner
-        .submit_message(&tab, text, override_mode, &attachments);
+    let result = st.runner.submit_message(
+        &tab,
+        text,
+        req.override_permission_mode.as_deref(),
+        &attachments,
+    );
     json_status(StatusCode::OK, result)
 }
 
-fn is_shell_tab(tab: &Value) -> bool {
-    tab.get("agent").and_then(Value::as_str) == Some("shell")
-}
-
-fn is_pty_shell_tab(tab: &Value) -> bool {
-    is_shell_tab(tab) && tab.get("shellMode").and_then(Value::as_str) == Some("pty")
-}
-
 /// Resolves the attachment ids a message refers to into the images staged for its tab.
-fn message_attachments(tab: &Value, raw: Option<&Value>) -> Result<Vec<Value>, String> {
-    let tab_id = tab.get("id").and_then(Value::as_str).unwrap_or("");
-    let attachments = resolve_attachments(tab_id, raw)?;
-    if !attachments.is_empty() && is_shell_tab(tab) {
+fn message_attachments(
+    tab: &TabRecord,
+    items: &[AttachmentRef],
+) -> Result<Vec<MessageAttachment>, String> {
+    let attachments = resolve_attachments(&tab.id, items)?;
+    if !attachments.is_empty() && tab.is_shell() {
         return Err("Shell tabs cannot receive images".to_string());
     }
     Ok(attachments)
@@ -1036,13 +1026,10 @@ async fn post_tab_attachment(
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if is_shell_tab(&tab) {
-        return json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "Shell tabs cannot receive images" }),
-        );
+    if tab.is_shell() {
+        return error_status(StatusCode::BAD_REQUEST, "Shell tabs cannot receive images");
     }
     let referenced = referenced_attachment_ids(&tab, &st.store.get_messages(&tab_id));
     let staged = tokio::task::spawn_blocking(move || {
@@ -1052,24 +1039,24 @@ async fn post_tab_attachment(
     .await
     .unwrap_or_else(|e| Err(StageError::Io(e.to_string())));
     match staged {
-        Ok(attachment) => json_status(StatusCode::OK, json!({ "attachment": attachment })),
-        Err(StageError::Empty) => json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "The image is empty" }),
-        ),
-        Err(StageError::TooLarge) => json_status(
+        Ok(attachment) => json_status(StatusCode::OK, UploadAttachmentResponse { attachment }),
+        Err(StageError::Empty) => error_status(StatusCode::BAD_REQUEST, "The image is empty"),
+        Err(StageError::TooLarge) => error_status(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({ "error": format!("Images can be at most {} MB", MAX_ATTACHMENT_BYTES / (1024 * 1024)) }),
+            format!(
+                "Images can be at most {} MB",
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            ),
         ),
-        Err(StageError::UnsupportedType) => json_status(
+        Err(StageError::UnsupportedType) => error_status(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            json!({ "error": "Unsupported image format. Use PNG, JPEG, GIF, WebP or BMP." }),
+            "Unsupported image format. Use PNG, JPEG, GIF, WebP or BMP.",
         ),
         Err(StageError::Io(reason)) => {
             log_warn(&format!("Failed to store an image attachment: {reason}"));
-            json_status(
+            error_status(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "The VM could not store the image" }),
+                "The VM could not store the image",
             )
         }
     }
@@ -1085,9 +1072,8 @@ async fn get_tab_attachment(
     }
     let loaded = tokio::task::spawn_blocking(move || {
         let found = find_attachment(&tab_id, &attachment_id)?;
-        let bytes = fs::read(found.get("path")?.as_str()?).ok()?;
-        let mime = found.get("mimeType")?.as_str()?.to_string();
-        Some((mime, bytes))
+        let bytes = fs::read(found.path.as_deref()?).ok()?;
+        Some((found.mime_type, bytes))
     })
     .await
     .ok()
@@ -1106,10 +1092,7 @@ async fn get_tab_attachment(
             bytes,
         )
             .into_response(),
-        None => json_status(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Attachment not found" }),
-        ),
+        None => error_status(StatusCode::NOT_FOUND, "Attachment not found"),
     }
 }
 
@@ -1122,12 +1105,12 @@ async fn get_tab_artifacts(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
     let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tab_id))
         .await
         .unwrap_or_default();
-    json_status(StatusCode::OK, json!({ "artifacts": artifacts }))
+    json_status(StatusCode::OK, ArtifactsResponse { artifacts })
 }
 
 async fn post_tab_artifact(
@@ -1140,51 +1123,25 @@ async fn post_tab_artifact(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let Ok(Value::Object(parsed)) = serde_json::from_slice::<Value>(&body) else {
-        return json_status(
+    let req: CreateArtifactRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(err) => {
+            return error_status(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {err}"));
+        }
+    };
+    let Some(html) = req.html else {
+        return error_status(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Request body must be a JSON object" }),
+            "Field 'html' is required and must be a string",
         );
     };
-    let Some(html) = parsed
-        .get("html")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-    else {
-        return json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "Field 'html' is required and must be a string" }),
-        );
-    };
-    let title = match parsed.get("title") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(_) => {
-            return json_status(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "Field 'title' must be a string" }),
-            );
-        }
-    };
-    let explicit_message_id = match parsed.get("messageId") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            }
-        }
-        Some(_) => {
-            return json_status(
-                StatusCode::BAD_REQUEST,
-                json!({ "error": "Field 'messageId' must be a string" }),
-            );
-        }
-    };
+    let title = req.title;
+    let explicit_message_id = req.message_id.and_then(|s| {
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    });
     let resolved_message_id = explicit_message_id.or_else(|| st.runner.active_message_id(&tab_id));
 
     let tid_for_create = tab_id.clone();
@@ -1206,43 +1163,34 @@ async fn post_tab_artifact(
                 st.runner
                     .attach_artifact_to_message(&tab_id, mid, artifact.clone());
             }
-            st.broadcast_raw(
-                json!({
-                    "type": "artifact_created",
-                    "tabId": tab_id,
-                    "artifact": artifact,
-                })
-                .to_string(),
-            );
-            json_status(StatusCode::OK, json!({ "artifact": artifact }))
+            st.broadcast_event(&WsServerEvent::ArtifactCreated {
+                tab_id,
+                artifact: artifact.clone(),
+            });
+            json_status(StatusCode::OK, SingleArtifactResponse { artifact })
         }
-        Err(ArtifactError::Empty) => json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "Artifact HTML cannot be empty" }),
-        ),
-        Err(ArtifactError::TooLarge) => json_status(
+        Err(ArtifactError::Empty) => {
+            error_status(StatusCode::BAD_REQUEST, "Artifact HTML cannot be empty")
+        }
+        Err(ArtifactError::TooLarge) => error_status(
             StatusCode::PAYLOAD_TOO_LARGE,
-            json!({
-                "error": format!(
-                    "Artifact HTML exceeds the {} MB limit",
-                    MAX_ARTIFACT_BYTES / (1024 * 1024)
-                )
-            }),
+            format!(
+                "Artifact HTML exceeds the {} MB limit",
+                MAX_ARTIFACT_BYTES / (1024 * 1024)
+            ),
         ),
-        Err(ArtifactError::LimitReached) => json_status(
+        Err(ArtifactError::LimitReached) => error_status(
             StatusCode::CONFLICT,
-            json!({
-                "error": format!("A tab can store at most {MAX_ARTIFACTS_PER_TAB} HTML artifacts")
-            }),
+            format!("A tab can store at most {MAX_ARTIFACTS_PER_TAB} HTML artifacts"),
         ),
         Err(ArtifactError::InvalidTab | ArtifactError::NotFound) => {
-            json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }))
+            error_status(StatusCode::NOT_FOUND, "Tab not found")
         }
         Err(ArtifactError::Io(reason)) => {
             log_warn(&format!("Failed to store HTML artifact: {reason}"));
-            json_status(
+            error_status(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "The VM could not store the HTML artifact" }),
+                "The VM could not store the HTML artifact",
             )
         }
     }
@@ -1257,18 +1205,15 @@ async fn get_tab_artifact(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
     let found = tokio::task::spawn_blocking(move || get_artifact(&tab_id, &artifact_id))
         .await
         .ok()
         .flatten();
     match found {
-        Some(artifact) => json_status(StatusCode::OK, json!({ "artifact": artifact })),
-        None => json_status(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Artifact not found" }),
-        ),
+        Some(artifact) => json_status(StatusCode::OK, SingleArtifactResponse { artifact }),
+        None => error_status(StatusCode::NOT_FOUND, "Artifact not found"),
     }
 }
 
@@ -1281,7 +1226,7 @@ async fn get_tab_artifact_content(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
     let aid_for_slug = artifact_id.clone();
     let loaded = tokio::task::spawn_blocking(move || read_artifact_content(&tab_id, &artifact_id))
@@ -1290,10 +1235,11 @@ async fn get_tab_artifact_content(
         .flatten();
     match loaded {
         Some((meta, bytes)) => {
-            let title = meta
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("HTML Artifact");
+            let title = if meta.title.is_empty() {
+                "HTML Artifact"
+            } else {
+                meta.title.as_str()
+            };
             let filename = artifact_filename(title, &aid_for_slug);
             (
                 StatusCode::OK,
@@ -1323,10 +1269,7 @@ async fn get_tab_artifact_content(
             )
                 .into_response()
         }
-        None => json_status(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Artifact not found" }),
-        ),
+        None => error_status(StatusCode::NOT_FOUND, "Artifact not found"),
     }
 }
 
@@ -1340,67 +1283,58 @@ async fn post_tab_artifact_publish_gist(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let force = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.get("force").and_then(Value::as_bool))
-        .unwrap_or(false);
+    let req: PublishArtifactGistRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let force = req.force.unwrap_or(false);
 
     match publish_artifact_to_gist(&tab_id, &artifact_id, force).await {
         Ok((artifact, already_published)) => {
             if !already_published {
-                if let Some(mid) = artifact
-                    .get("messageId")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
+                if let Some(mid) = artifact.message_id.as_deref().filter(|s| !s.is_empty()) {
                     st.runner
                         .attach_artifact_to_message(&tab_id, mid, artifact.clone());
                 }
-                st.broadcast_raw(
-                    json!({
-                        "type": "artifact_updated",
-                        "tabId": tab_id,
-                        "artifact": artifact,
-                    })
-                    .to_string(),
-                );
+                st.broadcast_event(&WsServerEvent::ArtifactUpdated {
+                    tab_id,
+                    artifact: artifact.clone(),
+                });
             }
+            let gist_id = artifact.gist_id.clone();
+            let gist_url = artifact.gist_url.clone();
             json_status(
                 StatusCode::OK,
-                json!({
-                    "artifact": artifact,
-                    "gistId": artifact["gistId"],
-                    "gistUrl": artifact["gistUrl"],
-                    "alreadyPublished": already_published,
-                }),
+                PublishArtifactGistResponse {
+                    artifact,
+                    gist_id,
+                    gist_url,
+                    already_published,
+                },
             )
         }
-        Err(PublishGistError::NotFound) => json_status(
-            StatusCode::NOT_FOUND,
-            json!({ "error": "Artifact not found" }),
-        ),
+        Err(PublishGistError::NotFound) => {
+            error_status(StatusCode::NOT_FOUND, "Artifact not found")
+        }
         Err(PublishGistError::GhNotInstalled) => json_status(
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "error": "GitHub CLI (gh) is not installed on the VM",
-                "code": "gh_not_installed",
-            }),
+            ErrorResponse::with_code(
+                "GitHub CLI (gh) is not installed on the VM",
+                "gh_not_installed",
+            ),
         ),
         Err(PublishGistError::GhNotAuthenticated) => json_status(
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "error": "GitHub CLI (gh) is not authenticated on the VM. Run `gh auth login` first.",
-                "code": "gh_not_authenticated",
-            }),
+            ErrorResponse::with_code(
+                "GitHub CLI (gh) is not authenticated on the VM. Run `gh auth login` first.",
+                "gh_not_authenticated",
+            ),
         ),
         Err(PublishGistError::Failed(msg)) => json_status(
             StatusCode::BAD_GATEWAY,
-            json!({
-                "error": msg,
-                "code": "gist_publish_failed",
-            }),
+            ErrorResponse::with_code(msg, "gist_publish_failed"),
         ),
     }
 }
@@ -1414,10 +1348,16 @@ async fn delete_tab_queue_item(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
     let updated = st.runner.remove_queued_message(&tab_id, &item_id);
-    json_status(StatusCode::OK, json!({ "ok": true, "tab": updated }))
+    json_status(
+        StatusCode::OK,
+        QueueActionResponse {
+            ok: true,
+            tab: updated,
+        },
+    )
 }
 
 async fn post_tab_interrupt(
@@ -1430,37 +1370,37 @@ async fn post_tab_interrupt(
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if is_pty_shell_tab(&tab) {
-        return json_status(
+    if tab.is_pty_shell() {
+        return error_status(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Interactive PTY tabs use the PTY WebSocket stream" }),
+            "Interactive PTY tabs use the PTY WebSocket stream",
         );
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let attachments = match message_attachments(&tab, parsed.get("attachments")) {
-        Ok(found) => found,
-        Err(reason) => return json_status(StatusCode::BAD_REQUEST, json!({ "error": reason })),
+    let req: InterruptTabRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
     };
-    let process_queue = parsed
-        .get("processQueue")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let text = parsed
-        .get("text")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let override_mode = parsed.get("overridePermissionMode").and_then(Value::as_str);
-    st.runner
-        .interrupt(&tab_id, process_queue, text, override_mode, &attachments);
+    let attachments = match message_attachments(&tab, req.attachments.as_deref().unwrap_or(&[])) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    let process_queue = req.process_queue.unwrap_or(false);
+    let text = req.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    st.runner.interrupt(
+        &tab_id,
+        process_queue,
+        text,
+        req.override_permission_mode.as_deref(),
+        &attachments,
+    );
     json_status(
         StatusCode::OK,
-        json!({ "ok": true, "tab": st.store.get_tab(&tab_id) }),
+        QueueActionResponse {
+            ok: true,
+            tab: st.store.get_tab(&tab_id),
+        },
     )
 }
 
@@ -1474,30 +1414,27 @@ async fn post_tab_stdin(
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if is_pty_shell_tab(&tab) {
-        return json_status(
+    if tab.is_pty_shell() {
+        return error_status(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Interactive PTY tabs use the PTY WebSocket stream" }),
+            "Interactive PTY tabs use the PTY WebSocket stream",
         );
     }
-    let parsed: Map<String, Value> = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    let data = parsed.get("data").and_then(Value::as_str);
-    let eof = parsed.get("eof").and_then(Value::as_bool).unwrap_or(false);
+    let req: SendStdinRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let data = req.data.as_deref();
+    let eof = req.eof.unwrap_or(false);
     let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
     if !has_data && !eof {
-        return json_status(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "Provide stdin data or eof: true" }),
-        );
+        return error_status(StatusCode::BAD_REQUEST, "Provide stdin data or eof: true");
     }
     match st.runner.send_stdin(&tab_id, data, eof).await {
-        Ok(()) => json_status(StatusCode::OK, json!({ "ok": true })),
-        Err(err) => json_status(StatusCode::CONFLICT, json!({ "error": err })),
+        Ok(()) => json_status(StatusCode::OK, OkResponse { ok: true }),
+        Err(err) => error_status(StatusCode::CONFLICT, err),
     }
 }
 
@@ -1510,14 +1447,16 @@ async fn post_tab_read(
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let mut patch = Map::new();
-    patch.insert("unread".into(), json!(false));
+    let patch = TabPatch {
+        unread: Some(false),
+        ..Default::default()
+    };
     if let Some(updated) = st.store.update_tab(&tab_id, patch) {
-        st.broadcast_raw(json!({ "type": "tab_updated", "tab": updated }).to_string());
+        st.broadcast_event(&WsServerEvent::TabUpdated { tab: updated });
     }
-    json_status(StatusCode::OK, json!({ "ok": true }))
+    json_status(StatusCode::OK, OkResponse { ok: true })
 }
 
 async fn ws_handler(
@@ -1544,16 +1483,18 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
         .await
         .unwrap_or_else(|_| build_server_info(None));
     let rates = st.store.throughput_rates();
-    let snapshot = json!({
-        "throughput": rates,
-        "type": "snapshot",
-        "server": server_info,
-        "tabs": listing["tabs"],
-        "activeTabId": listing["activeTabId"],
-        "closedTabs": listing["closedTabs"],
-        "ts": now_ms(),
-    });
-    if tx.try_send(snapshot.to_string()).is_err() {
+    let snapshot = WsServerEvent::Snapshot {
+        server: server_info,
+        tabs: listing.tabs,
+        active_tab_id: listing.active_tab_id,
+        closed_tabs: listing.closed_tabs,
+        throughput: rates,
+        ts: now_ms(),
+    };
+    let Ok(snapshot_text) = serde_json::to_string(&snapshot) else {
+        return;
+    };
+    if tx.try_send(snapshot_text).is_err() {
         return;
     }
 
@@ -1619,22 +1560,16 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
 }
 
 async fn handle_ws_client_message(st: &Arc<AppState>, raw: &str) {
-    let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(raw) else {
-        return;
-    };
-    if msg.get("type").and_then(Value::as_str) != Some("send_stdin") {
-        return;
-    }
-    let Some(tab_id) = msg
-        .get("tabId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let Ok(WsClientMessage::SendStdin { tab_id, data, eof }) =
+        serde_json::from_str::<WsClientMessage>(raw)
     else {
         return;
     };
-    let data = msg.get("data").and_then(Value::as_str);
-    let eof = msg.get("eof").and_then(Value::as_bool).unwrap_or(false);
+    let tab_id = tab_id.trim();
+    if tab_id.is_empty() {
+        return;
+    }
+    let data = data.as_deref();
     let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
     if !has_data && !eof {
         return;
@@ -1656,20 +1591,19 @@ async fn pty_ws_handler(
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
-        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    if !is_pty_shell_tab(&tab) {
-        return json_status(
+    if !tab.is_pty_shell() {
+        return error_status(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Tab is not an interactive PTY shell tab" }),
+            "Tab is not an interactive PTY shell tab",
         );
     }
-    let cwd = tab
-        .get("cwd")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| home_dir().to_string_lossy().to_string());
+    let cwd = if tab.cwd.trim().is_empty() {
+        home_dir().to_string_lossy().to_string()
+    } else {
+        tab.cwd
+    };
     let after_seq = params
         .get("afterSeq")
         .and_then(|s| s.parse::<u64>().ok())
@@ -1713,6 +1647,11 @@ async fn ws_send_with_timeout(socket: &mut WebSocket, msg: Message) -> Result<()
         .map_err(|_| ())
 }
 
+async fn send_pty_control(socket: &mut WebSocket, frame: &PtyServerControl) -> Result<(), ()> {
+    let text = serde_json::to_string(frame).map_err(|_| ())?;
+    ws_send_with_timeout(socket, Message::Text(text.into())).await
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_pty_ws(
     st: Arc<AppState>,
@@ -1725,25 +1664,22 @@ async fn handle_pty_ws(
     rows: u16,
     restart_on_connect: bool,
 ) {
-    let Some(current_tab) = st.store.get_tab(&tab_id).filter(is_pty_shell_tab) else {
-        let _ = ws_send_with_timeout(
+    let Some(current_tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
+        let _ = send_pty_control(
             &mut socket,
-            Message::Text(
-                json!({ "type": "error", "error": "Tab not found" })
-                    .to_string()
-                    .into(),
-            ),
+            &PtyServerControl::Error {
+                error: "Tab not found".to_string(),
+            },
         )
         .await;
         let _ = socket.close().await;
         return;
     };
-    let effective_cwd = current_tab
-        .get("cwd")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
-        .unwrap_or(cwd);
+    let effective_cwd = if current_tab.cwd.trim().is_empty() {
+        cwd
+    } else {
+        current_tab.cwd
+    };
 
     let spawn_result = if restart_on_connect {
         st.pty.restart(&tab_id, &effective_cwd, cols, rows)
@@ -1753,18 +1689,19 @@ async fn handle_pty_ws(
     let mut session = match spawn_result {
         Ok(s) => s,
         Err(err) => {
-            let _ = ws_send_with_timeout(
-                &mut socket,
-                Message::Text(json!({ "type": "error", "error": err }).to_string().into()),
-            )
-            .await;
+            let _ = send_pty_control(&mut socket, &PtyServerControl::Error { error: err }).await;
             let _ = socket.close().await;
             return;
         }
     };
 
     // Guard against a concurrent DELETE /api/tabs/:id racing with spawn/insert.
-    if st.store.get_tab(&tab_id).filter(is_pty_shell_tab).is_none() {
+    if st
+        .store
+        .get_tab(&tab_id)
+        .filter(TabRecord::is_pty_shell)
+        .is_none()
+    {
         st.pty.kill_and_remove(&tab_id);
         let _ = socket.close().await;
         return;
@@ -1806,12 +1743,13 @@ async fn handle_pty_ws(
                         }
                     }
                     Some(PtyServerEvent::Exit { exit_code, signal }) => {
-                        let msg = json!({
-                            "type": "exit",
-                            "exitCode": exit_code,
-                            "signal": signal,
-                        });
-                        if ws_send_with_timeout(&mut socket, Message::Text(msg.to_string().into())).await.is_err() {
+                        if send_pty_control(
+                            &mut socket,
+                            &PtyServerControl::Exit { exit_code, signal },
+                        )
+                        .await
+                        .is_err()
+                        {
                             break;
                         }
                     }
@@ -1830,57 +1768,36 @@ async fn handle_pty_ws(
                         let _ = session.write_input(bytes.to_vec());
                     }
                     Some(Ok(Message::Text(text))) => {
-                        let Ok(Value::Object(cmd)) = serde_json::from_str::<Value>(&text) else {
+                        let Ok(cmd) = serde_json::from_str::<PtyClientCommand>(&text) else {
                             continue;
                         };
-                        match cmd.get("type").and_then(Value::as_str) {
-                            Some("resize") => {
-                                let new_cols = cmd
-                                    .get("cols")
-                                    .and_then(Value::as_u64)
-                                    .and_then(|v| u16::try_from(v).ok());
-                                let new_rows = cmd
-                                    .get("rows")
-                                    .and_then(Value::as_u64)
-                                    .and_then(|v| u16::try_from(v).ok());
-                                if let (Some(c), Some(r)) = (new_cols, new_rows) {
-                                    let _ = session.resize(c, r);
-                                }
+                        match cmd {
+                            PtyClientCommand::Resize { cols: c, rows: r } => {
+                                let _ = session.resize(c, r);
                             }
-                            Some("restart") => {
+                            PtyClientCommand::Restart { cols, rows } => {
                                 let (cur_cols, cur_rows) = session.dimensions();
-                                let new_cols = cmd
-                                    .get("cols")
-                                    .and_then(Value::as_u64)
-                                    .and_then(|v| u16::try_from(v).ok())
-                                    .unwrap_or(cur_cols);
-                                let new_rows = cmd
-                                    .get("rows")
-                                    .and_then(Value::as_u64)
-                                    .and_then(|v| u16::try_from(v).ok())
-                                    .unwrap_or(cur_rows);
+                                let new_cols = cols.unwrap_or(cur_cols);
+                                let new_rows = rows.unwrap_or(cur_rows);
                                 session.detach(snap.subscriber_id);
-                                let Some(tab) = st.store.get_tab(&tab_id).filter(is_pty_shell_tab) else {
-                                    let _ = ws_send_with_timeout(
+                                let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
+                                    let _ = send_pty_control(
                                         &mut socket,
-                                        Message::Text(
-                                            json!({ "type": "error", "error": "Tab not found" })
-                                                .to_string()
-                                                .into(),
-                                        ),
+                                        &PtyServerControl::Error {
+                                            error: "Tab not found".to_string(),
+                                        },
                                     )
                                     .await;
                                     break;
                                 };
-                                let restart_cwd = tab
-                                    .get("cwd")
-                                    .and_then(Value::as_str)
-                                    .filter(|s| !s.trim().is_empty())
-                                    .map(str::to_string)
-                                    .unwrap_or_else(|| home_dir().to_string_lossy().to_string());
+                                let restart_cwd = if tab.cwd.trim().is_empty() {
+                                    home_dir().to_string_lossy().to_string()
+                                } else {
+                                    tab.cwd
+                                };
                                 match st.pty.restart(&tab_id, &restart_cwd, new_cols, new_rows) {
                                     Ok(new_sess) => {
-                                        if st.store.get_tab(&tab_id).filter(is_pty_shell_tab).is_none() {
+                                        if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
                                             st.pty.kill_and_remove(&tab_id);
                                             break;
                                         }
@@ -1892,20 +1809,15 @@ async fn handle_pty_ws(
                                         }
                                     }
                                     Err(err) => {
-                                        let _ = ws_send_with_timeout(
+                                        let _ = send_pty_control(
                                             &mut socket,
-                                            Message::Text(
-                                                json!({ "type": "error", "error": err })
-                                                    .to_string()
-                                                    .into(),
-                                            ),
+                                            &PtyServerControl::Error { error: err },
                                         )
                                         .await;
                                         break;
                                     }
                                 }
                             }
-                            _ => {}
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break,
@@ -1923,45 +1835,42 @@ async fn send_pty_attach_replay(
     socket: &mut WebSocket,
     snap: &mut crate::pty::PtyAttachSnapshot,
 ) -> Result<(), ()> {
-    let ready = json!({
-        "type": "ready",
-        "sessionId": snap.session_id,
-        "cols": snap.cols,
-        "rows": snap.rows,
-        "baseSeq": snap.base_seq,
-        "nextSeq": snap.next_seq,
-        "replayFrom": snap.replay_from,
-        "truncated": snap.truncated,
-        "running": snap.running,
-        "exitCode": snap.exit_code,
-        "signal": snap.exit_signal,
-    });
-    ws_send_with_timeout(socket, Message::Text(ready.to_string().into())).await?;
+    send_pty_control(
+        socket,
+        &PtyServerControl::Ready {
+            session_id: snap.session_id.clone(),
+            cols: snap.cols,
+            rows: snap.rows,
+            base_seq: snap.base_seq,
+            next_seq: snap.next_seq,
+            replay_from: snap.replay_from,
+            truncated: snap.truncated,
+            running: snap.running,
+            exit_code: snap.exit_code,
+            signal: snap.exit_signal,
+        },
+    )
+    .await?;
     for (chunk_seq, chunk) in std::mem::take(&mut snap.replay_chunks) {
         let frame = encode_output_frame(chunk_seq, &chunk);
         ws_send_with_timeout(socket, Message::Binary(frame.into())).await?;
     }
-    let replay_end = json!({
-        "type": "replay_end",
-        "seq": snap.next_seq,
-    });
-    ws_send_with_timeout(socket, Message::Text(replay_end.to_string().into())).await?;
+    send_pty_control(socket, &PtyServerControl::ReplayEnd { seq: snap.next_seq }).await?;
     if !snap.running {
-        let exit = json!({
-            "type": "exit",
-            "exitCode": snap.exit_code,
-            "signal": snap.exit_signal,
-        });
-        ws_send_with_timeout(socket, Message::Text(exit.to_string().into())).await?;
+        send_pty_control(
+            socket,
+            &PtyServerControl::Exit {
+                exit_code: snap.exit_code,
+                signal: snap.exit_signal,
+            },
+        )
+        .await?;
     }
     Ok(())
 }
 
 async fn not_found() -> Response {
-    json_status(
-        StatusCode::NOT_FOUND,
-        json!({ "error": "Unknown endpoint" }),
-    )
+    error_status(StatusCode::NOT_FOUND, "Unknown endpoint")
 }
 
 fn build_router(state: Arc<AppState>) -> Router {
@@ -2046,9 +1955,9 @@ pub async fn run_daemon(
 
     let state = Arc::new_cyclic(|weak: &std::sync::Weak<AppState>| {
         let weak_b = weak.clone();
-        let broadcast: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(move |env: Value| {
+        let broadcast: BroadcastFn = Arc::new(move |ev: WsServerEvent| {
             if let Some(st) = weak_b.upgrade() {
-                st.broadcast_raw(env.to_string());
+                st.broadcast_event(&ev);
             }
         });
         let runner = AgentRunner::new(store.clone(), Arc::clone(&broadcast));
@@ -2211,7 +2120,7 @@ mod tests {
         let app_state = AppStateBroker::new();
         let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
         let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
-        let noop_broadcast: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(|_| {});
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
         let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
         let update_manager = UpdateManager::new(
             "127.0.0.1".to_string(),
@@ -2285,7 +2194,7 @@ mod tests {
         assert!(!fast_evicted.load(Ordering::Acquire));
         assert!(!lock_or_recover(&state.ws_clients).contains_key(&slow_id));
         assert!(lock_or_recover(&state.ws_clients).contains_key(&fast_id));
-        assert_eq!(app_state.status()["connectedClients"], json!(1));
+        assert_eq!(app_state.status().connected_clients, 1);
         assert_eq!(drain_task.await.unwrap(), WS_CLIENT_QUEUE_CAPACITY + 5);
 
         let _ = fs::remove_dir_all(&tmp);

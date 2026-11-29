@@ -1,15 +1,16 @@
 //! Usage limits for the Claude Code harness.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 use crate::usage::{
     clamp_percent, error_response, https_request, ok_response, parse_rfc3339_ms, read_json_file,
 };
 
-pub fn parse_claude_usage(data: &Value) -> Vec<Value> {
-    let mut items: Vec<Value> = Vec::new();
+pub fn parse_claude_usage(data: &Value) -> Vec<AgentUsageItem> {
+    let mut items: Vec<AgentUsageItem> = Vec::new();
     let mut seen_kinds: HashSet<String> = HashSet::new();
 
     if let Some(limits) = data.get("limits").and_then(Value::as_array) {
@@ -80,17 +81,17 @@ pub fn parse_claude_usage(data: &Value) -> Vec<Value> {
                 ),
             };
 
-            items.push(json!({
-                "id": id,
-                "label": label,
-                "subtitle": subtitle,
-                "remainingPercent": remaining_pct,
-                "usedPercent": used_pct,
-                "resetsAt": resets_at,
-                "resetsAtMs": resets_at_ms,
-                "modelIds": model_ids,
-                "modelPrefixes": [],
-            }));
+            items.push(AgentUsageItem {
+                id,
+                label,
+                subtitle,
+                remaining_percent: remaining_pct,
+                used_percent: used_pct,
+                resets_at,
+                resets_at_ms,
+                model_ids,
+                model_prefixes: Vec::new(),
+            });
         }
     }
 
@@ -154,23 +155,23 @@ pub fn parse_claude_usage(data: &Value) -> Vec<Value> {
             .map(str::to_string);
         let resets_at_ms = resets_at.as_deref().and_then(parse_rfc3339_ms);
         let model_ids: Vec<String> = spec.model_ids.iter().map(|s| (*s).to_string()).collect();
-        items.push(json!({
-            "id": spec.id,
-            "label": spec.label,
-            "subtitle": spec.subtitle,
-            "remainingPercent": remaining_pct,
-            "usedPercent": used_pct,
-            "resetsAt": resets_at,
-            "resetsAtMs": resets_at_ms,
-            "modelIds": model_ids,
-            "modelPrefixes": [],
-        }));
+        items.push(AgentUsageItem {
+            id: spec.id.to_string(),
+            label: spec.label.to_string(),
+            subtitle: spec.subtitle.map(str::to_string),
+            remaining_percent: remaining_pct,
+            used_percent: used_pct,
+            resets_at,
+            resets_at_ms,
+            model_ids,
+            model_prefixes: Vec::new(),
+        });
     }
 
     items
 }
 
-pub(crate) async fn fetch_usage(home: &Path) -> Value {
+pub(crate) async fn fetch_usage(home: &Path) -> AgentUsageResponse {
     let creds_path = home.join(".claude").join(".credentials.json");
     let Some(creds) = read_json_file(&creds_path) else {
         return error_response(
@@ -249,14 +250,14 @@ mod tests {
 
         let items = parse_claude_usage(&sample);
         assert_eq!(items.len(), 4);
-        assert_eq!(items[0]["label"], "5-hour session");
-        assert_eq!(items[0]["remainingPercent"], 90.0);
-        assert_eq!(items[1]["label"], "Weekly limit");
-        assert_eq!(items[1]["remainingPercent"], 78.0);
-        assert_eq!(items[2]["label"], "Weekly · Fable");
-        assert_eq!(items[2]["remainingPercent"], 61.0);
-        assert_eq!(items[2]["modelIds"], json!(["fable"]));
-        assert_eq!(items[3]["label"], "Weekly · Opus");
-        assert_eq!(items[3]["remainingPercent"], 55.0);
+        assert_eq!(items[0].label, "5-hour session");
+        assert_eq!(items[0].remaining_percent, 90.0);
+        assert_eq!(items[1].label, "Weekly limit");
+        assert_eq!(items[1].remaining_percent, 78.0);
+        assert_eq!(items[2].label, "Weekly · Fable");
+        assert_eq!(items[2].remaining_percent, 61.0);
+        assert_eq!(items[2].model_ids, vec!["fable".to_string()]);
+        assert_eq!(items[3].label, "Weekly · Opus");
+        assert_eq!(items[3].remaining_percent, 55.0);
     }
 }

@@ -1042,8 +1042,8 @@ private fun formatUsage(usage: UsageStats?): String? {
     if (usage == null) return null
     val parts = mutableListOf<String>()
     if (usage.inputTokens != null || usage.outputTokens != null) {
-        val inTok = usage.inputTokens ?: 0
-        val outTok = usage.outputTokens ?: 0
+        val inTok = usage.inputTokens ?: 0L
+        val outTok = usage.outputTokens ?: 0L
         parts.add("$inTok in · $outTok out")
     }
     if (usage.costUsd != null && usage.costUsd > 0.0) {

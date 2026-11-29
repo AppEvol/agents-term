@@ -1,11 +1,11 @@
 //! Antigravity harness.
 
 use futures_util::future::BoxFuture;
-use serde_json::Value;
 use std::path::Path;
 
 use super::turn::{PreparedTurn, TurnRequest};
 use super::{Harness, ModelList};
+use crate::protocol::AgentUsageResponse;
 
 mod models;
 mod turn;
@@ -46,7 +46,7 @@ impl Harness for Agy {
         turn::prepare_turn(req)
     }
 
-    fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, Value> {
+    fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, AgentUsageResponse> {
         Box::pin(usage::fetch_usage(home))
     }
 }

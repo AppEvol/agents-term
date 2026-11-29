@@ -1,4 +1,4 @@
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc;
@@ -13,6 +13,10 @@ use persistence::{SaveRequest, StoreFiles};
 use crate::attachments::normalize_attachments;
 use crate::config::{agents_term_home, home_dir, write_atomic_file};
 use crate::log::{log_error, log_warn};
+use crate::protocol::{
+    ChatMessage, MessageAttachment, MessageSegment, ModelThroughput, QueuedMessage, TabPatch,
+    TabRecord, TabsResponse,
+};
 use crate::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
@@ -52,44 +56,29 @@ pub fn default_agent_label(agent: &str) -> &str {
     }
 }
 
-fn strip_or_none(v: Option<&Value>) -> Option<String> {
-    v.and_then(Value::as_str)
-        .map(str::trim)
+fn trim_non_empty(s: Option<&str>) -> Option<String> {
+    s.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
 
-fn normalize_queued_messages(raw: Option<&Value>) -> Vec<Value> {
-    let Some(arr) = raw.and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for item in arr {
-        let Some(obj) = item.as_object() else {
-            continue;
-        };
-        let Some(qid) = strip_or_none(obj.get("id")) else {
-            continue;
-        };
-        let attachments = normalize_attachments(obj.get("attachments"));
-        let text = strip_or_none(obj.get("text")).unwrap_or_default();
-        if text.is_empty() && attachments.is_empty() {
+fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
+    let mut out = Vec::with_capacity(items.len());
+    for mut item in items {
+        item.id = item.id.trim().to_string();
+        if item.id.is_empty() {
             continue;
         }
-        let created = obj
-            .get("createdAt")
-            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-            .unwrap_or_else(now_ms);
-        let mut queued = json!({
-            "id": qid,
-            "text": text,
-            "overridePermissionMode": strip_or_none(obj.get("overridePermissionMode")),
-            "createdAt": created,
-        });
-        if !attachments.is_empty() {
-            queued["attachments"] = Value::Array(attachments);
+        item.attachments = normalize_attachments(item.attachments);
+        item.text = item.text.trim().to_string();
+        if item.text.is_empty() && item.attachments.is_empty() {
+            continue;
         }
-        out.push(queued);
+        item.override_permission_mode = trim_non_empty(item.override_permission_mode.as_deref());
+        if item.created_at <= 0 {
+            item.created_at = now_ms();
+        }
+        out.push(item);
     }
     out
 }
@@ -139,10 +128,10 @@ pub fn validate_working_dir(raw: &str) -> Result<String, String> {
 #[derive(Default)]
 struct StoreInner {
     throughput: throughput::Throughput,
-    tabs: Vec<Value>,
-    closed_tabs: Vec<Value>,
+    tabs: Vec<TabRecord>,
+    closed_tabs: Vec<TabRecord>,
     active_tab_id: Option<String>,
-    messages_by_tab: HashMap<String, Vec<Value>>,
+    messages_by_tab: HashMap<String, Vec<ChatMessage>>,
     revision: u64,
     index_revision: Option<u64>,
     throughput_revision: Option<u64>,
@@ -168,36 +157,21 @@ impl StoreInner {
     }
 }
 
-fn value_as_i64(v: Option<&Value>) -> Option<i64> {
-    v.and_then(|val| val.as_i64().or_else(|| val.as_f64().map(|f| f as i64)))
-}
-
 fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> bool {
-    let open_ids: HashSet<String> = inner
-        .tabs
-        .iter()
-        .filter_map(|t| t.get("id").and_then(Value::as_str).map(str::to_string))
-        .collect();
+    let open_ids: HashSet<String> = inner.tabs.iter().map(|t| t.id.clone()).collect();
 
-    inner.closed_tabs.sort_by(|a, b| {
-        let ca = value_as_i64(a.get("closedAt")).unwrap_or(0);
-        let cb = value_as_i64(b.get("closedAt")).unwrap_or(0);
-        cb.cmp(&ca)
-    });
+    inner
+        .closed_tabs
+        .sort_by_key(|a| std::cmp::Reverse(a.closed_at.unwrap_or(0)));
 
     let before_len = inner.closed_tabs.len();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut kept: Vec<Value> = Vec::with_capacity(inner.closed_tabs.len().min(MAX_CLOSED_TABS));
+    let mut kept: Vec<TabRecord> = Vec::with_capacity(inner.closed_tabs.len().min(MAX_CLOSED_TABS));
     let mut discarded_ids: Vec<String> = Vec::new();
 
     for tab in inner.closed_tabs.drain(..) {
-        let tab_id = tab
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string();
-        let closed_at = value_as_i64(tab.get("closedAt")).unwrap_or(0);
+        let tab_id = tab.id.trim().to_string();
+        let closed_at = tab.closed_at.unwrap_or(0);
         let expired = closed_at <= 0 || now.saturating_sub(closed_at) >= CLOSED_TAB_RETENTION_MS;
         let keep = !tab_id.is_empty()
             && !open_ids.contains(&tab_id)
@@ -227,17 +201,6 @@ fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> bool {
         inner.mark_index_dirty();
     }
     changed
-}
-
-fn tab_with_disk_state(tab: &Value, state: &str) -> Value {
-    let mut cloned = tab.clone();
-    if let Some(obj) = cloned.as_object_mut() {
-        obj.insert("state".into(), json!(state));
-        if state == "open" {
-            obj.remove("closedAt");
-        }
-    }
-    cloned
 }
 
 #[derive(Clone)]
@@ -343,13 +306,18 @@ impl StateStore {
         let mut index_dirty = false;
         let mut dirty_message_tabs: HashSet<String> = HashSet::new();
 
-        let workspace = fs::read_to_string(&ws_path)
+        let saved_active_tab_id = fs::read_to_string(&ws_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .unwrap_or_default();
-        let saved_active_tab_id = strip_or_none(workspace.get("activeTabId"));
-        let mut tabs: Vec<Value> = Vec::new();
-        let mut closed_tabs: Vec<Value> = Vec::new();
+            .and_then(|v| {
+                v.get("activeTabId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        let mut tabs: Vec<TabRecord> = Vec::new();
+        let mut closed_tabs: Vec<TabRecord> = Vec::new();
 
         if let Ok(raw_lines) = fs::read_to_string(&index_path) {
             for (line_no, line) in raw_lines.lines().enumerate() {
@@ -368,71 +336,69 @@ impl StateStore {
                 let state_field = obj
                     .remove("state")
                     .and_then(|v| v.as_str().map(str::to_string));
+                let has_closed_at_key = obj.contains_key("closedAt");
                 let is_closed = state_field.as_deref() == Some("closed")
-                    || (state_field.is_none() && obj.contains_key("closedAt"));
+                    || (state_field.is_none() && has_closed_at_key);
+
+                let Ok(mut tab) = serde_json::from_value::<TabRecord>(Value::Object(obj)) else {
+                    log_warn(&format!(
+                        "Ignoring unreadable tab record at line {} in {}",
+                        line_no + 1,
+                        index_path.display()
+                    ));
+                    continue;
+                };
 
                 if is_closed {
-                    obj.insert("queuedMessages".into(), Value::Array(Vec::new()));
-                    obj.insert("unread".into(), json!(false));
-                    if obj.get("status").and_then(Value::as_str) == Some("working") {
-                        obj.insert("status".into(), json!("idle"));
-                        obj.insert("statusDetail".into(), Value::Null);
+                    tab.queued_messages.clear();
+                    tab.unread = false;
+                    if tab.status == "working" {
+                        tab.status = "idle".to_string();
+                        tab.status_detail = None;
                         recovered_any = true;
                         index_dirty = true;
                     }
-                    if value_as_i64(obj.get("closedAt")).is_none() {
-                        let fallback = value_as_i64(obj.get("updatedAt")).unwrap_or(now);
-                        obj.insert("closedAt".into(), json!(fallback));
+                    if tab.closed_at.is_none() {
+                        tab.closed_at = Some(if tab.updated_at > 0 {
+                            tab.updated_at
+                        } else {
+                            now
+                        });
                         recovered_any = true;
                         index_dirty = true;
                     }
-                    closed_tabs.push(Value::Object(obj));
+                    closed_tabs.push(tab);
                 } else {
-                    obj.remove("closedAt");
-                    let queued = normalize_queued_messages(obj.get("queuedMessages"));
-                    obj.insert("queuedMessages".into(), Value::Array(queued));
-                    if obj.get("status").and_then(Value::as_str) == Some("working") {
-                        let tab_id = obj
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("unknown")
-                            .to_string();
+                    tab.closed_at = None;
+                    tab.queued_messages = normalize_queued_messages(tab.queued_messages);
+                    if tab.status == "working" {
                         log_warn(&format!(
-                            "Startup recovery: resetting working tab {tab_id} to idle after daemon restart"
+                            "Startup recovery: resetting working tab {} to idle after daemon restart",
+                            tab.id
                         ));
-                        obj.insert("status".into(), json!("idle"));
-                        obj.insert("statusDetail".into(), Value::Null);
-                        obj.insert("updatedAt".into(), json!(now));
+                        tab.status = "idle".to_string();
+                        tab.status_detail = None;
+                        tab.updated_at = now;
                         recovered_any = true;
                         index_dirty = true;
                     }
-                    tabs.push(Value::Object(obj));
+                    tabs.push(tab);
                 }
             }
         }
 
         let active_tab_id = saved_active_tab_id
-            .filter(|id| {
-                tabs.iter()
-                    .any(|t| t.get("id").and_then(Value::as_str) == Some(id.as_str()))
-            })
-            .or_else(|| {
-                tabs.first()
-                    .and_then(|t| t.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            .filter(|id| tabs.iter().any(|t| t.id == *id))
+            .or_else(|| tabs.first().map(|t| t.id.clone()));
 
         let mut known_ids: HashSet<String> = HashSet::new();
         for tab in tabs.iter().chain(closed_tabs.iter()) {
-            if let Some(tid) = tab.get("id").and_then(Value::as_str) {
-                if !tid.is_empty() {
-                    known_ids.insert(tid.to_string());
-                }
+            if !tab.id.is_empty() {
+                known_ids.insert(tab.id.clone());
             }
         }
 
-        let mut messages_by_tab: HashMap<String, Vec<Value>> = HashMap::new();
+        let mut messages_by_tab: HashMap<String, Vec<ChatMessage>> = HashMap::new();
         for tab_id in &known_ids {
             let Some(mpath) = files.messages_path(tab_id) else {
                 continue;
@@ -445,7 +411,7 @@ impl StateStore {
                 messages_by_tab.insert(tab_id.clone(), Vec::new());
                 continue;
             };
-            let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw_msgs) else {
+            let Ok(mut msgs) = serde_json::from_str::<Vec<ChatMessage>>(&raw_msgs) else {
                 log_warn(&format!(
                     "Ignoring malformed messages file at {}",
                     mpath.display()
@@ -453,56 +419,41 @@ impl StateStore {
                 messages_by_tab.insert(tab_id.clone(), Vec::new());
                 continue;
             };
-            let mut msgs = Vec::with_capacity(arr.len());
-            for item in arr {
-                let Some(mut obj) = item.as_object().cloned() else {
-                    continue;
-                };
-                if obj.get("status").and_then(Value::as_str) == Some("streaming") {
-                    let msg_id = obj
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown")
-                        .to_string();
-                    let has_err = obj
-                        .get("error")
-                        .and_then(Value::as_str)
+            for msg in &mut msgs {
+                if msg.status == "streaming" {
+                    let has_err = msg
+                        .error
+                        .as_deref()
                         .map(|s| !s.trim().is_empty())
                         .unwrap_or(false);
-                    obj.insert("status".into(), json!("interrupted"));
+                    msg.status = "interrupted".to_string();
                     if !has_err {
-                        obj.insert("error".into(), json!(RESTART_INTERRUPTED_REASON));
+                        msg.error = Some(RESTART_INTERRUPTED_REASON.to_string());
                     }
-                    obj.insert("updatedAt".into(), json!(now));
+                    msg.updated_at = now;
                     log_warn(&format!(
-                        "Startup recovery: marked streaming message {msg_id} in tab {tab_id} as interrupted ({RESTART_INTERRUPTED_REASON})"
+                        "Startup recovery: marked streaming message {} in tab {} as interrupted ({RESTART_INTERRUPTED_REASON})",
+                        msg.id, tab_id
                     ));
                     dirty_message_tabs.insert(tab_id.clone());
                     recovered_any = true;
                 }
-                msgs.push(Value::Object(obj));
             }
             messages_by_tab.insert(tab_id.clone(), msgs);
         }
 
         for tab in tabs.iter_mut().chain(closed_tabs.iter_mut()) {
-            if let Some(obj) = tab.as_object_mut() {
-                let existing = strip_or_none(obj.get("taskSummary"));
-                let summary = existing.clone().or_else(|| {
-                    let tid = obj.get("id").and_then(Value::as_str).unwrap_or("");
-                    messages_by_tab
-                        .get(tid)
-                        .and_then(|msgs| derive_task_summary_from_messages(msgs, 160))
-                });
-                if existing.is_none() && summary.is_some() {
-                    index_dirty = true;
-                    recovered_any = true;
-                }
-                obj.insert(
-                    "taskSummary".into(),
-                    summary.map(Value::String).unwrap_or(Value::Null),
-                );
+            let existing = trim_non_empty(tab.task_summary.as_deref());
+            let summary = existing.clone().or_else(|| {
+                messages_by_tab
+                    .get(&tab.id)
+                    .and_then(|msgs| derive_task_summary_from_messages(msgs, 160))
+            });
+            if existing.is_none() && summary.is_some() {
+                index_dirty = true;
+                recovered_any = true;
             }
+            tab.task_summary = summary;
         }
 
         let mut deleted_tab_dirs: HashSet<String> = HashSet::new();
@@ -575,7 +526,7 @@ impl StateStore {
         }
     }
 
-    pub fn throughput_rates(&self) -> Vec<Value> {
+    pub fn throughput_rates(&self) -> Vec<ModelThroughput> {
         let inner = lock_or_recover(&self.inner);
         inner.throughput.rates(now_ms())
     }
@@ -586,7 +537,7 @@ impl StateStore {
         model: &str,
         tokens: u64,
         duration_ms: u64,
-    ) -> Option<Vec<Value>> {
+    ) -> Option<Vec<ModelThroughput>> {
         if tokens == 0 || duration_ms == 0 {
             return None;
         }
@@ -604,24 +555,20 @@ impl StateStore {
         Some(rates)
     }
 
-    pub fn list_tabs(&self) -> Value {
+    pub fn list_tabs(&self) -> TabsResponse {
         let (result, pruned) = {
             let mut inner = lock_or_recover(&self.inner);
             let pruned = prune_closed_tabs_locked(&mut inner, now_ms());
-            let active = inner.active_tab_id.clone().or_else(|| {
-                inner
-                    .tabs
-                    .first()
-                    .and_then(|t| t.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            let active = inner
+                .active_tab_id
+                .clone()
+                .or_else(|| inner.tabs.first().map(|t| t.id.clone()));
             (
-                json!({
-                    "tabs": inner.tabs,
-                    "activeTabId": active,
-                    "closedTabs": inner.closed_tabs,
-                }),
+                TabsResponse {
+                    tabs: inner.tabs.clone(),
+                    active_tab_id: active,
+                    closed_tabs: inner.closed_tabs.clone(),
+                },
                 pruned,
             )
         };
@@ -631,7 +578,7 @@ impl StateStore {
         result
     }
 
-    pub fn list_closed_tabs(&self) -> Vec<Value> {
+    pub fn list_closed_tabs(&self) -> Vec<TabRecord> {
         let (closed, pruned) = {
             let mut inner = lock_or_recover(&self.inner);
             let pruned = prune_closed_tabs_locked(&mut inner, now_ms());
@@ -643,30 +590,26 @@ impl StateStore {
         closed
     }
 
-    pub fn get_tab(&self, tab_id: &str) -> Option<Value> {
+    pub fn get_tab(&self, tab_id: &str) -> Option<TabRecord> {
         let inner = lock_or_recover(&self.inner);
-        inner
-            .tabs
-            .iter()
-            .find(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
-            .cloned()
+        inner.tabs.iter().find(|t| t.id == tab_id).cloned()
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn create_tab(
         &self,
         agent: &str,
-        title: Option<&Value>,
-        cwd: Option<&Value>,
-        permission_mode: Option<&Value>,
-        model: Option<&Value>,
-        system_prompt: Option<&Value>,
-        shell_mode: Option<&Value>,
-    ) -> Result<Value, CreateTabError> {
+        title: Option<&str>,
+        cwd: Option<&str>,
+        permission_mode: Option<&str>,
+        model: Option<&str>,
+        system_prompt: Option<&str>,
+        shell_mode: Option<&str>,
+    ) -> Result<TabRecord, CreateTabError> {
         let now = now_ms();
         let tab_id = format!("tab_{}", rand_hex(6));
         let resolved_shell_mode = if agent == "shell" {
-            match strip_or_none(shell_mode).as_deref() {
+            match trim_non_empty(shell_mode).as_deref() {
                 None | Some("command") => Some("command".to_string()),
                 Some("pty") => Some("pty".to_string()),
                 Some(other) => {
@@ -678,7 +621,7 @@ impl StateStore {
         } else {
             None
         };
-        let resolved_cwd = match strip_or_none(cwd) {
+        let resolved_cwd = match trim_non_empty(cwd) {
             Some(raw_cwd) => validate_working_dir(&raw_cwd).map_err(CreateTabError::InvalidCwd)?,
             None => resolve_abs_path(&home_dir().to_string_lossy()),
         };
@@ -694,39 +637,37 @@ impl StateStore {
             default_agent_label(agent)
         };
         let resolved_title =
-            strip_or_none(title).unwrap_or_else(|| format!("{default_label} · {folder}"));
+            trim_non_empty(title).unwrap_or_else(|| format!("{default_label} · {folder}"));
         let resolved_perm =
-            strip_or_none(permission_mode).unwrap_or_else(|| "full-access".to_string());
-        let resolved_model = strip_or_none(model);
+            trim_non_empty(permission_mode).unwrap_or_else(|| "full-access".to_string());
+        let resolved_model = trim_non_empty(model);
         let resolved_sp = if agent == "shell" {
             None
         } else {
-            strip_or_none(system_prompt)
+            trim_non_empty(system_prompt)
         };
 
-        let mut tab = json!({
-            "id": tab_id,
-            "title": resolved_title,
-            "agent": agent,
-            "cwd": resolved_cwd,
-            "permissionMode": resolved_perm,
-            "model": resolved_model,
-            "systemPrompt": resolved_sp,
-            "status": "idle",
-            "statusDetail": Value::Null,
-            "sessionRef": Value::Null,
-            "unread": false,
-            "lastMessagePreview": Value::Null,
-            "taskSummary": Value::Null,
-            "queuedMessages": [],
-            "createdAt": now,
-            "updatedAt": now,
-        });
-        if let Some(mode) = resolved_shell_mode {
-            if let Some(obj) = tab.as_object_mut() {
-                obj.insert("shellMode".into(), Value::String(mode));
-            }
-        }
+        let tab = TabRecord {
+            id: tab_id.clone(),
+            title: resolved_title,
+            agent: agent.to_string(),
+            cwd: resolved_cwd,
+            permission_mode: resolved_perm,
+            model: resolved_model,
+            system_prompt: resolved_sp,
+            shell_mode: resolved_shell_mode,
+            status: "idle".to_string(),
+            status_detail: None,
+            session_ref: None,
+            unread: false,
+            last_message_preview: None,
+            task_summary: None,
+            queued_messages: Vec::new(),
+            created_at: now,
+            updated_at: now,
+            closed_at: None,
+            session_usage: None,
+        };
 
         {
             let mut inner = lock_or_recover(&self.inner);
@@ -744,19 +685,47 @@ impl StateStore {
         Ok(tab)
     }
 
-    pub fn update_tab(&self, tab_id: &str, patch: Map<String, Value>) -> Option<Value> {
+    pub fn update_tab(&self, tab_id: &str, patch: TabPatch) -> Option<TabRecord> {
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
-            let tab = inner
-                .tabs
-                .iter_mut()
-                .find(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))?;
-            let obj = tab.as_object_mut()?;
-            for (k, v) in patch {
-                obj.insert(k, v);
+            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            if let Some(title) = patch.title {
+                tab.title = title;
             }
-            obj.insert("id".into(), json!(tab_id));
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            if let Some(cwd) = patch.cwd {
+                tab.cwd = cwd;
+            }
+            if let Some(pm) = patch.permission_mode {
+                tab.permission_mode = pm;
+            }
+            if let Some(model) = patch.model {
+                tab.model = model;
+            }
+            if let Some(sp) = patch.system_prompt {
+                tab.system_prompt = sp;
+            }
+            if let Some(status) = patch.status {
+                tab.status = status;
+            }
+            if let Some(detail) = patch.status_detail {
+                tab.status_detail = detail;
+            }
+            if let Some(sref) = patch.session_ref {
+                tab.session_ref = sref;
+            }
+            if let Some(su) = patch.session_usage {
+                tab.session_usage = su;
+            }
+            if let Some(unread) = patch.unread {
+                tab.unread = unread;
+            }
+            if let Some(preview) = patch.last_message_preview {
+                tab.last_message_preview = preview;
+            }
+            if let Some(summary) = patch.task_summary {
+                tab.task_summary = summary;
+            }
+            tab.updated_at = now_ms();
             let cloned = tab.clone();
             inner.mark_index_dirty();
             cloned
@@ -770,32 +739,20 @@ impl StateStore {
         tab_id: &str,
         text: &str,
         override_permission_mode: Option<&str>,
-        attachments: &[Value],
-    ) -> Option<(Value, Value)> {
-        let mut item = json!({
-            "id": format!("q_{}", rand_hex(6)),
-            "text": text,
-            "overridePermissionMode": override_permission_mode.map(str::trim).filter(|s| !s.is_empty()),
-            "createdAt": now_ms(),
-        });
-        if !attachments.is_empty() {
-            item["attachments"] = Value::Array(attachments.to_vec());
-        }
+        attachments: &[MessageAttachment],
+    ) -> Option<(TabRecord, QueuedMessage)> {
+        let item = QueuedMessage {
+            id: format!("q_{}", rand_hex(6)),
+            text: text.to_string(),
+            override_permission_mode: trim_non_empty(override_permission_mode),
+            created_at: now_ms(),
+            attachments: attachments.to_vec(),
+        };
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
-            let tab = inner
-                .tabs
-                .iter_mut()
-                .find(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))?;
-            let obj = tab.as_object_mut()?;
-            let mut queued = obj
-                .get("queuedMessages")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            queued.push(item.clone());
-            obj.insert("queuedMessages".into(), Value::Array(queued));
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            tab.queued_messages.push(item.clone());
+            tab.updated_at = now_ms();
             let cloned = tab.clone();
             inner.mark_index_dirty();
             cloned
@@ -804,24 +761,12 @@ impl StateStore {
         Some((updated, item))
     }
 
-    pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<Value> {
+    pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
-            let tab = inner
-                .tabs
-                .iter_mut()
-                .find(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))?;
-            let obj = tab.as_object_mut()?;
-            let queued: Vec<Value> = obj
-                .get("queuedMessages")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|m| m.get("id").and_then(Value::as_str) != Some(queued_id))
-                .collect();
-            obj.insert("queuedMessages".into(), Value::Array(queued));
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            tab.queued_messages.retain(|m| m.id != queued_id);
+            tab.updated_at = now_ms();
             let cloned = tab.clone();
             inner.mark_index_dirty();
             cloned
@@ -830,20 +775,15 @@ impl StateStore {
         Some(updated)
     }
 
-    pub fn pop_next_queued_message(&self, tab_id: &str) -> Option<(Value, Value)> {
+    pub fn pop_next_queued_message(&self, tab_id: &str) -> Option<(TabRecord, QueuedMessage)> {
         let result = {
             let mut inner = lock_or_recover(&self.inner);
-            let tab = inner
-                .tabs
-                .iter_mut()
-                .find(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))?;
-            let obj = tab.as_object_mut()?;
-            let queued = obj.get_mut("queuedMessages")?.as_array_mut()?;
-            if queued.is_empty() {
+            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            if tab.queued_messages.is_empty() {
                 return None;
             }
-            let item = queued.remove(0);
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            let item = tab.queued_messages.remove(0);
+            tab.updated_at = now_ms();
             let updated_tab = tab.clone();
             inner.mark_index_dirty();
             (updated_tab, item)
@@ -852,24 +792,15 @@ impl StateStore {
         Some(result)
     }
 
-    pub fn pop_queued_messages(&self, tab_id: &str) -> Option<(Value, Vec<Value>)> {
+    pub fn pop_queued_messages(&self, tab_id: &str) -> Option<(TabRecord, Vec<QueuedMessage>)> {
         let (updated, popped, mutated) = {
             let mut inner = lock_or_recover(&self.inner);
-            let tab = inner
-                .tabs
-                .iter_mut()
-                .find(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))?;
-            let obj = tab.as_object_mut()?;
-            let popped = obj
-                .get("queuedMessages")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if popped.is_empty() {
+            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            if tab.queued_messages.is_empty() {
                 (tab.clone(), Vec::new(), false)
             } else {
-                obj.insert("queuedMessages".into(), Value::Array(Vec::new()));
-                obj.insert("updatedAt".into(), json!(now_ms()));
+                let popped = std::mem::take(&mut tab.queued_messages);
+                tab.updated_at = now_ms();
                 let cloned = tab.clone();
                 inner.mark_index_dirty();
                 (cloned, popped, true)
@@ -881,58 +812,44 @@ impl StateStore {
         Some((updated, popped))
     }
 
-    pub fn delete_tab(&self, tab_id: &str) -> Option<Value> {
+    pub fn delete_tab(&self, tab_id: &str) -> Option<TabRecord> {
         let archived = {
             let mut inner = lock_or_recover(&self.inner);
-            let pos = inner
-                .tabs
-                .iter()
-                .position(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))?;
+            let pos = inner.tabs.iter().position(|t| t.id == tab_id)?;
             let mut tab = inner.tabs.remove(pos);
             if inner.active_tab_id.as_deref() == Some(tab_id) {
-                inner.active_tab_id = inner
-                    .tabs
-                    .last()
-                    .and_then(|t| t.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                inner.active_tab_id = inner.tabs.last().map(|t| t.id.clone());
             }
             let now = now_ms();
             let mut interrupted_any = false;
             if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
                 for msg in msgs.iter_mut() {
-                    if let Some(obj) = msg.as_object_mut() {
-                        if obj.get("status").and_then(Value::as_str) == Some("streaming") {
-                            let has_err = obj
-                                .get("error")
-                                .and_then(Value::as_str)
-                                .map(|s| !s.trim().is_empty())
-                                .unwrap_or(false);
-                            obj.insert("status".into(), json!("interrupted"));
-                            if !has_err {
-                                obj.insert("error".into(), json!(CLOSED_INTERRUPTED_REASON));
-                            }
-                            obj.insert("updatedAt".into(), json!(now));
-                            interrupted_any = true;
+                    if msg.status == "streaming" {
+                        let has_err = msg
+                            .error
+                            .as_deref()
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false);
+                        msg.status = "interrupted".to_string();
+                        if !has_err {
+                            msg.error = Some(CLOSED_INTERRUPTED_REASON.to_string());
                         }
+                        msg.updated_at = now;
+                        interrupted_any = true;
                     }
                 }
             }
             if interrupted_any {
                 inner.mark_messages_dirty(tab_id);
             }
-            if let Some(obj) = tab.as_object_mut() {
-                if obj.get("status").and_then(Value::as_str) == Some("working") {
-                    obj.insert("status".into(), json!("idle"));
-                    obj.insert("statusDetail".into(), Value::Null);
-                }
-                obj.insert("unread".into(), json!(false));
-                obj.insert("queuedMessages".into(), Value::Array(Vec::new()));
-                obj.insert("closedAt".into(), json!(now));
+            if tab.status == "working" {
+                tab.status = "idle".to_string();
+                tab.status_detail = None;
             }
-            inner
-                .closed_tabs
-                .retain(|t| t.get("id").and_then(Value::as_str) != Some(tab_id));
+            tab.unread = false;
+            tab.queued_messages.clear();
+            tab.closed_at = Some(now);
+            inner.closed_tabs.retain(|t| t.id != tab_id);
             inner.closed_tabs.insert(0, tab.clone());
             inner.mark_index_dirty();
             prune_closed_tabs_locked(&mut inner, now);
@@ -942,46 +859,34 @@ impl StateStore {
         Some(archived)
     }
 
-    pub fn revive_tab(&self, tab_id: &str) -> Result<Value, ReviveTabError> {
+    pub fn revive_tab(&self, tab_id: &str) -> Result<TabRecord, ReviveTabError> {
         let now = now_ms();
         let outcome = {
             let mut inner = lock_or_recover(&self.inner);
             let pruned = prune_closed_tabs_locked(&mut inner, now);
-            let Some(pos) = inner
-                .closed_tabs
-                .iter()
-                .position(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
-            else {
-                return if pruned {
-                    drop(inner);
+            let Some(pos) = inner.closed_tabs.iter().position(|t| t.id == tab_id) else {
+                drop(inner);
+                if pruned {
                     self.schedule_save();
-                    Err(ReviveTabError::NotFound)
-                } else {
-                    Err(ReviveTabError::NotFound)
-                };
+                }
+                return Err(ReviveTabError::NotFound);
             };
             if inner.tabs.len() >= MAX_OPEN_TABS {
-                return if pruned {
-                    drop(inner);
+                drop(inner);
+                if pruned {
                     self.schedule_save();
-                    Err(ReviveTabError::OpenTabLimitReached)
-                } else {
-                    Err(ReviveTabError::OpenTabLimitReached)
-                };
+                }
+                return Err(ReviveTabError::OpenTabLimitReached);
             }
             let mut tab = inner.closed_tabs.remove(pos);
-            if let Some(obj) = tab.as_object_mut() {
-                obj.remove("closedAt");
-                if obj.get("status").and_then(Value::as_str) == Some("working") {
-                    obj.insert("status".into(), json!("idle"));
-                    obj.insert("statusDetail".into(), Value::Null);
-                }
-                obj.insert("unread".into(), json!(false));
-                if !obj.contains_key("queuedMessages") {
-                    obj.insert("queuedMessages".into(), Value::Array(Vec::new()));
-                }
-                obj.insert("updatedAt".into(), json!(now));
+            tab.closed_at = None;
+            if tab.status == "working" {
+                tab.status = "idle".to_string();
+                tab.status_detail = None;
             }
+            tab.unread = false;
+            tab.queued_messages.clear();
+            tab.updated_at = now;
             inner.tabs.push(tab.clone());
             inner.active_tab_id = Some(tab_id.to_string());
             inner.messages_by_tab.entry(tab_id.to_string()).or_default();
@@ -995,7 +900,7 @@ impl StateStore {
         outcome
     }
 
-    pub fn get_messages(&self, tab_id: &str) -> Vec<Value> {
+    pub fn get_messages(&self, tab_id: &str) -> Vec<ChatMessage> {
         let inner = lock_or_recover(&self.inner);
         inner
             .messages_by_tab
@@ -1004,14 +909,10 @@ impl StateStore {
             .unwrap_or_default()
     }
 
-    pub fn add_message(&self, tab_id: &str, msg: Value) {
+    pub fn add_message(&self, tab_id: &str, msg: ChatMessage) {
         let saved = {
             let mut inner = lock_or_recover(&self.inner);
-            if !inner
-                .tabs
-                .iter()
-                .any(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
-            {
+            if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
             } else {
                 inner
@@ -1038,18 +939,10 @@ impl StateStore {
     ) -> bool {
         let saved = {
             let mut inner = lock_or_recover(&self.inner);
-            if !inner
-                .tabs
-                .iter()
-                .any(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
-            {
+            if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
             } else if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                if let Some(existing) = msgs
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.get("id").and_then(Value::as_str) == Some(msg_id))
-                {
+                if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == msg_id) {
                     apply_message_delta(existing, text_delta, thinking_delta, updated_at);
                     inner.mark_messages_dirty(tab_id);
                     true
@@ -1066,30 +959,15 @@ impl StateStore {
         saved
     }
 
-    pub fn replace_message(&self, tab_id: &str, updated: Value) {
-        let target_id = updated
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+    pub fn replace_message(&self, tab_id: &str, updated: ChatMessage) {
         let saved = {
             let mut inner = lock_or_recover(&self.inner);
-            if !inner
-                .tabs
-                .iter()
-                .any(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
-            {
+            if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
             } else {
                 let msgs = inner.messages_by_tab.entry(tab_id.to_string()).or_default();
-                if let Some(ref tid) = target_id {
-                    if let Some(existing) = msgs
-                        .iter_mut()
-                        .find(|m| m.get("id").and_then(Value::as_str) == Some(tid.as_str()))
-                    {
-                        *existing = updated;
-                    } else {
-                        msgs.push(updated);
-                    }
+                if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == updated.id) {
+                    *existing = updated;
                 } else {
                     msgs.push(updated);
                 }
@@ -1108,45 +986,21 @@ impl StateStore {
         &self,
         tab_id: &str,
         message_id: &str,
-        artifact: Value,
-    ) -> Option<Value> {
-        let artifact_id = artifact
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        artifact: crate::protocol::HtmlArtifact,
+    ) -> Option<ChatMessage> {
         let updated = {
-            let mut inner = self.inner.lock().unwrap();
-            if !inner
-                .tabs
-                .iter()
-                .any(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
-            {
+            let mut inner = lock_or_recover(&self.inner);
+            if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 return None;
             }
             let msgs = inner.messages_by_tab.get_mut(tab_id)?;
-            let msg = msgs
-                .iter_mut()
-                .find(|m| m.get("id").and_then(Value::as_str) == Some(message_id))?;
-            let obj = msg.as_object_mut()?;
-            let mut artifacts = obj
-                .get("artifacts")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if let Some(ref aid) = artifact_id {
-                if let Some(existing) = artifacts
-                    .iter_mut()
-                    .find(|a| a.get("id").and_then(Value::as_str) == Some(aid.as_str()))
-                {
-                    *existing = artifact;
-                } else {
-                    artifacts.push(artifact);
-                }
+            let msg = msgs.iter_mut().find(|m| m.id == message_id)?;
+            if let Some(existing) = msg.artifacts.iter_mut().find(|a| a.id == artifact.id) {
+                *existing = artifact;
             } else {
-                artifacts.push(artifact);
+                msg.artifacts.push(artifact);
             }
-            obj.insert("artifacts".into(), Value::Array(artifacts));
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            msg.updated_at = now_ms();
             let cloned = msg.clone();
             inner.mark_messages_dirty(tab_id);
             cloned
@@ -1157,62 +1011,35 @@ impl StateStore {
 }
 
 pub(crate) fn apply_message_delta(
-    msg: &mut Value,
+    msg: &mut ChatMessage,
     text_delta: Option<&str>,
     thinking_delta: Option<&str>,
     updated_at: i64,
 ) {
-    let Some(obj) = msg.as_object_mut() else {
-        return;
-    };
     if let Some(td) = text_delta.filter(|s| !s.is_empty()) {
-        match obj.get_mut("text") {
-            Some(Value::String(s)) => s.push_str(td),
-            _ => {
-                obj.insert("text".into(), Value::String(td.to_string()));
-            }
-        }
-        let segments = match obj.get_mut("segments") {
-            Some(Value::Array(arr)) => arr,
-            _ => {
-                obj.insert("segments".into(), Value::Array(Vec::new()));
-                obj.get_mut("segments")
-                    .and_then(Value::as_array_mut)
-                    .expect("segments array was just inserted")
-            }
-        };
-        let appended = match segments.last_mut().and_then(Value::as_object_mut) {
-            Some(lo) if lo.get("type").and_then(Value::as_str) == Some("text") => {
-                match lo.get_mut("text") {
-                    Some(Value::String(s)) => s.push_str(td),
-                    _ => {
-                        lo.insert("text".into(), Value::String(td.to_string()));
-                    }
-                }
+        msg.text.push_str(td);
+        let appended = match msg.segments.last_mut() {
+            Some(seg) if seg.seg_type == "text" => {
+                seg.text.get_or_insert_with(String::new).push_str(td);
                 true
             }
             _ => false,
         };
         if !appended {
-            let chunk = if !segments.is_empty() {
+            let chunk = if !msg.segments.is_empty() {
                 td.trim_start_matches(['\r', '\n'])
             } else {
                 td
             };
             if !chunk.is_empty() {
-                segments.push(json!({ "type": "text", "text": chunk }));
+                msg.segments.push(MessageSegment::text(chunk));
             }
         }
     }
     if let Some(th) = thinking_delta.filter(|s| !s.is_empty()) {
-        match obj.get_mut("thinking") {
-            Some(Value::String(s)) => s.push_str(th),
-            _ => {
-                obj.insert("thinking".into(), Value::String(th.to_string()));
-            }
-        }
+        msg.thinking.get_or_insert_with(String::new).push_str(th);
     }
-    obj.insert("updatedAt".into(), json!(updated_at));
+    msg.updated_at = updated_at;
 }
 
 #[cfg(test)]

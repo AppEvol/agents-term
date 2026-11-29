@@ -29,6 +29,7 @@ use crate::install::{
     spawn_detached_daemon, UNIT_NAME,
 };
 use crate::log::{log_error, log_info, log_warn};
+use crate::protocol::{DaemonSelfUpdateInfo, DaemonUpdateStatus, WsServerEvent};
 use crate::runner::AgentRunner;
 use crate::util::{lock_or_recover, now_ms};
 
@@ -636,14 +637,14 @@ fn rollback_status_snapshot() -> (bool, Option<String>) {
     }
 }
 
-pub fn self_update_info() -> Value {
+pub fn self_update_info() -> DaemonSelfUpdateInfo {
     let (rollback_available, previous_build_hash) = rollback_status_snapshot();
-    json!({
-        "supported": is_self_update_supported(),
-        "rollbackAvailable": rollback_available,
-        "previousBuildHash": previous_build_hash,
-        "lastError": read_last_error(),
-    })
+    DaemonSelfUpdateInfo {
+        supported: is_self_update_supported(),
+        rollback_available,
+        previous_build_hash,
+        last_error: read_last_error(),
+    }
 }
 
 fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
@@ -1799,7 +1800,7 @@ pub struct UpdateManager {
     host: String,
     port: u16,
     runner: AgentRunner,
-    broadcast: Arc<dyn Fn(Value) + Send + Sync>,
+    broadcast: Arc<dyn Fn(WsServerEvent) + Send + Sync>,
     restart_tx: Mutex<Option<tokio::sync::oneshot::Sender<RestartPlan>>>,
     inner: Mutex<UpdateStateInner>,
 }
@@ -1820,7 +1821,7 @@ impl UpdateManager {
         host: String,
         port: u16,
         runner: AgentRunner,
-        broadcast: Arc<dyn Fn(Value) + Send + Sync>,
+        broadcast: Arc<dyn Fn(WsServerEvent) + Send + Sync>,
         restart_tx: tokio::sync::oneshot::Sender<RestartPlan>,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -1855,53 +1856,55 @@ impl UpdateManager {
         }
     }
 
-    fn build_status_blocking(&self, snap: UpdateStateSnapshot) -> Value {
+    fn build_status_blocking(&self, snap: UpdateStateSnapshot) -> DaemonUpdateStatus {
         let active_tabs = self.runner.active_tab_ids();
+        let active_turns_count = active_tabs.len();
         let (rollback_available, previous_build_hash) = rollback_status_snapshot();
         let last_error = read_last_error();
-        json!({
-            "state": snap.phase.as_str(),
-            "targetVersion": snap.target_version,
-            "targetBuildHash": snap.target_build_hash,
-            "currentBuildHash": current_running_hash(),
-            "activeTabIds": active_tabs,
-            "activeTurnsCount": active_tabs.len(),
-            "whenBusy": snap.when_busy.map(WhenBusy::as_str),
-            "detail": snap.detail,
-            "error": snap.error,
-            "rollbackAvailable": rollback_available,
-            "previousBuildHash": previous_build_hash,
-            "lastError": last_error,
-            "updatedAt": snap.updated_at,
-        })
+        DaemonUpdateStatus {
+            state: snap.phase.as_str().to_string(),
+            target_version: snap.target_version,
+            target_build_hash: snap.target_build_hash,
+            current_build_hash: current_running_hash(),
+            active_tab_ids: active_tabs,
+            active_turns_count,
+            when_busy: snap.when_busy.map(|w| w.as_str().to_string()),
+            detail: snap.detail,
+            error: snap.error,
+            rollback_available,
+            previous_build_hash,
+            last_error,
+            updated_at: snap.updated_at,
+        }
     }
 
-    async fn build_status_async(self: &Arc<Self>, snap: UpdateStateSnapshot) -> Value {
+    async fn build_status_async(self: &Arc<Self>, snap: UpdateStateSnapshot) -> DaemonUpdateStatus {
         let mgr = Arc::clone(self);
         let fallback_snap = snap.clone();
         tokio::task::spawn_blocking(move || mgr.build_status_blocking(snap))
             .await
             .unwrap_or_else(|_| {
                 let active_tabs = self.runner.active_tab_ids();
-                json!({
-                    "state": fallback_snap.phase.as_str(),
-                    "targetVersion": fallback_snap.target_version,
-                    "targetBuildHash": fallback_snap.target_build_hash,
-                    "currentBuildHash": current_running_hash(),
-                    "activeTabIds": active_tabs,
-                    "activeTurnsCount": active_tabs.len(),
-                    "whenBusy": fallback_snap.when_busy.map(WhenBusy::as_str),
-                    "detail": fallback_snap.detail,
-                    "error": fallback_snap.error,
-                    "rollbackAvailable": false,
-                    "previousBuildHash": Value::Null,
-                    "lastError": Value::Null,
-                    "updatedAt": fallback_snap.updated_at,
-                })
+                let active_turns_count = active_tabs.len();
+                DaemonUpdateStatus {
+                    state: fallback_snap.phase.as_str().to_string(),
+                    target_version: fallback_snap.target_version,
+                    target_build_hash: fallback_snap.target_build_hash,
+                    current_build_hash: current_running_hash(),
+                    active_tab_ids: active_tabs,
+                    active_turns_count,
+                    when_busy: fallback_snap.when_busy.map(|w| w.as_str().to_string()),
+                    detail: fallback_snap.detail,
+                    error: fallback_snap.error,
+                    rollback_available: false,
+                    previous_build_hash: None,
+                    last_error: None,
+                    updated_at: fallback_snap.updated_at,
+                }
             })
     }
 
-    pub async fn status_async(self: &Arc<Self>) -> Value {
+    pub async fn status_async(self: &Arc<Self>) -> DaemonUpdateStatus {
         let snap = {
             let inner = lock_or_recover(&self.inner);
             Self::snapshot_locked(&inner)
@@ -1909,12 +1912,11 @@ impl UpdateManager {
         self.build_status_async(snap).await
     }
 
-    fn broadcast_status(&self, status: Value) {
-        (self.broadcast)(json!({
-            "type": "daemon_update_status",
-            "update": status,
-            "ts": now_ms(),
-        }));
+    fn broadcast_status(&self, status: DaemonUpdateStatus) {
+        (self.broadcast)(WsServerEvent::DaemonUpdateStatus {
+            update: status,
+            ts: now_ms(),
+        });
     }
 
     fn trigger_restart_async(self: &Arc<Self>, staged_path: PathBuf, target_hash: String) {
@@ -2146,14 +2148,14 @@ impl UpdateManager {
     }
 
     /// Handles `POST /api/daemon/update`.
-    /// Returns `(http_status, status_json)` on success.
+    /// Returns `(http_status, status)` on success.
     pub async fn start_update(
         self: &Arc<Self>,
         raw_version: Option<&str>,
         raw_expected_hash: Option<&str>,
         raw_when_busy: Option<&str>,
         force: bool,
-    ) -> Result<(u16, Value), ApiError> {
+    ) -> Result<(u16, DaemonUpdateStatus), ApiError> {
         if !is_self_update_supported() {
             return Err(ApiError::new(
                 409,
@@ -2536,7 +2538,7 @@ impl UpdateManager {
     }
 
     /// Handles `DELETE /api/daemon/update`.
-    pub async fn cancel_update(self: &Arc<Self>) -> Result<Value, ApiError> {
+    pub async fn cancel_update(self: &Arc<Self>) -> Result<DaemonUpdateStatus, ApiError> {
         let (old_staged, snap) = {
             let mut inner = lock_or_recover(&self.inner);
             if inner.phase == UpdatePhase::Restarting {
@@ -2574,7 +2576,7 @@ impl UpdateManager {
     pub async fn start_rollback(
         self: &Arc<Self>,
         raw_when_busy: Option<&str>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<DaemonUpdateStatus, ApiError> {
         let when_busy = match raw_when_busy.map(str::trim).filter(|s| !s.is_empty()) {
             None => WhenBusy::Force,
             Some(v) => {

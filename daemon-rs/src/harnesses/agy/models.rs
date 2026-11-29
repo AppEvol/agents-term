@@ -1,7 +1,6 @@
 //! Model discovery for the Antigravity harness: runs `agy models` and caches the result.
 
 use regex::Regex;
-use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -10,15 +9,15 @@ use tokio::process::Command;
 use tokio::sync::broadcast;
 
 use crate::config::{enriched_path, home_dir, resolve_binary};
-use crate::util::{now_ms, MutexExt};
-
 use crate::harnesses::ModelList;
 use crate::models::{cached, nonblank, read_json_safe, store, CachedModels};
+use crate::protocol::AgentModelOption;
+use crate::util::{now_ms, MutexExt};
 
 const AGY_CACHE_TTL_MS: i64 = 5 * 60_000;
 
-fn agy_in_flight() -> &'static Mutex<Option<broadcast::Sender<Value>>> {
-    static FLIGHT: OnceLock<Mutex<Option<broadcast::Sender<Value>>>> = OnceLock::new();
+fn agy_in_flight() -> &'static Mutex<Option<broadcast::Sender<CachedModels>>> {
+    static FLIGHT: OnceLock<Mutex<Option<broadcast::Sender<CachedModels>>>> = OnceLock::new();
     FLIGHT.get_or_init(|| Mutex::new(None))
 }
 
@@ -37,7 +36,7 @@ fn fetching_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)fetching available models").unwrap())
 }
 
-pub(crate) fn parse_agy_models_output(raw: &str) -> Vec<Value> {
+pub(crate) fn parse_agy_models_output(raw: &str) -> Vec<AgentModelOption> {
     let cleaned = ansi_re().replace_all(raw, "");
     let mut seen = HashSet::new();
     let mut models = Vec::new();
@@ -54,7 +53,12 @@ pub(crate) fn parse_agy_models_output(raw: &str) -> Vec<Value> {
         if model_id.is_empty() || name.is_empty() || !seen.insert(model_id.to_string()) {
             continue;
         }
-        models.push(json!({ "id": model_id, "name": name }));
+        models.push(AgentModelOption {
+            id: model_id.to_string(),
+            name: name.to_string(),
+            description: None,
+            is_default: false,
+        });
     }
     models
 }
@@ -118,21 +122,17 @@ async fn execute_agy_discovery<F, Fut>(
     existing_cached: Option<CachedModels>,
     home: Option<PathBuf>,
     run_models: F,
-) -> Value
+) -> CachedModels
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Option<(String, bool)>>,
 {
     let default_model = read_agy_default_model(home.as_deref());
     let result_cached = if let Some((combined, err)) = run_models().await {
-        let parsed: Vec<Value> = parse_agy_models_output(&combined)
+        let parsed: Vec<AgentModelOption> = parse_agy_models_output(&combined)
             .into_iter()
             .map(|mut m| {
-                let is_def = m.get("id").and_then(Value::as_str) == default_model.as_deref()
-                    && default_model.is_some();
-                if let Some(obj) = m.as_object_mut() {
-                    obj.insert("isDefault".into(), json!(is_def));
-                }
+                m.is_default = default_model.as_deref() == Some(m.id.as_str());
                 m
             })
             .collect();
@@ -168,14 +168,14 @@ where
     };
 
     store("agy", result_cached.clone());
-    json!({
-        "fetchedAt": result_cached.fetched_at,
-        "defaultModel": result_cached.default_model,
-        "models": result_cached.models,
-    })
+    result_cached
 }
 
-async fn discover_agy_models_with<F, Fut>(force: bool, home: Option<&Path>, run_models: F) -> Value
+async fn discover_agy_models_with<F, Fut>(
+    force: bool,
+    home: Option<&Path>,
+    run_models: F,
+) -> CachedModels
 where
     F: Fn() -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = Option<(String, bool)>> + Send + 'static,
@@ -184,11 +184,7 @@ where
     if !force {
         if let Some(ref cached) = existing_cached {
             if now_ms() - cached.fetched_at < AGY_CACHE_TTL_MS && !cached.models.is_empty() {
-                return json!({
-                    "fetchedAt": cached.fetched_at,
-                    "defaultModel": cached.default_model,
-                    "models": cached.models,
-                });
+                return cached.clone();
             }
         }
     }
@@ -230,7 +226,7 @@ where
     }
 }
 
-pub(crate) async fn discover_agy_models(force: bool, home: Option<&Path>) -> Value {
+pub(crate) async fn discover_agy_models(force: bool, home: Option<&Path>) -> CachedModels {
     discover_agy_models_with(force, home, || async {
         match resolve_binary("agy") {
             Some(binary) => Some(run_agy_models(&binary).await),
@@ -275,23 +271,16 @@ pub(crate) fn cached_models() -> ModelList {
 pub(crate) async fn models(force_refresh: bool) -> ModelList {
     let res = discover_agy_models(force_refresh, None).await;
     ModelList {
-        default_model: res
-            .get("defaultModel")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        models: res
-            .get("models")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default(),
+        default_model: res.default_model,
+        models: res.models,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{agy_in_flight, discover_agy_models_with, parse_agy_models_output};
+    use crate::protocol::AgentModelOption;
     use crate::util::MutexExt;
-    use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -312,9 +301,24 @@ mod tests {
         assert_eq!(
             parse_agy_models_output(&sample),
             vec![
-                json!({ "id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)" }),
-                json!({ "id": "gemini-4-neon-xhigh", "name": "Gemini 4 Neon (XHigh)" }),
-                json!({ "id": "claude-opus-5-5-high", "name": "Claude Opus 5.5 (High)" }),
+                AgentModelOption {
+                    id: "gemini-4-neon-high".to_string(),
+                    name: "Gemini 4 Neon (High)".to_string(),
+                    description: None,
+                    is_default: false,
+                },
+                AgentModelOption {
+                    id: "gemini-4-neon-xhigh".to_string(),
+                    name: "Gemini 4 Neon (XHigh)".to_string(),
+                    description: None,
+                    is_default: false,
+                },
+                AgentModelOption {
+                    id: "claude-opus-5-5-high".to_string(),
+                    name: "Claude Opus 5.5 (High)".to_string(),
+                    description: None,
+                    is_default: false,
+                },
             ]
         );
     }
@@ -373,12 +377,8 @@ mod tests {
             .await
             .expect("waiter deadlocked after leader cancellation")
             .expect("waiter task panicked");
-        let models = waiter_result
-            .get("models")
-            .and_then(|v| v.as_array())
-            .expect("expected models array");
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0]["id"], "model-b");
+        assert_eq!(waiter_result.models.len(), 1);
+        assert_eq!(waiter_result.models[0].id, "model-b");
         assert!(
             agy_in_flight().lock_recovered().is_none(),
             "in-flight slot should be cleared after completion"

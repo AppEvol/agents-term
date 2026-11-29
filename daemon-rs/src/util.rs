@@ -65,54 +65,15 @@ pub fn is_finite_number(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite())
 }
 
-pub fn js_truthy(v: &Value) -> bool {
+/// Formats an untyped JSON scalar (string, number, or boolean) as text for external CLI parsing.
+pub fn json_scalar_string(v: &Value) -> String {
     match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0 && !f.is_nan()).unwrap_or(false),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-pub fn js_str(v: &Value) -> String {
-    match v {
-        Value::Null => "null".to_string(),
-        Value::Bool(true) => "true".to_string(),
-        Value::Bool(false) => "false".to_string(),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                i.to_string()
-            } else if let Some(u) = n.as_u64() {
-                u.to_string()
-            } else if let Some(f) = n.as_f64() {
-                if f.fract() == 0.0 && f.abs() < 1e21 {
-                    format!("{}", f as i64)
-                } else {
-                    f.to_string()
-                }
-            } else {
-                n.to_string()
-            }
-        }
         Value::String(s) => s.clone(),
-        Value::Object(_) => "[object Object]".to_string(),
-        Value::Array(arr) => arr
-            .iter()
-            .map(|item| {
-                if item.is_null() {
-                    String::new()
-                } else {
-                    js_str(item)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => "null".to_string(),
+        other => other.to_string(),
     }
-}
-
-pub fn js_round(x: f64) -> i64 {
-    (x + 0.5).floor() as i64
 }
 
 pub fn json_compact(v: &Value) -> String {
@@ -233,15 +194,15 @@ pub fn summarize_task_prompt(raw: &str, max_len: usize) -> Option<String> {
     Some(format!("{cut}…"))
 }
 
-pub fn derive_task_summary_from_messages(messages: &[Value], max_len: usize) -> Option<String> {
+pub fn derive_task_summary_from_messages(
+    messages: &[crate::protocol::ChatMessage],
+    max_len: usize,
+) -> Option<String> {
     for msg in messages {
-        if msg.get("role").and_then(Value::as_str) != Some("user") {
+        if msg.role != "user" {
             continue;
         }
-        let Some(text) = msg.get("text").and_then(Value::as_str) else {
-            continue;
-        };
-        let trimmed = text.trim();
+        let trimmed = msg.text.trim();
         if trimmed.is_empty() || model_slash_re().is_match(trimmed) {
             continue;
         }
@@ -314,7 +275,7 @@ pub fn summarize_tool_input(value: Option<&Value>) -> String {
     if val.is_array() {
         return truncate(&json_compact(val), 120);
     }
-    js_str(val)
+    json_scalar_string(val)
 }
 
 pub fn is_task_finished_response(text: Option<&str>) -> bool {

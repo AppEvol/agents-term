@@ -515,7 +515,7 @@ pub fn agent_specs() -> Vec<AgentSpec> {
         .collect()
 }
 
-pub fn detect_available_agents() -> Vec<Value> {
+pub fn detect_available_agents() -> Vec<crate::protocol::AvailableAgentInfo> {
     agent_specs()
         .iter()
         .map(|spec| {
@@ -534,60 +534,63 @@ pub fn detect_available_agents() -> Vec<Value> {
             let discovered = if available {
                 get_cached_agent_models(spec.kind)
             } else {
-                json!({ "defaultModel": Value::Null, "models": [] })
+                crate::harnesses::ModelList::default()
             };
-            json!({
-                "type": spec.kind,
-                "name": spec.name,
-                "description": spec.description,
-                "binary": binary,
-                "available": available,
-                "binaryPath": binary_path,
-                "defaultModel": discovered.get("defaultModel").cloned().unwrap_or(Value::Null),
-                "models": discovered.get("models").cloned().unwrap_or_else(|| json!([])),
-            })
+            crate::protocol::AvailableAgentInfo {
+                agent_type: spec.kind.to_string(),
+                name: spec.name.to_string(),
+                description: spec.description.to_string(),
+                binary: binary.to_string(),
+                available,
+                binary_path,
+                default_model: discovered.default_model,
+                models: discovered.models,
+            }
         })
         .collect()
 }
 
-pub fn build_server_info(bind_host: Option<&str>) -> Value {
+pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo {
     let tailscale_ip = detect_tailscale_ip(true).or_else(|| {
         bind_host
             .filter(|h| !h.is_empty() && !is_wildcard_host(h))
             .map(str::to_string)
     });
     let commit = daemon_commit();
-    json!({
-        "version": SERVER_VERSION,
-        "protocolVersion": PROTOCOL_VERSION,
-        "commit": commit,
-        "buildHash": BUILD_HASH,
-        "runtime": "rust",
-        "hostname": hostname(),
-        "tailscaleIp": tailscale_ip,
-        "defaultCwd": home_dir().to_string_lossy(),
-        "defaultSystemPrompt": default_system_prompt(Some("default")),
-        "defaultSystemPromptFullAccess": default_system_prompt(Some("full-access")),
-        "agents": detect_available_agents(),
-        "attachments": {
-            "maxBytes": MAX_ATTACHMENT_BYTES,
-            "maxPerMessage": MAX_ATTACHMENTS_PER_MESSAGE,
-            "mimeTypes": supported_mime_types(),
+    crate::protocol::ServerInfo {
+        version: SERVER_VERSION.to_string(),
+        protocol_version: PROTOCOL_VERSION,
+        commit,
+        build_hash: BUILD_HASH.to_string(),
+        runtime: "rust".to_string(),
+        hostname: hostname(),
+        tailscale_ip,
+        default_cwd: home_dir().to_string_lossy().into_owned(),
+        default_system_prompt: default_system_prompt(Some("default")),
+        default_system_prompt_full_access: default_system_prompt(Some("full-access")),
+        agents: detect_available_agents(),
+        attachments: crate::protocol::AttachmentLimits {
+            max_bytes: MAX_ATTACHMENT_BYTES as u64,
+            max_per_message: MAX_ATTACHMENTS_PER_MESSAGE,
+            mime_types: supported_mime_types()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         },
-        "artifacts": {
-            "maxBytes": MAX_ARTIFACT_BYTES,
-            "maxPerTab": MAX_ARTIFACTS_PER_TAB,
-            "mimeTypes": [ARTIFACT_MIME_TYPE],
-            "gistPublishAvailable": gist_publish_available(true),
+        artifacts: crate::protocol::ArtifactCapabilities {
+            max_bytes: MAX_ARTIFACT_BYTES as u64,
+            max_per_tab: MAX_ARTIFACTS_PER_TAB,
+            mime_types: vec![ARTIFACT_MIME_TYPE.to_string()],
+            gist_publish_available: gist_publish_available(true),
         },
-        "pty": {
-            "version": PTY_PROTOCOL_VERSION,
-            "maxCols": PTY_MAX_COLS,
-            "maxRows": PTY_MAX_ROWS,
-            "bufferBytes": PTY_BUFFER_BYTES,
+        pty: crate::protocol::PtyCapabilities {
+            version: PTY_PROTOCOL_VERSION,
+            max_cols: PTY_MAX_COLS,
+            max_rows: PTY_MAX_ROWS,
+            buffer_bytes: PTY_BUFFER_BYTES,
         },
-        "selfUpdate": crate::update::self_update_info(),
-    })
+        self_update: crate::update::self_update_info(),
+    }
 }
 
 pub fn pairing_uri(host: &str, port: u16, token: &str) -> String {

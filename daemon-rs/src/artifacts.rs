@@ -23,6 +23,7 @@ use crate::config::{
     write_atomic_file,
 };
 use crate::http_client::http_request;
+use crate::protocol::HtmlArtifact;
 use crate::util::{now_ms, rand_hex};
 
 /// Maximum raw UTF-8 HTML payload size (2 MiB).
@@ -171,14 +172,14 @@ fn count_artifacts_in(dir: &Path) -> usize {
         .count()
 }
 
-/// Stores a new HTML artifact in `dir` and returns its persisted metadata JSON.
+/// Stores a new HTML artifact in `dir` and returns its persisted metadata.
 pub fn create_artifact_in(
     dir: &Path,
     tab_id: &str,
     html: &str,
     title: Option<&str>,
     message_id: Option<&str>,
-) -> Result<Value, ArtifactError> {
+) -> Result<HtmlArtifact, ArtifactError> {
     if html.trim().is_empty() {
         return Err(ArtifactError::Empty);
     }
@@ -206,18 +207,18 @@ pub fn create_artifact_in(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let bytes = html.as_bytes();
-    let meta = json!({
-        "id": id,
-        "tabId": tab_id,
-        "messageId": clean_msg_id,
-        "title": resolved_title,
-        "mimeType": ARTIFACT_MIME_TYPE,
-        "bytes": bytes.len() as u64,
-        "sha256": sha256_hex(bytes),
-        "createdAt": now_ms(),
-        "gistId": Value::Null,
-        "gistUrl": Value::Null,
-    });
+    let meta = HtmlArtifact {
+        id,
+        tab_id: tab_id.to_string(),
+        message_id: clean_msg_id,
+        title: resolved_title,
+        mime_type: ARTIFACT_MIME_TYPE.to_string(),
+        bytes: bytes.len() as u64,
+        sha256: Some(sha256_hex(bytes)),
+        created_at: now_ms(),
+        gist_id: None,
+        gist_url: None,
+    };
 
     write_atomic_file(&html_path, bytes, 0o600).map_err(|e| ArtifactError::Io(e.to_string()))?;
     let mut meta_bytes =
@@ -236,13 +237,13 @@ pub fn create_artifact(
     html: &str,
     title: Option<&str>,
     message_id: Option<&str>,
-) -> Result<Value, ArtifactError> {
+) -> Result<HtmlArtifact, ArtifactError> {
     let dir = tab_artifacts_dir(tab_id).ok_or(ArtifactError::InvalidTab)?;
     create_artifact_in(&dir, tab_id, html, title, message_id)
 }
 
 /// Loads metadata for a single artifact in `dir`, verifying its backing `.html` file exists.
-pub fn get_artifact_in(dir: &Path, artifact_id: &str) -> Option<Value> {
+pub fn get_artifact_in(dir: &Path, artifact_id: &str) -> Option<HtmlArtifact> {
     if !is_safe_artifact_id(artifact_id) {
         return None;
     }
@@ -254,20 +255,20 @@ pub fn get_artifact_in(dir: &Path, artifact_id: &str) -> Option<Value> {
         return None;
     }
     let raw = fs::read_to_string(&meta_path).ok()?;
-    let val: Value = serde_json::from_str(&raw).ok()?;
-    if val.get("id").and_then(Value::as_str) != Some(artifact_id) {
+    let val: HtmlArtifact = serde_json::from_str(&raw).ok()?;
+    if val.id != artifact_id {
         return None;
     }
     Some(val)
 }
 
-pub fn get_artifact(tab_id: &str, artifact_id: &str) -> Option<Value> {
+pub fn get_artifact(tab_id: &str, artifact_id: &str) -> Option<HtmlArtifact> {
     let dir = tab_artifacts_dir(tab_id)?;
     get_artifact_in(&dir, artifact_id)
 }
 
 /// Lists all valid artifacts in `dir`, ordered oldest-to-newest by `(createdAt, id)`.
-pub fn list_artifacts_in(dir: &Path) -> Vec<Value> {
+pub fn list_artifacts_in(dir: &Path) -> Vec<HtmlArtifact> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -285,16 +286,14 @@ pub fn list_artifacts_in(dir: &Path) -> Vec<Value> {
         }
     }
     items.sort_by(|a, b| {
-        let ca = a.get("createdAt").and_then(Value::as_i64).unwrap_or(0);
-        let cb = b.get("createdAt").and_then(Value::as_i64).unwrap_or(0);
-        let ia = a.get("id").and_then(Value::as_str).unwrap_or("");
-        let ib = b.get("id").and_then(Value::as_str).unwrap_or("");
-        ca.cmp(&cb).then_with(|| ia.cmp(ib))
+        a.created_at
+            .cmp(&b.created_at)
+            .then_with(|| a.id.cmp(&b.id))
     });
     items
 }
 
-pub fn list_artifacts(tab_id: &str) -> Vec<Value> {
+pub fn list_artifacts(tab_id: &str) -> Vec<HtmlArtifact> {
     let Some(dir) = tab_artifacts_dir(tab_id) else {
         return Vec::new();
     };
@@ -302,14 +301,14 @@ pub fn list_artifacts(tab_id: &str) -> Vec<Value> {
 }
 
 /// Loads metadata and raw UTF-8 HTML bytes for an artifact in `dir`.
-pub fn read_artifact_content_in(dir: &Path, artifact_id: &str) -> Option<(Value, Vec<u8>)> {
+pub fn read_artifact_content_in(dir: &Path, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
     let meta = get_artifact_in(dir, artifact_id)?;
     let (html_path, _) = artifact_paths(dir, artifact_id);
     let bytes = fs::read(&html_path).ok()?;
     Some((meta, bytes))
 }
 
-pub fn read_artifact_content(tab_id: &str, artifact_id: &str) -> Option<(Value, Vec<u8>)> {
+pub fn read_artifact_content(tab_id: &str, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
     let dir = tab_artifacts_dir(tab_id)?;
     read_artifact_content_in(&dir, artifact_id)
 }
@@ -320,12 +319,10 @@ pub fn update_artifact_gist_in(
     artifact_id: &str,
     gist_id: &str,
     gist_url: &str,
-) -> Result<Value, ArtifactError> {
+) -> Result<HtmlArtifact, ArtifactError> {
     let mut meta = get_artifact_in(dir, artifact_id).ok_or(ArtifactError::NotFound)?;
-    if let Some(obj) = meta.as_object_mut() {
-        obj.insert("gistId".into(), json!(gist_id));
-        obj.insert("gistUrl".into(), json!(gist_url));
-    }
+    meta.gist_id = Some(gist_id.to_string());
+    meta.gist_url = Some(gist_url.to_string());
     let (_, meta_path) = artifact_paths(dir, artifact_id);
     let mut meta_bytes =
         serde_json::to_vec_pretty(&meta).map_err(|e| ArtifactError::Io(e.to_string()))?;
@@ -419,7 +416,7 @@ pub async fn publish_artifact_to_gist(
     tab_id: &str,
     artifact_id: &str,
     force: bool,
-) -> Result<(Value, bool), PublishGistError> {
+) -> Result<(HtmlArtifact, bool), PublishGistError> {
     let Some(dir) = tab_artifacts_dir(tab_id) else {
         return Err(PublishGistError::NotFound);
     };
@@ -432,7 +429,7 @@ pub async fn publish_artifact_to_gist_in(
     artifact_id: &str,
     force: bool,
     gh_bin: Option<&str>,
-) -> Result<(Value, bool), PublishGistError> {
+) -> Result<(HtmlArtifact, bool), PublishGistError> {
     publish_artifact_to_gist_with_timeout(dir, artifact_id, force, gh_bin, GH_PUBLISH_TIMEOUT).await
 }
 
@@ -442,7 +439,7 @@ async fn publish_artifact_to_gist_with_timeout(
     force: bool,
     gh_bin: Option<&str>,
     publish_timeout: Duration,
-) -> Result<(Value, bool), PublishGistError> {
+) -> Result<(HtmlArtifact, bool), PublishGistError> {
     let dir_owned = dir.to_path_buf();
     let artifact_id_owned = artifact_id.to_string();
     let loaded = tokio::task::spawn_blocking(move || {
@@ -456,8 +453,8 @@ async fn publish_artifact_to_gist_with_timeout(
     };
 
     if !force {
-        let existing_id = meta.get("gistId").and_then(Value::as_str).unwrap_or("");
-        let existing_url = meta.get("gistUrl").and_then(Value::as_str).unwrap_or("");
+        let existing_id = meta.gist_id.as_deref().unwrap_or("");
+        let existing_url = meta.gist_url.as_deref().unwrap_or("");
         if is_valid_gist_id(existing_id) && !existing_url.trim().is_empty() {
             return Ok((meta, true));
         }
@@ -492,11 +489,11 @@ async fn publish_artifact_to_gist_with_timeout(
         return Err(PublishGistError::GhNotAuthenticated);
     }
 
-    let title = meta
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_ARTIFACT_TITLE)
-        .to_string();
+    let title = if meta.title.is_empty() {
+        DEFAULT_ARTIFACT_TITLE.to_string()
+    } else {
+        meta.title.clone()
+    };
     let filename = artifact_filename(&title, artifact_id);
     let desc_arg = format!("--desc={title}");
     let filename_arg = format!("--filename={filename}");
@@ -1075,23 +1072,26 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let html = "<!DOCTYPE html><html><head><title>Demo App</title></head><body><h1>Hi</h1></body></html>";
         let created = create_artifact_in(&dir, "tab_abc123", html, None, Some("msg_1")).unwrap();
-        let id = created["id"].as_str().unwrap();
+        let id = created.id.as_str();
         assert!(is_safe_artifact_id(id));
-        assert_eq!(created["tabId"], "tab_abc123");
-        assert_eq!(created["messageId"], "msg_1");
-        assert_eq!(created["title"], "Demo App");
-        assert_eq!(created["mimeType"], "text/html");
-        assert_eq!(created["bytes"], html.len() as u64);
-        assert_eq!(created["sha256"], sha256_hex(html.as_bytes()));
-        assert!(created["gistId"].is_null());
-        assert!(created["gistUrl"].is_null());
+        assert_eq!(created.tab_id, "tab_abc123");
+        assert_eq!(created.message_id.as_deref(), Some("msg_1"));
+        assert_eq!(created.title, "Demo App");
+        assert_eq!(created.mime_type, "text/html");
+        assert_eq!(created.bytes, html.len() as u64);
+        assert_eq!(
+            created.sha256.as_deref(),
+            Some(sha256_hex(html.as_bytes()).as_str())
+        );
+        assert_eq!(created.gist_id, None);
+        assert_eq!(created.gist_url, None);
 
         let listed = list_artifacts_in(&dir);
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0]["id"], id);
+        assert_eq!(listed[0].id, id);
 
         let (meta, content) = read_artifact_content_in(&dir, id).unwrap();
-        assert_eq!(meta["id"], id);
+        assert_eq!(meta.id, id);
         assert_eq!(content, html.as_bytes());
 
         let updated = update_artifact_gist_in(
@@ -1101,14 +1101,14 @@ mod tests {
             "https://gist.github.com/user/a1b2c3d4e5f60718",
         )
         .unwrap();
-        assert_eq!(updated["gistId"], "a1b2c3d4e5f60718");
+        assert_eq!(updated.gist_id.as_deref(), Some("a1b2c3d4e5f60718"));
         assert_eq!(
-            updated["gistUrl"],
-            "https://gist.github.com/user/a1b2c3d4e5f60718"
+            updated.gist_url.as_deref(),
+            Some("https://gist.github.com/user/a1b2c3d4e5f60718")
         );
 
         let reloaded = get_artifact_in(&dir, id).unwrap();
-        assert_eq!(reloaded["gistId"], "a1b2c3d4e5f60718");
+        assert_eq!(reloaded.gist_id.as_deref(), Some("a1b2c3d4e5f60718"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1142,7 +1142,7 @@ mod tests {
         assert_eq!(missing, Err(PublishGistError::NotFound));
 
         let created = create_artifact_in(&dir, "tab_1", "<h1>Hello</h1>", None, None).unwrap();
-        let id = created["id"].as_str().unwrap();
+        let id = created.id.as_str();
         let no_gh = publish_artifact_to_gist_in(&dir, id, false, None).await;
         assert_eq!(no_gh, Err(PublishGistError::GhNotInstalled));
         let _ = fs::remove_dir_all(&dir);
@@ -1162,7 +1162,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let id = created["id"].as_str().unwrap();
+        let id = created.id.as_str();
 
         // 1) Early exit before draining >64 KB stdin must report gh's real stderr, not BrokenPipe.
         let early_exit_gh = dir.join("gh-early-exit");
@@ -1235,7 +1235,7 @@ mod tests {
             .await
             .expect("should publish");
         assert!(!already);
-        assert_eq!(updated["gistId"], "0123456789abcdef0123");
+        assert_eq!(updated.gist_id.as_deref(), Some("0123456789abcdef0123"));
         let recorded: Vec<String> = fs::read_to_string(&args_out)
             .unwrap()
             .lines()

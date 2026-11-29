@@ -1,0 +1,10 @@
+{
+  "dumpId": "dump-1",
+  "files": [
+    "meta.json",
+    "summary.md"
+  ],
+  "latestSymlink": "/home/dev/.agents-term/debug-dumps/latest",
+  "ok": true,
+  "remoteDir": "/home/dev/.agents-term/debug-dumps/20261129-000000Z_dump-1"
+}

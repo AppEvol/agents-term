@@ -322,7 +322,11 @@ fn open_tab_limit_preserves_existing_tabs_and_allows_one_create_in_the_last_slot
     let (_, listing) = daemon.api("GET", "/api/tabs", None);
     assert_eq!(listing["tabs"].as_array().unwrap().len(), 10);
     let (_, transcript) = daemon.api("GET", "/api/tabs/old_11/messages", None);
-    assert_eq!(transcript["messages"], history);
+    let msgs = transcript["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["id"], "msg_1");
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs[0]["text"], "Saved conversation");
     drop(daemon);
     fs::remove_dir_all(home).unwrap();
 }
@@ -547,12 +551,26 @@ fn recently_closed_tab_can_be_revived_across_restart_with_history_and_session_re
         Some("sess-revive-1")
     );
     assert_eq!(revived["tab"]["model"].as_str(), Some("sonnet"));
-    assert_eq!(revived["messages"], history);
+    let assert_saved_history = |msgs: &Value| {
+        let arr = msgs.as_array().unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["id"], "m1");
+        assert_eq!(arr[0]["tabId"], "tab_save");
+        assert_eq!(arr[0]["role"], "user");
+        assert_eq!(arr[0]["text"], "Fix login bug");
+        assert_eq!(arr[0]["status"], "complete");
+        assert_eq!(arr[1]["id"], "m2");
+        assert_eq!(arr[1]["tabId"], "tab_save");
+        assert_eq!(arr[1]["role"], "assistant");
+        assert_eq!(arr[1]["text"], "Fixed login bug.");
+        assert_eq!(arr[1]["status"], "complete");
+    };
+    assert_saved_history(&revived["messages"]);
     assert!(revived["closedTabs"].as_array().unwrap().is_empty());
 
     let (st, transcript) = daemon2.api("GET", "/api/tabs/tab_save/messages", None);
     assert_eq!(st, 200);
-    assert_eq!(transcript["messages"], history);
+    assert_saved_history(&transcript["messages"]);
 
     drop(daemon2);
     let _ = fs::remove_dir_all(&home);

@@ -799,7 +799,7 @@ class FakeAgentsTermDaemon(
         val completeMsg = assistantMsg.copy(
             text = doneText,
             status = "complete",
-            usage = UsageStats(inputTokens = 60, outputTokens = 20, durationMs = 200L),
+            usage = UsageStats(inputTokens = 60L, outputTokens = 20L, durationMs = 200L),
             updatedAt = System.currentTimeMillis(),
         )
         replaceMessage(tab.id, completeMsg)
@@ -923,7 +923,7 @@ class FakeAgentsTermDaemon(
                     MessageSegment("text", text = step2),
                 ),
                 status = "complete",
-                usage = UsageStats(inputTokens = 210, outputTokens = 64, durationMs = 720L),
+                usage = UsageStats(inputTokens = 210L, outputTokens = 64L, durationMs = 720L),
                 updatedAt = System.currentTimeMillis(),
             )
             replaceMessage(tab.id, completeMsg)
@@ -1031,7 +1031,7 @@ class FakeAgentsTermDaemon(
             thinking = thinkingText,
             toolCalls = listOf(doneTool),
             status = "complete",
-            usage = UsageStats(inputTokens = 120, outputTokens = 45, durationMs = 450L),
+            usage = UsageStats(inputTokens = 120L, outputTokens = 45L, durationMs = 450L),
             updatedAt = System.currentTimeMillis(),
         )
         replaceMessage(tab.id, completeMsg)

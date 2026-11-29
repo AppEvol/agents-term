@@ -8,6 +8,7 @@ mod http_client;
 mod install;
 mod log;
 mod models;
+mod protocol;
 mod pty;
 mod runner;
 mod server;

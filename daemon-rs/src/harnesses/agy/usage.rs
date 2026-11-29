@@ -1,11 +1,12 @@
 //! Usage limits for the Antigravity harness.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
 use super::models::discover_agy_models;
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 use crate::usage::{
     clamp_percent, error_response, https_request, ok_response, parse_rfc3339_ms, read_json_file,
     strip_thinking_suffix,
@@ -91,7 +92,7 @@ async fn read_agy_access_token(home: &Path) -> Option<String> {
     parse_agy_access_token(&read_json_file(&path)?)
 }
 
-pub fn parse_agy_usage(data: &Value) -> Vec<Value> {
+pub fn parse_agy_usage(data: &Value) -> Vec<AgentUsageItem> {
     let Some(models_obj) = data.get("models").and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -241,7 +242,7 @@ pub fn parse_agy_usage(data: &Value) -> Vec<Value> {
         );
     }
 
-    let mut out: Vec<Value> = buckets
+    let mut out: Vec<AgentUsageItem> = buckets
         .into_values()
         .map(|mut b| {
             b.model_ids.sort();
@@ -252,32 +253,30 @@ pub fn parse_agy_usage(data: &Value) -> Vec<Value> {
                 .first()
                 .cloned()
                 .unwrap_or_else(|| b.label.to_lowercase().replace(' ', "-"));
-            json!({
-                "id": id,
-                "label": b.label,
-                "subtitle": Value::Null,
-                "remainingPercent": b.remaining_pct,
-                "usedPercent": used_pct,
-                "resetsAt": b.resets_at,
-                "resetsAtMs": b.resets_at_ms,
-                "modelIds": b.model_ids,
-                "modelPrefixes": b.model_prefixes,
-            })
+            AgentUsageItem {
+                id,
+                label: b.label,
+                subtitle: None,
+                remaining_percent: b.remaining_pct,
+                used_percent: used_pct,
+                resets_at: b.resets_at,
+                resets_at_ms: b.resets_at_ms,
+                model_ids: b.model_ids,
+                model_prefixes: b.model_prefixes,
+            }
         })
         .collect();
 
     // Sort Gemini first, then alphabetically by label for stable display.
     out.sort_by(|a, b| {
-        let la = a.get("label").and_then(Value::as_str).unwrap_or("");
-        let lb = b.get("label").and_then(Value::as_str).unwrap_or("");
-        let ga = !la.starts_with("Gemini");
-        let gb = !lb.starts_with("Gemini");
-        ga.cmp(&gb).then_with(|| la.cmp(lb))
+        let ga = !a.label.starts_with("Gemini");
+        let gb = !b.label.starts_with("Gemini");
+        ga.cmp(&gb).then_with(|| a.label.cmp(&b.label))
     });
     out
 }
 
-pub(crate) async fn fetch_usage(home: &Path) -> Value {
+pub(crate) async fn fetch_usage(home: &Path) -> AgentUsageResponse {
     let mut token = read_agy_access_token(home).await;
     if token.is_none() {
         // Trigger `agy models` once in case agy can refresh credentials.
@@ -378,17 +377,20 @@ mod tests {
 
         let items = parse_agy_usage(&sample);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["label"], "Gemini Models");
-        assert_eq!(items[0]["remainingPercent"], 75.6);
-        assert_eq!(items[0]["usedPercent"], 24.4);
-        assert_eq!(items[0]["modelPrefixes"], json!(["gemini-"]));
-        assert!(items[0]["resetsAtMs"].as_i64().unwrap() > 0);
+        assert_eq!(items[0].label, "Gemini Models");
+        assert_eq!(items[0].remaining_percent, 75.6);
+        assert_eq!(items[0].used_percent, 24.4);
+        assert_eq!(items[0].model_prefixes, vec!["gemini-".to_string()]);
+        assert!(items[0].resets_at_ms.unwrap() > 0);
 
-        assert_eq!(items[1]["label"], "Claude Opus 5.5");
-        assert_eq!(items[1]["remainingPercent"], 90.0);
+        assert_eq!(items[1].label, "Claude Opus 5.5");
+        assert_eq!(items[1].remaining_percent, 90.0);
         assert_eq!(
-            items[1]["modelIds"],
-            json!(["claude-opus-5-5-high", "claude-opus-5-5-low"])
+            items[1].model_ids,
+            vec![
+                "claude-opus-5-5-high".to_string(),
+                "claude-opus-5-5-low".to_string(),
+            ]
         );
     }
 }

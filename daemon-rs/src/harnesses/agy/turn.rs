@@ -1,15 +1,16 @@
 //! Turn execution for the Antigravity harness: CLI arguments and stream-json event parsing.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::harnesses::turn::{
-    cumulative_delta, denied_from, session_ref_value, tool_output_text, truncate_chars,
-    union_interval_ms, value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline,
-    TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    cumulative_delta, denied_from, json_flag_present, session_ref_value, tool_output_text,
+    truncate_chars, union_interval_ms, value_as_u64, GenerationSample, PreparedTurn,
+    SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
+use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
 use crate::util::{
-    block_separator, is_finite_number, js_round, js_str, js_truthy, json_pretty, now_ms, rand_hex,
+    block_separator, is_finite_number, json_pretty, json_scalar_string, now_ms, rand_hex,
     summarize_tool_input, BlockBreaks,
 };
 
@@ -42,24 +43,17 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
             args.push("auto".to_string());
         }
     }
-    let session = tab.get("sessionRef").cloned().filter(|v| !v.is_null());
+    let session = tab.session_ref.clone();
     let resume_val = session
         .as_ref()
-        .and_then(Value::as_object)
-        .filter(|o| o.get("kind").and_then(Value::as_str) == Some("agy"))
-        .and_then(|o| o.get("value").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+        .filter(|s| s.kind == "agy" && !s.value.is_empty())
+        .map(|s| s.value.clone());
     let is_resume = resume_val.is_some();
     if let Some(ref conv) = resume_val {
         args.push("--conversation".to_string());
         args.push(conv.clone());
     }
-    if let Some(model) = tab
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
         args.push("--model".to_string());
         args.push(model.to_string());
     }
@@ -106,7 +100,7 @@ struct AgyStepUsage {
 }
 
 struct AgyTurn {
-    session_ref: Option<Value>,
+    session_ref: Option<AgentSessionRef>,
     is_resume: bool,
     prior_session_usage: Option<SessionUsageBaseline>,
     started_at: i64,
@@ -116,7 +110,7 @@ struct AgyTurn {
     saw_text: bool,
     text_step: Option<Value>,
     think_step: Option<Value>,
-    denied: Vec<Value>,
+    denied: Vec<DeniedAction>,
     tool_starts: HashMap<String, i64>,
     tool_intervals: Vec<(i64, i64)>,
     breaks: BlockBreaks,
@@ -128,12 +122,10 @@ fn parse_agy_usage(
     duration_ms_override: Option<&Value>,
     cost_override: Option<&Value>,
 ) -> Option<AgyStepUsage> {
-    let u = raw_usage
-        .filter(|v| js_truthy(v))
-        .and_then(Value::as_object)?;
+    let u = raw_usage.and_then(Value::as_object)?;
     let duration_ms = duration_seconds
         .and_then(is_finite_number)
-        .and_then(|d| (d >= 0.0).then(|| js_round(d * 1000.0) as u64))
+        .and_then(|d| (d >= 0.0).then(|| (d * 1000.0).round() as u64))
         .or_else(|| value_as_u64(duration_ms_override))
         .or_else(|| value_as_u64(u.get("duration_ms")));
     let cost_usd = cost_override
@@ -174,12 +166,7 @@ impl TurnParser for AgyTurn {
         let ev: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(_) => {
-                let has_prev = !sink
-                    .message()
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .is_empty();
+                let has_prev = !sink.message().text.is_empty();
                 let delta = if has_prev {
                     format!("\n{trimmed}")
                 } else {
@@ -249,11 +236,7 @@ impl TurnParser for AgyTurn {
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.think_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
-                                let existing = sink
-                                    .message()
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
+                                let existing = sink.message().thinking.clone();
                                 block_separator(existing.as_deref())
                             } else {
                                 ""
@@ -281,12 +264,8 @@ impl TurnParser for AgyTurn {
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.text_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
-                                let existing = sink
-                                    .message()
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
-                                block_separator(existing.as_deref())
+                                let existing = sink.message().text.clone();
+                                block_separator(Some(existing.as_str()))
                             } else {
                                 ""
                             }
@@ -301,10 +280,13 @@ impl TurnParser for AgyTurn {
                         step.get("duration_ms"),
                         None,
                     ) {
-                        let key = step_idx.as_ref().map(js_str).unwrap_or_else(|| {
-                            self.synthetic_step_seq += 1;
-                            format!("__anon_{}", self.synthetic_step_seq)
-                        });
+                        let key = step_idx
+                            .as_ref()
+                            .map(json_scalar_string)
+                            .unwrap_or_else(|| {
+                                self.synthetic_step_seq += 1;
+                                format!("__anon_{}", self.synthetic_step_seq)
+                            });
                         self.step_usages.insert(key, u);
                     }
                     return;
@@ -323,11 +305,7 @@ impl TurnParser for AgyTurn {
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.think_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
-                                let existing = sink
-                                    .message()
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
+                                let existing = sink.message().thinking.clone();
                                 block_separator(existing.as_deref())
                             } else {
                                 ""
@@ -351,16 +329,16 @@ impl TurnParser for AgyTurn {
                         .or_else(|| step.get("tool_use_id"))
                         .or_else(|| tool_info.get("id"))
                         .filter(|v| !v.is_null())
-                        .map(js_str)
+                        .map(json_scalar_string)
                         .unwrap_or_else(|| match &step_idx {
-                            Some(idx) => format!("agy_step_{}", js_str(idx)),
+                            Some(idx) => format!("agy_step_{}", json_scalar_string(idx)),
                             None => format!("tool_{}", rand_hex(4)),
                         });
                     let name = step
                         .get("tool_name")
                         .or_else(|| tool_info.get("name"))
                         .filter(|v| !v.is_null())
-                        .map(js_str)
+                        .map(json_scalar_string)
                         .unwrap_or_else(|| "Tool".to_string());
                     let params = tool_info
                         .get("parameters")
@@ -379,28 +357,23 @@ impl TurnParser for AgyTurn {
                         } else {
                             existing
                                 .as_ref()
-                                .and_then(|e| e.get("inputSummary").and_then(Value::as_str))
-                                .unwrap_or("")
-                                .to_string()
+                                .map(|e| e.input_summary.clone())
+                                .unwrap_or_default()
                         };
                         let input_json = params
                             .filter(|v| !v.is_null())
-                            .map(|v| Value::String(json_pretty(v)))
-                            .or_else(|| existing.as_ref().and_then(|e| e.get("inputJson").cloned()))
-                            .unwrap_or(Value::Null);
-                        let output = existing
-                            .as_ref()
-                            .and_then(|e| e.get("output").cloned())
-                            .unwrap_or(Value::Null);
-                        sink.upsert_tool_call(json!({
-                            "id": tool_id,
-                            "name": name,
-                            "inputSummary": input_summary,
-                            "inputJson": input_json,
-                            "output": output,
-                            "status": "running",
-                            "durationMs": Value::Null,
-                        }));
+                            .map(json_pretty)
+                            .or_else(|| existing.as_ref().and_then(|e| e.input_json.clone()));
+                        let output = existing.and_then(|e| e.output);
+                        sink.upsert_tool_call(ToolCallItem {
+                            id: tool_id,
+                            name,
+                            input_summary,
+                            input_json,
+                            output,
+                            status: "running".to_string(),
+                            duration_ms: None,
+                        });
                     } else {
                         let raw_out = tool_info
                             .get("output")
@@ -417,55 +390,45 @@ impl TurnParser for AgyTurn {
                                 Some(truncate_chars(&json_pretty(v), MAX_TOOL_OUTPUT))
                             }
                         });
-                        let is_denied = step_state == "DENIED"
-                            || tool_info.get("denied").map(js_truthy).unwrap_or(false);
+                        let is_denied =
+                            step_state == "DENIED" || json_flag_present(tool_info.get("denied"));
                         let is_err = !is_denied
                             && (matches!(step_state.as_str(), "ERROR" | "FAILED")
-                                || tool_info.get("is_error").map(js_truthy).unwrap_or(false)
-                                || tool_info.get("error").map(js_truthy).unwrap_or(false));
+                                || json_flag_present(tool_info.get("is_error"))
+                                || json_flag_present(tool_info.get("error")));
                         let end = now_ms();
                         let reported_ms = step
                             .get("duration_seconds")
                             .and_then(is_finite_number)
-                            .map(|d| js_round(d * 1000.0));
+                            .map(|d| (d * 1000.0).round() as i64);
                         let tracked_start = self.tool_starts.remove(&tool_id);
                         if let Some(s) = tracked_start {
                             self.tool_intervals.push((s, end));
                         } else if let Some(ms) = reported_ms.filter(|&m| m > 0) {
                             self.tool_intervals.push((end.saturating_sub(ms), end));
                         }
-                        let dur = reported_ms
-                            .map(|ms| json!(ms))
-                            .or_else(|| tracked_start.map(|s| json!(end - s)))
-                            .unwrap_or(Value::Null);
+                        let dur = reported_ms.or_else(|| tracked_start.map(|s| end - s));
                         if is_denied {
-                            self.denied.push(json!({
-                                    "action": name,
-                                    "displayName": name,
-                                    "detail": if summary.is_empty() { Value::Null } else { json!(summary) },
-                                }));
+                            self.denied.push(DeniedAction {
+                                action: name.clone(),
+                                display_name: name.clone(),
+                                detail: if summary.is_empty() {
+                                    None
+                                } else {
+                                    Some(summary.clone())
+                                },
+                            });
                         }
-                        let final_name = existing
-                            .as_ref()
-                            .and_then(|e| e.get("name").and_then(Value::as_str))
-                            .unwrap_or(&name)
-                            .to_string();
+                        let final_name = existing.as_ref().map(|e| e.name.clone()).unwrap_or(name);
                         let final_summary = existing
                             .as_ref()
-                            .and_then(|e| e.get("inputSummary").and_then(Value::as_str))
+                            .map(|e| e.input_summary.as_str())
                             .filter(|s| !s.is_empty())
-                            .unwrap_or(&summary)
-                            .to_string();
+                            .map(str::to_string)
+                            .unwrap_or(summary);
                         let final_input_json = existing
-                            .as_ref()
-                            .and_then(|e| e.get("inputJson").cloned())
-                            .filter(|v| !v.is_null())
-                            .or_else(|| {
-                                params
-                                    .filter(|v| !v.is_null())
-                                    .map(|v| json!(json_pretty(v)))
-                            })
-                            .unwrap_or(Value::Null);
+                            .and_then(|e| e.input_json)
+                            .or_else(|| params.filter(|v| !v.is_null()).map(json_pretty));
                         let status_str = if is_denied {
                             "denied"
                         } else if is_err {
@@ -473,15 +436,15 @@ impl TurnParser for AgyTurn {
                         } else {
                             "done"
                         };
-                        sink.upsert_tool_call(json!({
-                            "id": tool_id,
-                            "name": final_name,
-                            "inputSummary": final_summary,
-                            "inputJson": final_input_json,
-                            "output": out_text,
-                            "status": status_str,
-                            "durationMs": dur,
-                        }));
+                        sink.upsert_tool_call(ToolCallItem {
+                            id: tool_id,
+                            name: final_name,
+                            input_summary: final_summary,
+                            input_json: final_input_json,
+                            output: out_text,
+                            status: status_str.to_string(),
+                            duration_ms: dur,
+                        });
                         sink.set_status_detail("Antigravity is thinking…");
                     }
                 }
@@ -498,13 +461,7 @@ impl TurnParser for AgyTurn {
                     sink.persist_session_ref(&mut self.session_ref, "agy", cid);
                 }
                 let response_text = res.get("response").and_then(Value::as_str).unwrap_or("");
-                let cur_empty = sink
-                    .message()
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .is_empty();
+                let cur_empty = sink.message().text.trim().is_empty();
                 if !response_text.trim().is_empty() && cur_empty {
                     self.saw_text = true;
                     sink.emit_delta(Some(response_text.to_string()), None, false);
@@ -520,24 +477,21 @@ impl TurnParser for AgyTurn {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    sink.message()
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("error".into(), json!(err_s));
+                    sink.message().error = Some(err_s.to_string());
                 } else if matches!(res_status.as_str(), "ERROR" | "FAILED") {
                     let mut m = sink.message();
-                    if m.get("error").map(Value::is_null).unwrap_or(true) {
+                    if m.error.is_none() {
                         let msg_err = if !response_text.trim().is_empty() {
                             response_text.trim().to_string()
                         } else {
                             format!(
                                 "Antigravity finished with status {}",
-                                res.get("status").map(js_str).unwrap_or_default()
+                                res.get("status")
+                                    .map(json_scalar_string)
+                                    .unwrap_or_default()
                             )
                         };
-                        m.as_object_mut()
-                            .unwrap()
-                            .insert("error".into(), json!(msg_err));
+                        m.error = Some(msg_err);
                     }
                 }
                 if let Some(u) = parse_agy_usage(
@@ -596,12 +550,8 @@ impl TurnParser for AgyTurn {
                             if let Some(t) = d.get("text").and_then(Value::as_str) {
                                 self.saw_text = true;
                                 if !t.is_empty() {
-                                    let existing = sink
-                                        .message()
-                                        .get("text")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_string);
-                                    let sep = self.breaks.take_text(existing.as_deref());
+                                    let existing = sink.message().text.clone();
+                                    let sep = self.breaks.take_text(Some(existing.as_str()));
                                     sink.emit_delta(Some(format!("{sep}{t}")), None, false);
                                 }
                             }
@@ -611,11 +561,7 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink
-                                    .message()
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
+                                let existing = sink.message().thinking.clone();
                                 let sep = self.breaks.take_thinking(existing.as_deref());
                                 sink.emit_delta(None, Some(format!("{sep}{t}")), false);
                             }
@@ -642,11 +588,7 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink
-                                    .message()
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
+                                let existing = sink.message().thinking.clone();
                                 if !existing.as_deref().map(|e| e.contains(th)).unwrap_or(false) {
                                     let sep = block_separator(existing.as_deref());
                                     sink.emit_delta(None, Some(format!("{sep}{th}")), false);
@@ -659,12 +601,8 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink
-                                    .message()
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
-                                let sep = block_separator(existing.as_deref());
+                                let existing = sink.message().text.clone();
+                                let sep = block_separator(Some(existing.as_str()));
                                 sink.emit_delta(Some(format!("{sep}{t}")), None, false);
                             }
                         }
@@ -716,7 +654,7 @@ impl TurnParser for AgyTurn {
                     .get("tool_use_id")
                     .or_else(|| b.get("id"))
                     .filter(|v| !v.is_null())
-                    .map(js_str)
+                    .map(json_scalar_string)
                     .unwrap_or_default();
                 if tool_id.is_empty() {
                     continue;
@@ -728,61 +666,47 @@ impl TurnParser for AgyTurn {
                         .or_else(|| b.get("result")),
                 )
                 .map(|s| truncate_chars(&s, MAX_TOOL_OUTPUT));
-                let is_err = b.get("is_error").map(js_truthy).unwrap_or(false)
-                    || b.get("error").map(js_truthy).unwrap_or(false);
+                let is_err =
+                    json_flag_present(b.get("is_error")) || json_flag_present(b.get("error"));
                 let end = now_ms();
                 let dur = self.tool_starts.remove(&tool_id).map(|s| {
                     self.tool_intervals.push((s, end));
-                    json!(end - s)
+                    end - s
                 });
                 let name = existing
                     .as_ref()
-                    .and_then(|e| e.get("name").and_then(Value::as_str))
-                    .map(str::to_string)
+                    .map(|e| e.name.clone())
                     .unwrap_or_else(|| {
                         b.get("name")
-                            .map(js_str)
+                            .map(json_scalar_string)
                             .unwrap_or_else(|| "Tool".to_string())
                     });
                 let input_summary = existing
                     .as_ref()
-                    .and_then(|e| e.get("inputSummary").and_then(Value::as_str))
-                    .unwrap_or("")
-                    .to_string();
-                let input_json = existing
-                    .as_ref()
-                    .and_then(|e| e.get("inputJson").cloned())
-                    .unwrap_or(Value::Null);
-                sink.upsert_tool_call(json!({
-                    "id": tool_id,
-                    "name": name,
-                    "inputSummary": input_summary,
-                    "inputJson": input_json,
-                    "output": out_text,
-                    "status": if is_err { "error" } else { "done" },
-                    "durationMs": dur,
-                }));
+                    .map(|e| e.input_summary.clone())
+                    .unwrap_or_default();
+                let input_json = existing.and_then(|e| e.input_json);
+                sink.upsert_tool_call(ToolCallItem {
+                    id: tool_id,
+                    name,
+                    input_summary,
+                    input_json,
+                    output: out_text,
+                    status: if is_err { "error" } else { "done" }.to_string(),
+                    duration_ms: dur,
+                });
             }
             return;
         }
 
         if ev_type == "result" {
             if let Some(res_val) = obj.get("result").and_then(Value::as_str) {
-                let cur_empty = sink
-                    .message()
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .is_empty();
+                let cur_empty = sink.message().text.trim().is_empty();
                 if !res_val.is_empty() && cur_empty {
                     sink.emit_delta(Some(res_val.to_string()), None, false);
                 }
-                if obj.get("is_error").map(js_truthy).unwrap_or(false) {
-                    sink.message()
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("error".into(), json!(res_val));
+                if json_flag_present(obj.get("is_error")) {
+                    sink.message().error = Some(res_val.to_string());
                 }
             }
             if let Some(u) = parse_agy_usage(
@@ -852,13 +776,13 @@ impl TurnParser for AgyTurn {
                 output_tokens: gen_tokens,
                 duration_ms: gen_duration_ms,
             });
-            let usage = Some(json!({
-                "inputTokens": turn_in,
-                "outputTokens": turn_out,
-                "thinkingTokens": turn_think,
-                "costUsd": turn_cost,
-                "durationMs": Value::Null,
-            }));
+            let usage = Some(UsageStats {
+                input_tokens: turn_in,
+                output_tokens: turn_out,
+                thinking_tokens: turn_think,
+                cost_usd: turn_cost,
+                duration_ms: None,
+            });
             let updated_baseline = session_id.and_then(|sid| {
                 self.result_usage.as_ref().map(|raw| SessionUsageBaseline {
                     session_id: sid,
@@ -892,13 +816,13 @@ impl TurnParser for AgyTurn {
             } else {
                 raw.duration_ms
             };
-            let usage = Some(json!({
-                "inputTokens": turn_in,
-                "outputTokens": turn_out,
-                "thinkingTokens": turn_think,
-                "costUsd": raw.cost_usd,
-                "durationMs": turn_dur_ms,
-            }));
+            let usage = Some(UsageStats {
+                input_tokens: turn_in,
+                output_tokens: turn_out,
+                thinking_tokens: turn_think,
+                cost_usd: raw.cost_usd,
+                duration_ms: turn_dur_ms.map(|d| d as i64),
+            });
             let throughput = if baseline_clean {
                 turn_out
                     .filter(|&tokens| tokens > 0)
@@ -948,11 +872,11 @@ impl TurnParser for AgyTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harnesses::turn::{test_request, TestTurnEnv};
+    use crate::harnesses::turn::{test_request, test_tab, TestTurnEnv};
 
     #[test]
     fn new_session_sends_system_prompt_in_the_print_argument() {
-        let turn = prepare_turn(test_request(json!({ "id": "tab_test" }), "default", false));
+        let turn = prepare_turn(test_request(test_tab(None, None), "default", false));
         assert_eq!(
             turn.args,
             [
@@ -967,11 +891,7 @@ mod tests {
 
     #[test]
     fn resume_passes_the_conversation_and_skips_an_unchanged_system_prompt() {
-        let tab = json!({
-            "id": "tab_test",
-            "model": "gemini-x",
-            "sessionRef": { "kind": "agy", "value": "conv-1" },
-        });
+        let tab = test_tab(Some("gemini-x"), Some(("agy", "conv-1")));
         let turn = prepare_turn(test_request(tab.clone(), "plan", false));
         assert_eq!(
             turn.args,
@@ -999,10 +919,7 @@ mod tests {
     #[test]
     fn sums_per_step_agent_response_usage_and_ignores_cumulative_result() {
         let env = TestTurnEnv::new("agy");
-        let tab = json!({
-            "id": "tab_test",
-            "sessionRef": { "kind": "agy", "value": "conv-1" },
-        });
+        let tab = test_tab(None, Some(("agy", "conv-1")));
         let mut turn = prepare_turn(test_request(tab, "full-access", false));
         // Step 6 (first LLM call in resumed turn 2) updates twice with same step_index; deduplicated.
         turn.parser.handle_line(
@@ -1030,11 +947,11 @@ mod tests {
         );
         let outcome = turn.parser.finish();
         let usage = outcome.usage.expect("usage");
-        assert_eq!(usage["inputTokens"], 7000);
-        assert_eq!(usage["outputTokens"], 500);
-        assert_eq!(usage["thinkingTokens"], 300);
+        assert_eq!(usage.input_tokens, Some(7000));
+        assert_eq!(usage.output_tokens, Some(500));
+        assert_eq!(usage.thinking_tokens, Some(300));
         // durationMs left null so runner fills per-turn wall time instead of 3600s conversation age.
-        assert!(usage["durationMs"].is_null());
+        assert_eq!(usage.duration_ms, None);
         assert_eq!(
             outcome.throughput,
             Some(GenerationSample {
@@ -1050,10 +967,7 @@ mod tests {
     #[test]
     fn fallback_result_only_subtracts_prior_session_baseline() {
         let env = TestTurnEnv::new("agy");
-        let tab = json!({
-            "id": "tab_test",
-            "sessionRef": { "kind": "agy", "value": "conv-1" },
-        });
+        let tab = test_tab(None, Some(("agy", "conv-1")));
         let mut req = test_request(tab, "full-access", false);
         req.prior_session_usage = Some(SessionUsageBaseline {
             session_id: "conv-1".to_string(),
@@ -1069,9 +983,9 @@ mod tests {
         );
         let outcome = turn.parser.finish();
         let usage = outcome.usage.expect("usage");
-        assert_eq!(usage["inputTokens"], 400);
-        assert_eq!(usage["outputTokens"], 60);
-        assert_eq!(usage["thinkingTokens"], 30);
-        assert!(usage["durationMs"].is_null());
+        assert_eq!(usage.input_tokens, Some(400));
+        assert_eq!(usage.output_tokens, Some(60));
+        assert_eq!(usage.thinking_tokens, Some(30));
+        assert_eq!(usage.duration_ms, None);
     }
 }

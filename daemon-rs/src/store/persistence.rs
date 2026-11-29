@@ -1,16 +1,21 @@
-use super::{
-    prune_closed_tabs_locked, tab_with_disk_state, StoreInner, SAVE_DEBOUNCE,
-    WORKSPACE_SCHEMA_VERSION,
-};
+use super::{prune_closed_tabs_locked, StoreInner, SAVE_DEBOUNCE, WORKSPACE_SCHEMA_VERSION};
 use crate::config::{ensure_dir_0700, tab_dir_under};
 use crate::log::log_error;
+use crate::protocol::PersistedTab;
 use crate::util::{lock_or_recover, now_ms};
-use serde_json::{json, Value};
+use serde::Serialize;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceFile<'a> {
+    schema_version: u32,
+    active_tab_id: Option<&'a str>,
+}
 
 pub(super) enum SaveRequest {
     Scheduled,
@@ -121,14 +126,15 @@ impl StoreFiles {
             write(path, bytes, 0o600)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
         };
-        let write_json = |path: &Path, value: &Value| {
-            let mut bytes = serde_json::to_vec_pretty(value)?;
-            bytes.push(b'\n');
-            write_file(path, &bytes)
-        };
         let mut first_error = None;
         if let Some((revision, samples)) = throughput {
-            match write_json(&self.throughput_path(), &json!(samples)) {
+            let write_res = serde_json::to_vec_pretty(&samples)
+                .map_err(io::Error::from)
+                .and_then(|mut bytes| {
+                    bytes.push(b'\n');
+                    write_file(&self.throughput_path(), &bytes)
+                });
+            match write_res {
                 Ok(()) => {
                     let mut inner = lock_or_recover(state);
                     if inner.throughput_revision == Some(revision) {
@@ -145,9 +151,12 @@ impl StoreFiles {
                 });
                 continue;
             };
-            match ensure_dir_0700(&dir)
-                .and_then(|()| write_json(&dir.join("messages.json"), &Value::Array(history)))
-            {
+            let write_res = ensure_dir_0700(&dir).and_then(|()| {
+                let mut bytes = serde_json::to_vec_pretty(&history)?;
+                bytes.push(b'\n');
+                write_file(&dir.join("messages.json"), &bytes)
+            });
+            match write_res {
                 Ok(()) => {
                     let mut inner = lock_or_recover(state);
                     if inner.dirty_message_tabs.get(&id) == Some(&revision) {
@@ -161,16 +170,34 @@ impl StoreFiles {
         }
 
         if let Some((revision, active, tabs, closed)) = index {
-            write_json(
-                &self.workspace_path(),
-                &json!({"schemaVersion": WORKSPACE_SCHEMA_VERSION, "activeTabId": active}),
-            )?;
+            let mut ws_bytes = serde_json::to_vec_pretty(&WorkspaceFile {
+                schema_version: WORKSPACE_SCHEMA_VERSION,
+                active_tab_id: active.as_deref(),
+            })?;
+            ws_bytes.push(b'\n');
+            write_file(&self.workspace_path(), &ws_bytes)?;
+
             let mut lines = Vec::new();
-            for (group, status) in [(tabs, "open"), (closed, "closed")] {
-                for tab in group {
-                    serde_json::to_writer(&mut lines, &tab_with_disk_state(&tab, status))?;
-                    lines.push(b'\n');
-                }
+            for mut tab in tabs {
+                tab.closed_at = None;
+                serde_json::to_writer(
+                    &mut lines,
+                    &PersistedTab {
+                        state: "open",
+                        tab: &tab,
+                    },
+                )?;
+                lines.push(b'\n');
+            }
+            for tab in &closed {
+                serde_json::to_writer(
+                    &mut lines,
+                    &PersistedTab {
+                        state: "closed",
+                        tab,
+                    },
+                )?;
+                lines.push(b'\n');
             }
             write_file(&self.index_path(), &lines)?;
             let mut inner = lock_or_recover(state);

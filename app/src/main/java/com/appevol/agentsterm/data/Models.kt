@@ -596,9 +596,9 @@ data class ModelThroughput(
 
 @JsonClass(generateAdapter = true)
 data class UsageStats(
-    val inputTokens: Int? = null,
-    val outputTokens: Int? = null,
-    val thinkingTokens: Int? = null,
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
+    val thinkingTokens: Long? = null,
     val costUsd: Double? = null,
     val durationMs: Long? = null,
 )

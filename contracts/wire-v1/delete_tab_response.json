@@ -1,0 +1,49 @@
+{
+  "closedTab": {
+    "agent": "codex",
+    "closedAt": 1699999600000,
+    "createdAt": 1699999000000,
+    "cwd": "/home/dev/old",
+    "id": "tab_closed1",
+    "lastMessagePreview": "Done",
+    "model": "gpt-6.2-sol",
+    "permissionMode": "plan",
+    "queuedMessages": [],
+    "sessionRef": {
+      "kind": "codex",
+      "value": "thread-99"
+    },
+    "status": "done",
+    "statusDetail": "Task finished",
+    "systemPrompt": null,
+    "taskSummary": "Clean up build scripts",
+    "title": "Codex · old",
+    "unread": false,
+    "updatedAt": 1699999500000
+  },
+  "closedTabs": [
+    {
+      "agent": "codex",
+      "closedAt": 1699999600000,
+      "createdAt": 1699999000000,
+      "cwd": "/home/dev/old",
+      "id": "tab_closed1",
+      "lastMessagePreview": "Done",
+      "model": "gpt-6.2-sol",
+      "permissionMode": "plan",
+      "queuedMessages": [],
+      "sessionRef": {
+        "kind": "codex",
+        "value": "thread-99"
+      },
+      "status": "done",
+      "statusDetail": "Task finished",
+      "systemPrompt": null,
+      "taskSummary": "Clean up build scripts",
+      "title": "Codex · old",
+      "unread": false,
+      "updatedAt": 1699999500000
+    }
+  ],
+  "ok": true
+}

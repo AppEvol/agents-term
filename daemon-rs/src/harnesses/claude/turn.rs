@@ -1,14 +1,15 @@
 //! Turn execution for the Claude Code harness: CLI arguments and stream-json event parsing.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::harnesses::turn::{
-    denied_from, tool_output_text, truncate_chars, union_interval_ms, value_as_u64,
-    GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
+    denied_from, json_flag_present, tool_output_text, truncate_chars, union_interval_ms,
+    value_as_u64, GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
     MAX_TOOL_OUTPUT,
 };
-use crate::util::{block_separator, is_finite_number, js_truthy, now_ms, BlockBreaks};
+use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
+use crate::util::{block_separator, is_finite_number, now_ms, BlockBreaks};
 
 /// Builds the CLI arguments for one turn and the parser for its output.
 pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
@@ -44,22 +45,16 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
             args.push("default".to_string());
         }
     }
-    let session = tab.get("sessionRef").cloned().filter(|v| !v.is_null());
+    let session = tab.session_ref.clone();
     if let Some(sid) = session
         .as_ref()
-        .and_then(Value::as_object)
-        .filter(|o| o.get("kind").and_then(Value::as_str) == Some("claude"))
-        .and_then(|o| o.get("value").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
+        .filter(|s| s.kind == "claude" && !s.value.is_empty())
+        .map(|s| s.value.as_str())
     {
         args.push("--resume".to_string());
         args.push(sid.to_string());
     }
-    if let Some(model) = tab
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
         args.push("--model".to_string());
         args.push(model.to_string());
     }
@@ -105,10 +100,10 @@ fn add_opt_u64(acc: &mut Option<u64>, val: Option<u64>) {
 }
 
 struct ClaudeTurn {
-    session_ref: Option<Value>,
+    session_ref: Option<AgentSessionRef>,
     usage: ClaudeUsageAccum,
     saw_partial: bool,
-    denied: Vec<Value>,
+    denied: Vec<DeniedAction>,
     started_at: i64,
     tool_starts: HashMap<String, i64>,
     tool_intervals: Vec<(i64, i64)>,
@@ -140,8 +135,8 @@ impl TurnParser for ClaudeTurn {
                 .filter(|s| !s.is_empty())
             {
                 let mut message = sink.message();
-                if message["model"].is_null() {
-                    message["model"] = json!(model);
+                if message.model.is_none() {
+                    message.model = Some(model.to_string());
                 }
             }
         }
@@ -162,12 +157,8 @@ impl TurnParser for ClaudeTurn {
                             if let Some(t) = d.get("text").and_then(Value::as_str) {
                                 self.saw_partial = true;
                                 if !t.is_empty() {
-                                    let existing = sink
-                                        .message()
-                                        .get("text")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_string);
-                                    let sep = self.breaks.take_text(existing.as_deref());
+                                    let existing = sink.message().text.clone();
+                                    let sep = self.breaks.take_text(Some(existing.as_str()));
                                     sink.emit_delta(Some(format!("{sep}{t}")), None, false);
                                 }
                             }
@@ -177,11 +168,7 @@ impl TurnParser for ClaudeTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink
-                                    .message()
-                                    .get("thinking")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
+                                let existing = sink.message().thinking.clone();
                                 let sep = self.breaks.take_thinking(existing.as_deref());
                                 sink.emit_delta(None, Some(format!("{sep}{t}")), false);
                             }
@@ -213,12 +200,8 @@ impl TurnParser for ClaudeTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink
-                                    .message()
-                                    .get("text")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
-                                let sep = block_separator(existing.as_deref());
+                                let existing = sink.message().text.clone();
+                                let sep = block_separator(Some(existing.as_str()));
                                 sink.emit_delta(Some(format!("{sep}{t}")), None, false);
                             }
                         }
@@ -243,40 +226,36 @@ impl TurnParser for ClaudeTurn {
                             let end = now_ms();
                             let dur = self.tool_starts.remove(tool_id).map(|s| {
                                 self.tool_intervals.push((s, end));
-                                json!(end - s)
+                                end - s
                             });
-                            let is_err = b.get("is_error").map(js_truthy).unwrap_or(false);
-                            sink.upsert_tool_call(json!({
-                                        "id": tool_id,
-                                        "name": existing.as_ref().and_then(|e| e.get("name").and_then(Value::as_str)).unwrap_or("Tool"),
-                                        "inputSummary": existing.as_ref().and_then(|e| e.get("inputSummary").and_then(Value::as_str)).unwrap_or(""),
-                                        "inputJson": existing.as_ref().and_then(|e| e.get("inputJson").cloned()).unwrap_or(Value::Null),
-                                        "output": out_text,
-                                        "status": if is_err { "error" } else { "done" },
-                                        "durationMs": dur,
-                                    }),
-                                );
+                            let is_err = json_flag_present(b.get("is_error"));
+                            sink.upsert_tool_call(ToolCallItem {
+                                id: tool_id.to_string(),
+                                name: existing
+                                    .as_ref()
+                                    .map(|e| e.name.clone())
+                                    .unwrap_or_else(|| "Tool".to_string()),
+                                input_summary: existing
+                                    .as_ref()
+                                    .map(|e| e.input_summary.clone())
+                                    .unwrap_or_default(),
+                                input_json: existing.and_then(|e| e.input_json),
+                                output: out_text,
+                                status: if is_err { "error" } else { "done" }.to_string(),
+                                duration_ms: dur,
+                            });
                         }
                     }
                 }
             }
         } else if ev_type == "result" {
             if let Some(res_val) = obj.get("result").and_then(Value::as_str) {
-                let cur_empty = sink
-                    .message()
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .is_empty();
+                let cur_empty = sink.message().text.trim().is_empty();
                 if !res_val.is_empty() && cur_empty {
                     sink.emit_delta(Some(res_val.to_string()), None, false);
                 }
-                if obj.get("is_error").map(js_truthy).unwrap_or(false) {
-                    sink.message()
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("error".into(), json!(res_val));
+                if json_flag_present(obj.get("is_error")) {
+                    sink.message().error = Some(res_val.to_string());
                 }
             }
             if let Some(u) = obj.get("usage").and_then(Value::as_object) {
@@ -327,14 +306,12 @@ impl TurnParser for ClaudeTurn {
             self.tool_intervals.push((start, finished_at));
         }
 
-        let usage = self.usage.seen_usage.then(|| {
-            json!({
-                "inputTokens": self.usage.input_tokens,
-                "outputTokens": self.usage.output_tokens,
-                "thinkingTokens": self.usage.thinking_tokens,
-                "costUsd": self.usage.cost_usd,
-                "durationMs": self.usage.duration_ms,
-            })
+        let usage = self.usage.seen_usage.then(|| UsageStats {
+            input_tokens: self.usage.input_tokens,
+            output_tokens: self.usage.output_tokens,
+            thinking_tokens: self.usage.thinking_tokens,
+            cost_usd: self.usage.cost_usd,
+            duration_ms: self.usage.duration_ms.map(|d| d as i64),
         });
 
         let throughput = self
@@ -371,15 +348,11 @@ impl TurnParser for ClaudeTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harnesses::turn::{test_request, TestTurnEnv};
+    use crate::harnesses::turn::{test_request, test_tab, TestTurnEnv};
 
     #[test]
     fn new_session_arguments() {
-        let turn = prepare_turn(test_request(
-            json!({ "id": "tab_test" }),
-            "accept-edits",
-            false,
-        ));
+        let turn = prepare_turn(test_request(test_tab(None, None), "accept-edits", false));
         assert_eq!(
             turn.args,
             [
@@ -399,11 +372,7 @@ mod tests {
 
     #[test]
     fn resume_ignores_another_harness_session() {
-        let tab = json!({
-            "id": "tab_test",
-            "model": "opus",
-            "sessionRef": { "kind": "claude", "value": "sess-1" },
-        });
+        let tab = test_tab(Some("opus"), Some(("claude", "sess-1")));
         let turn = prepare_turn(test_request(tab, "full-access", false));
         assert_eq!(
             turn.args,
@@ -423,7 +392,7 @@ mod tests {
                 "SYS",
             ]
         );
-        let other = json!({ "id": "tab_test", "sessionRef": { "kind": "codex", "value": "t-1" } });
+        let other = test_tab(None, Some(("codex", "t-1")));
         let turn = prepare_turn(test_request(other, "default", false));
         assert!(!turn.args.iter().any(|a| a == "--resume"));
     }
@@ -431,11 +400,7 @@ mod tests {
     #[test]
     fn accumulates_multiple_results_and_uses_api_duration_for_throughput() {
         let env = TestTurnEnv::new("claude");
-        let mut turn = prepare_turn(test_request(
-            json!({ "id": "tab_test" }),
-            "full-access",
-            false,
-        ));
+        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
         // First sub-turn: 20 minutes wall time (mostly tools), 25s API time, 2000 output tokens.
         turn.parser.handle_line(
             r#"{"type":"result","session_id":"s1","duration_ms":1200000,"duration_api_ms":25000,"total_cost_usd":0.75,"usage":{"input_tokens":10,"output_tokens":2000,"output_tokens_details":{"thinking_tokens":400}}}"#,
@@ -449,11 +414,11 @@ mod tests {
         );
         let outcome = turn.parser.finish();
         let usage = outcome.usage.expect("usage");
-        assert_eq!(usage["inputTokens"], 16);
-        assert_eq!(usage["outputTokens"], 2240);
-        assert_eq!(usage["thinkingTokens"], 450);
-        assert_eq!(usage["costUsd"], 0.92);
-        assert_eq!(usage["durationMs"], 1_204_000);
+        assert_eq!(usage.input_tokens, Some(16));
+        assert_eq!(usage.output_tokens, Some(2240));
+        assert_eq!(usage.thinking_tokens, Some(450));
+        assert_eq!(usage.cost_usd, Some(0.92));
+        assert_eq!(usage.duration_ms, Some(1_204_000));
         assert_eq!(
             outcome.throughput,
             Some(GenerationSample {

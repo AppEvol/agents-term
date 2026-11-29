@@ -1,0 +1,23 @@
+{
+  "agent": "claude",
+  "error": null,
+  "fetchedAt": 1700000015000,
+  "items": [
+    {
+      "id": "5h",
+      "label": "5-hour window",
+      "modelIds": [
+        "sonnet"
+      ],
+      "modelPrefixes": [
+        "claude-"
+      ],
+      "remainingPercent": 76.5,
+      "resetsAt": "2026-11-29T05:00:00Z",
+      "resetsAtMs": 1700018000000,
+      "subtitle": "All models",
+      "usedPercent": 23.5
+    }
+  ],
+  "plan": "Max"
+}
