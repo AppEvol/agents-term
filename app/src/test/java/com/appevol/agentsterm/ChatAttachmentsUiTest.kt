@@ -37,6 +37,7 @@ import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,17 +47,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ChatAttachmentsUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val idleTab = TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+    private val idleTab =
+        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
     private val limits = AttachmentLimits()
 
     private val sent = mutableListOf<String>()
@@ -64,26 +64,32 @@ class ChatAttachmentsUiTest {
     private val attached = mutableListOf<Uri>()
     private val removed = mutableListOf<String>()
 
-    private fun thumbnail(): Bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+    private fun thumbnail(): Bitmap =
+        Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
 
     private fun pending(
         localId: String,
         state: PendingAttachmentState,
         error: String? = null,
-    ) = PendingAttachment(
-        localId = localId,
-        state = state,
-        thumbnail = thumbnail(),
-        uploaded = MessageAttachment(id = "att_$localId").takeIf { state == PendingAttachmentState.Ready },
-        error = error,
-    )
+    ) =
+        PendingAttachment(
+            localId = localId,
+            state = state,
+            thumbnail = thumbnail(),
+            uploaded =
+                MessageAttachment(id = "att_$localId").takeIf {
+                    state == PendingAttachmentState.Ready
+                },
+            error = error,
+        )
 
-    private fun composerAttachments(pending: List<PendingAttachment> = emptyList()) = ComposerAttachments(
-        limits = limits,
-        pending = pending,
-        onAttach = { attached += it },
-        onRemove = { removed += it },
-    )
+    private fun composerAttachments(pending: List<PendingAttachment> = emptyList()) =
+        ComposerAttachments(
+            limits = limits,
+            pending = pending,
+            onAttach = { attached += it },
+            onRemove = { removed += it },
+        )
 
     private fun setChat(
         tab: TabRecord = idleTab,
@@ -99,10 +105,11 @@ class ChatAttachmentsUiTest {
                         messages = messages,
                         isLoading = false,
                         isConnected = true,
-                        actions = ChatWorkspaceActions(
-                            onSendMessage = { sent += it },
-                            onForceInterrupt = { forced += it },
-                        ),
+                        actions =
+                            ChatWorkspaceActions(
+                                onSendMessage = { sent += it },
+                                onForceInterrupt = { forced += it },
+                            ),
                         attachments = attachments(),
                     )
                 }
@@ -141,16 +148,28 @@ class ChatAttachmentsUiTest {
                 listOf(
                     pending("a", PendingAttachmentState.Ready),
                     pending("b", PendingAttachmentState.Uploading),
-                    pending("c", PendingAttachmentState.Failed, error = "Images can be at most 8 MB"),
+                    pending(
+                        "c",
+                        PendingAttachmentState.Failed,
+                        error = "Images can be at most 8 MB",
+                    ),
                 ),
             )
         }
 
         composeRule.onNodeWithTag("pending_attachments_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("pending_attachment_a").assertContentDescriptionEquals("Attached image")
-        composeRule.onNodeWithTag("pending_attachment_b").assertContentDescriptionEquals("Uploading image")
-        composeRule.onNodeWithTag("pending_attachment_c").assertContentDescriptionEquals("Images can be at most 8 MB")
-        composeRule.onAllNodesWithTag("pending_attachment_progress", useUnmergedTree = true).assertCountEquals(1)
+        composeRule
+            .onNodeWithTag("pending_attachment_a")
+            .assertContentDescriptionEquals("Attached image")
+        composeRule
+            .onNodeWithTag("pending_attachment_b")
+            .assertContentDescriptionEquals("Uploading image")
+        composeRule
+            .onNodeWithTag("pending_attachment_c")
+            .assertContentDescriptionEquals("Images can be at most 8 MB")
+        composeRule
+            .onAllNodesWithTag("pending_attachment_progress", useUnmergedTree = true)
+            .assertCountEquals(1)
 
         composeRule.onNodeWithTag("remove_attachment_c").performClick()
         assertEquals(listOf("c"), removed)
@@ -176,7 +195,10 @@ class ChatAttachmentsUiTest {
         composeRule.onNodeWithTag("composer_input").assertTextEquals("What is this error?")
 
         // A failed upload leaves the text in place; the message can then go without the image.
-        pending = listOf(pending("a", PendingAttachmentState.Failed, error = "Image upload failed: offline"))
+        pending =
+            listOf(
+                pending("a", PendingAttachmentState.Failed, error = "Image upload failed: offline"),
+            )
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer_input").assertTextEquals("What is this error?")
         composeRule.onNodeWithTag("send_button").performClick()
@@ -189,9 +211,15 @@ class ChatAttachmentsUiTest {
             composerAttachments(listOf(pending("a", PendingAttachmentState.Ready)))
         }
 
-        composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule
+            .onNodeWithTag("send_button")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
 
-        assertEquals("The images travel with the interrupt; there is no text", listOf<String?>(null), forced)
+        assertEquals(
+            "The images travel with the interrupt; there is no text",
+            listOf<String?>(null),
+            forced,
+        )
     }
 
     @Test
@@ -199,11 +227,15 @@ class ChatAttachmentsUiTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val imageUri = Uri.parse("content://com.appevol.agentsterm.screenshots/shot_1.png")
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData("screenshot", arrayOf("image/png"), ClipData.Item(imageUri)))
+        clipboard.setPrimaryClip(
+            ClipData("screenshot", arrayOf("image/png"), ClipData.Item(imageUri)),
+        )
         setChat { composerAttachments() }
         composeRule.onNodeWithTag("composer_input").performTextInput("see: ")
 
-        composeRule.onNodeWithTag("composer_input").performSemanticsAction(SemanticsActions.PasteText)
+        composeRule
+            .onNodeWithTag("composer_input")
+            .performSemanticsAction(SemanticsActions.PasteText)
         composeRule.waitForIdle()
 
         assertEquals(listOf(imageUri), attached)
@@ -217,7 +249,9 @@ class ChatAttachmentsUiTest {
         clipboard.setPrimaryClip(ClipData.newPlainText("text", "pasted words"))
         setChat { composerAttachments() }
 
-        composeRule.onNodeWithTag("composer_input").performSemanticsAction(SemanticsActions.PasteText)
+        composeRule
+            .onNodeWithTag("composer_input")
+            .performSemanticsAction(SemanticsActions.PasteText)
         composeRule.waitForIdle()
 
         assertTrue(attached.isEmpty())
@@ -226,44 +260,61 @@ class ChatAttachmentsUiTest {
 
     @Test
     fun sentImagesShowInTheTranscriptAndOpenFullSize() {
-        val png = ByteArrayOutputStream().also {
-            Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
-                .apply { eraseColor(Color.BLUE) }
-                .compress(Bitmap.CompressFormat.PNG, 100, it)
-        }.toByteArray()
+        val png =
+            ByteArrayOutputStream()
+                .also {
+                    Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888)
+                        .apply { eraseColor(Color.BLUE) }
+                        .compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                .toByteArray()
         val downloads = mutableListOf<String>()
-        val images = AttachmentImageStore(
-            cacheDir = null,
-            ioDispatcher = Dispatchers.Unconfined,
-            download = { tabId, id ->
-                downloads += "$tabId/$id"
-                Result.success(png)
-            },
-        )
-        val messages = listOf(
-            ChatMessage(
-                id = "m1",
-                tabId = "tab_1",
-                role = "user",
-                text = "What is wrong in these?",
-                attachments = listOf(MessageAttachment(id = "att_1"), MessageAttachment(id = "att_2")),
-            ),
-            ChatMessage(id = "m2", tabId = "tab_1", role = "assistant", text = "The button overlaps the title."),
-            ChatMessage(
-                id = "m3",
-                tabId = "tab_1",
-                role = "user",
-                text = "",
-                attachments = listOf(MessageAttachment(id = "att_3")),
-            ),
-        )
+        val images =
+            AttachmentImageStore(
+                cacheDir = null,
+                ioDispatcher = Dispatchers.Unconfined,
+                download = { tabId, id ->
+                    downloads += "$tabId/$id"
+                    Result.success(png)
+                },
+            )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "m1",
+                    tabId = "tab_1",
+                    role = "user",
+                    text = "What is wrong in these?",
+                    attachments =
+                        listOf(MessageAttachment(id = "att_1"), MessageAttachment(id = "att_2")),
+                ),
+                ChatMessage(
+                    id = "m2",
+                    tabId = "tab_1",
+                    role = "assistant",
+                    text = "The button overlaps the title.",
+                ),
+                ChatMessage(
+                    id = "m3",
+                    tabId = "tab_1",
+                    role = "user",
+                    text = "",
+                    attachments = listOf(MessageAttachment(id = "att_3")),
+                ),
+            )
         setChat(messages = messages, images = images) { composerAttachments() }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("What is wrong in these?").assertIsDisplayed()
-        composeRule.onNodeWithTag("message_attachment_att_1").assertContentDescriptionEquals("Sent image 1 of 2")
-        composeRule.onNodeWithTag("message_attachment_att_2").assertContentDescriptionEquals("Sent image 2 of 2")
-        composeRule.onNodeWithTag("message_attachment_att_3").assertContentDescriptionEquals("Sent image 1 of 1")
+        composeRule
+            .onNodeWithTag("message_attachment_att_1")
+            .assertContentDescriptionEquals("Sent image 1 of 2")
+        composeRule
+            .onNodeWithTag("message_attachment_att_2")
+            .assertContentDescriptionEquals("Sent image 2 of 2")
+        composeRule
+            .onNodeWithTag("message_attachment_att_3")
+            .assertContentDescriptionEquals("Sent image 1 of 1")
         assertEquals(setOf("tab_1/att_1", "tab_1/att_2", "tab_1/att_3"), downloads.toSet())
 
         composeRule.onAllNodesWithTag("attachment_viewer").assertCountEquals(0)
@@ -278,31 +329,37 @@ class ChatAttachmentsUiTest {
 
     @Test
     fun viewerLoadsImageFromBackgroundIoDispatcher() {
-        val png = ByteArrayOutputStream().also {
-            Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888)
-                .apply { eraseColor(Color.GREEN) }
-                .compress(Bitmap.CompressFormat.PNG, 100, it)
-        }.toByteArray()
-        val images = AttachmentImageStore(
-            cacheDir = null,
-            ioDispatcher = Dispatchers.IO,
-            download = { _, _ -> Result.success(png) },
-        )
-        val messages = listOf(
-            ChatMessage(
-                id = "m1",
-                tabId = "tab_1",
-                role = "user",
-                text = "Background decode",
-                attachments = listOf(MessageAttachment(id = "att_bg")),
-            ),
-        )
+        val png =
+            ByteArrayOutputStream()
+                .also {
+                    Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888)
+                        .apply { eraseColor(Color.GREEN) }
+                        .compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                .toByteArray()
+        val images =
+            AttachmentImageStore(
+                cacheDir = null,
+                ioDispatcher = Dispatchers.IO,
+                download = { _, _ -> Result.success(png) },
+            )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "m1",
+                    tabId = "tab_1",
+                    role = "user",
+                    text = "Background decode",
+                    attachments = listOf(MessageAttachment(id = "att_bg")),
+                ),
+            )
         setChat(messages = messages, images = images) { composerAttachments() }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("message_attachment_att_bg").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithTag("attachment_viewer_image")
+            composeRule
+                .onAllNodesWithTag("attachment_viewer_image")
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .isNotEmpty()
         }
@@ -311,16 +368,24 @@ class ChatAttachmentsUiTest {
 
     @Test
     fun queuedMessagesShowHowManyImagesTheyCarry() {
-        val queued = listOf(
-            QueuedMessage(id = "q_1", text = "Check this layout", attachments = listOf(MessageAttachment(id = "att_1"))),
-            QueuedMessage(
-                id = "q_2",
-                text = "",
-                attachments = listOf(MessageAttachment(id = "att_2"), MessageAttachment(id = "att_3")),
-            ),
-            QueuedMessage(id = "q_3", text = "Plain follow-up"),
-        )
-        setChat(tab = idleTab.copy(status = "working", queuedMessages = queued)) { composerAttachments() }
+        val queued =
+            listOf(
+                QueuedMessage(
+                    id = "q_1",
+                    text = "Check this layout",
+                    attachments = listOf(MessageAttachment(id = "att_1")),
+                ),
+                QueuedMessage(
+                    id = "q_2",
+                    text = "",
+                    attachments =
+                        listOf(MessageAttachment(id = "att_2"), MessageAttachment(id = "att_3")),
+                ),
+                QueuedMessage(id = "q_3", text = "Plain follow-up"),
+            )
+        setChat(tab = idleTab.copy(status = "working", queuedMessages = queued)) {
+            composerAttachments()
+        }
 
         composeRule.onNodeWithText("Check this layout (1 image)").assertIsDisplayed()
         composeRule.onNodeWithText("2 images").assertIsDisplayed()

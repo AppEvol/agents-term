@@ -1,6 +1,6 @@
 # Detekt configuration, layered on top of detekt's defaults
 # (run with --build-upon-default-config). Only deviations are listed here.
-# Formatting and import order are ktlint's job (see .editorconfig).
+# Formatting, line wrapping, and import order are ktfmt's job (see scripts/static-checks.sh).
 
 naming:
   FunctionNaming:
@@ -17,8 +17,8 @@ style:
     # Compose UI code is full of literal dp/sp/alpha/colour values.
     active: false
   MaxLineLength:
-    maxLineLength: 140
-    excludeRawStrings: true
+    # Line wrapping (100 chars, AOSP/AndroidX style) is owned by ktfmt --kotlinlang-style.
+    active: false
   ReturnCount:
     # Early returns are idiomatic in the parsers and reducers here.
     active: false
@@ -29,9 +29,15 @@ style:
     ignoreAnnotated: ['Preview']
 
 complexity:
+  LargeClass:
+    # 100-char ktfmt wrapping adds ~15-25% physical lines; test suites are naturally large.
+    threshold: 700
+    excludes: ['**/test/**']
   LongMethod:
-    # Composables are declarative layout trees and naturally long.
+    # 100-char ktfmt wrapping adds ~15-25% physical lines; Composables and tests are naturally long.
+    threshold: 75
     ignoreAnnotated: ['Composable']
+    excludes: ['**/test/**']
   LongParameterList:
     ignoreAnnotated: ['Composable']
     ignoreDefaultParameters: true

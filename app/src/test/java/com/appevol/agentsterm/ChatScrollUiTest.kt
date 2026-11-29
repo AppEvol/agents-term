@@ -29,61 +29,79 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ChatScrollUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val testTab = TabRecord(
-        id = "tab_scroll",
-        title = "Antigravity · agents-term",
-        agent = "agy",
-        cwd = "/home/ned/projects/agents-term",
-        status = "idle",
-    )
+    private val testTab =
+        TabRecord(
+            id = "tab_scroll",
+            title = "Antigravity · agents-term",
+            agent = "agy",
+            cwd = "/home/ned/projects/agents-term",
+            status = "idle",
+        )
 
-    private fun longParagraphs(prefix: String, count: Int): String = (1..count).joinToString("\n\n") { idx ->
-        "$prefix paragraph $idx: Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt."
-    }
+    private fun longParagraphs(prefix: String, count: Int): String =
+        (1..count).joinToString("\n\n") { idx ->
+            "$prefix paragraph $idx: Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt."
+        }
 
     private fun scrollUp(times: Int, startFraction: Float = 0.25f, endFraction: Float = 0.85f) {
         repeat(times) {
             composeRule.onNodeWithTag("chat_message_list").performTouchInput {
-                swipeDown(startY = height * startFraction, endY = height * endFraction, durationMillis = 120)
+                swipeDown(
+                    startY = height * startFraction,
+                    endY = height * endFraction,
+                    durationMillis = 120,
+                )
             }
             composeRule.waitForIdle()
         }
     }
 
-    private fun streamingTurn(user: ChatMessage, text: String): List<ChatMessage> = listOf(
-        user,
-        ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = text, status = "streaming"),
-    )
+    private fun streamingTurn(user: ChatMessage, text: String): List<ChatMessage> =
+        listOf(
+            user,
+            ChatMessage(
+                id = "a1",
+                tabId = testTab.id,
+                role = "assistant",
+                text = text,
+                status = "streaming",
+            ),
+        )
 
-    private fun multiTurnConversation(): List<ChatMessage> = listOf(
-        ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "FIRST_USER_TURN_MARKER"),
-        ChatMessage(
-            id = "a1",
-            tabId = testTab.id,
-            role = "assistant",
-            text = longParagraphs("Turn 1", 12),
-            status = "complete",
-        ),
-        ChatMessage(id = "u2", tabId = testTab.id, role = "user", text = "Second question"),
-        ChatMessage(
-            id = "a2",
-            tabId = testTab.id,
-            role = "assistant",
-            text = longParagraphs("Turn 2", 12),
-            status = "complete",
-        ),
-        ChatMessage(id = "u3", tabId = testTab.id, role = "user", text = "Third question"),
-        ChatMessage(
-            id = "a3",
-            tabId = testTab.id,
-            role = "assistant",
-            text = "${longParagraphs("Turn 3", 12)}\n\nFINAL_BOTTOM_MARKER",
-            status = "complete",
-        ),
-    )
+    private fun multiTurnConversation(): List<ChatMessage> =
+        listOf(
+            ChatMessage(
+                id = "u1",
+                tabId = testTab.id,
+                role = "user",
+                text = "FIRST_USER_TURN_MARKER",
+            ),
+            ChatMessage(
+                id = "a1",
+                tabId = testTab.id,
+                role = "assistant",
+                text = longParagraphs("Turn 1", 12),
+                status = "complete",
+            ),
+            ChatMessage(id = "u2", tabId = testTab.id, role = "user", text = "Second question"),
+            ChatMessage(
+                id = "a2",
+                tabId = testTab.id,
+                role = "assistant",
+                text = longParagraphs("Turn 2", 12),
+                status = "complete",
+            ),
+            ChatMessage(id = "u3", tabId = testTab.id, role = "user", text = "Third question"),
+            ChatMessage(
+                id = "a3",
+                tabId = testTab.id,
+                role = "assistant",
+                text = "${longParagraphs("Turn 3", 12)}\n\nFINAL_BOTTOM_MARKER",
+                status = "complete",
+            ),
+        )
 
     @Test
     fun scrollToBottomFabAppearsWhenScrollingUpAfterStartingEmpty() {
@@ -126,7 +144,8 @@ class ChatScrollUiTest {
     @Test
     fun tallStreamingMessageStaysPinnedToBottomAndStopsYankingWhenUserScrollsUp() {
         var messages by mutableStateOf<List<ChatMessage>>(emptyList())
-        val baseUser = ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "FIRST_PROMPT_AT_TOP")
+        val baseUser =
+            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "FIRST_PROMPT_AT_TOP")
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -139,7 +158,8 @@ class ChatScrollUiTest {
             }
         }
 
-        val chunk1 = "TOP_OF_STREAM_MARKER\n\n${longParagraphs("Stream A", 18)}\n\nLIVE_TAIL_CHUNK_1"
+        val chunk1 =
+            "TOP_OF_STREAM_MARKER\n\n${longParagraphs("Stream A", 18)}\n\nLIVE_TAIL_CHUNK_1"
         messages = streamingTurn(baseUser, chunk1)
         composeRule.waitForIdle()
         // Tall streaming reply must stay pinned to its bottom, not yanked to its top.
@@ -179,16 +199,23 @@ class ChatScrollUiTest {
 
     @Test
     fun scrollingUpWithinSingleTallLastMessageShowsFabAndFabJumpsToBottom() {
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "Explain everything"),
-            ChatMessage(
-                id = "a1",
-                tabId = testTab.id,
-                role = "assistant",
-                text = "START_OF_TALL_MESSAGE\n\n${longParagraphs("Detail", 22)}\n\nEND_OF_TALL_MESSAGE",
-                status = "complete",
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "u1",
+                    tabId = testTab.id,
+                    role = "user",
+                    text = "Explain everything",
+                ),
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text =
+                        "START_OF_TALL_MESSAGE\n\n${longParagraphs("Detail", 22)}\n\nEND_OF_TALL_MESSAGE",
+                    status = "complete",
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -223,14 +250,22 @@ class ChatScrollUiTest {
 
     @Test
     fun manuallyScrollingBackToBottomHidesFabAndResumesAutoScroll() {
-        val baseUser = ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "Keep going")
+        val baseUser =
+            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "Keep going")
         var streamText = longParagraphs("Initial", 20) + "\n\nSTREAM_BEFORE_SCROLL"
-        var messages by mutableStateOf(
-            listOf(
-                baseUser,
-                ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = streamText, status = "streaming"),
-            ),
-        )
+        var messages by
+            mutableStateOf(
+                listOf(
+                    baseUser,
+                    ChatMessage(
+                        id = "a1",
+                        tabId = testTab.id,
+                        role = "assistant",
+                        text = streamText,
+                        status = "streaming",
+                    ),
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -266,10 +301,17 @@ class ChatScrollUiTest {
 
         // New streaming content should auto-scroll again.
         streamText = "$streamText\n\n${longParagraphs("More", 4)}\n\nRESUMED_STREAM_END"
-        messages = listOf(
-            baseUser,
-            ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = streamText, status = "streaming"),
-        )
+        messages =
+            listOf(
+                baseUser,
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text = streamText,
+                    status = "streaming",
+                ),
+            )
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("RESUMED_STREAM_END", substring = true).assertIsDisplayed()
@@ -287,16 +329,19 @@ class ChatScrollUiTest {
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onSendMessage = { text ->
-                            messages = messages + ChatMessage(
-                                id = "u_new",
-                                tabId = testTab.id,
-                                role = "user",
-                                text = text,
-                            )
-                        },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendMessage = { text ->
+                                messages =
+                                    messages +
+                                        ChatMessage(
+                                            id = "u_new",
+                                            tabId = testTab.id,
+                                            role = "user",
+                                            text = text,
+                                        )
+                            },
+                        ),
                 )
             }
         }
@@ -318,7 +363,12 @@ class ChatScrollUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("NEW_SENT_PROMPT_MARKER").assertIsDisplayed()
-        assertTrue(composeRule.onAllNodesWithText("NEW_SENT_PROMPT_MARKER").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(
+            composeRule
+                .onAllNodesWithText("NEW_SENT_PROMPT_MARKER")
+                .fetchSemanticsNodes()
+                .isNotEmpty(),
+        )
         composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 }

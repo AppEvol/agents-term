@@ -37,14 +37,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 
-/** True inside the confirm slot of a [ThemedAlertDialog]: buttons there are the dialog's default. */
+/**
+ * True inside the confirm slot of a [ThemedAlertDialog]: buttons there are the dialog's default.
+ */
 internal val LocalIsDefaultButton = compositionLocalOf { false }
 
 private val LunaWindowShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
 
 /**
- * A dialog with a title, a body and its buttons. In the XP look it is a small window: a blue
- * title bar with a red close button, over a beige body.
+ * A dialog with a title, a body and its buttons. In the XP look it is a small window: a blue title
+ * bar with a red close button, over a beige body.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -68,43 +70,46 @@ fun ThemedAlertDialog(
     val titleBar = AppTheme.chrome.titleBar
     BasicAlertDialog(onDismissRequest = onDismissRequest) {
         Column(
-            modifier = Modifier
-                .widthIn(min = 280.dp, max = 560.dp)
-                .shadow(12.dp, LunaWindowShape)
-                .clip(LunaWindowShape)
-                .background(LunaWindowFrame)
-                .border(1.dp, LunaWindowFrameEdge, LunaWindowShape),
+            modifier =
+                Modifier.widthIn(min = 280.dp, max = 560.dp)
+                    .shadow(12.dp, LunaWindowShape)
+                    .clip(LunaWindowShape)
+                    .background(LunaWindowFrame)
+                    .border(1.dp, LunaWindowFrameEdge, LunaWindowShape),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .barBackground(titleBar)
-                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .barBackground(titleBar)
+                        .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(modifier = Modifier.weight(1f)) {
                     CompositionLocalProvider(LocalContentColor provides titleBar.content) {
-                        ProvideTextStyle(titleBarTitleStyle(MaterialTheme.typography.titleSmall), title)
+                        ProvideTextStyle(
+                            titleBarTitleStyle(MaterialTheme.typography.titleSmall),
+                            title,
+                        )
                     }
                 }
                 LunaCloseButton(onClick = onDismissRequest)
             }
             Column(
-                modifier = Modifier
-                    .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 8.dp),
+                modifier =
+                    Modifier.padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 8.dp),
             ) {
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+                ) {
                     Box(modifier = Modifier.weight(1f, fill = false)) {
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                     }
                     // XP order: the default button first, Cancel last.
                     FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         CompositionLocalProvider(LocalIsDefaultButton provides true, confirmButton)
@@ -122,14 +127,19 @@ private fun LunaCloseButton(onClick: () -> Unit) {
     val shape = RoundedCornerShape(4.dp)
     val label = stringResource(R.string.action_close)
     Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(shape)
-            .background(Brush.linearGradient(LunaCloseButtonColors))
-            .border(1.dp, Color.White.copy(alpha = 0.9f), shape)
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+        modifier =
+            Modifier.size(30.dp)
+                .clip(shape)
+                .background(Brush.linearGradient(LunaCloseButtonColors))
+                .border(1.dp, Color.White.copy(alpha = 0.9f), shape)
+                .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.Close, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(
+            Icons.Rounded.Close,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

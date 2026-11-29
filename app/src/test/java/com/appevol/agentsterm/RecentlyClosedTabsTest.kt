@@ -47,24 +47,27 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class RecentlyClosedTabsTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     private class InMemorySettings(
-        private var connection: ConnectionConfig = ConnectionConfig(host = "100.71.219.26", port = 7501),
+        private var connection: ConnectionConfig =
+            ConnectionConfig(host = "100.71.219.26", port = 7501),
         private var lastTabId: String? = null,
     ) : ConnectionSettings {
         override fun loadConnection(): ConnectionConfig = connection
+
         override fun saveConnection(config: ConnectionConfig) {
             connection = config
         }
 
         override fun loadLastTabId(): String? = lastTabId
+
         override fun saveLastTabId(tabId: String?) {
             lastTabId = tabId
         }
 
         override fun loadLastCwd(host: String): String? = null
+
         override fun saveLastCwd(host: String, cwd: String?) = Unit
     }
 
@@ -84,11 +87,17 @@ class RecentlyClosedTabsTest {
             lastOnEvent = onEvent
             onOpen()
             return object : WebSocket {
-                override fun request(): Request = Request.Builder().url("http://100.71.219.26:7501/ws").build()
+                override fun request(): Request =
+                    Request.Builder().url("http://100.71.219.26:7501/ws").build()
+
                 override fun queueSize(): Long = 0L
+
                 override fun send(text: String): Boolean = true
+
                 override fun send(bytes: ByteString): Boolean = true
+
                 override fun close(code: Int, reason: String?): Boolean = true
+
                 override fun cancel() = Unit
             }
         }
@@ -108,11 +117,15 @@ class RecentlyClosedTabsTest {
             )
         }
 
-        override suspend fun listClosedTabs(config: ConnectionConfig): ClosedTabsResponse = ClosedTabsResponse(
-            closedTabs = closedTabs.toList(),
-        )
+        override suspend fun listClosedTabs(config: ConnectionConfig): ClosedTabsResponse =
+            ClosedTabsResponse(
+                closedTabs = closedTabs.toList(),
+            )
 
-        override suspend fun reviveClosedTab(config: ConnectionConfig, tabId: String): ReviveTabResponse {
+        override suspend fun reviveClosedTab(
+            config: ConnectionConfig,
+            tabId: String,
+        ): ReviveTabResponse {
             reviveCalls++
             val target = closedTabs.first { it.id == tabId }
             closedTabs.removeAll { it.id == tabId }
@@ -126,24 +139,26 @@ class RecentlyClosedTabsTest {
         }
     }
 
-    private val sampleClosedA = TabRecord(
-        id = "tab_closed_a",
-        title = "Claude · backend",
-        agent = "claude",
-        cwd = "/home/ned/projects/backend",
-        model = "sonnet",
-        taskSummary = "Investigate database deadlock",
-        closedAt = 1_700_000_000_000L - 5 * 60_000L,
-    )
+    private val sampleClosedA =
+        TabRecord(
+            id = "tab_closed_a",
+            title = "Claude · backend",
+            agent = "claude",
+            cwd = "/home/ned/projects/backend",
+            model = "sonnet",
+            taskSummary = "Investigate database deadlock",
+            closedAt = 1_700_000_000_000L - 5 * 60_000L,
+        )
 
-    private val sampleClosedB = TabRecord(
-        id = "tab_closed_b",
-        title = "Antigravity · agents-term",
-        agent = "agy",
-        cwd = "/home/ned/projects/agents-term",
-        taskSummary = "Add recently closed tab revival",
-        closedAt = 1_700_000_000_000L - 3 * 3_600_000L,
-    )
+    private val sampleClosedB =
+        TabRecord(
+            id = "tab_closed_b",
+            title = "Antigravity · agents-term",
+            agent = "agy",
+            cwd = "/home/ned/projects/agents-term",
+            taskSummary = "Add recently closed tab revival",
+            closedAt = 1_700_000_000_000L - 3 * 3_600_000L,
+        )
 
     @Test
     fun formatRelativeClosedTimeFormatsExpectedRanges() {
@@ -158,45 +173,49 @@ class RecentlyClosedTabsTest {
 
     @Test
     fun reduceWorkspaceEventSyncsClosedTabsOnSnapshotDeleteAndRevive() {
-        val openTab = TabRecord(
-            id = "tab_open",
-            title = "Shell · home",
-            agent = "shell",
-            cwd = "/home/ned",
-        )
-        var state = reduceWorkspaceEvent(
-            WorkspaceState(),
-            WsServerEnvelope(
-                type = "snapshot",
-                tabs = listOf(openTab),
-                closedTabs = listOf(sampleClosedA),
-                activeTabId = openTab.id,
-            ),
-        )
+        val openTab =
+            TabRecord(
+                id = "tab_open",
+                title = "Shell · home",
+                agent = "shell",
+                cwd = "/home/ned",
+            )
+        var state =
+            reduceWorkspaceEvent(
+                WorkspaceState(),
+                WsServerEnvelope(
+                    type = "snapshot",
+                    tabs = listOf(openTab),
+                    closedTabs = listOf(sampleClosedA),
+                    activeTabId = openTab.id,
+                ),
+            )
         assertEquals(listOf(sampleClosedA), state.closedTabs)
 
         val archivedOpen = openTab.copy(closedAt = 1_700_000_000_000L)
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "tab_deleted",
-                tabId = openTab.id,
-                closedTab = archivedOpen,
-                closedTabs = listOf(archivedOpen, sampleClosedA),
-            ),
-        )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tab_deleted",
+                    tabId = openTab.id,
+                    closedTab = archivedOpen,
+                    closedTabs = listOf(archivedOpen, sampleClosedA),
+                ),
+            )
         assertTrue(state.tabs.isEmpty())
         assertEquals(listOf(archivedOpen, sampleClosedA), state.closedTabs)
 
         val revivedA = sampleClosedA.copy(closedAt = null)
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "tab_created",
-                tab = revivedA,
-                closedTabs = listOf(archivedOpen),
-            ),
-        )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tab_created",
+                    tab = revivedA,
+                    closedTabs = listOf(archivedOpen),
+                ),
+            )
         assertEquals(listOf(revivedA), state.tabs)
         assertEquals(listOf(archivedOpen), state.closedTabs)
         assertEquals(revivedA.id, state.selectedTabId)
@@ -207,17 +226,19 @@ class RecentlyClosedTabsTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeClosedTabsApi()
         val settings = InMemorySettings()
-        val tab = TabRecord(
-            id = "tab_1",
-            title = "Claude · app",
-            agent = "claude",
-            cwd = "/home/ned/app",
-            taskSummary = "Refactor parser",
-        )
-        val history = listOf(
-            ChatMessage(id = "m1", tabId = tab.id, role = "user", text = "Refactor parser"),
-            ChatMessage(id = "m2", tabId = tab.id, role = "assistant", text = "Done!"),
-        )
+        val tab =
+            TabRecord(
+                id = "tab_1",
+                title = "Claude · app",
+                agent = "claude",
+                cwd = "/home/ned/app",
+                taskSummary = "Refactor parser",
+            )
+        val history =
+            listOf(
+                ChatMessage(id = "m1", tabId = tab.id, role = "user", text = "Refactor parser"),
+                ChatMessage(id = "m2", tabId = tab.id, role = "assistant", text = "Done!"),
+            )
         api.openTabs.add(tab)
         api.messagesByTab[tab.id] = history
 
@@ -235,12 +256,14 @@ class RecentlyClosedTabsTest {
 
         // Verify 10-tab open limit blocks reviving without dropping the closed tab.
         val limitApi = FakeClosedTabsApi()
-        val tenOpen = (1..MAX_OPEN_TABS).map { i ->
-            TabRecord(id = "open_$i", title = "Open $i", agent = "shell", cwd = "/home/ned")
-        }
+        val tenOpen =
+            (1..MAX_OPEN_TABS).map { i ->
+                TabRecord(id = "open_$i", title = "Open $i", agent = "shell", cwd = "/home/ned")
+            }
         limitApi.openTabs.addAll(tenOpen)
         limitApi.closedTabs.add(sampleClosedA)
-        val limitRepo = AgentsTermRepository(api = limitApi, settings = settings, ioDispatcher = dispatcher)
+        val limitRepo =
+            AgentsTermRepository(api = limitApi, settings = settings, ioDispatcher = dispatcher)
         limitRepo.connect()
         limitApi.lastOnEvent?.invoke(
             WsServerEnvelope(
@@ -278,16 +301,17 @@ class RecentlyClosedTabsTest {
     @Test
     fun recentlyClosedTabsUiShowsEmptyListFilterAndReviveAction() {
         var revivedId: String? = null
-        val sixClosed = (1..6).map { i ->
-            TabRecord(
-                id = "closed_$i",
-                title = if (i == 4) "Special Fix Tab" else "Closed Tab $i",
-                agent = "agy",
-                cwd = "/home/ned/repo",
-                taskSummary = "Task $i",
-                closedAt = 1_700_000_000_000L - i * 60_000L,
-            )
-        }
+        val sixClosed =
+            (1..6).map { i ->
+                TabRecord(
+                    id = "closed_$i",
+                    title = if (i == 4) "Special Fix Tab" else "Closed Tab $i",
+                    agent = "agy",
+                    cwd = "/home/ned/repo",
+                    taskSummary = "Task $i",
+                    closedAt = 1_700_000_000_000L - i * 60_000L,
+                )
+            }
         composeRule.setContent {
             AgentsTermTheme {
                 RecentlyClosedTabsContent(
@@ -339,12 +363,13 @@ class RecentlyClosedTabsTest {
         composeRule.setContent {
             AgentsTermTheme {
                 TabSidebarBody(
-                    state = WorkspaceChromeState(
-                        config = ConnectionConfig(host = "100.71.219.26", port = 7501),
-                        connectionState = ConnectionState.CONNECTED,
-                        tabs = emptyList(),
-                        closedTabs = listOf(sampleClosedA, sampleClosedB),
-                    ),
+                    state =
+                        WorkspaceChromeState(
+                            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+                            connectionState = ConnectionState.CONNECTED,
+                            tabs = emptyList(),
+                            closedTabs = listOf(sampleClosedA, sampleClosedB),
+                        ),
                     onSelectTab = {},
                     onNewTab = {},
                     onDeleteTab = {},
@@ -356,7 +381,8 @@ class RecentlyClosedTabsTest {
         }
 
         composeRule.onNodeWithTag("drawer_recently_closed_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_recently_closed_count", useUnmergedTree = true)
+        composeRule
+            .onNodeWithTag("drawer_recently_closed_count", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("2")
         composeRule.onNodeWithTag("drawer_recently_closed_button").performClick()

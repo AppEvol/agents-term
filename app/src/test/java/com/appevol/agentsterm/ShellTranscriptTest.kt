@@ -32,41 +32,42 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ShellTranscriptTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val idleShellTab = TabRecord(
-        id = "tab_shell",
-        title = "Shell · repo",
-        agent = "shell",
-        cwd = "/home/ned/projects/agents-term",
-        status = "idle",
-    )
+    private val idleShellTab =
+        TabRecord(
+            id = "tab_shell",
+            title = "Shell · repo",
+            agent = "shell",
+            cwd = "/home/ned/projects/agents-term",
+            status = "idle",
+        )
 
     @Test
     fun quietSuccessCommandShowsExitZeroWithoutEmptyCodeBlockOrPlaceholder() {
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "true"),
-            ChatMessage(
-                id = "a1",
-                tabId = "tab_shell",
-                role = "assistant",
-                text = "",
-                status = "complete",
-                exitCode = 0,
-                usage = UsageStats(durationMs = 18L),
-            ),
-            ChatMessage(id = "u2", tabId = "tab_shell", role = "user", text = "export FOO=bar"),
-            ChatMessage(
-                id = "a2",
-                tabId = "tab_shell",
-                role = "assistant",
-                text = "",
-                status = "complete",
-                exitCode = 0,
-                usage = null,
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "true"),
+                ChatMessage(
+                    id = "a1",
+                    tabId = "tab_shell",
+                    role = "assistant",
+                    text = "",
+                    status = "complete",
+                    exitCode = 0,
+                    usage = UsageStats(durationMs = 18L),
+                ),
+                ChatMessage(id = "u2", tabId = "tab_shell", role = "user", text = "export FOO=bar"),
+                ChatMessage(
+                    id = "a2",
+                    tabId = "tab_shell",
+                    role = "assistant",
+                    text = "",
+                    status = "complete",
+                    exitCode = 0,
+                    usage = null,
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -79,37 +80,46 @@ class ShellTranscriptTest {
             }
         }
 
-        composeRule.onNodeWithTag("shell_exit_code_a1")
+        composeRule
+            .onNodeWithTag("shell_exit_code_a1")
             .assertIsDisplayed()
             .assertTextEquals("Exit 0")
         composeRule.onNodeWithText("18ms").assertIsDisplayed()
-        composeRule.onNodeWithTag("shell_exit_code_a2")
+        composeRule
+            .onNodeWithTag("shell_exit_code_a2")
             .assertIsDisplayed()
             .assertTextEquals("Exit 0")
         assertTrue(
             "Quiet Shell command must not render empty-agent placeholder",
-            composeRule.onAllNodesWithText("No response text was returned by the agent.").fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("No response text was returned by the agent.")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
         assertTrue(
             "Quiet Shell command must not render an empty code block",
-            composeRule.onAllNodesWithContentDescription("Copy code").fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithContentDescription("Copy code")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
     }
 
     @Test
     fun quietFailureCommandShowsExitOneWithoutDuplicateErrorBanner() {
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "false"),
-            ChatMessage(
-                id = "a_false",
-                tabId = "tab_shell",
-                role = "assistant",
-                text = "",
-                status = "error",
-                error = "Exited with code 1",
-                exitCode = 1,
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "false"),
+                ChatMessage(
+                    id = "a_false",
+                    tabId = "tab_shell",
+                    role = "assistant",
+                    text = "",
+                    status = "error",
+                    error = "Exited with code 1",
+                    exitCode = 1,
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -122,7 +132,8 @@ class ShellTranscriptTest {
             }
         }
 
-        composeRule.onNodeWithTag("shell_exit_code_a_false")
+        composeRule
+            .onNodeWithTag("shell_exit_code_a_false")
             .assertIsDisplayed()
             .assertTextEquals("Exit 1")
         assertTrue(
@@ -130,34 +141,38 @@ class ShellTranscriptTest {
             composeRule.onAllNodesWithText("Exited with code 1").fetchSemanticsNodes().isEmpty(),
         )
         assertTrue(
-            composeRule.onAllNodesWithText("No response text was returned by the agent.").fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("No response text was returned by the agent.")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
     }
 
     @Test
     fun realErrorWithoutExitCodeAndDetailedErrorStillRenderErrorBanner() {
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "pwd"),
-            ChatMessage(
-                id = "a_cwd_err",
-                tabId = "tab_shell",
-                role = "assistant",
-                text = "",
-                status = "error",
-                error = "Working directory does not exist: /bad",
-                exitCode = null,
-            ),
-            ChatMessage(id = "u2", tabId = "tab_shell", role = "user", text = "oom-cmd"),
-            ChatMessage(
-                id = "a_detail_err",
-                tabId = "tab_shell",
-                role = "assistant",
-                text = "",
-                status = "error",
-                error = "Process terminated by SIGKILL",
-                exitCode = 137,
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "pwd"),
+                ChatMessage(
+                    id = "a_cwd_err",
+                    tabId = "tab_shell",
+                    role = "assistant",
+                    text = "",
+                    status = "error",
+                    error = "Working directory does not exist: /bad",
+                    exitCode = null,
+                ),
+                ChatMessage(id = "u2", tabId = "tab_shell", role = "user", text = "oom-cmd"),
+                ChatMessage(
+                    id = "a_detail_err",
+                    tabId = "tab_shell",
+                    role = "assistant",
+                    text = "",
+                    status = "error",
+                    error = "Process terminated by SIGKILL",
+                    exitCode = 137,
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -172,7 +187,8 @@ class ShellTranscriptTest {
 
         composeRule.onNodeWithText("Working directory does not exist: /bad").assertIsDisplayed()
         composeRule.onNodeWithTag("shell_exit_code_a_cwd_err").assertDoesNotExist()
-        composeRule.onNodeWithTag("shell_exit_code_a_detail_err")
+        composeRule
+            .onNodeWithTag("shell_exit_code_a_detail_err")
             .assertIsDisplayed()
             .assertTextEquals("Exit 137")
         composeRule.onNodeWithText("Process terminated by SIGKILL").assertIsDisplayed()
@@ -182,7 +198,8 @@ class ShellTranscriptTest {
     fun runningShellComposerDefaultsToQueueAndSendsStdinDataAndEof() {
         val queuedMessages = mutableListOf<String>()
         val stdinCalls = mutableListOf<Pair<String?, Boolean>>()
-        val runningTab = idleShellTab.copy(status = "working", statusDetail = "Running shell command…")
+        val runningTab =
+            idleShellTab.copy(status = "working", statusDetail = "Running shell command…")
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -191,19 +208,22 @@ class ShellTranscriptTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onSendMessage = { queuedMessages.add(it) },
-                        onSendStdin = { data, eof -> stdinCalls.add(data to eof) },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendMessage = { queuedMessages.add(it) },
+                            onSendStdin = { data, eof -> stdinCalls.add(data to eof) },
+                        ),
                 )
             }
         }
 
         // Queue mode is selected by default and EOF is hidden until Stdin is active
-        composeRule.onNodeWithTag("shell_composer_mode_queue")
+        composeRule
+            .onNodeWithTag("shell_composer_mode_queue")
             .assertIsDisplayed()
             .assertIsSelected()
-        composeRule.onNodeWithTag("shell_composer_mode_stdin")
+        composeRule
+            .onNodeWithTag("shell_composer_mode_stdin")
             .assertIsDisplayed()
             .assertIsNotSelected()
         composeRule.onNodeWithTag("shell_stdin_eof_button").assertDoesNotExist()
@@ -238,9 +258,10 @@ class ShellTranscriptTest {
 
     @Test
     fun runningShellComposerResetsToQueueOnCompletionAndTabSwitch() {
-        var activeTab by mutableStateOf(
-            idleShellTab.copy(status = "working", statusDetail = "Running shell command…"),
-        )
+        var activeTab by
+            mutableStateOf(
+                idleShellTab.copy(status = "working", statusDetail = "Running shell command…"),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -249,9 +270,10 @@ class ShellTranscriptTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onSendStdin = { _, _ -> },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendStdin = { _, _ -> },
+                        ),
                 )
             }
         }
@@ -280,13 +302,14 @@ class ShellTranscriptTest {
 
     @Test
     fun nonShellWorkingTabDoesNotShowShellStdinControls() {
-        val codingTab = TabRecord(
-            id = "tab_claude",
-            title = "Claude · repo",
-            agent = "claude",
-            cwd = "/home/ned/projects/agents-term",
-            status = "working",
-        )
+        val codingTab =
+            TabRecord(
+                id = "tab_claude",
+                title = "Claude · repo",
+                agent = "claude",
+                cwd = "/home/ned/projects/agents-term",
+                status = "working",
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -295,9 +318,10 @@ class ShellTranscriptTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onSendStdin = { _, _ -> },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendStdin = { _, _ -> },
+                        ),
                 )
             }
         }

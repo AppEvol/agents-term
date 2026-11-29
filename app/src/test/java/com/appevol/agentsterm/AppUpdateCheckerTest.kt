@@ -13,6 +13,7 @@ import com.appevol.agentsterm.data.parseReleaseTagFromLocation
 import com.appevol.agentsterm.ui.APP_UPDATE_FAILURE_BACKOFF_MS
 import com.appevol.agentsterm.ui.APP_UPDATE_SUCCESS_COOLDOWN_MS
 import com.appevol.agentsterm.ui.AppUpdateController
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -25,7 +26,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppUpdateCheckerTest {
@@ -113,13 +113,21 @@ class AppUpdateCheckerTest {
     fun parseReleaseTagFromLocationHandlesValidAndInvalidRedirects() {
         assertEquals(
             "v0.3.457-cc4da24",
-            parseReleaseTagFromLocation("https://github.com/AppEvol/agents-term/releases/tag/v0.3.457-cc4da24"),
+            parseReleaseTagFromLocation(
+                "https://github.com/AppEvol/agents-term/releases/tag/v0.3.457-cc4da24",
+            ),
         )
         assertEquals(
             "v0.3.457-cc4da24",
-            parseReleaseTagFromLocation("/AppEvol/agents-term/releases/tag/v0.3.457-cc4da24/?foo=1#top"),
+            parseReleaseTagFromLocation(
+                "/AppEvol/agents-term/releases/tag/v0.3.457-cc4da24/?foo=1#top",
+            ),
         )
-        assertNull(parseReleaseTagFromLocation("https://github.com/AppEvol/agents-term/releases/tag/latest"))
+        assertNull(
+            parseReleaseTagFromLocation(
+                "https://github.com/AppEvol/agents-term/releases/tag/latest",
+            ),
+        )
         assertNull(parseReleaseTagFromLocation("https://github.com/AppEvol/agents-term/releases"))
         assertNull(parseReleaseTagFromLocation(""))
     }
@@ -136,10 +144,11 @@ class AppUpdateCheckerTest {
                     ),
             )
             server.start()
-            val fetcher = GitHubAppReleaseFetcher(
-                latestReleaseUrl = server.url("/releases/latest").toString(),
-                releasesBaseUrl = "https://github.com/AppEvol/agents-term/releases",
-            )
+            val fetcher =
+                GitHubAppReleaseFetcher(
+                    latestReleaseUrl = server.url("/releases/latest").toString(),
+                    releasesBaseUrl = "https://github.com/AppEvol/agents-term/releases",
+                )
             val result = fetcher.fetchLatestRelease()
             assertTrue(result.isSuccess)
             val info = result.getOrThrow()
@@ -166,12 +175,16 @@ class AppUpdateCheckerTest {
             server.enqueue(
                 MockResponse()
                     .setResponseCode(302)
-                    .addHeader("Location", "https://github.com/AppEvol/agents-term/releases/tag/latest"),
+                    .addHeader(
+                        "Location",
+                        "https://github.com/AppEvol/agents-term/releases/tag/latest",
+                    ),
             )
             server.start()
-            val fetcher = GitHubAppReleaseFetcher(
-                latestReleaseUrl = server.url("/releases/latest").toString(),
-            )
+            val fetcher =
+                GitHubAppReleaseFetcher(
+                    latestReleaseUrl = server.url("/releases/latest").toString(),
+                )
             assertTrue(fetcher.fetchLatestRelease().isFailure)
             assertTrue(fetcher.fetchLatestRelease().isFailure)
         }
@@ -182,22 +195,24 @@ class AppUpdateCheckerTest {
         var now = 1_000_000L
         val release457 = appReleaseInfoFromTag("v0.3.457-cc4da24")!!
         val release458 = appReleaseInfoFromTag("v0.3.458-deadbee")!!
-        val fetcher = FakeReleaseFetcher(
-            mutableListOf(
-                Result.failure(IOException("offline")),
-                Result.success(release457),
-                Result.success(release458),
-            ),
-        )
+        val fetcher =
+            FakeReleaseFetcher(
+                mutableListOf(
+                    Result.failure(IOException("offline")),
+                    Result.success(release457),
+                    Result.success(release458),
+                ),
+            )
         val prefs = FakeAppUpdatePreferences()
-        val controller = AppUpdateController(
-            fetcher = fetcher,
-            prefs = prefs,
-            scope = this,
-            currentVersionName = "0.3.450-1111111",
-            currentVersionCode = 450,
-            clockMs = { now },
-        )
+        val controller =
+            AppUpdateController(
+                fetcher = fetcher,
+                prefs = prefs,
+                scope = this,
+                currentVersionName = "0.3.450-1111111",
+                currentVersionCode = 450,
+                clockMs = { now },
+            )
 
         // First attempt fails silently and arms the 15-minute error backoff.
         controller.checkIfDue()
@@ -246,27 +261,30 @@ class AppUpdateCheckerTest {
     fun controllerRestoresCacheAndAllowsManualCheckIgnoringCooldown() = runTest {
         val now = 10_000_000L
         val release457 = appReleaseInfoFromTag("v0.3.457-cc4da24")!!
-        val prefs = FakeAppUpdatePreferences(
-            CachedAppUpdateState(
-                latestTag = "v0.3.457-cc4da24",
-                lastSuccessCheckMs = now - 60_000L, // 1 minute ago (< 2h)
-                dismissedTag = "v0.3.457-cc4da24",
-            ),
-        )
-        val fetcher = FakeReleaseFetcher(
-            mutableListOf(
-                Result.failure(IOException("timeout")),
-                Result.success(release457),
-            ),
-        )
-        val controller = AppUpdateController(
-            fetcher = fetcher,
-            prefs = prefs,
-            scope = this,
-            currentVersionName = "0.3.450-1111111",
-            currentVersionCode = 450,
-            clockMs = { now },
-        )
+        val prefs =
+            FakeAppUpdatePreferences(
+                CachedAppUpdateState(
+                    latestTag = "v0.3.457-cc4da24",
+                    lastSuccessCheckMs = now - 60_000L, // 1 minute ago (< 2h)
+                    dismissedTag = "v0.3.457-cc4da24",
+                ),
+            )
+        val fetcher =
+            FakeReleaseFetcher(
+                mutableListOf(
+                    Result.failure(IOException("timeout")),
+                    Result.success(release457),
+                ),
+            )
+        val controller =
+            AppUpdateController(
+                fetcher = fetcher,
+                prefs = prefs,
+                scope = this,
+                currentVersionName = "0.3.450-1111111",
+                currentVersionCode = 450,
+                clockMs = { now },
+            )
 
         // Restored from cache with badge already dismissed.
         assertTrue(controller.uiState.value.updateAvailable)
@@ -294,13 +312,14 @@ class AppUpdateCheckerTest {
     fun controllerSkipsAutoCheckOnLocalDevBuildButAllowsManualCheck() = runTest {
         val release457 = appReleaseInfoFromTag("v0.3.457-cc4da24")!!
         val fetcher = FakeReleaseFetcher(mutableListOf(Result.success(release457)))
-        val controller = AppUpdateController(
-            fetcher = fetcher,
-            prefs = FakeAppUpdatePreferences(),
-            scope = this,
-            currentVersionName = "0.3",
-            currentVersionCode = 1,
-        )
+        val controller =
+            AppUpdateController(
+                fetcher = fetcher,
+                prefs = FakeAppUpdatePreferences(),
+                scope = this,
+                currentVersionName = "0.3",
+                currentVersionCode = 1,
+            )
 
         assertTrue(controller.uiState.value.isLocalDevBuild)
         controller.checkIfDue()

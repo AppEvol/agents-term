@@ -71,35 +71,48 @@ object GhosttyKey {
     const val ESCAPE = 120
 
     /** Maps an ASCII character to its physical [GhosttyKey] for Ctrl/Alt chord encoding. */
-    fun fromAsciiChar(ch: Char): Int = when (ch.lowercaseChar()) {
-        in 'a'..'z' -> A + (ch.lowercaseChar() - 'a')
-        in '0'..'9' -> DIGIT_0 + (ch - '0')
-        '!' -> DIGIT_1
-        '@' -> DIGIT_2
-        '#' -> DIGIT_3
-        '$' -> DIGIT_4
-        '%' -> DIGIT_5
-        '^' -> DIGIT_6
-        '&' -> DIGIT_7
-        '*' -> DIGIT_8
-        '(' -> DIGIT_9
-        ')' -> DIGIT_0
-        '`', '~' -> BACKQUOTE
-        '\\', '|' -> BACKSLASH
-        '[', '{' -> BRACKET_LEFT
-        ']', '}' -> BRACKET_RIGHT
-        ',', '<' -> COMMA
-        '=', '+' -> EQUAL
-        '-', '_' -> MINUS
-        '.', '>' -> PERIOD
-        '\'', '"' -> QUOTE
-        ';', ':' -> SEMICOLON
-        '/', '?' -> SLASH
-        ' ' -> SPACE
-        '\t' -> TAB
-        '\n', '\r' -> ENTER
-        else -> UNIDENTIFIED
-    }
+    fun fromAsciiChar(ch: Char): Int =
+        when (ch.lowercaseChar()) {
+            in 'a'..'z' -> A + (ch.lowercaseChar() - 'a')
+            in '0'..'9' -> DIGIT_0 + (ch - '0')
+            '!' -> DIGIT_1
+            '@' -> DIGIT_2
+            '#' -> DIGIT_3
+            '$' -> DIGIT_4
+            '%' -> DIGIT_5
+            '^' -> DIGIT_6
+            '&' -> DIGIT_7
+            '*' -> DIGIT_8
+            '(' -> DIGIT_9
+            ')' -> DIGIT_0
+            '`',
+            '~' -> BACKQUOTE
+            '\\',
+            '|' -> BACKSLASH
+            '[',
+            '{' -> BRACKET_LEFT
+            ']',
+            '}' -> BRACKET_RIGHT
+            ',',
+            '<' -> COMMA
+            '=',
+            '+' -> EQUAL
+            '-',
+            '_' -> MINUS
+            '.',
+            '>' -> PERIOD
+            '\'',
+            '"' -> QUOTE
+            ';',
+            ':' -> SEMICOLON
+            '/',
+            '?' -> SLASH
+            ' ' -> SPACE
+            '\t' -> TAB
+            '\n',
+            '\r' -> ENTER
+            else -> UNIDENTIFIED
+        }
 }
 
 /** Ghostty modifier bitmask matching `ghostty/vt/key/event.h`. */
@@ -163,14 +176,11 @@ object GhosttyVtNative {
         }
     }
 
-    @JvmStatic
-    external fun nativeCreate(cols: Int, rows: Int, maxScrollbackBytes: Long): Long
+    @JvmStatic external fun nativeCreate(cols: Int, rows: Int, maxScrollbackBytes: Long): Long
 
-    @JvmStatic
-    external fun nativeDestroy(handle: Long)
+    @JvmStatic external fun nativeDestroy(handle: Long)
 
-    @JvmStatic
-    external fun nativeReset(handle: Long)
+    @JvmStatic external fun nativeReset(handle: Long)
 
     @JvmStatic
     external fun nativeResize(
@@ -199,7 +209,8 @@ object GhosttyVtNative {
         suppressReplies: Boolean,
     ): ByteArray?
 
-    // JNI entry point mirrors the flat C parameter list to avoid allocating a parameter struct per keystroke.
+    // JNI entry point mirrors the flat C parameter list to avoid allocating a parameter struct per
+    // keystroke.
     @Suppress("LongParameterList")
     @JvmStatic
     external fun nativeEncodeKey(
@@ -211,8 +222,7 @@ object GhosttyVtNative {
         unshiftedCodepoint: Int,
     ): ByteArray?
 
-    @JvmStatic
-    external fun nativeIsPasteSafe(data: ByteArray): Boolean
+    @JvmStatic external fun nativeIsPasteSafe(data: ByteArray): Boolean
 
     @JvmStatic
     external fun nativeEncodePaste(
@@ -221,20 +231,15 @@ object GhosttyVtNative {
         allowUnsafe: Boolean,
     ): ByteArray?
 
-    @JvmStatic
-    external fun nativeScrollViewport(handle: Long, tag: Int, delta: Int)
+    @JvmStatic external fun nativeScrollViewport(handle: Long, tag: Int, delta: Int)
 
-    @JvmStatic
-    external fun nativeGetTitleUtf8(handle: Long): ByteArray?
+    @JvmStatic external fun nativeGetTitleUtf8(handle: Long): ByteArray?
 
-    @JvmStatic
-    external fun nativeSnapshotEncode(handle: Long): ByteArray?
+    @JvmStatic external fun nativeSnapshotEncode(handle: Long): ByteArray?
 
-    @JvmStatic
-    external fun nativeSnapshotDecode(handle: Long, data: ByteArray): Boolean
+    @JvmStatic external fun nativeSnapshotDecode(handle: Long, data: ByteArray): Boolean
 
-    @JvmStatic
-    external fun nativeCaptureFrame(handle: Long, forceFull: Boolean): ByteArray?
+    @JvmStatic external fun nativeCaptureFrame(handle: Long, forceFull: Boolean): ByteArray?
 }
 
 /**
@@ -259,7 +264,9 @@ class GhosttyTerminalEngine(
     init {
         GhosttyVtNative.ensureLoaded()
         val created = GhosttyVtNative.nativeCreate(initialCols, initialRows, maxScrollbackBytes)
-        require(created != 0L) { "Failed to create libghostty-vt terminal (${initialCols}x$initialRows)" }
+        require(created != 0L) {
+            "Failed to create libghostty-vt terminal (${initialCols}x$initialRows)"
+        }
         handle = created
     }
 
@@ -268,20 +275,22 @@ class GhosttyTerminalEngine(
         offset: Int = 0,
         length: Int = data.size - offset,
         suppressReplies: Boolean = false,
-    ): ByteArray? = synchronized(lock) {
-        if (handle == 0L || length <= 0) return null
-        GhosttyVtNative.nativeWriteVt(handle, data, offset, length, suppressReplies)
-    }
+    ): ByteArray? =
+        synchronized(lock) {
+            if (handle == 0L || length <= 0) return null
+            GhosttyVtNative.nativeWriteVt(handle, data, offset, length, suppressReplies)
+        }
 
     fun resize(
         cols: Int,
         rows: Int,
         cellWidthPx: Int = 10,
         cellHeightPx: Int = 20,
-    ): Boolean = synchronized(lock) {
-        if (handle == 0L) return false
-        GhosttyVtNative.nativeResize(handle, cols, rows, cellWidthPx, cellHeightPx)
-    }
+    ): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtNative.nativeResize(handle, cols, rows, cellWidthPx, cellHeightPx)
+        }
 
     fun reset() {
         synchronized(lock) {
@@ -311,67 +320,82 @@ class GhosttyTerminalEngine(
         action: Int = GhosttyKeyAction.PRESS,
         utf8: String? = null,
         unshiftedCodepoint: Int = 0,
-    ): ByteArray? = synchronized(lock) {
-        if (handle == 0L) return null
-        val utf8Bytes = utf8?.takeIf { it.isNotEmpty() }?.encodeToByteArray()
-        GhosttyVtNative.nativeEncodeKey(handle, key, mods, action, utf8Bytes, unshiftedCodepoint)
-    }
+    ): ByteArray? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            val utf8Bytes = utf8?.takeIf { it.isNotEmpty() }?.encodeToByteArray()
+            GhosttyVtNative.nativeEncodeKey(
+                handle,
+                key,
+                mods,
+                action,
+                utf8Bytes,
+                unshiftedCodepoint,
+            )
+        }
 
     fun isPasteSafe(text: String): Boolean {
         GhosttyVtNative.ensureLoaded()
         return GhosttyVtNative.nativeIsPasteSafe(text.encodeToByteArray())
     }
 
-    fun encodePaste(text: String, allowUnsafe: Boolean = false): ByteArray? = synchronized(lock) {
-        if (handle == 0L || text.isEmpty()) return null
-        GhosttyVtNative.nativeEncodePaste(handle, text.encodeToByteArray(), allowUnsafe)
-    }
-
-    fun scrollViewportTop() = synchronized(lock) {
-        if (handle != 0L) GhosttyVtNative.nativeScrollViewport(handle, SCROLL_TOP, 0)
-    }
-
-    fun scrollViewportBottom() = synchronized(lock) {
-        if (handle != 0L) GhosttyVtNative.nativeScrollViewport(handle, SCROLL_BOTTOM, 0)
-    }
-
-    fun scrollViewportDelta(deltaLines: Int) = synchronized(lock) {
-        if (handle != 0L && deltaLines != 0) {
-            GhosttyVtNative.nativeScrollViewport(handle, SCROLL_DELTA, deltaLines)
+    fun encodePaste(text: String, allowUnsafe: Boolean = false): ByteArray? =
+        synchronized(lock) {
+            if (handle == 0L || text.isEmpty()) return null
+            GhosttyVtNative.nativeEncodePaste(handle, text.encodeToByteArray(), allowUnsafe)
         }
-    }
 
-    fun snapshotEncode(): ByteArray? = synchronized(lock) {
-        if (handle == 0L) return null
-        GhosttyVtNative.nativeSnapshotEncode(handle)
-    }
+    fun scrollViewportTop() =
+        synchronized(lock) {
+            if (handle != 0L) GhosttyVtNative.nativeScrollViewport(handle, SCROLL_TOP, 0)
+        }
 
-    fun snapshotDecode(snapshot: ByteArray): Boolean = synchronized(lock) {
-        if (handle == 0L || snapshot.isEmpty()) return false
-        val ok = GhosttyVtNative.nativeSnapshotDecode(handle, snapshot)
-        if (ok) {
-            lastPalette?.let { palette ->
-                GhosttyVtNative.nativeSetColors(
-                    handle,
-                    palette.foregroundRgb,
-                    palette.backgroundRgb,
-                    palette.cursorRgb,
-                    palette.ansi16Rgb,
-                )
+    fun scrollViewportBottom() =
+        synchronized(lock) {
+            if (handle != 0L) GhosttyVtNative.nativeScrollViewport(handle, SCROLL_BOTTOM, 0)
+        }
+
+    fun scrollViewportDelta(deltaLines: Int) =
+        synchronized(lock) {
+            if (handle != 0L && deltaLines != 0) {
+                GhosttyVtNative.nativeScrollViewport(handle, SCROLL_DELTA, deltaLines)
             }
         }
-        ok
-    }
+
+    fun snapshotEncode(): ByteArray? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            GhosttyVtNative.nativeSnapshotEncode(handle)
+        }
+
+    fun snapshotDecode(snapshot: ByteArray): Boolean =
+        synchronized(lock) {
+            if (handle == 0L || snapshot.isEmpty()) return false
+            val ok = GhosttyVtNative.nativeSnapshotDecode(handle, snapshot)
+            if (ok) {
+                lastPalette?.let { palette ->
+                    GhosttyVtNative.nativeSetColors(
+                        handle,
+                        palette.foregroundRgb,
+                        palette.backgroundRgb,
+                        palette.cursorRgb,
+                        palette.ansi16Rgb,
+                    )
+                }
+            }
+            ok
+        }
 
     /**
-     * Captures the latest Ghostty render state into an immutable [TerminalFrame].
-     * Returns `null` when nothing is dirty and [forceFull] is `false`.
+     * Captures the latest Ghostty render state into an immutable [TerminalFrame]. Returns `null`
+     * when nothing is dirty and [forceFull] is `false`.
      */
-    fun captureFrame(forceFull: Boolean = false): TerminalFrame? = synchronized(lock) {
-        if (handle == 0L) return null
-        val raw = GhosttyVtNative.nativeCaptureFrame(handle, forceFull) ?: return null
-        decodeFrameLocked(raw)
-    }
+    fun captureFrame(forceFull: Boolean = false): TerminalFrame? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            val raw = GhosttyVtNative.nativeCaptureFrame(handle, forceFull) ?: return null
+            decodeFrameLocked(raw)
+        }
 
     private fun decodeFrameLocked(raw: ByteArray): TerminalFrame {
         val buf = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
@@ -396,9 +420,11 @@ class GhosttyTerminalEngine(
         }
 
         if (cachedRows != rows || cachedCols != cols || dirty == DIRTY_FULL) {
-            val nextGrid = Array(rows) { i ->
-                if (dirty != DIRTY_FULL && i < cachedGrid.size) cachedGrid[i] else TerminalRow.EMPTY
-            }
+            val nextGrid =
+                Array(rows) { i ->
+                    if (dirty != DIRTY_FULL && i < cachedGrid.size) cachedGrid[i]
+                    else TerminalRow.EMPTY
+                }
             cachedGrid = nextGrid
             cachedCols = cols
             cachedRows = rows
@@ -425,7 +451,8 @@ class GhosttyTerminalEngine(
             isAlternateScreen = (cursorFlags and (1 shl 5)) != 0,
             bellRung = (cursorFlags and (1 shl 6)) != 0,
             title = cachedTitle,
-            scrollbar = TerminalScrollbar(total = scrollTotal, offset = scrollOffset, len = scrollLen),
+            scrollbar =
+                TerminalScrollbar(total = scrollTotal, offset = scrollOffset, len = scrollLen),
             grid = cachedGrid.toList(),
             revision = frameRevision,
         )
@@ -439,35 +466,46 @@ class GhosttyTerminalEngine(
             val styleFlags = buf.short.toInt() and 0xFFFF
             val wide = buf.get().toInt() and 0xFF
             val utf8Len = buf.get().toInt() and 0xFF
-            val text = if (utf8Len > 0) {
-                val bytes = ByteArray(utf8Len)
-                buf.get(bytes)
-                bytes.decodeToString()
-            } else {
-                ""
-            }
-            cells.add(TerminalCell(text = text, fgArgb = fg, bgArgb = bg, styleFlags = styleFlags, wide = wide))
+            val text =
+                if (utf8Len > 0) {
+                    val bytes = ByteArray(utf8Len)
+                    buf.get(bytes)
+                    bytes.decodeToString()
+                } else {
+                    ""
+                }
+            cells.add(
+                TerminalCell(
+                    text = text,
+                    fgArgb = fg,
+                    bgArgb = bg,
+                    styleFlags = styleFlags,
+                    wide = wide,
+                ),
+            )
         }
         return TerminalRow(cells)
     }
 
-    private fun decodeCursor(flags: Int, style: Int, x: Int, y: Int): TerminalCursor = TerminalCursor(
-        visible = (flags and (1 shl 0)) != 0,
-        inViewport = (flags and (1 shl 1)) != 0,
-        x = x,
-        y = y,
-        style = style,
-        blinking = (flags and (1 shl 2)) != 0,
-        passwordInput = (flags and (1 shl 3)) != 0,
-        wideTail = (flags and (1 shl 4)) != 0,
-    )
+    private fun decodeCursor(flags: Int, style: Int, x: Int, y: Int): TerminalCursor =
+        TerminalCursor(
+            visible = (flags and (1 shl 0)) != 0,
+            inViewport = (flags and (1 shl 1)) != 0,
+            x = x,
+            y = y,
+            style = style,
+            blinking = (flags and (1 shl 2)) != 0,
+            passwordInput = (flags and (1 shl 3)) != 0,
+            wideTail = (flags and (1 shl 4)) != 0,
+        )
 
-    override fun close() = synchronized(lock) {
-        if (handle != 0L) {
-            GhosttyVtNative.nativeDestroy(handle)
-            handle = 0L
+    override fun close() =
+        synchronized(lock) {
+            if (handle != 0L) {
+                GhosttyVtNative.nativeDestroy(handle)
+                handle = 0L
+            }
         }
-    }
 
     companion object {
         private const val DEFAULT_SCROLLBACK_BYTES = 4L * 1024L * 1024L

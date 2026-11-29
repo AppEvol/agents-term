@@ -10,6 +10,8 @@ import com.appevol.agentsterm.data.ImageAttachmentPreparer
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.PreparedImage
 import com.appevol.agentsterm.data.formatAttachmentCount
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +22,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
-enum class PendingAttachmentState { Uploading, Ready, Failed }
+enum class PendingAttachmentState {
+    Uploading,
+    Ready,
+    Failed,
+}
 
 /** An image the user attached to the message they are composing, not sent yet. */
 data class PendingAttachment(
@@ -35,18 +39,19 @@ data class PendingAttachment(
 )
 
 /**
- * Holds the images attached to each tab's unsent message. An image is prepared and uploaded to
- * the VM as soon as it is attached, so sending the message only has to refer to it by id.
+ * Holds the images attached to each tab's unsent message. An image is prepared and uploaded to the
+ * VM as soon as it is attached, so sending the message only has to refer to it by id.
  */
 class AttachmentController(
     private val scope: CoroutineScope,
     /**
-     * Opens an image right away, on the calling thread, and returns the slower work of reading
-     * and preparing it. Opening early matters because the permission to read a pasted or
+     * Opens an image right away, on the calling thread, and returns the slower work of reading and
+     * preparing it. Opening early matters because the permission to read a pasted or
      * keyboard-inserted image can end as soon as the paste has been handled.
      */
     private val open: (Uri, AttachmentLimits) -> (() -> PreparedImage),
-    private val upload: suspend (tabId: String, bytes: ByteArray, mimeType: String) -> Result<MessageAttachment>,
+    private val upload:
+        suspend (tabId: String, bytes: ByteArray, mimeType: String) -> Result<MessageAttachment>,
     private val onError: (String) -> Unit,
     private val onUploaded: (MessageAttachment, Bitmap) -> Unit = { _, _ -> },
     private val workDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -69,40 +74,60 @@ class AttachmentController(
     private fun startUpload(tabId: String, uri: Uri, limits: AttachmentLimits) {
         val localId = "local_${nextLocalId.incrementAndGet()}"
         _pendingByTab.update { all ->
-            all + (tabId to all[tabId].orEmpty() + PendingAttachment(localId, PendingAttachmentState.Uploading))
+            all +
+                (tabId to
+                    all[tabId].orEmpty() +
+                        PendingAttachment(localId, PendingAttachmentState.Uploading))
         }
         val source = open(uri, limits)
         jobs[localId] = scope.launch {
             try {
                 // Reading and scaling the image is blocking work, so nothing in it can swallow
                 // this coroutine's cancellation.
-                val prepared = withContext(workDispatcher) { runCatching { source() } }
-                    .getOrElse { return@launch fail(tabId, localId, prepareFailure(it)) }
+                val prepared =
+                    withContext(workDispatcher) { runCatching { source() } }
+                        .getOrElse {
+                            return@launch fail(tabId, localId, prepareFailure(it))
+                        }
                 replace(tabId, localId) { it.copy(thumbnail = prepared.thumbnail) }
-                upload(tabId, prepared.bytes, prepared.mimeType).fold(
-                    onSuccess = { uploaded ->
-                        onUploaded(uploaded, prepared.thumbnail)
-                        replace(tabId, localId) { it.copy(state = PendingAttachmentState.Ready, uploaded = uploaded) }
-                    },
-                    onFailure = { fail(tabId, localId, "Image upload failed: ${it.message ?: it::class.java.simpleName}") },
-                )
+                upload(tabId, prepared.bytes, prepared.mimeType)
+                    .fold(
+                        onSuccess = { uploaded ->
+                            onUploaded(uploaded, prepared.thumbnail)
+                            replace(tabId, localId) {
+                                it.copy(state = PendingAttachmentState.Ready, uploaded = uploaded)
+                            }
+                        },
+                        onFailure = {
+                            fail(
+                                tabId,
+                                localId,
+                                "Image upload failed: ${it.message ?: it::class.java.simpleName}",
+                            )
+                        },
+                    )
             } finally {
                 jobs.remove(localId)
             }
         }
     }
 
-    private fun prepareFailure(err: Throwable): String = when (err) {
-        is ImageAttachmentException -> err.message ?: "That image could not be attached"
-        else -> "That image could not be attached: ${err.message ?: err::class.java.simpleName}"
-    }
+    private fun prepareFailure(err: Throwable): String =
+        when (err) {
+            is ImageAttachmentException -> err.message ?: "That image could not be attached"
+            else -> "That image could not be attached: ${err.message ?: err::class.java.simpleName}"
+        }
 
     private fun fail(tabId: String, localId: String, reason: String) {
         replace(tabId, localId) { it.copy(state = PendingAttachmentState.Failed, error = reason) }
         onError(reason)
     }
 
-    private fun replace(tabId: String, localId: String, change: (PendingAttachment) -> PendingAttachment) {
+    private fun replace(
+        tabId: String,
+        localId: String,
+        change: (PendingAttachment) -> PendingAttachment,
+    ) {
         _pendingByTab.update { all ->
             val list = all[tabId] ?: return@update all
             all + (tabId to list.map { if (it.localId == localId) change(it) else it })
@@ -125,7 +150,9 @@ class AttachmentController(
         var taken = emptyList<MessageAttachment>()
         _pendingByTab.update { all ->
             val list = all[tabId] ?: return@update all
-            taken = list.mapNotNull { it.uploaded.takeIf { _ -> it.state == PendingAttachmentState.Ready } }
+            taken = list.mapNotNull {
+                it.uploaded.takeIf { _ -> it.state == PendingAttachmentState.Ready }
+            }
             val remaining = list.filter { it.state == PendingAttachmentState.Uploading }
             if (remaining.isEmpty()) all - tabId else all + (tabId to remaining)
         }
@@ -139,11 +166,17 @@ fun attachmentControllerFor(
     scope: CoroutineScope,
     images: AttachmentImageStore,
     onError: (String) -> Unit,
-    upload: suspend (tabId: String, bytes: ByteArray, mimeType: String) -> Result<MessageAttachment>,
-) = AttachmentController(
-    scope = scope,
-    open = { uri, limits -> ImageAttachmentPreparer.open(context.contentResolver, uri, limits.maxBytes) },
-    upload = upload,
-    onError = onError,
-    onUploaded = { attachment, thumbnail -> images.rememberThumbnail(attachment.id, thumbnail) },
-)
+    upload:
+        suspend (tabId: String, bytes: ByteArray, mimeType: String) -> Result<MessageAttachment>,
+) =
+    AttachmentController(
+        scope = scope,
+        open = { uri, limits ->
+            ImageAttachmentPreparer.open(context.contentResolver, uri, limits.maxBytes)
+        },
+        upload = upload,
+        onError = onError,
+        onUploaded = { attachment, thumbnail ->
+            images.rememberThumbnail(attachment.id, thumbnail)
+        },
+    )

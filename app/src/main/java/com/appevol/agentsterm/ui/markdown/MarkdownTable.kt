@@ -134,9 +134,9 @@ internal fun MdAlign.toHorizontalAlignment(): Alignment.Horizontal = when (this)
 }
 
 /**
- * Column widths for a table that has [available] pixels, the way browsers size an HTML table
- * (CSS 2.1 "automatic table layout"). [min] is the narrowest each column can be without breaking
- * a word, [max] is its width with every cell on one line.
+ * Column widths for a table that has [available] pixels, the way browsers size an HTML table (CSS
+ * 2.1 "automatic table layout"). [min] is the narrowest each column can be without breaking a word,
+ * [max] is its width with every cell on one line.
  *
  * - Everything fits on one line per cell: each column is as wide as its content.
  * - Otherwise cells wrap, and the columns share the width in proportion to how much each wants.
@@ -151,7 +151,8 @@ internal fun tableColumnWidths(min: IntArray, max: IntArray, available: Int, scr
     return when {
         maxTotal <= available -> max.copyOf()
 
-        minTotal >= available -> IntArray(min.size) { max[it].coerceAtMost(maxOf(min[it], scrollColumn)) }
+        minTotal >= available ->
+            IntArray(min.size) { max[it].coerceAtMost(maxOf(min[it], scrollColumn)) }
 
         else -> {
             val spare = (available - minTotal).toFloat() / (maxTotal - minTotal)

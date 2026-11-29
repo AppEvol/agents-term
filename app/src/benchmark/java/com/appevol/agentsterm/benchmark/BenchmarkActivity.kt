@@ -23,8 +23,8 @@ import com.appevol.agentsterm.ui.theme.AgentsTermTheme
  * Benchmark-only entry activity (excluded from `debug` and `release` builds).
  *
  * Seeds [MainViewModel] with a deterministic, zero-network workspace before composing
- * [AgentsTermApp] so Jetpack Macrobenchmark can measure Compose scrolling, Markdown
- * layout/drawing, tool-call runs, and tab switching without a live VM daemon.
+ * [AgentsTermApp] so Jetpack Macrobenchmark can measure Compose scrolling, Markdown layout/drawing,
+ * tool-call runs, and tab switching without a live VM daemon.
  */
 class BenchmarkActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -36,11 +36,11 @@ class BenchmarkActivity : ComponentActivity() {
         setContent {
             val theme by viewModel.appTheme.collectAsStateWithLifecycle()
             AgentsTermTheme(theme = theme) {
-                CompositionLocalProvider(LocalAttachmentImages provides viewModel.attachmentImages) {
+                CompositionLocalProvider(
+                    LocalAttachmentImages provides viewModel.attachmentImages,
+                ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { testTagsAsResourceId = true },
+                        modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },
                     ) {
                         AgentsTermApp(viewModel = viewModel)
                     }

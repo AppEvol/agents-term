@@ -11,9 +11,6 @@ import android.util.LruCache
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -21,6 +18,9 @@ import java.io.IOException
 import java.io.InputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** An image made ready for upload, with a small preview for the composer. */
 class PreparedImage(
@@ -68,16 +68,17 @@ object ImageAttachmentPreparer {
     }
 
     /**
-     * Opens [uri] immediately and returns the work of reading and preparing it, to run off the
-     * main thread. A pasted image may only be readable while the paste is being handled, but a
-     * stream opened in time stays readable.
+     * Opens [uri] immediately and returns the work of reading and preparing it, to run off the main
+     * thread. A pasted image may only be readable while the paste is being handled, but a stream
+     * opened in time stays readable.
      */
     fun open(resolver: ContentResolver, uri: Uri, maxBytes: Long): () -> PreparedImage {
         val opened = runCatching { resolver.openInputStream(uri) }
         return {
-            val input = opened.getOrElse {
-                throw ImageAttachmentException("The app is not allowed to read that image")
-            } ?: throw ImageAttachmentException("That image could not be opened")
+            val input =
+                opened.getOrElse {
+                    throw ImageAttachmentException("The app is not allowed to read that image")
+                } ?: throw ImageAttachmentException("That image could not be opened")
             prepare(input.use { readCapped(it) }, maxBytes)
         }
     }
@@ -90,19 +91,22 @@ object ImageAttachmentPreparer {
         }
         val sourceMime = bounds.outMimeType.orEmpty().lowercase()
         val rotation = exifRotationDegrees(source)
-        val fitsAsIs = max(bounds.outWidth, bounds.outHeight) <= MAX_EDGE_PX &&
-            rotation == 0 &&
-            sourceMime in passthroughMimeTypes &&
-            source.size <= minOf(PASSTHROUGH_MAX_BYTES.toLong(), maxBytes)
+        val fitsAsIs =
+            max(bounds.outWidth, bounds.outHeight) <= MAX_EDGE_PX &&
+                rotation == 0 &&
+                sourceMime in passthroughMimeTypes &&
+                source.size <= minOf(PASSTHROUGH_MAX_BYTES.toLong(), maxBytes)
 
-        val decoded = decodeSampled(source, MAX_EDGE_PX)
-            ?: throw ImageAttachmentException("That file is not an image the app can read")
+        val decoded =
+            decodeSampled(source, MAX_EDGE_PX)
+                ?: throw ImageAttachmentException("That file is not an image the app can read")
         val upright = rotate(scaleToFit(decoded, MAX_EDGE_PX), rotation)
         val thumbnail = scaleToFit(upright, THUMBNAIL_EDGE_PX)
         if (fitsAsIs) {
             return PreparedImage(source, sourceMime, thumbnail)
         }
-        val (bytes, mime) = encode(upright, preferLossless = sourceMime == MIME_PNG, maxBytes = maxBytes)
+        val (bytes, mime) =
+            encode(upright, preferLossless = sourceMime == MIME_PNG, maxBytes = maxBytes)
         return PreparedImage(bytes, mime, thumbnail)
     }
 
@@ -111,9 +115,10 @@ object ImageAttachmentPreparer {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxEdge)
-        }
+        val opts =
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxEdge)
+            }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
@@ -138,15 +143,17 @@ object ImageAttachmentPreparer {
     }
 
     private fun exifRotationDegrees(source: ByteArray): Int = runCatching {
-        val orientation = ExifInterface(ByteArrayInputStream(source))
-            .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        val orientation =
+            ExifInterface(ByteArrayInputStream(source))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> 90
             ExifInterface.ORIENTATION_ROTATE_180 -> 180
             ExifInterface.ORIENTATION_ROTATE_270 -> 270
             else -> 0
         }
-    }.getOrDefault(0)
+    }
+        .getOrDefault(0)
 
     private fun rotate(bitmap: Bitmap, degrees: Int): Bitmap {
         if (degrees == 0) return bitmap
@@ -154,7 +161,11 @@ object ImageAttachmentPreparer {
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
-    private fun encode(bitmap: Bitmap, preferLossless: Boolean, maxBytes: Long): Pair<ByteArray, String> {
+    private fun encode(
+        bitmap: Bitmap,
+        preferLossless: Boolean,
+        maxBytes: Long,
+    ): Pair<ByteArray, String> {
         if (preferLossless) {
             // Screenshots stay PNG so their text remains sharp, unless that is too heavy.
             val png = compress(bitmap, Bitmap.CompressFormat.PNG, 100)
@@ -191,8 +202,8 @@ object ImageAttachmentPreparer {
 }
 
 /**
- * Loads the images of sent messages for the transcript. Attachments never change once stored
- * on the VM, so each is downloaded once and then kept in the app's cache folder.
+ * Loads the images of sent messages for the transcript. Attachments never change once stored on the
+ * VM, so each is downloaded once and then kept in the app's cache folder.
  */
 class AttachmentImageStore(
     private val cacheDir: File?,
@@ -209,13 +220,17 @@ class AttachmentImageStore(
     }
 
     suspend fun thumbnail(tabId: String, attachmentId: String): Bitmap? {
-        cachedThumbnail(attachmentId)?.let { return it }
-        val decoded = load(tabId, attachmentId, ImageAttachmentPreparer.THUMBNAIL_EDGE_PX * 2) ?: return null
+        cachedThumbnail(attachmentId)?.let {
+            return it
+        }
+        val decoded =
+            load(tabId, attachmentId, ImageAttachmentPreparer.THUMBNAIL_EDGE_PX * 2) ?: return null
         thumbnails.put(attachmentId, decoded)
         return decoded
     }
 
-    suspend fun fullImage(tabId: String, attachmentId: String): Bitmap? = load(tabId, attachmentId, ImageAttachmentPreparer.MAX_EDGE_PX)
+    suspend fun fullImage(tabId: String, attachmentId: String): Bitmap? =
+        load(tabId, attachmentId, ImageAttachmentPreparer.MAX_EDGE_PX)
 
     private suspend fun load(tabId: String, attachmentId: String, maxEdge: Int): Bitmap? {
         val bytes = bytesFor(tabId, attachmentId) ?: return null
@@ -225,9 +240,10 @@ class AttachmentImageStore(
     private suspend fun bytesFor(tabId: String, attachmentId: String): ByteArray? {
         val cached = cacheFile(attachmentId)
         if (cached != null) {
-            val onDisk = withContext(ioDispatcher) {
-                runCatching { cached.takeIf { it.isFile }?.readBytes() }.getOrNull()
-            }
+            val onDisk =
+                withContext(ioDispatcher) {
+                    runCatching { cached.takeIf { it.isFile }?.readBytes() }.getOrNull()
+                }
             if (onDisk != null && onDisk.isNotEmpty()) return onDisk
         }
         val downloaded = download(tabId, attachmentId).getOrNull() ?: return null

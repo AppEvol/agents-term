@@ -8,9 +8,17 @@ import androidx.compose.runtime.Immutable
  * last one again.
  */
 
-enum class MdEmphasis { Italic, Bold, Strikethrough }
+enum class MdEmphasis {
+    Italic,
+    Bold,
+    Strikethrough,
+}
 
-enum class MdAlign { Start, Center, End }
+enum class MdAlign {
+    Start,
+    Center,
+    End,
+}
 
 @Immutable
 sealed interface MdInline {
@@ -27,11 +35,9 @@ sealed interface MdInline {
 }
 
 /** [task] is null for a plain item, otherwise whether the task checkbox is ticked. */
-@Immutable
-data class MdListItem(val task: Boolean?, val blocks: List<MdBlock>)
+@Immutable data class MdListItem(val task: Boolean?, val blocks: List<MdBlock>)
 
-@Immutable
-data class MdTableRow(val cells: List<List<MdInline>>)
+@Immutable data class MdTableRow(val cells: List<List<MdInline>>)
 
 @Immutable
 sealed interface MdBlock {

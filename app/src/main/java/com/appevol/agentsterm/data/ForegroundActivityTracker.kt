@@ -4,12 +4,11 @@ import android.app.Activity
 import java.lang.ref.WeakReference
 
 /**
- * Tracks the resumed Activity so background work (app state screenshots requested by the VM)
- * can capture the window without holding a strong reference to it.
+ * Tracks the resumed Activity so background work (app state screenshots requested by the VM) can
+ * capture the window without holding a strong reference to it.
  */
 object ForegroundActivityTracker {
-    @Volatile
-    private var ref: WeakReference<Activity>? = null
+    @Volatile private var ref: WeakReference<Activity>? = null
 
     fun onResumed(activity: Activity) {
         ref = WeakReference(activity)

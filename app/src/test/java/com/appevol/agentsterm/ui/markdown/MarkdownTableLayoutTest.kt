@@ -12,7 +12,12 @@ class MarkdownTableLayoutTest {
     fun columnsTakeTheirContentWidthWhenEverythingFits() {
         assertArrayEquals(
             intArrayOf(100, 200),
-            tableColumnWidths(intArrayOf(50, 80), intArrayOf(100, 200), available = 400, scrollColumn = 180),
+            tableColumnWidths(
+                intArrayOf(50, 80),
+                intArrayOf(100, 200),
+                available = 400,
+                scrollColumn = 180,
+            ),
         )
     }
 
@@ -29,7 +34,12 @@ class MarkdownTableLayoutTest {
         // 100 spare pixels over the minimum; the columns want 50 and 150 more.
         assertArrayEquals(
             intArrayOf(75, 175),
-            tableColumnWidths(intArrayOf(50, 100), intArrayOf(100, 250), available = 250, scrollColumn = 180),
+            tableColumnWidths(
+                intArrayOf(50, 100),
+                intArrayOf(100, 250),
+                available = 250,
+                scrollColumn = 180,
+            ),
         )
     }
 
@@ -39,7 +49,12 @@ class MarkdownTableLayoutTest {
         // A column whose longest word is wider than that keeps its minimum.
         assertArrayEquals(
             intArrayOf(150, 180, 220),
-            tableColumnWidths(intArrayOf(120, 150, 220), intArrayOf(150, 400, 300), available = 200, scrollColumn = 180),
+            tableColumnWidths(
+                intArrayOf(120, 150, 220),
+                intArrayOf(150, 400, 300),
+                available = 200,
+                scrollColumn = 180,
+            ),
         )
     }
 

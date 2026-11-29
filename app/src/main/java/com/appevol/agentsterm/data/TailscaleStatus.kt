@@ -6,16 +6,16 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import java.net.Inet4Address
-import java.net.Inet6Address
-import java.net.InetAddress
-import java.util.concurrent.ConcurrentHashMap
 
 /** Whether this phone currently has a Tailscale address, as far as the app can see. */
 sealed interface TailscaleStatus {
@@ -35,8 +35,8 @@ private const val BYTE_MASK = 0xFF
 private val TAILSCALE_IPV6_PREFIX = listOf(0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0)
 
 /**
- * How long to wait for the system to report existing VPNs before concluding there is none.
- * A network callback never fires when no network matches, so "not detected" needs a timeout.
+ * How long to wait for the system to report existing VPNs before concluding there is none. A
+ * network callback never fires when no network matches, so "not detected" needs a timeout.
  */
 private const val INITIAL_SETTLE_MS = 400L
 
@@ -45,17 +45,20 @@ private fun Inet4Address.isTailscaleRange(): Boolean {
     val bytes = address
     val first = bytes[0].toInt() and BYTE_MASK
     val second = bytes[1].toInt() and BYTE_MASK
-    return first == IPV4_FIRST_OCTET && (second and IPV4_SECOND_OCTET_MASK) == IPV4_SECOND_OCTET_CGNAT
+    return first == IPV4_FIRST_OCTET &&
+        (second and IPV4_SECOND_OCTET_MASK) == IPV4_SECOND_OCTET_CGNAT
 }
 
 private fun Inet6Address.isTailscaleRange(): Boolean {
     val bytes = address
-    return TAILSCALE_IPV6_PREFIX.indices.all { (bytes[it].toInt() and BYTE_MASK) == TAILSCALE_IPV6_PREFIX[it] }
+    return TAILSCALE_IPV6_PREFIX.indices.all {
+        (bytes[it].toInt() and BYTE_MASK) == TAILSCALE_IPV6_PREFIX[it]
+    }
 }
 
 /**
- * Picks the Tailscale address out of a VPN interface's [addresses], preferring IPv4 because that
- * is what the VM daemon binds to. Returns null when none of them is in a Tailscale range.
+ * Picks the Tailscale address out of a VPN interface's [addresses], preferring IPv4 because that is
+ * what the VM daemon binds to. Returns null when none of them is in a Tailscale range.
  *
  * Only pass addresses of VPN interfaces: mobile carriers hand out the same `100.64.0.0/10` range.
  */
@@ -66,8 +69,8 @@ fun findTailscaleAddress(addresses: Iterable<InetAddress>): String? {
 }
 
 /**
- * Emits this phone's [TailscaleStatus] and keeps it current as VPNs connect and disconnect.
- * Needs only `ACCESS_NETWORK_STATE`.
+ * Emits this phone's [TailscaleStatus] and keeps it current as VPNs connect and disconnect. Needs
+ * only `ACCESS_NETWORK_STATE`.
  */
 fun tailscaleStatusFlow(context: Context): Flow<TailscaleStatus> = callbackFlow {
     val connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
@@ -80,29 +83,34 @@ fun tailscaleStatusFlow(context: Context): Flow<TailscaleStatus> = callbackFlow 
 
     fun publish() {
         val address = vpnAddresses.values.firstNotNullOfOrNull { findTailscaleAddress(it) }
-        trySend(if (address != null) TailscaleStatus.Active(address) else TailscaleStatus.NotDetected)
+        trySend(
+            if (address != null) TailscaleStatus.Active(address) else TailscaleStatus.NotDetected,
+        )
     }
 
-    val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-            vpnAddresses[network] = linkProperties.linkAddresses.map { it.address }
-            publish()
-        }
+    val callback =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                vpnAddresses[network] = linkProperties.linkAddresses.map { it.address }
+                publish()
+            }
 
-        override fun onLost(network: Network) {
-            vpnAddresses.remove(network)
-            publish()
+            override fun onLost(network: Network) {
+                vpnAddresses.remove(network)
+                publish()
+            }
         }
-    }
     // Default requests exclude VPNs, so ask for the VPN transport explicitly.
-    val request = NetworkRequest.Builder()
-        .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        .build()
+    val request =
+        NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
     connectivity.registerNetworkCallback(request, callback)
     launch {
         delay(INITIAL_SETTLE_MS)
         publish()
     }
     awaitClose { connectivity.unregisterNetworkCallback(callback) }
-}.distinctUntilChanged()
+}
+    .distinctUntilChanged()

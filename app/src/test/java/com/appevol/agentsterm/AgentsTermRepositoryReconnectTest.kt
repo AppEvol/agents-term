@@ -19,6 +19,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.recordWebSocketFailure
 import com.appevol.agentsterm.data.resolveInitialDirectoryListing
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -36,7 +37,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentsTermRepositoryReconnectTest {
@@ -47,14 +47,19 @@ class AgentsTermRepositoryReconnectTest {
         private val lastCwdByHost: MutableMap<String, String> = mutableMapOf(),
     ) : ConnectionSettings {
         override fun loadConnection(): ConnectionConfig = connection
+
         override fun saveConnection(config: ConnectionConfig) {
             connection = config
         }
+
         override fun loadLastTabId(): String? = lastTabId
+
         override fun saveLastTabId(tabId: String?) {
             lastTabId = tabId
         }
+
         override fun loadLastCwd(host: String): String? = lastCwdByHost[host.trim().lowercase()]
+
         override fun saveLastCwd(host: String, cwd: String?) {
             val key = host.trim().lowercase()
             if (cwd.isNullOrBlank()) {
@@ -75,26 +80,37 @@ class AgentsTermRepositoryReconnectTest {
     ) : WebSocket {
         var cancelled = false
             private set
+
         var closed = false
             private set
+
         val sentTexts = mutableListOf<String>()
 
         fun emitOpen() = onOpenCb()
-        fun emitEvent(envelope: WsServerEnvelope) = onEventCb(envelope)
-        fun emitClosed(reason: String?, httpStatusCode: Int? = null) = onClosedCb(reason, httpStatusCode)
 
-        override fun request(): Request = Request.Builder().url("http://100.71.219.26:7501/ws").build()
+        fun emitEvent(envelope: WsServerEnvelope) = onEventCb(envelope)
+
+        fun emitClosed(reason: String?, httpStatusCode: Int? = null) =
+            onClosedCb(reason, httpStatusCode)
+
+        override fun request(): Request =
+            Request.Builder().url("http://100.71.219.26:7501/ws").build()
+
         override fun queueSize(): Long = 0L
+
         override fun send(text: String): Boolean {
             if (cancelled || closed) return false
             sentTexts.add(text)
             return true
         }
+
         override fun send(bytes: ByteString): Boolean = !cancelled && !closed
+
         override fun close(code: Int, reason: String?): Boolean {
             closed = true
             return true
         }
+
         override fun cancel() {
             cancelled = true
             if (fireClosedOnCancel) {
@@ -123,19 +139,23 @@ class AgentsTermRepositoryReconnectTest {
             onEvent: (WsServerEnvelope) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket {
-            val handle = FakeWebSocketHandle(
-                index = sockets.size + 1,
-                onOpenCb = onOpen,
-                onEventCb = onEvent,
-                onClosedCb = onClosed,
-                fireClosedOnCancel = fireClosedOnCancel,
-                cancelReason = cancelReason,
-            )
+            val handle =
+                FakeWebSocketHandle(
+                    index = sockets.size + 1,
+                    onOpenCb = onOpen,
+                    onEventCb = onEvent,
+                    onClosedCb = onClosed,
+                    fireClosedOnCancel = fireClosedOnCancel,
+                    cancelReason = cancelReason,
+                )
             sockets.add(handle)
             return handle
         }
 
-        override suspend fun createTab(config: ConnectionConfig, body: CreateTabRequest): TabRecord {
+        override suspend fun createTab(
+            config: ConnectionConfig,
+            body: CreateTabRequest,
+        ): TabRecord {
             yield()
             createTabCalls++
             val cwd = body.cwd ?: "/home/test"
@@ -149,35 +169,45 @@ class AgentsTermRepositoryReconnectTest {
             )
         }
 
-        override suspend fun listDirectories(config: ConnectionConfig, path: String?): FsListResponse {
+        override suspend fun listDirectories(
+            config: ConnectionConfig,
+            path: String?,
+        ): FsListResponse {
             listDirCalls.add(path)
             val resolved = path ?: "/home/test"
-            return fsMap[resolved] ?: FsListResponse(
-                path = resolved,
-                parent = resolved.substringBeforeLast('/').ifBlank { "/" },
-                directories = emptyList(),
-                exists = false,
-            )
+            return fsMap[resolved]
+                ?: FsListResponse(
+                    path = resolved,
+                    parent = resolved.substringBeforeLast('/').ifBlank { "/" },
+                    directories = emptyList(),
+                    exists = false,
+                )
         }
 
-        override suspend fun getTabMessages(config: ConnectionConfig, tabId: String): TabMessagesResponse = TabMessagesResponse(
-            tab = TabRecord(id = tabId, title = "Tab", agent = "agy", cwd = "/home/test"),
-            messages = emptyList(),
-        )
+        override suspend fun getTabMessages(
+            config: ConnectionConfig,
+            tabId: String,
+        ): TabMessagesResponse =
+            TabMessagesResponse(
+                tab = TabRecord(id = tabId, title = "Tab", agent = "agy", cwd = "/home/test"),
+                messages = emptyList(),
+            )
     }
 
-    private val testConfig = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "tok_test")
+    private val testConfig =
+        ConnectionConfig(host = "100.71.219.26", port = 7501, token = "tok_test")
 
     @Test
     fun supersededSocketFailureDoesNotTriggerReconnectStorm() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = true, cancelReason = "Canceled")
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         // Socket 1 starts connecting
         repo.connect(testConfig)
@@ -211,11 +241,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         val socket1 = api.sockets[0]
@@ -233,7 +264,10 @@ class AgentsTermRepositoryReconnectTest {
         socket1.emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(TabRecord(id = "stale_tab", title = "Stale", agent = "agy", cwd = "/tmp")),
+                tabs =
+                    listOf(
+                        TabRecord(id = "stale_tab", title = "Stale", agent = "agy", cwd = "/tmp"),
+                    ),
                 activeTabId = "stale_tab",
             ),
         )
@@ -255,24 +289,27 @@ class AgentsTermRepositoryReconnectTest {
         var nowMs = 10_000L
         val api = FakeApiClient(fireClosedOnCancel = true, cancelReason = "Canceled")
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            clockMs = { nowMs },
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                clockMs = { nowMs },
+                ioDispatcher = dispatcher,
+            )
 
         // Socket 1 begins connecting at t=10_000ms
         repo.connect(testConfig)
         assertEquals(1, api.sockets.size)
 
-        // 19ms later (matching debug dump 8721ebe4), app resumes to foreground: should keep Socket 1
+        // 19ms later (matching debug dump 8721ebe4), app resumes to foreground: should keep Socket
+        // 1
         nowMs += 19L
         repo.ensureConnectedOnForeground()
         assertEquals(1, api.sockets.size)
         assertFalse(api.sockets[0].cancelled)
 
-        // 3s later, Socket 1 is still stuck CONNECTING: foreground resume should supersede it cleanly
+        // 3s later, Socket 1 is still stuck CONNECTING: foreground resume should supersede it
+        // cleanly
         nowMs += 3_000L
         repo.ensureConnectedOnForeground()
         assertEquals(2, api.sockets.size)
@@ -291,11 +328,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = true)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
@@ -338,11 +376,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         val socket1 = api.sockets[0]
@@ -365,65 +404,86 @@ class AgentsTermRepositoryReconnectTest {
 
     @Test
     fun resolveInitialDirectoryKeepsExistingEmptyFolderAndFallsBackWhenDeleted() = runTest {
-        val homeListing = FsListResponse(
-            path = "/home/ned",
-            parent = "/home",
-            directories = listOf(FsDirectoryEntry("projects", "/home/ned/projects")),
-        )
-        val projectsListing = FsListResponse(
-            path = "/home/ned/projects",
-            parent = "/home/ned",
-            directories = listOf(FsDirectoryEntry("empty-repo", "/home/ned/projects/empty-repo")),
-        )
-        val emptyRepoListing = FsListResponse(
-            path = "/home/ned/projects/empty-repo",
-            parent = "/home/ned/projects",
-            directories = emptyList(),
-        )
-        val fs = mutableMapOf(
-            "/home/ned" to homeListing,
-            "/home/ned/projects" to projectsListing,
-            "/home/ned/projects/empty-repo" to emptyRepoListing,
-        )
-        suspend fun fetch(path: String?): Result<FsListResponse> {
-            val key = path ?: "/home/ned"
-            val listing = fs[key] ?: FsListResponse(
-                path = key,
-                parent = key.substringBeforeLast('/').ifBlank { "/" },
+        val homeListing =
+            FsListResponse(
+                path = "/home/ned",
+                parent = "/home",
+                directories = listOf(FsDirectoryEntry("projects", "/home/ned/projects")),
+            )
+        val projectsListing =
+            FsListResponse(
+                path = "/home/ned/projects",
+                parent = "/home/ned",
+                directories =
+                    listOf(FsDirectoryEntry("empty-repo", "/home/ned/projects/empty-repo")),
+            )
+        val emptyRepoListing =
+            FsListResponse(
+                path = "/home/ned/projects/empty-repo",
+                parent = "/home/ned/projects",
                 directories = emptyList(),
             )
+        val fs =
+            mutableMapOf(
+                "/home/ned" to homeListing,
+                "/home/ned/projects" to projectsListing,
+                "/home/ned/projects/empty-repo" to emptyRepoListing,
+            )
+        suspend fun fetch(path: String?): Result<FsListResponse> {
+            val key = path ?: "/home/ned"
+            val listing =
+                fs[key]
+                    ?: FsListResponse(
+                        path = key,
+                        parent = key.substringBeforeLast('/').ifBlank { "/" },
+                        directories = emptyList(),
+                    )
             return Result.success(listing)
         }
 
         // 1) Existing folder with subdirs stays without fallback
-        val withSubdirs = resolveInitialDirectoryListing("/home/ned/projects", "/home/ned", ::fetch).getOrThrow()
+        val withSubdirs =
+            resolveInitialDirectoryListing("/home/ned/projects", "/home/ned", ::fetch).getOrThrow()
         assertEquals("/home/ned/projects", withSubdirs.listing.path)
         assertFalse(withSubdirs.fellBackToHome)
 
         // 2) Existing empty folder stays without fallback
-        val emptyExisting = resolveInitialDirectoryListing("/home/ned/projects/empty-repo", "/home/ned", ::fetch).getOrThrow()
+        val emptyExisting =
+            resolveInitialDirectoryListing("/home/ned/projects/empty-repo", "/home/ned", ::fetch)
+                .getOrThrow()
         assertEquals("/home/ned/projects/empty-repo", emptyExisting.listing.path)
         assertFalse(emptyExisting.fellBackToHome)
 
         // 3) Daemon returning explicit exists=false falls back to home
-        val deletedExplicit = resolveInitialDirectoryListing("/home/ned/.hidden-gone", "/home/ned") { p ->
-            if (p == "/home/ned/.hidden-gone") {
-                Result.success(FsListResponse(path = p, parent = "/home/ned", directories = emptyList(), exists = false))
-            } else {
-                Result.success(homeListing)
-            }
-        }.getOrThrow()
+        val deletedExplicit =
+            resolveInitialDirectoryListing("/home/ned/.hidden-gone", "/home/ned") { p ->
+                    if (p == "/home/ned/.hidden-gone") {
+                        Result.success(
+                            FsListResponse(
+                                path = p,
+                                parent = "/home/ned",
+                                directories = emptyList(),
+                                exists = false,
+                            ),
+                        )
+                    } else {
+                        Result.success(homeListing)
+                    }
+                }
+                .getOrThrow()
         assertEquals("/home/ned", deletedExplicit.listing.path)
         assertTrue(deletedExplicit.fellBackToHome)
 
         // 5) Daemon returning HTTP 404/error for missing dir falls back to home
-        val deletedError = resolveInitialDirectoryListing("/home/ned/projects/missing", "/home/ned") { p ->
-            if (p == "/home/ned/projects/missing") {
-                Result.failure(IOException("HTTP 404: Not Found"))
-            } else {
-                Result.success(homeListing)
-            }
-        }.getOrThrow()
+        val deletedError =
+            resolveInitialDirectoryListing("/home/ned/projects/missing", "/home/ned") { p ->
+                    if (p == "/home/ned/projects/missing") {
+                        Result.failure(IOException("HTTP 404: Not Found"))
+                    } else {
+                        Result.success(homeListing)
+                    }
+                }
+                .getOrThrow()
         assertEquals("/home/ned", deletedError.listing.path)
         assertTrue(deletedError.fellBackToHome)
     }
@@ -431,8 +491,16 @@ class AgentsTermRepositoryReconnectTest {
     @Test
     fun concurrentCreatesShareTheLastSlotEvenWithAnOlderDaemon() = runTest {
         val api = FakeApiClient()
-        val repo = AgentsTermRepository(api, InMemorySettings(testConfig), ioDispatcher = StandardTestDispatcher(testScheduler))
-        val tabs = (1..9).map { TabRecord(id = "t$it", title = "Tab $it", agent = "shell", cwd = "/home/test") }
+        val repo =
+            AgentsTermRepository(
+                api,
+                InMemorySettings(testConfig),
+                ioDispatcher = StandardTestDispatcher(testScheduler),
+            )
+        val tabs =
+            (1..9).map {
+                TabRecord(id = "t$it", title = "Tab $it", agent = "shell", cwd = "/home/test")
+            }
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = tabs))
@@ -451,26 +519,31 @@ class AgentsTermRepositoryReconnectTest {
     @Test
     fun repositoryPersistsLastCwdOnCreateAndResetsToHomeWhenFolderDeleted() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val homeListing = FsListResponse(
-            path = "/home/test",
-            parent = "/home",
-            directories = listOf(FsDirectoryEntry("projects", "/home/test/projects")),
-        )
-        val projectsListing = FsListResponse(
-            path = "/home/test/projects",
-            parent = "/home/test",
-            directories = listOf(FsDirectoryEntry("worktree-a", "/home/test/projects/worktree-a")),
-        )
-        val worktreeListing = FsListResponse(
-            path = "/home/test/projects/worktree-a",
-            parent = "/home/test/projects",
-            directories = emptyList(),
-        )
-        val fsMap = mutableMapOf(
-            "/home/test" to homeListing,
-            "/home/test/projects" to projectsListing,
-            "/home/test/projects/worktree-a" to worktreeListing,
-        )
+        val homeListing =
+            FsListResponse(
+                path = "/home/test",
+                parent = "/home",
+                directories = listOf(FsDirectoryEntry("projects", "/home/test/projects")),
+            )
+        val projectsListing =
+            FsListResponse(
+                path = "/home/test/projects",
+                parent = "/home/test",
+                directories =
+                    listOf(FsDirectoryEntry("worktree-a", "/home/test/projects/worktree-a")),
+            )
+        val worktreeListing =
+            FsListResponse(
+                path = "/home/test/projects/worktree-a",
+                parent = "/home/test/projects",
+                directories = emptyList(),
+            )
+        val fsMap =
+            mutableMapOf(
+                "/home/test" to homeListing,
+                "/home/test/projects" to projectsListing,
+                "/home/test/projects/worktree-a" to worktreeListing,
+            )
         val api = FakeApiClient(fsMap = fsMap)
         val settings = InMemorySettings(connection = testConfig)
         val repo = AgentsTermRepository(api = api, settings = settings, ioDispatcher = dispatcher)
@@ -486,13 +559,15 @@ class AgentsTermRepositoryReconnectTest {
         )
 
         // Creating a tab persists lastCwd in both WorkspaceState and ConnectionSettings
-        val created = repo.createTab(CreateTabRequest(agent = "agy", cwd = "/home/test/projects/worktree-a"))
+        val created =
+            repo.createTab(CreateTabRequest(agent = "agy", cwd = "/home/test/projects/worktree-a"))
         assertTrue(created.isSuccess)
         assertEquals("/home/test/projects/worktree-a", repo.state.value.lastCwd)
         assertEquals("/home/test/projects/worktree-a", settings.loadLastCwd(testConfig.host))
 
         // New repository instance (simulating app restart) restores lastCwd from settings
-        val restartedRepo = AgentsTermRepository(api = api, settings = settings, ioDispatcher = dispatcher)
+        val restartedRepo =
+            AgentsTermRepository(api = api, settings = settings, ioDispatcher = dispatcher)
         assertEquals("/home/test/projects/worktree-a", restartedRepo.state.value.lastCwd)
 
         // While worktree-a still exists, loadInitialDirectories keeps it
@@ -500,7 +575,8 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals("/home/test/projects/worktree-a", initialExisting.path)
         assertEquals("/home/test/projects/worktree-a", repo.state.value.lastCwd)
 
-        // Delete worktree-a on the VM -> loadInitialDirectories falls back to home and updates lastCwd
+        // Delete worktree-a on the VM -> loadInitialDirectories falls back to home and updates
+        // lastCwd
         fsMap.remove("/home/test/projects/worktree-a")
         fsMap["/home/test/projects"] = projectsListing.copy(directories = emptyList())
 
@@ -512,8 +588,14 @@ class AgentsTermRepositoryReconnectTest {
 
     private class RecordingAppStateHandler : AppStateRequestHandler {
         val requests = mutableListOf<Triple<String, String, Map<String, Any?>>>()
+
         override fun helloJson(): String = """{"type":"app_hello"}"""
-        override suspend fun handleRequest(requestId: String, command: String, args: Map<String, Any?>): String {
+
+        override suspend fun handleRequest(
+            requestId: String,
+            command: String,
+            args: Map<String, Any?>,
+        ): String {
             requests.add(Triple(requestId, command, args))
             return """{"type":"app_state_response","requestId":"$requestId","ok":true}"""
         }
@@ -523,28 +605,55 @@ class AgentsTermRepositoryReconnectTest {
     fun turnFinishingOnTheVisibleTabIsMarkedReadButOtherTabsStayUnread() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemorySettings(connection = testConfig),
-            ioDispatcher = dispatcher,
-        )
-        val visible = TabRecord(id = "t1", title = "Visible", agent = "claude", cwd = "/home/test", status = "working")
-        val other = TabRecord(id = "t2", title = "Other", agent = "claude", cwd = "/home/test", status = "working")
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                ioDispatcher = dispatcher,
+            )
+        val visible =
+            TabRecord(
+                id = "t1",
+                title = "Visible",
+                agent = "claude",
+                cwd = "/home/test",
+                status = "working",
+            )
+        val other =
+            TabRecord(
+                id = "t2",
+                title = "Other",
+                agent = "claude",
+                cwd = "/home/test",
+                status = "working",
+            )
 
         repo.connect(testConfig)
         val socket = api.sockets[0]
         socket.emitOpen()
-        socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = listOf(visible, other), activeTabId = "t1"))
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(visible, other), activeTabId = "t1"),
+        )
         runCurrent()
         assertEquals(emptyList<String>(), api.markReadCalls)
 
         // The daemon flags every finished turn unread, including the tab on screen.
-        socket.emitEvent(WsServerEnvelope(type = "tab_updated", tab = visible.copy(status = "done", unread = true)))
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "tab_updated",
+                tab = visible.copy(status = "done", unread = true),
+            ),
+        )
         runCurrent()
         assertEquals(listOf("t1"), api.markReadCalls)
         assertEquals(0, repo.state.value.attentionCount)
 
-        socket.emitEvent(WsServerEnvelope(type = "tab_updated", tab = other.copy(status = "done", unread = true)))
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "tab_updated",
+                tab = other.copy(status = "done", unread = true),
+            ),
+        )
         runCurrent()
         assertEquals(listOf("t1"), api.markReadCalls)
         assertEquals(1, repo.state.value.attentionCount)
@@ -554,11 +663,12 @@ class AgentsTermRepositoryReconnectTest {
     fun appStateRequestsAreAnsweredOnTheSocketAndHelloFollowsSnapshot() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemorySettings(connection = testConfig),
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                ioDispatcher = dispatcher,
+            )
         val handler = RecordingAppStateHandler()
         repo.appStateHandler = handler
 
@@ -579,8 +689,14 @@ class AgentsTermRepositoryReconnectTest {
             ),
         )
         runCurrent()
-        assertEquals(listOf(Triple("r1", "logs", mapOf<String, Any?>("limit" to 5.0))), handler.requests)
-        assertEquals("""{"type":"app_state_response","requestId":"r1","ok":true}""", socket.sentTexts.last())
+        assertEquals(
+            listOf(Triple("r1", "logs", mapOf<String, Any?>("limit" to 5.0))),
+            handler.requests,
+        )
+        assertEquals(
+            """{"type":"app_state_response","requestId":"r1","ok":true}""",
+            socket.sentTexts.last(),
+        )
         // Requests never touch workspace state.
         assertEquals(stateBefore, repo.state.value)
 
@@ -592,17 +708,20 @@ class AgentsTermRepositoryReconnectTest {
     fun appStateResponseIsDroppedWhenSocketWasReplaced() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = InMemorySettings(connection = testConfig),
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(connection = testConfig),
+                ioDispatcher = dispatcher,
+            )
         repo.appStateHandler = RecordingAppStateHandler()
 
         repo.connect(testConfig)
         val socket1 = api.sockets[0]
         socket1.emitOpen()
-        socket1.emitEvent(WsServerEnvelope(type = "app_state_request", requestId = "r1", command = "state"))
+        socket1.emitEvent(
+            WsServerEnvelope(type = "app_state_request", requestId = "r1", command = "state"),
+        )
         // Reconnect before the handler coroutine runs.
         repo.connect(testConfig)
         val socket2 = api.sockets[1]
@@ -615,9 +734,10 @@ class AgentsTermRepositoryReconnectTest {
 
     @Test
     fun appStateRequestDecodesFromDaemonJson() {
-        val env = com.appevol.agentsterm.data.decodeAgentsTermJson<WsServerEnvelope>(
-            """{"type":"app_state_request","requestId":"abc","command":"logs","args":{"limit":5,"categories":["http"]}}""",
-        )
+        val env =
+            com.appevol.agentsterm.data.decodeAgentsTermJson<WsServerEnvelope>(
+                """{"type":"app_state_request","requestId":"abc","command":"logs","args":{"limit":5,"categories":["http"]}}""",
+            )
         assertEquals("abc", env.requestId)
         assertEquals("logs", env.command)
         assertEquals(5.0, env.args?.get("limit"))
@@ -629,11 +749,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         assertEquals(1, api.sockets.size)
@@ -669,11 +790,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
@@ -707,11 +829,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
@@ -734,13 +857,14 @@ class AgentsTermRepositoryReconnectTest {
     @Test
     fun resolveInitialDirectoryDoesNotRetryOrFallbackOnAuthError() = runTest {
         var attempts = 0
-        val result = resolveInitialDirectoryListing(
-            preferredPath = "/home/ned/projects",
-            homeCwd = "/home/ned",
-        ) {
-            attempts++
-            Result.failure(HttpStatusException(HTTP_UNAUTHORIZED, "Invalid bearer token"))
-        }
+        val result =
+            resolveInitialDirectoryListing(
+                preferredPath = "/home/ned/projects",
+                homeCwd = "/home/ned",
+            ) {
+                attempts++
+                Result.failure(HttpStatusException(HTTP_UNAUTHORIZED, "Invalid bearer token"))
+            }
 
         assertTrue(result.isFailure)
         assertEquals(1, attempts)
@@ -751,11 +875,12 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApiClient(fireClosedOnCancel = false)
         val settings = InMemorySettings(connection = testConfig)
-        val repo = AgentsTermRepository(
-            api = api,
-            settings = settings,
-            ioDispatcher = dispatcher,
-        )
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = settings,
+                ioDispatcher = dispatcher,
+            )
 
         repo.connect(testConfig)
         api.sockets[0].emitClosed("HTTP 403: Forbidden", httpStatusCode = HTTP_FORBIDDEN)
@@ -766,13 +891,14 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals(1, api.sockets.size)
 
         var fsAttempts = 0
-        val fsResult = resolveInitialDirectoryListing(
-            preferredPath = "/home/ned/projects",
-            homeCwd = "/home/ned",
-        ) {
-            fsAttempts++
-            Result.failure(HttpStatusException(HTTP_FORBIDDEN, "Forbidden"))
-        }
+        val fsResult =
+            resolveInitialDirectoryListing(
+                preferredPath = "/home/ned/projects",
+                homeCwd = "/home/ned",
+            ) {
+                fsAttempts++
+                Result.failure(HttpStatusException(HTTP_FORBIDDEN, "Forbidden"))
+            }
         assertTrue(fsResult.isFailure)
         assertEquals(1, fsAttempts)
     }
@@ -812,22 +938,24 @@ class AgentsTermRepositoryReconnectTest {
 
     @Test
     fun repositorySuspendCallsRethrowCancellationWithoutShowingErrorBanner() = runTest {
-        val cancellingApi = object : AgentsTermApiClient() {
-            override suspend fun createTab(
-                config: ConnectionConfig,
-                body: CreateTabRequest,
-            ): TabRecord = throw CancellationException("caller cancelled")
+        val cancellingApi =
+            object : AgentsTermApiClient() {
+                override suspend fun createTab(
+                    config: ConnectionConfig,
+                    body: CreateTabRequest,
+                ): TabRecord = throw CancellationException("caller cancelled")
 
-            override suspend fun listDirectories(
-                config: ConnectionConfig,
-                path: String?,
-            ): FsListResponse = throw CancellationException("caller cancelled")
-        }
-        val repo = AgentsTermRepository(
-            api = cancellingApi,
-            settings = InMemorySettings(connection = testConfig),
-            ioDispatcher = StandardTestDispatcher(testScheduler),
-        )
+                override suspend fun listDirectories(
+                    config: ConnectionConfig,
+                    path: String?,
+                ): FsListResponse = throw CancellationException("caller cancelled")
+            }
+        val repo =
+            AgentsTermRepository(
+                api = cancellingApi,
+                settings = InMemorySettings(connection = testConfig),
+                ioDispatcher = StandardTestDispatcher(testScheduler),
+            )
 
         var createCancelled = false
         try {
@@ -836,7 +964,10 @@ class AgentsTermRepositoryReconnectTest {
             createCancelled = true
         }
         assertTrue("createTab must propagate CancellationException", createCancelled)
-        assertNull("Cancellation must not surface as an error banner", repo.state.value.bannerMessage)
+        assertNull(
+            "Cancellation must not surface as an error banner",
+            repo.state.value.bannerMessage,
+        )
 
         var listCancelled = false
         try {

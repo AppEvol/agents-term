@@ -24,19 +24,63 @@ class AppUiControllerTest {
         val activityWindow = UiWindow(0, "activity", 0, 0, 1080, 2400, modal = false)
         val menuWindow = UiWindow(1, "popup", 600, 100, 1080, 500, modal = true)
         var windows = listOf(activityWindow)
-        var nodes = listOf(
-            UiNode(id = 1, window = 0, left = 0, top = 200, right = 1080, bottom = 2000, scrollable = true, tag = "messages"),
-            UiNode(id = 2, window = 0, left = 40, top = 300, right = 500, bottom = 380, text = "Hello from the agent"),
-            UiNode(
-                id = 3, window = 0, left = 0, top = 2100, right = 880, bottom = 2300, text = "Message",
-                value = "draft", tag = "composer_input", editable = true,
-            ),
-            UiNode(
-                id = 4, window = 0, left = 900, top = 2100, right = 1060, bottom = 2300, description = "Send",
-                tag = "send_button", role = "Button", clickable = true,
-            ),
-            UiNode(id = 5, window = 0, left = 0, top = 0, right = 100, bottom = 100, text = "Stop", clickable = true, enabled = false),
-        )
+        var nodes =
+            listOf(
+                UiNode(
+                    id = 1,
+                    window = 0,
+                    left = 0,
+                    top = 200,
+                    right = 1080,
+                    bottom = 2000,
+                    scrollable = true,
+                    tag = "messages",
+                ),
+                UiNode(
+                    id = 2,
+                    window = 0,
+                    left = 40,
+                    top = 300,
+                    right = 500,
+                    bottom = 380,
+                    text = "Hello from the agent",
+                ),
+                UiNode(
+                    id = 3,
+                    window = 0,
+                    left = 0,
+                    top = 2100,
+                    right = 880,
+                    bottom = 2300,
+                    text = "Message",
+                    value = "draft",
+                    tag = "composer_input",
+                    editable = true,
+                ),
+                UiNode(
+                    id = 4,
+                    window = 0,
+                    left = 900,
+                    top = 2100,
+                    right = 1060,
+                    bottom = 2300,
+                    description = "Send",
+                    tag = "send_button",
+                    role = "Button",
+                    clickable = true,
+                ),
+                UiNode(
+                    id = 5,
+                    window = 0,
+                    left = 0,
+                    top = 0,
+                    right = 100,
+                    bottom = 100,
+                    text = "Stop",
+                    clickable = true,
+                    enabled = false,
+                ),
+            )
         val calls = mutableListOf<String>()
         var snapshotError: String? = null
 
@@ -45,7 +89,14 @@ class AppUiControllerTest {
             return UiSnapshot(1080, 2400, windows, nodes)
         }
 
-        override suspend fun stroke(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, holdMs: Long): UiWindow {
+        override suspend fun stroke(
+            x1: Int,
+            y1: Int,
+            x2: Int,
+            y2: Int,
+            durationMs: Long,
+            holdMs: Long,
+        ): UiWindow {
             calls += "stroke($x1,$y1 -> $x2,$y2 in ${durationMs}ms hold ${holdMs}ms)"
             return windows.last()
         }
@@ -68,15 +119,17 @@ class AppUiControllerTest {
     private val controlled = mutableListOf<String>()
     private val controller = AppUiController(driver, onControl = { controlled += it })
 
-    private suspend fun failure(command: String, args: Map<String, Any?>): String = try {
-        controller.handle(command, args)
-        throw AssertionError("'$command' should have failed")
-    } catch (e: AppStateCommandException) {
-        e.message.orEmpty()
-    }
+    private suspend fun failure(command: String, args: Map<String, Any?>): String =
+        try {
+            controller.handle(command, args)
+            throw AssertionError("'$command' should have failed")
+        } catch (e: AppStateCommandException) {
+            e.message.orEmpty()
+        }
 
     @Suppress("UNCHECKED_CAST")
-    private fun node(result: Map<String, Any?>): Map<String, Any?> = result["node"] as Map<String, Any?>
+    private fun node(result: Map<String, Any?>): Map<String, Any?> =
+        result["node"] as Map<String, Any?>
 
     @Test
     fun uiListsWindowsAndNodesCompactlyAndFilters() = runTest {
@@ -101,7 +154,10 @@ class AppUiControllerTest {
         )
 
         assertEquals(1, controller.handle("ui", mapOf("text" to "hello FROM"))["nodeCount"])
-        assertEquals(0, controller.handle("ui", mapOf("text" to "hello FROM", "exact" to true))["nodeCount"])
+        assertEquals(
+            0,
+            controller.handle("ui", mapOf("text" to "hello FROM", "exact" to true))["nodeCount"],
+        )
         assertEquals(1, controller.handle("ui", mapOf("text" to "draft"))["nodeCount"])
         assertEquals(4, controller.handle("ui", mapOf("interactiveOnly" to true))["nodeCount"])
         assertTrue("reading the UI is not a control action", controlled.isEmpty())
@@ -131,10 +187,15 @@ class AppUiControllerTest {
     @Test
     fun tapRejectsMissingDisabledAmbiguousAndOffScreenTargets() = runTest {
         assertTrue(failure("tap", emptyMap()).contains("needs a target"))
-        assertTrue(failure("tap", mapOf("tag" to "nope")).contains("No on-screen element matches tag 'nope'"))
+        assertTrue(
+            failure("tap", mapOf("tag" to "nope"))
+                .contains("No on-screen element matches tag 'nope'"),
+        )
         assertTrue(failure("tap", mapOf("text" to "Stop")).contains("disabled"))
         assertTrue(failure("tap", mapOf("x" to 1080, "y" to 5)).contains("outside the app window"))
-        assertTrue(failure("tap", mapOf("text" to "e", "index" to 9)).contains("index must be below"))
+        assertTrue(
+            failure("tap", mapOf("text" to "e", "index" to 9)).contains("index must be below"),
+        )
         assertTrue(failure("tap", mapOf("text" to "e", "index" to -1)).contains("0 or greater"))
         assertTrue(driver.calls.isEmpty())
 
@@ -144,8 +205,12 @@ class AppUiControllerTest {
 
     @Test
     fun swipeAndScrollBuildStrokes() = runTest {
-        controller.handle("swipe", mapOf("x1" to 500, "y1" to 1500, "x2" to 500, "y2" to 500, "durationMs" to 250))
-        // Default scroll: the biggest scrollable of the top window, 60% of its height, finger moving up.
+        controller.handle(
+            "swipe",
+            mapOf("x1" to 500, "y1" to 1500, "x2" to 500, "y2" to 500, "durationMs" to 250),
+        )
+        // Default scroll: the biggest scrollable of the top window, 60% of its height, finger
+        // moving up.
         val down = controller.handle("scroll", emptyMap())
         assertEquals("messages", node(down)["tag"])
         controller.handle("scroll", mapOf("direction" to "up", "amount" to 0.5))
@@ -159,7 +224,10 @@ class AppUiControllerTest {
             ),
             driver.calls,
         )
-        assertTrue(failure("scroll", mapOf("direction" to "sideways")).contains("direction must be one of"))
+        assertTrue(
+            failure("scroll", mapOf("direction" to "sideways"))
+                .contains("direction must be one of"),
+        )
         assertTrue(failure("swipe", mapOf("x1" to 1)).contains("x1, y1, x2 and y2"))
 
         // Nothing scrollable: drag the middle of the window.
@@ -172,28 +240,59 @@ class AppUiControllerTest {
     @Test
     fun scrollPrefersTheTopWindow() = runTest {
         driver.windows = listOf(driver.activityWindow, driver.menuWindow)
-        driver.nodes = driver.nodes + UiNode(id = 9, window = 1, left = 600, top = 100, right = 1080, bottom = 500, scrollable = true)
+        driver.nodes =
+            driver.nodes +
+                UiNode(
+                    id = 9,
+                    window = 1,
+                    left = 600,
+                    top = 100,
+                    right = 1080,
+                    bottom = 500,
+                    scrollable = true,
+                )
         assertEquals(9, node(controller.handle("scroll", emptyMap()))["id"])
     }
 
     @Test
     fun typeTargetsANamedFocusedOrOnlyTextField() = runTest {
-        controller.handle("type", mapOf("text" to "hi", "tag" to "composer_input", "replace" to true, "submit" to true))
+        controller.handle(
+            "type",
+            mapOf("text" to "hi", "tag" to "composer_input", "replace" to true, "submit" to true),
+        )
         // No selector and nothing focused: the only text field on screen.
         val implicit = controller.handle("type", mapOf("text" to " there"))
         assertEquals(6, implicit["chars"])
         assertEquals(false, implicit["submitted"])
         controller.handle("type", mapOf("text" to "x", "field" to "Message"))
         assertEquals(
-            listOf("setText(3, hi, replace=true)", "imeAction(3)", "setText(3,  there, replace=false)", "setText(3, x, replace=false)"),
+            listOf(
+                "setText(3, hi, replace=true)",
+                "imeAction(3)",
+                "setText(3,  there, replace=false)",
+                "setText(3, x, replace=false)",
+            ),
             driver.calls,
         )
 
         assertTrue(failure("type", emptyMap()).contains("needs 'text'"))
-        assertTrue(failure("type", mapOf("text" to "x", "tag" to "send_button")).contains("not a text field"))
+        assertTrue(
+            failure("type", mapOf("text" to "x", "tag" to "send_button"))
+                .contains("not a text field"),
+        )
 
         // Two fields and neither focused: the agent has to say which one.
-        val second = UiNode(id = 7, window = 0, left = 0, top = 1900, right = 800, bottom = 2000, editable = true, tag = "other")
+        val second =
+            UiNode(
+                id = 7,
+                window = 0,
+                left = 0,
+                top = 1900,
+                right = 800,
+                bottom = 2000,
+                editable = true,
+                tag = "other",
+            )
         driver.nodes = driver.nodes + second
         assertTrue(failure("type", mapOf("text" to "x")).contains("No text field has focus"))
         driver.nodes = driver.nodes - second + second.copy(focused = true)
@@ -229,32 +328,48 @@ class AppUiControllerTest {
     private var inspection = true
     private var control = false
     private val recorder = DebugRecorder()
-    private val reporter = AppStateReporter(
-        recorder = recorder,
-        sources = object : com.appevol.agentsterm.data.AppStateSources {
-            override fun uiState(): Map<String, Any?> = emptyMap()
-            override fun workspaceJson(): String = "{}"
-            override suspend fun logcat(lines: Int): String = ""
-            override fun lastCrash(): String? = null
-            override suspend fun screenshotPngBase64(): String = ""
-            override suspend fun uploadDump(note: String?, includeScreenshot: Boolean): Map<String, Any?> = emptyMap()
-        },
-        isEnabled = { inspection },
-        appVersion = "1.0",
-        device = "Pixel Test",
-        ui = controller,
-        isControlEnabled = { control },
-    )
+    private val reporter =
+        AppStateReporter(
+            recorder = recorder,
+            sources =
+                object : com.appevol.agentsterm.data.AppStateSources {
+                    override fun uiState(): Map<String, Any?> = emptyMap()
+
+                    override fun workspaceJson(): String = "{}"
+
+                    override suspend fun logcat(lines: Int): String = ""
+
+                    override fun lastCrash(): String? = null
+
+                    override suspend fun screenshotPngBase64(): String = ""
+
+                    override suspend fun uploadDump(
+                        note: String?,
+                        includeScreenshot: Boolean,
+                    ): Map<String, Any?> = emptyMap()
+                },
+            isEnabled = { inspection },
+            appVersion = "1.0",
+            device = "Pixel Test",
+            ui = controller,
+            isControlEnabled = { control },
+        )
 
     @Suppress("UNCHECKED_CAST")
-    private fun parse(json: String): Map<String, Any?> = Moshi.Builder().build().adapter(Map::class.java).fromJson(json) as Map<String, Any?>
+    private fun parse(json: String): Map<String, Any?> =
+        Moshi.Builder().build().adapter(Map::class.java).fromJson(json) as Map<String, Any?>
 
     @Test
     @Suppress("UNCHECKED_CAST")
     fun helloAnnouncesUiCommandsAndWhetherControlIsAllowed() {
         fun hello() = parse(reporter.helloJson())["reporter"] as Map<String, Any?>
         val commands = hello()["commands"] as List<String>
-        assertTrue(commands.containsAll(AppStateReporter.COMMANDS + listOf("ui", "tap", "long_press", "swipe", "scroll", "type", "key")))
+        assertTrue(
+            commands.containsAll(
+                AppStateReporter.COMMANDS +
+                    listOf("ui", "tap", "long_press", "swipe", "scroll", "type", "key"),
+            ),
+        )
         assertEquals(AppUiController.CONTROL_COMMANDS, hello()["controlCommands"])
         assertEquals(false, hello()["controlEnabled"])
         control = true
@@ -288,24 +403,37 @@ class AppUiControllerTest {
 
     @Test
     fun withoutAUiControllerTheUiCommandsAreUnknown() = runTest {
-        val plain = AppStateReporter(
-            recorder = DebugRecorder(),
-            sources = object : com.appevol.agentsterm.data.AppStateSources {
-                override fun uiState(): Map<String, Any?> = emptyMap()
-                override fun workspaceJson(): String = "{}"
-                override suspend fun logcat(lines: Int): String = ""
-                override fun lastCrash(): String? = null
-                override suspend fun screenshotPngBase64(): String = ""
-                override suspend fun uploadDump(note: String?, includeScreenshot: Boolean): Map<String, Any?> = emptyMap()
-            },
-            isEnabled = { true },
-            appVersion = "1.0",
-            device = "Pixel Test",
-        )
+        val plain =
+            AppStateReporter(
+                recorder = DebugRecorder(),
+                sources =
+                    object : com.appevol.agentsterm.data.AppStateSources {
+                        override fun uiState(): Map<String, Any?> = emptyMap()
+
+                        override fun workspaceJson(): String = "{}"
+
+                        override suspend fun logcat(lines: Int): String = ""
+
+                        override fun lastCrash(): String? = null
+
+                        override suspend fun screenshotPngBase64(): String = ""
+
+                        override suspend fun uploadDump(
+                            note: String?,
+                            includeScreenshot: Boolean,
+                        ): Map<String, Any?> = emptyMap()
+                    },
+                isEnabled = { true },
+                appVersion = "1.0",
+                device = "Pixel Test",
+            )
         val res = parse(plain.handleRequest("r1", "tap", emptyMap()))
         assertEquals(false, res["ok"])
         assertTrue((res["error"] as String).contains("Unknown command 'tap'"))
         @Suppress("UNCHECKED_CAST")
-        assertEquals(AppStateReporter.COMMANDS, (parse(plain.helloJson())["reporter"] as Map<String, Any?>)["commands"])
+        assertEquals(
+            AppStateReporter.COMMANDS,
+            (parse(plain.helloJson())["reporter"] as Map<String, Any?>)["commands"],
+        )
     }
 }

@@ -55,8 +55,8 @@ import com.appevol.agentsterm.ui.theme.LunaTabPageBorder
 import com.appevol.agentsterm.ui.theme.isLunaControls
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
-import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 internal fun computeQuickTabScrollTarget(
     tabLeft: Int,
@@ -98,20 +98,23 @@ internal fun QuickTabStrip(
 
     LaunchedEffect(activeTabId, tabIds, scrollState.viewportSize) {
         val targetId = activeTabId ?: return@LaunchedEffect
-        val (bounds, viewport, maxScroll) = snapshotFlow {
-            Triple(tabBounds[targetId], scrollState.viewportSize, scrollState.maxValue)
-        }.first { (bounds, viewport, maxScroll) ->
-            bounds != null && viewport > 0 && bounds.second <= viewport + maxScroll
-        }
+        val (bounds, viewport, maxScroll) =
+            snapshotFlow {
+                Triple(tabBounds[targetId], scrollState.viewportSize, scrollState.maxValue)
+            }
+                .first { (bounds, viewport, maxScroll) ->
+                    bounds != null && viewport > 0 && bounds.second <= viewport + maxScroll
+                }
         val (tabLeft, tabRight) = bounds ?: return@LaunchedEffect
-        val targetScroll = computeQuickTabScrollTarget(
-            tabLeft = tabLeft,
-            tabRight = tabRight,
-            viewportWidth = viewport,
-            currentScroll = scrollState.value,
-            maxScroll = maxScroll,
-            edgeMarginPx = horizontalPaddingPx,
-        )
+        val targetScroll =
+            computeQuickTabScrollTarget(
+                tabLeft = tabLeft,
+                tabRight = tabRight,
+                viewportWidth = viewport,
+                currentScroll = scrollState.value,
+                maxScroll = maxScroll,
+                edgeMarginPx = horizontalPaddingPx,
+            )
         if (targetScroll != null) {
             if (!hasAutoScrolled) {
                 scrollState.scrollTo(targetScroll)
@@ -122,22 +125,22 @@ internal fun QuickTabStrip(
         hasAutoScrolled = true
     }
 
-    val stripBackground = if (luna) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-    val baselineColor = if (luna) {
-        LunaTabPageBorder
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
-    }
+    val stripBackground =
+        if (luna) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surface
+        }
+    val baselineColor =
+        if (luna) {
+            LunaTabPageBorder
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        }
 
     Surface(
         color = stripBackground,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("quick_tab_strip"),
+        modifier = Modifier.fillMaxWidth().testTag("quick_tab_strip"),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
@@ -146,10 +149,10 @@ internal fun QuickTabStrip(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(scrollState)
-                    .padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .horizontalScroll(scrollState)
+                        .padding(start = 12.dp, end = 12.dp, top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -162,14 +165,17 @@ internal fun QuickTabStrip(
                         finished = finished,
                         luna = luna,
                         onSelect = { onSelect(tab.id) },
-                        modifier = Modifier.onPlaced { coordinates ->
-                            val left = horizontalPaddingPx + coordinates.positionInParent().x.roundToInt()
-                            val right = left + coordinates.size.width
-                            val nextBounds = left to right
-                            if (tabBounds[tab.id] != nextBounds) {
-                                tabBounds[tab.id] = nextBounds
-                            }
-                        },
+                        modifier =
+                            Modifier.onPlaced { coordinates ->
+                                val left =
+                                    horizontalPaddingPx +
+                                        coordinates.positionInParent().x.roundToInt()
+                                val right = left + coordinates.size.width
+                                val nextBounds = left to right
+                                if (tabBounds[tab.id] != nextBounds) {
+                                    tabBounds[tab.id] = nextBounds
+                                }
+                            },
                     )
                 }
             }
@@ -187,35 +193,40 @@ private fun QuickTabItem(
     modifier: Modifier = Modifier,
 ) {
     val tabShape = themedCorner(10.dp)
-    val indicatorShape = if (luna) {
-        RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp)
-    } else {
-        RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
-    }
-    val containerColor = when {
-        selected -> MaterialTheme.colorScheme.primaryContainer
-        finished -> AppTheme.colors.success.copy(alpha = 0.10f)
-        else -> MaterialTheme.colorScheme.surfaceContainer
-    }
-    val borderStroke = when {
-        selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-        finished -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f))
-        luna -> BorderStroke(1.dp, LunaTabBorder)
-        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-    }
-    val textColor = when {
-        selected -> MaterialTheme.colorScheme.onPrimaryContainer
-        tab.unread || finished -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val indicatorShape =
+        if (luna) {
+            RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp)
+        } else {
+            RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
+        }
+    val containerColor =
+        when {
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            finished -> AppTheme.colors.success.copy(alpha = 0.10f)
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        }
+    val borderStroke =
+        when {
+            selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            finished -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f))
+            luna -> BorderStroke(1.dp, LunaTabBorder)
+            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+        }
+    val textColor =
+        when {
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            tab.unread || finished -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .width(IntrinsicSize.Max)
-            .semantics { this.selected = selected }
-            .clickable(onClick = onSelect)
-            .testTag("quick_tab_${tab.id}"),
+        modifier =
+            modifier
+                .width(IntrinsicSize.Max)
+                .semantics { this.selected = selected }
+                .clickable(onClick = onSelect)
+                .testTag("quick_tab_${tab.id}"),
     ) {
         Surface(
             shape = tabShape,
@@ -232,9 +243,7 @@ private fun QuickTabItem(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = statusLabel("done"),
                         tint = AppTheme.colors.success,
-                        modifier = Modifier
-                            .size(14.dp)
-                            .testTag("quick_tab_done_icon_${tab.id}"),
+                        modifier = Modifier.size(14.dp).testTag("quick_tab_done_icon_${tab.id}"),
                     )
                 } else {
                     TabStatusDot(
@@ -245,11 +254,12 @@ private fun QuickTabItem(
                 Text(
                     text = tab.title,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = when {
-                        selected -> FontWeight.Bold
-                        tab.unread || finished -> FontWeight.SemiBold
-                        else -> FontWeight.Normal
-                    },
+                    fontWeight =
+                        when {
+                            selected -> FontWeight.Bold
+                            tab.unread || finished -> FontWeight.SemiBold
+                            else -> FontWeight.Normal
+                        },
                     color = textColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -262,13 +272,18 @@ private fun QuickTabItem(
         }
         Spacer(Modifier.height(4.dp))
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp)
-                .height(3.5.dp)
-                .clip(indicatorShape)
-                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                .then(if (selected) Modifier.testTag("quick_tab_indicator_${tab.id}") else Modifier),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 2.dp)
+                    .height(3.5.dp)
+                    .clip(indicatorShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    )
+                    .then(
+                        if (selected) Modifier.testTag("quick_tab_indicator_${tab.id}")
+                        else Modifier,
+                    ),
         )
     }
 }

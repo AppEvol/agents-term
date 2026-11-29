@@ -61,7 +61,10 @@ import com.appevol.agentsterm.ui.theme.FontStyle
  * what the golden screenshot tests render, with no app screen around it.
  */
 
-/** Shared [TextMeasurer] hoisted by `ChatWorkspace` / `MarkdownText` so list items don't allocate one each. */
+/**
+ * Shared [TextMeasurer] hoisted by `ChatWorkspace` / `MarkdownText` so list items don't allocate
+ * one each.
+ */
 internal val LocalMarkdownTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
 @Composable
@@ -109,18 +112,25 @@ internal fun rememberMarkdownStyle(
     val fonts = AppTheme.spec.fonts
     val density = LocalDensity.current
     return remember(colors, typography, textColor, linkHandler, fonts, density, measurer) {
-        val (bodyFont, headingFont) = when (fonts) {
-            FontStyle.BRAND -> MarkdownBodyFont to MarkdownHeadingFont
+        val (bodyFont, headingFont) =
+            when (fonts) {
+                FontStyle.BRAND -> MarkdownBodyFont to MarkdownHeadingFont
 
-            // The system sans-serif has real bold weights of its own.
-            FontStyle.SYSTEM -> FontFamily.SansSerif to FontFamily.SansSerif
+                // The system sans-serif has real bold weights of its own.
+                FontStyle.SYSTEM -> FontFamily.SansSerif to FontFamily.SansSerif
 
-            FontStyle.MONO -> MarkdownMonoFont to MarkdownMonoFont
-        }
+                FontStyle.MONO -> MarkdownMonoFont to MarkdownMonoFont
+            }
         // Monospaced letters are wider, so a slightly smaller size keeps a similar line length.
         val bodySize = if (fonts == FontStyle.MONO) 14.sp else typography.bodyLarge.fontSize
-        val body = typography.bodyLarge.copy(fontFamily = bodyFont, fontSize = bodySize, lineHeight = 23.sp)
-        val title = typography.titleLarge.copy(fontFamily = headingFont, fontWeight = FontWeight.SemiBold)
+        val body =
+            typography.bodyLarge.copy(
+                fontFamily = bodyFont,
+                fontSize = bodySize,
+                lineHeight = 23.sp,
+            )
+        val title =
+            typography.titleLarge.copy(fontFamily = headingFont, fontWeight = FontWeight.SemiBold)
         val bulletWidth = with(density) { measurer.measure(bullets[0], body).size.width.toDp() }
         MarkdownStyle(
             textColor = textColor,
@@ -130,23 +140,27 @@ internal fun rememberMarkdownStyle(
             outlineColor = colors.outlineVariant,
             headerBackground = colors.surfaceContainerHigh,
             body = body,
-            headings = listOf(
-                title.copy(fontSize = 21.sp, lineHeight = 27.sp),
-                title.copy(fontSize = 18.5.sp, lineHeight = 25.sp),
-                title.copy(fontSize = 16.5.sp, lineHeight = 23.sp),
-                body.copy(fontWeight = FontWeight.SemiBold),
-            ),
-            inline = InlineTextStyle(
-                codeColor = colors.primary,
-                linkColor = colors.primary,
-                linkHandler = linkHandler,
-            ),
+            headings =
+                listOf(
+                    title.copy(fontSize = 21.sp, lineHeight = 27.sp),
+                    title.copy(fontSize = 18.5.sp, lineHeight = 25.sp),
+                    title.copy(fontSize = 16.5.sp, lineHeight = 23.sp),
+                    body.copy(fontWeight = FontWeight.SemiBold),
+                ),
+            inline =
+                InlineTextStyle(
+                    codeColor = colors.primary,
+                    linkColor = colors.primary,
+                    linkHandler = linkHandler,
+                ),
             bulletMarkerWidth = bulletWidth,
         )
     }
 }
 
-/** Web links open in the browser; VM file links copy their path, since the phone can't open them. */
+/**
+ * Web links open in the browser; VM file links copy their path, since the phone can't open them.
+ */
 @Composable
 private fun rememberMarkdownLinkHandler(): MarkdownLinkHandler {
     val uriHandler = LocalUriHandler.current
@@ -160,7 +174,11 @@ private fun rememberMarkdownLinkHandler(): MarkdownLinkHandler {
                 runCatching { uriHandler.openUri(target) }
             } else {
                 clipboard.setText(AnnotatedString(target))
-                Toast.makeText(context, resources.getString(R.string.markdown_path_copied, target), Toast.LENGTH_SHORT)
+                Toast.makeText(
+                        context,
+                        resources.getString(R.string.markdown_path_copied, target),
+                        Toast.LENGTH_SHORT,
+                    )
                     .show()
             }
         }
@@ -171,15 +189,16 @@ private val BlockSpacing = 10.dp
 private val TightSpacing = 4.dp
 
 /** Stable `LazyColumn` contentType for slot reuse across virtualized Markdown blocks. */
-internal fun MdBlock.contentType(): String = when (this) {
-    is MdBlock.Paragraph -> "md_paragraph"
-    is MdBlock.Heading -> "md_heading"
-    is MdBlock.CodeBlock -> "md_code"
-    is MdBlock.Quote -> "md_quote"
-    is MdBlock.ItemList -> "md_list"
-    is MdBlock.Table -> "md_table"
-    MdBlock.Rule -> "md_rule"
-}
+internal fun MdBlock.contentType(): String =
+    when (this) {
+        is MdBlock.Paragraph -> "md_paragraph"
+        is MdBlock.Heading -> "md_heading"
+        is MdBlock.CodeBlock -> "md_code"
+        is MdBlock.Quote -> "md_quote"
+        is MdBlock.ItemList -> "md_list"
+        is MdBlock.Table -> "md_table"
+        MdBlock.Rule -> "md_rule"
+    }
 
 /**
  * Renders a single top-level [MdBlock] inside a `LazyColumn` hosted within a single shared
@@ -220,8 +239,10 @@ internal fun VirtualizedMarkdownListItem(
 ) {
     val density = LocalDensity.current
     val lineHeight = with(density) { style.body.lineHeight.toDp() }
-    val markerStyle = remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
-    val markerWidth = rememberListMarkerWidth(ordered = ordered, maxNumber = maxNumber, style = style)
+    val markerStyle =
+        remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
+    val markerWidth =
+        rememberListMarkerWidth(ordered = ordered, maxNumber = maxNumber, style = style)
     val spacing = if (tight) TightSpacing else BlockSpacing
     Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val task = item.task
@@ -286,10 +307,11 @@ private fun MarkdownBlockContent(
 
         is MdBlock.Table -> MarkdownTable(block, style)
 
-        MdBlock.Rule -> HorizontalDivider(
-            color = style.outlineColor,
-            modifier = Modifier.padding(vertical = 4.dp),
-        )
+        MdBlock.Rule ->
+            HorizontalDivider(
+                color = style.outlineColor,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
     }
 }
 
@@ -318,16 +340,16 @@ private fun MarkdownQuote(quote: MdBlock.Quote, style: MarkdownStyle, listDepth:
         blocks = quote.blocks,
         style = remember(style) { style.copy(textColor = style.mutedColor) },
         listDepth = listDepth,
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                drawRoundRect(
-                    color = barColor,
-                    size = Size(3.dp.toPx(), size.height),
-                    cornerRadius = CornerRadius(1.5.dp.toPx()),
-                )
-            }
-            .padding(start = 13.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .drawBehind {
+                    drawRoundRect(
+                        color = barColor,
+                        size = Size(3.dp.toPx(), size.height),
+                        cornerRadius = CornerRadius(1.5.dp.toPx()),
+                    )
+                }
+                .padding(start = 13.dp),
     )
 }
 
@@ -351,24 +373,31 @@ private fun rememberListMarkerWidth(
 private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth: Int) {
     val density = LocalDensity.current
     val lineHeight = with(density) { style.body.lineHeight.toDp() }
-    val markerStyle = remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
+    val markerStyle =
+        remember(style.body, style.accentColor) { style.body.copy(color = style.accentColor) }
     // Every number gets the width of the widest, so the item texts line up and "9." and "10."
     // end at the same place.
-    val markerWidth = rememberListMarkerWidth(
-        ordered = list.ordered,
-        maxNumber = list.start + list.items.size - 1,
-        style = style,
-    )
+    val markerWidth =
+        rememberListMarkerWidth(
+            ordered = list.ordered,
+            maxNumber = list.start + list.items.size - 1,
+            style = style,
+        )
     val spacing = if (list.tight) TightSpacing else BlockSpacing
     Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
         list.items.forEachIndexed { index, item ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 val task = item.task
                 if (task != null) {
                     TaskMarker(checked = task, style = style, lineHeight = lineHeight)
                 } else {
                     Text(
-                        text = if (list.ordered) "${list.start + index}." else bullets[listDepth.coerceAtMost(bullets.lastIndex)],
+                        text =
+                            if (list.ordered) "${list.start + index}."
+                            else bullets[listDepth.coerceAtMost(bullets.lastIndex)],
                         style = markerStyle,
                         textAlign = if (list.ordered) TextAlign.End else TextAlign.Center,
                         modifier = Modifier.width(markerWidth),
@@ -391,8 +420,12 @@ private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth
 private fun TaskMarker(checked: Boolean, style: MarkdownStyle, lineHeight: Dp) {
     Box(modifier = Modifier.height(lineHeight), contentAlignment = Alignment.Center) {
         Icon(
-            imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-            contentDescription = stringResource(if (checked) R.string.markdown_task_done else R.string.markdown_task_open),
+            imageVector =
+                if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+            contentDescription =
+                stringResource(
+                    if (checked) R.string.markdown_task_done else R.string.markdown_task_open,
+                ),
             tint = if (checked) style.accentColor else style.mutedColor,
             modifier = Modifier.size(18.dp),
         )

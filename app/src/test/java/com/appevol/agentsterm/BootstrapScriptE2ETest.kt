@@ -3,6 +3,13 @@ package com.appevol.agentsterm
 import com.appevol.agentsterm.data.buildDaemonBootstrapCommand
 import com.appevol.agentsterm.data.extractPairingUriFromOutput
 import com.sun.net.httpserver.HttpServer
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,13 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.File
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.security.MessageDigest
-import java.util.Base64
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Runs the exact remote command the app sends over SSH ([buildDaemonBootstrapCommand]) against a
@@ -40,7 +40,12 @@ class BootstrapScriptE2ETest {
 
     private data class Run(val exit: Int, val output: String)
 
-    private fun exec(dir: File, env: Map<String, String>, vararg cmd: String, timeoutSec: Long = 60): Run {
+    private fun exec(
+        dir: File,
+        env: Map<String, String>,
+        vararg cmd: String,
+        timeoutSec: Long = 60,
+    ): Run {
         val pb = ProcessBuilder(*cmd).directory(dir).redirectErrorStream(true)
         pb.environment().apply {
             keys.filter { it.startsWith("AGENTSTERM_") }.forEach { remove(it) }
@@ -48,8 +53,13 @@ class BootstrapScriptE2ETest {
         }
         val proc = pb.start()
         val out = StringBuilder()
-        val reader = Thread { proc.inputStream.bufferedReader().forEachLine { out.appendLine(it) } }.apply { start() }
-        check(proc.waitFor(timeoutSec, TimeUnit.SECONDS)) { "timed out: ${cmd.joinToString(" ")}\n$out" }
+        val reader = Thread {
+            proc.inputStream.bufferedReader().forEachLine { out.appendLine(it) }
+        }
+            .apply { start() }
+        check(proc.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+            "timed out: ${cmd.joinToString(" ")}\n$out"
+        }
         reader.join(5_000)
         return Run(proc.exitValue(), out.toString())
     }
@@ -67,21 +77,24 @@ class BootstrapScriptE2ETest {
     private fun signChecksumFile(shaFile: File, sigFile: File) {
         val payload = File(tmp, "sign-payload.bin")
         val sigBin = File(tmp, "sign-out.bin")
-        payload.writeBytes("agentsterm-release-sha256-v1\n".toByteArray(Charsets.UTF_8) + shaFile.readBytes())
-        val res = exec(
-            tmp,
-            emptyMap(),
-            "openssl",
-            "pkeyutl",
-            "-sign",
-            "-inkey",
-            signingPrivKey.path,
-            "-rawin",
-            "-in",
-            payload.path,
-            "-out",
-            sigBin.path,
+        payload.writeBytes(
+            "agentsterm-release-sha256-v1\n".toByteArray(Charsets.UTF_8) + shaFile.readBytes(),
         )
+        val res =
+            exec(
+                tmp,
+                emptyMap(),
+                "openssl",
+                "pkeyutl",
+                "-sign",
+                "-inkey",
+                signingPrivKey.path,
+                "-rawin",
+                "-in",
+                payload.path,
+                "-out",
+                sigBin.path,
+            )
         check(res.exit == 0) { "openssl sign failed: ${res.output}" }
         sigFile.writeText(Base64.getEncoder().encodeToString(sigBin.readBytes()) + "\n")
     }
@@ -96,7 +109,8 @@ class BootstrapScriptE2ETest {
         sentinelPath: String? = null,
     ) {
         val sentinelLine = if (sentinelPath != null) "touch \"$sentinelPath\"" else ""
-        val script = """
+        val script =
+            """
             #!/usr/bin/env sh
             # AGENTSTERM_BUILD_HASH_V1:$buildHash:END
             $sentinelLine
@@ -107,7 +121,8 @@ class BootstrapScriptE2ETest {
             fi
             echo "herdr://connect?host=127.0.0.1&port=$port&token=tok_$versionLabel"
             exit 0
-        """.trimIndent() + "\n"
+        """
+                .trimIndent() + "\n"
         val bytes = script.toByteArray(Charsets.UTF_8)
         File(releaseDir, assetName).writeBytes(bytes)
         val sum = if (badChecksum) "0".repeat(64) else sha256Hex(bytes)
@@ -116,79 +131,100 @@ class BootstrapScriptE2ETest {
         shaFile.writeText("$sum  $assetName\n")
         when {
             omitSignature -> sigFile.delete()
-            badSignature -> sigFile.writeText(Base64.getEncoder().encodeToString(ByteArray(64)) + "\n")
+            badSignature ->
+                sigFile.writeText(Base64.getEncoder().encodeToString(ByteArray(64)) + "\n")
             else -> signChecksumFile(shaFile, sigFile)
         }
     }
 
     @Before
     fun setUp() {
-        assumeTrue("Linux required", System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true))
+        assumeTrue(
+            "Linux required",
+            System.getProperty("os.name").orEmpty().contains("Linux", ignoreCase = true),
+        )
         assumeTrue("needs sh and curl/wget", hasTool("sh") && (hasTool("curl") || hasTool("wget")))
         assumeTrue("needs sha256sum or shasum", hasTool("sha256sum") || hasTool("shasum"))
         assumeTrue("needs openssl", hasTool("openssl"))
 
         val archOut = exec(File("."), emptyMap(), "uname", "-m").output.trim()
-        val arch = when (archOut) {
-            "x86_64", "amd64" -> "x86_64"
+        val arch =
+            when (archOut) {
+                "x86_64",
+                "amd64" -> "x86_64"
 
-            "aarch64", "arm64" -> "aarch64"
+                "aarch64",
+                "arm64" -> "aarch64"
 
-            else -> {
-                assumeTrue("Unsupported arch $archOut", false)
-                return
+                else -> {
+                    assumeTrue("Unsupported arch $archOut", false)
+                    return
+                }
             }
-        }
         assetName = "agentsterm-daemon-linux-$arch"
 
         tmp = kotlin.io.path.createTempDirectory("agentsterm-bootstrap-").toFile()
         home = File(tmp, "home").apply { mkdirs() }
 
         signingPrivKey = File(tmp, "test-signing.pem")
-        val genRes = exec(tmp, emptyMap(), "openssl", "genpkey", "-algorithm", "ED25519", "-out", signingPrivKey.path)
+        val genRes =
+            exec(
+                tmp,
+                emptyMap(),
+                "openssl",
+                "genpkey",
+                "-algorithm",
+                "ED25519",
+                "-out",
+                signingPrivKey.path,
+            )
         check(genRes.exit == 0) { "openssl genpkey failed: ${genRes.output}" }
         val pubRes = exec(tmp, emptyMap(), "openssl", "pkey", "-in", signingPrivKey.path, "-pubout")
         check(pubRes.exit == 0) { "openssl pkey -pubout failed: ${pubRes.output}" }
-        signingPubkeySpkiB64 = pubRes.output
-            .lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("-----") }
-            .joinToString("")
+        signingPubkeySpkiB64 =
+            pubRes.output
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("-----") }
+                .joinToString("")
 
         // Seed standard Ubuntu/Debian ~/.profile (which references unset $BASH_VERSION under dash)
         // plus a missing sourced file (like a stale `. "$HOME/.cargo/env"`), verifying POSIX
         // `command .` before `set -eu` never aborts bootstrap with exit 2.
-        File(home, ".profile").writeText(
-            """
-            if [ -n "${'$'}BASH_VERSION" ]; then
-                if [ -f "${'$'}HOME/.bashrc" ]; then
-                    . "${'$'}HOME/.bashrc"
+        File(home, ".profile")
+            .writeText(
+                """
+                if [ -n "${'$'}BASH_VERSION" ]; then
+                    if [ -f "${'$'}HOME/.bashrc" ]; then
+                        . "${'$'}HOME/.bashrc"
+                    fi
                 fi
-            fi
-            . "${'$'}HOME/.nonexistent-env"
-            """.trimIndent() + "\n",
-        )
+                . "${'$'}HOME/.nonexistent-env"
+                """
+                    .trimIndent() + "\n",
+            )
         releaseDir = File(tmp, "release").apply { mkdirs() }
         port = ServerSocket(0).use { it.localPort }
 
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-            createContext("/") { ex ->
-                val name = ex.requestURI.path.trimStart('/')
-                val file = File(releaseDir, name)
-                if (!file.isFile) {
-                    ex.sendResponseHeaders(404, -1)
-                    ex.close()
-                    return@createContext
+        server =
+            HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/") { ex ->
+                    val name = ex.requestURI.path.trimStart('/')
+                    val file = File(releaseDir, name)
+                    if (!file.isFile) {
+                        ex.sendResponseHeaders(404, -1)
+                        ex.close()
+                        return@createContext
+                    }
+                    if (name == assetName) {
+                        binaryDownloads.incrementAndGet()
+                    }
+                    val bytes = file.readBytes()
+                    ex.sendResponseHeaders(200, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
                 }
-                if (name == assetName) {
-                    binaryDownloads.incrementAndGet()
-                }
-                val bytes = file.readBytes()
-                ex.sendResponseHeaders(200, bytes.size.toLong())
-                ex.responseBody.use { it.write(bytes) }
+                start()
             }
-            start()
-        }
         releaseBaseUrl = "http://127.0.0.1:${server.address.port}"
     }
 
@@ -204,13 +240,14 @@ class BootstrapScriptE2ETest {
         allowInsecureHttpForTests: Boolean = true,
         baseUrl: String = releaseBaseUrl,
     ): Run {
-        val cmd = buildDaemonBootstrapCommand(
-            daemonPort = port,
-            releaseBaseUrl = baseUrl,
-            expectedBuildHash = expectedBuildHash,
-            signingPublicKeySpkiB64 = signingPubkeySpkiB64,
-            allowInsecureHttpForTests = allowInsecureHttpForTests,
-        )
+        val cmd =
+            buildDaemonBootstrapCommand(
+                daemonPort = port,
+                releaseBaseUrl = baseUrl,
+                expectedBuildHash = expectedBuildHash,
+                signingPublicKeySpkiB64 = signingPubkeySpkiB64,
+                allowInsecureHttpForTests = allowInsecureHttpForTests,
+            )
         val env = buildMap {
             put("HOME", home.path)
             put("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -276,15 +313,20 @@ class BootstrapScriptE2ETest {
         val wrongHashRun = bootstrap(expectedBuildHash = goodHash)
         assertEquals("expected build hash mismatch must fail with exit 3", 3, wrongHashRun.exit)
         assertTrue(wrongHashRun.output.contains("build hash marker did not match"))
-        assertFalse("downloaded binary must NEVER be executed on build hash mismatch", sentinel.exists())
+        assertFalse(
+            "downloaded binary must NEVER be executed on build hash mismatch",
+            sentinel.exists(),
+        )
         assertEquals(installedBefore, File(home, ".agents-term/bin/agentsterm-daemon").readText())
 
-        // 4. Runtime HTTP override rejected when allowInsecureHttpForTests = false and env flag unset.
-        val insecureRuntime = bootstrap(
-            baseUrl = "https://example.invalid/releases",
-            allowInsecureHttpForTests = false,
-            extraEnv = mapOf("AGENTSTERM_RELEASE_BASE_URL" to releaseBaseUrl),
-        )
+        // 4. Runtime HTTP override rejected when allowInsecureHttpForTests = false and env flag
+        // unset.
+        val insecureRuntime =
+            bootstrap(
+                baseUrl = "https://example.invalid/releases",
+                allowInsecureHttpForTests = false,
+                extraEnv = mapOf("AGENTSTERM_RELEASE_BASE_URL" to releaseBaseUrl),
+            )
         assertEquals("plain HTTP override without opt-in must fail", 3, insecureRuntime.exit)
         assertTrue(insecureRuntime.output.contains("HTTPS is required"))
 

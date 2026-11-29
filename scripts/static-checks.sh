@@ -9,7 +9,7 @@
 # Checks:
 #   Python   ruff (lint, import order, formatting), ty (type checking),
 #            vulture (dead code)
-#   Kotlin   ktlint (formatting, import order, unused imports),
+#   Kotlin   ktfmt (formatting, import order, unused imports),
 #            detekt (code smells, unused private code)
 #   Rust     rustfmt (formatting), clippy (lints, -D warnings)
 #   Shell    shellcheck
@@ -19,7 +19,7 @@
 # and a compiled app, so it runs as `gradle :app:lintDebug`.
 #
 # Tools are pinned below and downloaded into a cache directory on first use.
-# Requirements: bash, curl, tar, a JDK on PATH (for ktlint and detekt),
+# Requirements: bash, curl, tar, a JDK on PATH (for ktfmt and detekt),
 # cargo/rustup on PATH (for rustfmt and clippy, pinned in rust-toolchain.toml),
 # and either uv or python3 with the venv module.
 set -euo pipefail
@@ -27,7 +27,7 @@ set -euo pipefail
 RUFF_VERSION=0.17.6
 TY_VERSION=0.0.112
 VULTURE_VERSION=2.16
-KTLINT_VERSION=1.8.0
+KTFMT_VERSION=0.65.1
 DETEKT_VERSION=1.23.8
 SHELLCHECK_VERSION=0.11.0
 ACTIONLINT_VERSION=1.7.12
@@ -80,10 +80,9 @@ if [ ! -x "$venv/bin/ruff" ] || [ ! -x "$venv/bin/ty" ] || [ ! -x "$venv/bin/vul
   fi
 fi
 
-ktlint="$bin/ktlint-$KTLINT_VERSION"
-if [ ! -x "$ktlint" ]; then
-  fetch "https://github.com/pinterest/ktlint/releases/download/$KTLINT_VERSION/ktlint" "$ktlint"
-  chmod +x "$ktlint"
+ktfmt="$bin/ktfmt-$KTFMT_VERSION-with-dependencies.jar"
+if [ ! -f "$ktfmt" ]; then
+  fetch "https://github.com/Kotlin/ktfmt/releases/download/v$KTFMT_VERSION/ktfmt-$KTFMT_VERSION-with-dependencies.jar" "$ktfmt"
 fi
 
 detekt="$bin/detekt-cli-$DETEKT_VERSION-all.jar"
@@ -118,23 +117,20 @@ run() { # run <name> <command...>
 }
 
 kotlin_sources=(
-  'app/src/**/*.kt'
-  'core-markdown/src/**/*.kt'
-  '*.kts'
-  'app/*.kts'
-  'core-markdown/*.kts'
-  'microbenchmark/*.kts'
-  'macrobenchmark/*.kts'
+  app/src
+  core-markdown/src
+  *.kts
+  app/*.kts
+  core-markdown/*.kts
+  microbenchmark/*.kts
+  macrobenchmark/*.kts
 )
 mapfile -t shell_scripts < <(git ls-files '*.sh')
 
 if $fix; then
   run "ruff check --fix" "$venv/bin/ruff" check --fix .
   run "ruff format" "$venv/bin/ruff" format .
-  # ktlint exits non-zero if anything is left that it cannot fix itself; the
-  # check below reports those.
-  echo "==> ktlint --format"
-  "$ktlint" --format "${kotlin_sources[@]}" >/dev/null 2>&1 || true
+  run "ktfmt (Kotlin formatting)" java -jar "$ktfmt" --kotlinlang-style --quiet "${kotlin_sources[@]}"
   run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon-rs/Cargo.toml
 fi
 
@@ -142,7 +138,8 @@ run "ruff check (Python lint, import order)" "$venv/bin/ruff" check .
 run "ruff format (Python formatting)" "$venv/bin/ruff" format --check .
 run "ty (Python type checking)" "$venv/bin/ty" check --error-on-warning
 run "vulture (Python dead code)" "$venv/bin/vulture"
-run "ktlint (Kotlin formatting, import order)" "$ktlint" "${kotlin_sources[@]}"
+run "ktfmt (Kotlin formatting, import order)" java -jar "$ktfmt" \
+  --kotlinlang-style --dry-run --set-exit-if-changed "${kotlin_sources[@]}"
 run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
   --input app/src,core-markdown/src \
   --build-upon-default-config \

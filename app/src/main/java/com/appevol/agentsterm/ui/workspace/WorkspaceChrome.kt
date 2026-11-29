@@ -189,10 +189,12 @@ internal data class WorkspaceChatActions(
     val onRetryFullAccess: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
-    val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? = null,
+    val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
+        null,
 )
 
-// Keep the editors composed while their tabs are open, including while Settings covers the workspace.
+// Keep the editors composed while their tabs are open, including while Settings covers the
+// workspace.
 @Composable
 internal fun rememberActiveDraft(state: WorkspaceChromeState): TextFieldState? {
     var activeDraft: TextFieldState? = null
@@ -217,9 +219,7 @@ internal fun WorkspaceNavigationShell(
         Row(modifier = Modifier.fillMaxSize()) {
             Surface(
                 color = sidebarColor,
-                modifier = Modifier
-                    .width(304.dp)
-                    .fillMaxHeight(),
+                modifier = Modifier.width(304.dp).fillMaxHeight(),
             ) {
                 TabSidebarBody(
                     state = state,
@@ -289,10 +289,11 @@ internal fun WorkspaceScaffold(
     uiState: WorkspaceChromeUiState = WorkspaceChromeUiState(),
     actions: WorkspaceActions = WorkspaceActions(),
     chatActions: WorkspaceChatActions = WorkspaceChatActions(),
-    daemonUpdateActions: DaemonUpdateActions = DaemonUpdateActions(
-        onStartSelfUpdate = actions.onUpdateDaemon ?: actions.onOpenSettings,
-        onOpenSshSetup = actions.onOpenSettings,
-    ),
+    daemonUpdateActions: DaemonUpdateActions =
+        DaemonUpdateActions(
+            onStartSelfUpdate = actions.onUpdateDaemon ?: actions.onOpenSettings,
+            onOpenSshSetup = actions.onOpenSettings,
+        ),
     activeMessagesFlow: StateFlow<List<ChatMessage>>? = null,
     activeMessages: List<ChatMessage> = emptyList(),
     activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
@@ -304,38 +305,43 @@ internal fun WorkspaceScaffold(
     val activeTab = state.activeTab
     val finishedTabIds = state.finishedTabIds
     val activeTabFinished = activeTab != null && activeTab.id in finishedTabIds
-    val daemonCompat = uiState.daemonCompatibilityOverride
-        ?: remember(state.serverInfo) { evaluateDaemonCompatibility(state.serverInfo) }
-    val daemonIdentity = remember(state.serverInfo, state.config.host, state.config.port) {
-        state.serverInfo?.daemonIdentityKey(state.config.host, state.config.port)
-    }
+    val daemonCompat =
+        uiState.daemonCompatibilityOverride
+            ?: remember(state.serverInfo) { evaluateDaemonCompatibility(state.serverInfo) }
+    val daemonIdentity =
+        remember(state.serverInfo, state.config.host, state.config.port) {
+            state.serverInfo?.daemonIdentityKey(state.config.host, state.config.port)
+        }
     var dismissedOutdatedDaemonKey by remember { mutableStateOf<String?>(null) }
     var activeDaemonDialog by remember { mutableStateOf<DaemonUpdateDialog?>(null) }
     val clipboard = LocalClipboardManager.current
     val copiedRollbackMsg = stringResource(R.string.snackbar_rollback_command_copied)
     val updateDaemonAction = actions.onUpdateDaemon ?: actions.onOpenSettings
     val resolvedPtyPalette = uiState.ptyPalette ?: terminalThemePalette()
-    val activeModelInfo = remember(activeTab?.agent, activeTab?.model, state.serverInfo?.agents) {
-        if (activeTab == null || activeTab.agent == "shell") {
-            null
-        } else {
-            val (models, defaultModel) = resolveAgentModelCatalog(
-                activeTab.agent,
-                state.serverInfo?.agents.orEmpty(),
-            )
-            formatModelChipLabel(activeTab.model, models, defaultModel)
+    val activeModelInfo =
+        remember(activeTab?.agent, activeTab?.model, state.serverInfo?.agents) {
+            if (activeTab == null || activeTab.agent == "shell") {
+                null
+            } else {
+                val (models, defaultModel) =
+                    resolveAgentModelCatalog(
+                        activeTab.agent,
+                        state.serverInfo?.agents.orEmpty(),
+                    )
+                formatModelChipLabel(activeTab.model, models, defaultModel)
+            }
         }
-    }
     val markdownCacheScope = rememberCoroutineScope()
     val parseDispatcher = LocalMarkdownParseDispatcher.current
     val syncParseThreshold = LocalMarkdownSyncParseThreshold.current
-    val markdownCacheStore = remember(markdownCacheScope, parseDispatcher, syncParseThreshold) {
-        ChatMarkdownCacheStore(
-            scope = markdownCacheScope,
-            parseDispatcher = parseDispatcher,
-            syncThresholdChars = syncParseThreshold,
-        )
-    }
+    val markdownCacheStore =
+        remember(markdownCacheScope, parseDispatcher, syncParseThreshold) {
+            ChatMarkdownCacheStore(
+                scope = markdownCacheScope,
+                parseDispatcher = parseDispatcher,
+                syncThresholdChars = syncParseThreshold,
+            )
+        }
     DisposableEffect(markdownCacheStore) {
         onDispose { markdownCacheStore.cancelAll() }
     }
@@ -369,7 +375,8 @@ internal fun WorkspaceScaffold(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Menu,
-                                            contentDescription = stringResource(R.string.action_tabs),
+                                            contentDescription =
+                                                stringResource(R.string.action_tabs),
                                         )
                                     }
                                 }
@@ -379,18 +386,22 @@ internal fun WorkspaceScaffold(
                             Column {
                                 Text(
                                     text = activeTab?.title ?: stringResource(R.string.app_name),
-                                    style = titleBarTitleStyle(MaterialTheme.typography.titleMedium),
+                                    style =
+                                        titleBarTitleStyle(MaterialTheme.typography.titleMedium),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(themedCorner(6.dp))
-                                        .clickable(
-                                            enabled = activeTab != null,
-                                            onClickLabel = stringResource(R.string.action_toggle_task_summary),
-                                            onClick = actions.onToggleTaskSummary,
-                                        )
-                                        .testTag("top_bar_tab_title"),
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .clip(themedCorner(6.dp))
+                                            .clickable(
+                                                enabled = activeTab != null,
+                                                onClickLabel =
+                                                    stringResource(
+                                                        R.string.action_toggle_task_summary,
+                                                    ),
+                                                onClick = actions.onToggleTaskSummary,
+                                            )
+                                            .testTag("top_bar_tab_title"),
                                 )
                                 if (activeTab != null) {
                                     Row(
@@ -402,9 +413,9 @@ internal fun WorkspaceScaffold(
                                                 imageVector = Icons.Rounded.CheckCircle,
                                                 contentDescription = null,
                                                 tint = titleBar.semantic.success,
-                                                modifier = Modifier
-                                                    .size(13.dp)
-                                                    .testTag("topbar_done_icon"),
+                                                modifier =
+                                                    Modifier.size(13.dp)
+                                                        .testTag("topbar_done_icon"),
                                             )
                                         } else {
                                             TabStatusDot(
@@ -415,20 +426,24 @@ internal fun WorkspaceScaffold(
                                             )
                                         }
                                         Text(
-                                            text = "${activeTab.agentLabel} · ${activeTab.folderName}",
+                                            text =
+                                                "${activeTab.agentLabel} · ${activeTab.folderName}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = MonoFontFamily,
                                             color = titleBar.mutedContent,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .weight(1f, fill = false)
-                                                .clickable(onClick = actions.onToggleTaskSummary),
+                                            modifier =
+                                                Modifier.weight(1f, fill = false)
+                                                    .clickable(
+                                                        onClick = actions.onToggleTaskSummary,
+                                                    ),
                                         )
                                         if (activeTabFinished) {
                                             Surface(
                                                 shape = themedCorner(6.dp),
-                                                color = titleBar.semantic.success.copy(alpha = 0.18f),
+                                                color =
+                                                    titleBar.semantic.success.copy(alpha = 0.18f),
                                                 modifier = Modifier.testTag("topbar_done_badge"),
                                             ) {
                                                 Text(
@@ -436,7 +451,11 @@ internal fun WorkspaceScaffold(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = titleBar.semantic.success,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    modifier =
+                                                        Modifier.padding(
+                                                            horizontal = 5.dp,
+                                                            vertical = 1.dp,
+                                                        ),
                                                 )
                                             }
                                         }
@@ -452,7 +471,8 @@ internal fun WorkspaceScaffold(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.BugReport,
-                                        contentDescription = stringResource(R.string.action_quick_debug_dump),
+                                        contentDescription =
+                                            stringResource(R.string.action_quick_debug_dump),
                                         tint = titleBar.semantic.success,
                                     )
                                 }
@@ -475,16 +495,17 @@ internal fun WorkspaceScaffold(
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = stringResource(R.string.action_more),
+                                            contentDescription =
+                                                stringResource(R.string.action_more),
                                         )
                                         if (uiState.appUpdateState.showOverflowBadge) {
                                             Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(titleBar.semantic.warning)
-                                                    .testTag("overflow_update_badge"),
+                                                modifier =
+                                                    Modifier.align(Alignment.TopEnd)
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(titleBar.semantic.warning)
+                                                        .testTag("overflow_update_badge"),
                                             )
                                         }
                                     }
@@ -494,7 +515,10 @@ internal fun WorkspaceScaffold(
                                     onDismissRequest = { actions.onToggleOverflow(false) },
                                 ) {
                                     val availableRelease = uiState.appUpdateState.latestRelease
-                                    if (uiState.appUpdateState.updateAvailable && availableRelease != null) {
+                                    if (
+                                        uiState.appUpdateState.updateAvailable &&
+                                            availableRelease != null
+                                    ) {
                                         DropdownMenuItem(
                                             leadingIcon = {
                                                 Icon(
@@ -507,19 +531,25 @@ internal fun WorkspaceScaffold(
                                             text = {
                                                 Column {
                                                     Text(
-                                                        text = stringResource(R.string.menu_app_update_title),
+                                                        text =
+                                                            stringResource(
+                                                                R.string.menu_app_update_title,
+                                                            ),
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = MaterialTheme.colorScheme.primary,
                                                     )
                                                     Text(
-                                                        text = stringResource(
-                                                            R.string.menu_app_update_subtitle,
-                                                            availableRelease.version.shortLabel,
-                                                        ),
+                                                        text =
+                                                            stringResource(
+                                                                R.string.menu_app_update_subtitle,
+                                                                availableRelease.version.shortLabel,
+                                                            ),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontFamily = MonoFontFamily,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        color =
+                                                            MaterialTheme.colorScheme
+                                                                .onSurfaceVariant,
                                                     )
                                                 }
                                             },
@@ -529,11 +559,15 @@ internal fun WorkspaceScaffold(
                                             },
                                             modifier = Modifier.testTag("menu_app_update"),
                                         )
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                        )
                                     }
                                     if (activeTab != null) {
                                         DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.action_rename_tab)) },
+                                            text = {
+                                                Text(stringResource(R.string.action_rename_tab))
+                                            },
                                             onClick = {
                                                 actions.onToggleOverflow(false)
                                                 actions.onRenameTab()
@@ -541,7 +575,9 @@ internal fun WorkspaceScaffold(
                                         )
                                         if (activeTab.agent != "shell") {
                                             DropdownMenuItem(
-                                                text = { Text("Model (${activeModelInfo ?: "Default"})") },
+                                                text = {
+                                                    Text("Model (${activeModelInfo ?: "Default"})")
+                                                },
                                                 onClick = {
                                                     actions.onToggleOverflow(false)
                                                     actions.onChangeModel()
@@ -549,19 +585,29 @@ internal fun WorkspaceScaffold(
                                                 modifier = Modifier.testTag("menu_change_model"),
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Permission mode (${activeTab.permissionMode})") },
+                                                text = {
+                                                    Text(
+                                                        "Permission mode (${activeTab.permissionMode})",
+                                                    )
+                                                },
                                                 onClick = {
                                                     actions.onToggleOverflow(false)
                                                     actions.onChangePermission()
                                                 },
                                             )
-                                            val systemPromptStatus = when {
-                                                activeTab.systemPrompt.isNullOrBlank() -> "Empty"
-                                                activeTab.systemPrompt.trim() == uiState.defaultSystemPrompt.trim() -> "Default"
-                                                else -> "Custom"
-                                            }
+                                            val systemPromptStatus =
+                                                when {
+                                                    activeTab.systemPrompt.isNullOrBlank() ->
+                                                        "Empty"
+                                                    activeTab.systemPrompt.trim() ==
+                                                        uiState.defaultSystemPrompt.trim() ->
+                                                        "Default"
+                                                    else -> "Custom"
+                                                }
                                             DropdownMenuItem(
-                                                text = { Text("System prompt ($systemPromptStatus)") },
+                                                text = {
+                                                    Text("System prompt ($systemPromptStatus)")
+                                                },
                                                 onClick = {
                                                     actions.onToggleOverflow(false)
                                                     actions.onChangeSystemPrompt()
@@ -583,16 +629,21 @@ internal fun WorkspaceScaffold(
                                                     },
                                                     onClick = {
                                                         actions.onToggleOverflow(false)
-                                                        actions.onToggleTaskDone(activeTab, !activeTabFinished)
+                                                        actions.onToggleTaskDone(
+                                                            activeTab,
+                                                            !activeTabFinished,
+                                                        )
                                                     },
-                                                    modifier = Modifier.testTag("menu_toggle_task_done"),
+                                                    modifier =
+                                                        Modifier.testTag("menu_toggle_task_done"),
                                                 )
                                             }
                                         }
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = stringResource(R.string.action_close_tab),
+                                                    text =
+                                                        stringResource(R.string.action_close_tab),
                                                     color = AppTheme.colors.danger,
                                                 )
                                             },
@@ -611,7 +662,9 @@ internal fun WorkspaceScaffold(
                                                         state.closedTabs.size,
                                                     )
                                                 } else {
-                                                    stringResource(R.string.action_recently_closed_tabs)
+                                                    stringResource(
+                                                        R.string.action_recently_closed_tabs,
+                                                    )
                                                 },
                                             )
                                         },
@@ -622,7 +675,9 @@ internal fun WorkspaceScaffold(
                                         modifier = Modifier.testTag("menu_recently_closed_tabs"),
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.action_app_settings)) },
+                                        text = {
+                                            Text(stringResource(R.string.action_app_settings))
+                                        },
                                         onClick = {
                                             actions.onToggleOverflow(false)
                                             actions.onOpenAppSettings()
@@ -630,7 +685,9 @@ internal fun WorkspaceScaffold(
                                         modifier = Modifier.testTag("menu_app_settings"),
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.action_vm_settings)) },
+                                        text = {
+                                            Text(stringResource(R.string.action_vm_settings))
+                                        },
                                         onClick = {
                                             actions.onToggleOverflow(false)
                                             actions.onOpenSettings()
@@ -646,41 +703,52 @@ internal fun WorkspaceScaffold(
                 if (state.connectionState != ConnectionState.CONNECTED) {
                     val isAuthError = state.connectionState == ConnectionState.AUTH_ERROR
                     Surface(
-                        color = when (state.connectionState) {
-                            ConnectionState.CONNECTING -> MaterialTheme.colorScheme.primaryContainer
-                            ConnectionState.AUTH_ERROR -> MaterialTheme.colorScheme.errorContainer
-                            else -> AppTheme.colors.warning.copy(alpha = 0.2f)
-                        },
+                        color =
+                            when (state.connectionState) {
+                                ConnectionState.CONNECTING ->
+                                    MaterialTheme.colorScheme.primaryContainer
+                                ConnectionState.AUTH_ERROR ->
+                                    MaterialTheme.colorScheme.errorContainer
+                                else -> AppTheme.colors.warning.copy(alpha = 0.2f)
+                            },
                         modifier = Modifier.fillMaxWidth().testTag("connection_banner"),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = if (isAuthError) Icons.Rounded.Lock else Icons.Rounded.WifiOff,
+                                imageVector =
+                                    if (isAuthError) Icons.Rounded.Lock else Icons.Rounded.WifiOff,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = when {
-                                    uiState.daemonUpdateUiState.awaitingReconnectAfterRestart &&
-                                        !uiState.daemonUpdateUiState.reconnectTimedOutAfterUpdate ->
-                                        stringResource(R.string.status_daemon_update_restarting)
+                                text =
+                                    when {
+                                        uiState.daemonUpdateUiState.awaitingReconnectAfterRestart &&
+                                            !uiState.daemonUpdateUiState
+                                                .reconnectTimedOutAfterUpdate ->
+                                            stringResource(R.string.status_daemon_update_restarting)
 
-                                    state.connectionState == ConnectionState.CONNECTING ->
-                                        stringResource(R.string.status_connecting_to, state.config.host)
+                                        state.connectionState == ConnectionState.CONNECTING ->
+                                            stringResource(
+                                                R.string.status_connecting_to,
+                                                state.config.host,
+                                            )
 
-                                    state.connectionState == ConnectionState.AUTH_ERROR ->
-                                        stringResource(R.string.status_auth_error)
+                                        state.connectionState == ConnectionState.AUTH_ERROR ->
+                                            stringResource(R.string.status_auth_error)
 
-                                    else ->
-                                        state.connectionError
-                                            ?: stringResource(R.string.status_disconnected_default)
-                                },
+                                        else ->
+                                            state.connectionError
+                                                ?: stringResource(
+                                                    R.string.status_disconnected_default,
+                                                )
+                                    },
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -717,7 +785,8 @@ internal fun WorkspaceScaffold(
                                     connectionConfig = state.config,
                                     daemonUpdateActions = daemonUpdateActions,
                                     onOpenDialog = {
-                                        activeDaemonDialog = DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                                        activeDaemonDialog =
+                                            DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
                                     },
                                 )
                             },
@@ -730,18 +799,23 @@ internal fun WorkspaceScaffold(
                 }
 
                 // Live daemon self-update progress, deferred restart, or error strip
-                val hideTimedOutRestart = uiState.daemonUpdateUiState.reconnectTimedOutAfterUpdate &&
-                    state.daemonUpdateStatus?.isRestarting == true
-                val hasActiveStatus = state.daemonUpdateStatus?.isActiveOverlay == true && !hideTimedOutRestart
-                val hasActiveUpdateOverlay = hasActiveStatus ||
-                    uiState.daemonUpdateUiState.isSubmitting ||
-                    !uiState.daemonUpdateUiState.localError.isNullOrBlank()
+                val hideTimedOutRestart =
+                    uiState.daemonUpdateUiState.reconnectTimedOutAfterUpdate &&
+                        state.daemonUpdateStatus?.isRestarting == true
+                val hasActiveStatus =
+                    state.daemonUpdateStatus?.isActiveOverlay == true && !hideTimedOutRestart
+                val hasActiveUpdateOverlay =
+                    hasActiveStatus ||
+                        uiState.daemonUpdateUiState.isSubmitting ||
+                        !uiState.daemonUpdateUiState.localError.isNullOrBlank()
                 if (hasActiveUpdateOverlay) {
                     DaemonUpdateStatusBanner(
                         status = state.daemonUpdateStatus,
                         localError = uiState.daemonUpdateUiState.localError,
                         isSubmitting = uiState.daemonUpdateUiState.isSubmitting,
-                        onRequestForceRestart = { activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART },
+                        onRequestForceRestart = {
+                            activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART
+                        },
                         onCancelPending = daemonUpdateActions.onCancelPendingUpdate,
                         onRetry = daemonUpdateActions.onStartSelfUpdate,
                         onOpenSshSetup = daemonUpdateActions.onOpenSshSetup,
@@ -751,25 +825,33 @@ internal fun WorkspaceScaffold(
 
                 // Auto-rollback notice from previous failed daemon update
                 val autoRollbackError = daemonCompat.lastAutoRollbackError
-                val autoRollbackKey = remember(daemonIdentity, autoRollbackError) {
-                    if (autoRollbackError != null) "${daemonIdentity.orEmpty()}|$autoRollbackError" else null
-                }
-                val canShowConnectedBanner = state.connectionState == ConnectionState.CONNECTED && !hasActiveUpdateOverlay
-                val isAutoRollbackVisible = autoRollbackError != null &&
-                    autoRollbackKey != null &&
-                    uiState.daemonUpdateUiState.dismissedAutoRollbackErrorKey != autoRollbackKey
+                val autoRollbackKey =
+                    remember(daemonIdentity, autoRollbackError) {
+                        if (autoRollbackError != null)
+                            "${daemonIdentity.orEmpty()}|$autoRollbackError"
+                        else null
+                    }
+                val canShowConnectedBanner =
+                    state.connectionState == ConnectionState.CONNECTED && !hasActiveUpdateOverlay
+                val isAutoRollbackVisible =
+                    autoRollbackError != null &&
+                        autoRollbackKey != null &&
+                        uiState.daemonUpdateUiState.dismissedAutoRollbackErrorKey != autoRollbackKey
                 if (canShowConnectedBanner && isAutoRollbackVisible) {
                     DaemonAutoRollbackBanner(
                         errorText = autoRollbackError,
                         onRetry = daemonUpdateActions.onStartSelfUpdate,
-                        onDismiss = { daemonUpdateActions.onDismissAutoRollbackError(autoRollbackKey) },
+                        onDismiss = {
+                            daemonUpdateActions.onDismissAutoRollbackError(autoRollbackKey)
+                        },
                     )
                 }
 
                 // Outdated / mismatched VM daemon banner (wait-for-tap)
-                val isOutdatedUndismissed = daemonCompat.isOutdated &&
-                    daemonIdentity != null &&
-                    dismissedOutdatedDaemonKey != daemonIdentity
+                val isOutdatedUndismissed =
+                    daemonCompat.isOutdated &&
+                        daemonIdentity != null &&
+                        dismissedOutdatedDaemonKey != daemonIdentity
                 if (canShowConnectedBanner && isOutdatedUndismissed) {
                     OutdatedDaemonBanner(
                         daemonCompat = daemonCompat,
@@ -804,8 +886,8 @@ internal fun WorkspaceScaffold(
         if (activeTab == null) {
             NoTabsPlaceholder(
                 connectionState = state.connectionState,
-                hostname = state.serverInfo?.hostname?.ifBlank { state.config.host }
-                    ?: state.config.host,
+                hostname =
+                    state.serverInfo?.hostname?.ifBlank { state.config.host } ?: state.config.host,
                 closedTabCount = state.closedTabs.size,
                 onCreateTab = actions.onNewTab,
                 onOpenRecentlyClosed = actions.onOpenRecentlyClosed,
@@ -815,17 +897,16 @@ internal fun WorkspaceScaffold(
         } else if (activeTab.isPtyShell && chatActions.ptySessionProvider != null) {
             val sessionProvider = chatActions.ptySessionProvider
             key(activeTab.id) {
-                val ptySession = remember(activeTab.id, state.config) {
-                    sessionProvider(activeTab.id, resolvedPtyPalette)
-                }
+                val ptySession =
+                    remember(activeTab.id, state.config) {
+                        sessionProvider(activeTab.id, resolvedPtyPalette)
+                    }
                 PtyTerminalWorkspace(
                     tab = activeTab,
                     session = ptySession,
                     palette = resolvedPtyPalette,
                     onShowMessage = actions.onShowMessage,
-                    modifier = Modifier
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding),
+                    modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
                 )
             }
         } else {
@@ -842,7 +923,8 @@ internal fun WorkspaceScaffold(
                     isConnected = state.connectionState == ConnectionState.CONNECTED,
                     modelLabel = activeModelInfo,
                     hasCustomModel = !activeTab.model.isNullOrBlank(),
-                    onOpenModelPicker = if (activeTab.agent != "shell") actions.onChangeModel else null,
+                    onOpenModelPicker =
+                        if (activeTab.agent != "shell") actions.onChangeModel else null,
                     chatActions = chatActions,
                     attachments = composerAttachments,
                     skills = composerSkills,
@@ -875,14 +957,12 @@ private fun OutdatedDaemonBanner(
 ) {
     Surface(
         color = AppTheme.colors.warning.copy(alpha = 0.2f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("outdated_daemon_banner"),
+        modifier = Modifier.fillMaxWidth().testTag("outdated_daemon_banner"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -893,18 +973,21 @@ private fun OutdatedDaemonBanner(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = if (daemonCompat.isBuildMismatch) {
-                    stringResource(
-                        R.string.status_daemon_build_mismatch,
-                        daemonCompat.daemonVersionLabel,
-                        daemonCompat.expectedReleaseTag.ifBlank { daemonCompat.appVersionLabel },
-                    )
-                } else {
-                    stringResource(
-                        R.string.status_daemon_outdated,
-                        daemonCompat.daemonVersionLabel,
-                    )
-                },
+                text =
+                    if (daemonCompat.isBuildMismatch) {
+                        stringResource(
+                            R.string.status_daemon_build_mismatch,
+                            daemonCompat.daemonVersionLabel,
+                            daemonCompat.expectedReleaseTag.ifBlank {
+                                daemonCompat.appVersionLabel
+                            },
+                        )
+                    } else {
+                        stringResource(
+                            R.string.status_daemon_outdated,
+                            daemonCompat.daemonVersionLabel,
+                        )
+                    },
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -918,9 +1001,7 @@ private fun OutdatedDaemonBanner(
             }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier
-                    .size(32.dp)
-                    .testTag("banner_dismiss_outdated_daemon_button"),
+                modifier = Modifier.size(32.dp).testTag("banner_dismiss_outdated_daemon_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -942,19 +1023,24 @@ private fun ActiveTabSummaryBanner(
     fallbackMessages: List<ChatMessage>,
     onDismiss: () -> Unit,
 ) {
-    // Only subscribe to active messages when the banner is requested and the tab has no server summary.
-    val needsMessageFallback = showTaskSummary && activeTab != null && activeTab.taskSummary.isNullOrBlank()
-    val messages = if (needsMessageFallback && activeMessagesFlow != null) {
-        activeMessagesFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackMessages
-    }
-    val activeTaskSummary = remember(activeTab, messages) {
-        activeTab?.let { resolveTabTaskSummary(it, messages) }
-    }
-    val shouldDisplayTaskSummary = activeTab != null &&
-        showTaskSummary &&
-        (activeTaskSummary != null || showTaskSummaryWhenEmpty)
+    // Only subscribe to active messages when the banner is requested and the tab has no server
+    // summary.
+    val needsMessageFallback =
+        showTaskSummary && activeTab != null && activeTab.taskSummary.isNullOrBlank()
+    val messages =
+        if (needsMessageFallback && activeMessagesFlow != null) {
+            activeMessagesFlow.collectAsStateWithLifecycle().value
+        } else {
+            fallbackMessages
+        }
+    val activeTaskSummary =
+        remember(activeTab, messages) {
+            activeTab?.let { resolveTabTaskSummary(it, messages) }
+        }
+    val shouldDisplayTaskSummary =
+        activeTab != null &&
+            showTaskSummary &&
+            (activeTaskSummary != null || showTaskSummaryWhenEmpty)
     AnimatedVisibility(
         visible = shouldDisplayTaskSummary,
         enter = expandVertically() + fadeIn(),
@@ -990,29 +1076,32 @@ private fun ActiveTabChatContent(
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
 ) {
-    val messages = if (activeMessagesFlow != null) {
-        activeMessagesFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackMessages
-    }
-    val artifacts = if (activeArtifactsFlow != null) {
-        activeArtifactsFlow.collectAsStateWithLifecycle().value
-    } else {
-        fallbackArtifacts
-    }
-    val workspaceChatActions = remember(tab.agent, onOpenModelPicker, chatActions) {
-        ChatWorkspaceActions(
-            onOpenModelPicker = onOpenModelPicker,
-            onSendMessage = chatActions.onSendMessage,
-            onSendStdin = if (tab.agent == "shell") chatActions.onSendStdin else null,
-            onInterrupt = chatActions.onInterrupt,
-            onForceInterrupt = chatActions.onForceInterrupt,
-            onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
-            onRetryFullAccess = chatActions.onRetryFullAccess,
-            onOpenArtifact = chatActions.onOpenArtifact,
-            onShareArtifact = chatActions.onShareArtifact,
-        )
-    }
+    val messages =
+        if (activeMessagesFlow != null) {
+            activeMessagesFlow.collectAsStateWithLifecycle().value
+        } else {
+            fallbackMessages
+        }
+    val artifacts =
+        if (activeArtifactsFlow != null) {
+            activeArtifactsFlow.collectAsStateWithLifecycle().value
+        } else {
+            fallbackArtifacts
+        }
+    val workspaceChatActions =
+        remember(tab.agent, onOpenModelPicker, chatActions) {
+            ChatWorkspaceActions(
+                onOpenModelPicker = onOpenModelPicker,
+                onSendMessage = chatActions.onSendMessage,
+                onSendStdin = if (tab.agent == "shell") chatActions.onSendStdin else null,
+                onInterrupt = chatActions.onInterrupt,
+                onForceInterrupt = chatActions.onForceInterrupt,
+                onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
+                onRetryFullAccess = chatActions.onRetryFullAccess,
+                onOpenArtifact = chatActions.onOpenArtifact,
+                onShareArtifact = chatActions.onShareArtifact,
+            )
+        }
     ChatWorkspace(
         throughput = throughput,
         tab = tab,
@@ -1039,10 +1128,12 @@ private fun TabTaskSummaryCard(
 ) {
     var expanded by remember(tab.id, taskSummary) { mutableStateOf(false) }
     var isOverflowing by remember(tab.id, taskSummary) { mutableStateOf(false) }
-    val latestDetail = remember(tab.status, tab.statusDetail, tab.lastMessagePreview, taskSummary) {
-        resolveTabLatestDetail(tab, taskSummary)
-    }
-    val badgeColor = if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)
+    val latestDetail =
+        remember(tab.status, tab.statusDetail, tab.lastMessagePreview, taskSummary) {
+            resolveTabLatestDetail(tab, taskSummary)
+        }
+    val badgeColor =
+        if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)
     val badgeLabel = statusLabel(if (isTaskFinished) "done" else tab.status)
 
     Surface(
@@ -1053,10 +1144,10 @@ private fun TabTaskSummaryCard(
             shape = themedCorner(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .testTag("tab_task_summary_card"),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("tab_task_summary_card"),
         ) {
             Column(
                 modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
@@ -1095,13 +1186,12 @@ private fun TabTaskSummaryCard(
                     Spacer(Modifier.weight(1f))
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("dismiss_task_summary_button"),
+                        modifier = Modifier.size(28.dp).testTag("dismiss_task_summary_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.action_dismiss_task_summary),
+                            contentDescription =
+                                stringResource(R.string.action_dismiss_task_summary),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
@@ -1120,23 +1210,27 @@ private fun TabTaskSummaryCard(
                                 isOverflowing = layout.hasVisualOverflow
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = 6.dp)
-                            .clickable(enabled = isOverflowing || expanded) { expanded = !expanded }
-                            .testTag("tab_task_summary_text"),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(end = 6.dp)
+                                .clickable(enabled = isOverflowing || expanded) {
+                                    expanded = !expanded
+                                }
+                                .testTag("tab_task_summary_text"),
                     )
                     if (isOverflowing || expanded) {
                         Text(
-                            text = stringResource(
-                                if (expanded) R.string.task_summary_show_less else R.string.task_summary_show_more,
-                            ),
+                            text =
+                                stringResource(
+                                    if (expanded) R.string.task_summary_show_less
+                                    else R.string.task_summary_show_more,
+                                ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { expanded = !expanded }
-                                .testTag("toggle_task_summary_expand"),
+                            modifier =
+                                Modifier.clickable { expanded = !expanded }
+                                    .testTag("toggle_task_summary_expand"),
                         )
                     }
                 } else {
@@ -1144,27 +1238,24 @@ private fun TabTaskSummaryCard(
                         text = stringResource(R.string.task_summary_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .testTag("tab_task_summary_empty"),
+                        modifier = Modifier.padding(end = 6.dp).testTag("tab_task_summary_empty"),
                     )
                 }
 
                 if (latestDetail != null) {
-                    val latestText = if (tab.status == "idle") {
-                        stringResource(R.string.task_summary_latest_prefix, latestDetail)
-                    } else {
-                        latestDetail
-                    }
+                    val latestText =
+                        if (tab.status == "idle") {
+                            stringResource(R.string.task_summary_latest_prefix, latestDetail)
+                        } else {
+                            latestDetail
+                        }
                     Text(
                         text = latestText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(end = 6.dp)
-                            .testTag("tab_task_summary_latest"),
+                        modifier = Modifier.padding(end = 6.dp).testTag("tab_task_summary_latest"),
                     )
                 }
             }
@@ -1185,50 +1276,54 @@ private fun NoTabsPlaceholder(
     val connected = connectionState == ConnectionState.CONNECTED
     val isAuthError = connectionState == ConnectionState.AUTH_ERROR
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
+        modifier = modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
             shape = themedCorner(18.dp),
-            color = if (isAuthError) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-            },
+            color =
+                if (isAuthError) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                },
             modifier = Modifier.size(64.dp),
         ) {
             Icon(
                 imageVector = if (isAuthError) Icons.Rounded.Lock else Icons.Rounded.Hub,
                 contentDescription = null,
-                tint = if (isAuthError) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
+                tint =
+                    if (isAuthError) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
                 modifier = Modifier.padding(16.dp),
             )
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = when (connectionState) {
-                ConnectionState.CONNECTED -> stringResource(R.string.status_connected_to, hostname)
-                ConnectionState.AUTH_ERROR -> stringResource(R.string.status_auth_required_title, hostname)
-                else -> stringResource(R.string.status_connecting_to, hostname)
-            },
+            text =
+                when (connectionState) {
+                    ConnectionState.CONNECTED ->
+                        stringResource(R.string.status_connected_to, hostname)
+                    ConnectionState.AUTH_ERROR ->
+                        stringResource(R.string.status_auth_required_title, hostname)
+                    else -> stringResource(R.string.status_connecting_to, hostname)
+                },
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = if (isAuthError) {
-                stringResource(R.string.empty_workspace_auth_error_description)
-            } else {
-                stringResource(R.string.empty_workspace_description)
-            },
+            text =
+                if (isAuthError) {
+                    stringResource(R.string.empty_workspace_auth_error_description)
+                } else {
+                    stringResource(R.string.empty_workspace_description)
+                },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -1238,9 +1333,7 @@ private fun NoTabsPlaceholder(
             ThemedButton(
                 onClick = onOpenSettings,
                 shape = themedCorner(14.dp),
-                modifier = Modifier
-                    .height(50.dp)
-                    .testTag("empty_repair_button"),
+                modifier = Modifier.height(50.dp).testTag("empty_repair_button"),
             ) {
                 Icon(Icons.Rounded.Lock, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
@@ -1251,9 +1344,7 @@ private fun NoTabsPlaceholder(
                 onClick = onCreateTab,
                 enabled = connected,
                 shape = themedCorner(14.dp),
-                modifier = Modifier
-                    .height(50.dp)
-                    .testTag("empty_new_tab_button"),
+                modifier = Modifier.height(50.dp).testTag("empty_new_tab_button"),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
@@ -1266,11 +1357,13 @@ private fun NoTabsPlaceholder(
                 onClick = onOpenRecentlyClosed,
                 enabled = connected,
                 shape = themedCorner(14.dp),
-                modifier = Modifier
-                    .height(46.dp)
-                    .testTag("empty_recently_closed_button"),
+                modifier = Modifier.height(46.dp).testTag("empty_recently_closed_button"),
             ) {
-                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.History,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.action_recently_closed_tabs_count, closedTabCount))
             }

@@ -7,19 +7,22 @@ import kotlin.math.roundToInt
  * swipes, text entry and Back, so they can act as QA testers.
  *
  * Every coordinate crossing the wire is in **screenshot pixels**: the space of the PNG returned by
- * the `screenshot` command (the app window, downscaled to at most [SCREENSHOT_MAX_WIDTH] wide).
- * An agent can therefore read a position off a screenshot, or take a node's bounds from `ui`, and
- * pass it straight to `tap`/`swipe`.
+ * the `screenshot` command (the app window, downscaled to at most [SCREENSHOT_MAX_WIDTH] wide). An
+ * agent can therefore read a position off a screenshot, or take a node's bounds from `ui`, and pass
+ * it straight to `tap`/`swipe`.
  *
  * This file is plain Kotlin (unit-testable on the JVM); [AppUiDriver] hides the Android parts.
  */
-
 const val SCREENSHOT_MAX_WIDTH = 1080
 
 /** Factor from window pixels to screenshot pixels for a window [windowWidth] pixels wide. */
-fun screenshotScale(windowWidth: Int): Float = if (windowWidth > SCREENSHOT_MAX_WIDTH) SCREENSHOT_MAX_WIDTH.toFloat() / windowWidth else 1f
+fun screenshotScale(windowWidth: Int): Float =
+    if (windowWidth > SCREENSHOT_MAX_WIDTH) SCREENSHOT_MAX_WIDTH.toFloat() / windowWidth else 1f
 
-/** One of the app's windows (the Activity, a dialog/bottom sheet, or a popup menu), bottom-most first. */
+/**
+ * One of the app's windows (the Activity, a dialog/bottom sheet, or a popup menu), bottom-most
+ * first.
+ */
 data class UiWindow(
     val index: Int,
     /** "activity", "dialog" or "popup". */
@@ -31,12 +34,13 @@ data class UiWindow(
     /** True if this window takes the taps that land outside of it (a dialog or a focused popup). */
     val modal: Boolean,
 ) {
-    fun toMap(): Map<String, Any?> = mapOf(
-        "index" to index,
-        "type" to type,
-        "bounds" to listOf(left, top, right, bottom),
-        "modal" to modal,
-    )
+    fun toMap(): Map<String, Any?> =
+        mapOf(
+            "index" to index,
+            "type" to type,
+            "bounds" to listOf(left, top, right, bottom),
+            "modal" to modal,
+        )
 }
 
 /** One element of the merged semantics tree (what a screen reader would see). */
@@ -64,9 +68,14 @@ data class UiNode(
     val toggle: String? = null,
     val password: Boolean = false,
 ) {
-    val centerX: Int get() = (left + right) / 2
-    val centerY: Int get() = (top + bottom) / 2
-    val area: Long get() = (right - left).toLong() * (bottom - top)
+    val centerX: Int
+        get() = (left + right) / 2
+
+    val centerY: Int
+        get() = (top + bottom) / 2
+
+    val area: Long
+        get() = (right - left).toLong() * (bottom - top)
 
     /** Compact JSON form: false flags and null fields are left out. */
     fun toMap(): Map<String, Any?> = buildMap {
@@ -96,7 +105,9 @@ data class UiSnapshot(
     val width: Int,
     val height: Int,
     val windows: List<UiWindow>,
-    /** Nodes of the top-most window first, each window in traversal (roughly top-to-bottom) order. */
+    /**
+     * Nodes of the top-most window first, each window in traversal (roughly top-to-bottom) order.
+     */
     val nodes: List<UiNode>,
 )
 
@@ -111,21 +122,24 @@ data class UiSelector(
         if (tag != null && node.tag != tag) return false
         if (text != null) {
             val candidates = listOfNotNull(node.text, node.value, node.description)
-            val hit = if (exact) {
-                candidates.any { it == text }
-            } else {
-                candidates.any { it.contains(text, ignoreCase = true) }
-            }
+            val hit =
+                if (exact) {
+                    candidates.any { it == text }
+                } else {
+                    candidates.any { it.contains(text, ignoreCase = true) }
+                }
             if (!hit) return false
         }
         return true
     }
 
-    fun describe(): String = listOfNotNull(
-        tag?.let { "tag '$it'" },
-        text?.let { (if (exact) "exact text '" else "text '") + it + "'" },
-        index?.let { "index $it" },
-    ).joinToString(", ")
+    fun describe(): String =
+        listOfNotNull(
+                tag?.let { "tag '$it'" },
+                text?.let { (if (exact) "exact text '" else "text '") + it + "'" },
+                index?.let { "index $it" },
+            )
+            .joinToString(", ")
 
     /** The node to act on: the [index]-th match, by default the first one. */
     fun find(snapshot: UiSnapshot): UiNode {
@@ -137,9 +151,10 @@ data class UiSelector(
             )
         }
         val i = index ?: 0
-        return matches.getOrNull(i) ?: throw AppStateCommandException(
-            "Only ${matches.size} element(s) match ${describe()}; index must be below ${matches.size}.",
-        )
+        return matches.getOrNull(i)
+            ?: throw AppStateCommandException(
+                "Only ${matches.size} element(s) match ${describe()}; index must be below ${matches.size}.",
+            )
     }
 
     companion object {
@@ -149,14 +164,18 @@ data class UiSelector(
             val text = (args["text"] as? String)?.takeIf { it.isNotEmpty() }
             if (tag == null && text == null) return null
             val index = (args["index"] as? Number)?.toInt()
-            if (index != null && index < 0) throw AppStateCommandException("index must be 0 or greater.")
+            if (index != null && index < 0)
+                throw AppStateCommandException("index must be 0 or greater.")
             return UiSelector(tag = tag, text = text, exact = args["exact"] == true, index = index)
         }
     }
 }
 
 /** What actually happened on a Back press. */
-enum class BackOutcome { KEYBOARD_HIDDEN, HANDLED }
+enum class BackOutcome {
+    KEYBOARD_HIDDEN,
+    HANDLED,
+}
 
 /** The Android side of UI control. Coordinates are screenshot pixels. */
 interface AppUiDriver {
@@ -165,8 +184,8 @@ interface AppUiDriver {
 
     /**
      * One finger stroke: down at (x1, y1), move to (x2, y2) over [durationMs], rest there for
-     * [holdMs] (so a swipe does not fling), then up. A tap is a stroke that does not move.
-     * Returns the window that received it.
+     * [holdMs] (so a swipe does not fling), then up. A tap is a stroke that does not move. Returns
+     * the window that received it.
      */
     suspend fun stroke(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long, holdMs: Long): UiWindow
 
@@ -194,11 +213,13 @@ class AppUiController(
 
             "tap" -> press(args, durationMs = TAP_MS, action = "tap")
 
-            "long_press" -> press(
-                args,
-                durationMs = args.longArg("durationMs", DEFAULT_LONG_PRESS_MS).coerceIn(300L, 5_000L),
-                action = "long_press",
-            )
+            "long_press" ->
+                press(
+                    args,
+                    durationMs =
+                        args.longArg("durationMs", DEFAULT_LONG_PRESS_MS).coerceIn(300L, 5_000L),
+                    action = "long_press",
+                )
 
             "swipe" -> swipe(args)
 
@@ -217,7 +238,9 @@ class AppUiController(
         val selector = UiSelector.fromArgs(args)
         var nodes = if (selector == null) snap.nodes else snap.nodes.filter(selector::matches)
         if (args["interactiveOnly"] == true) {
-            nodes = nodes.filter { it.clickable || it.longClickable || it.scrollable || it.editable }
+            nodes = nodes.filter {
+                it.clickable || it.longClickable || it.scrollable || it.editable
+            }
         }
         return mapOf(
             "width" to snap.width,
@@ -228,23 +251,32 @@ class AppUiController(
         )
     }
 
-    private suspend fun press(args: Map<String, Any?>, durationMs: Long, action: String): Map<String, Any?> {
+    private suspend fun press(
+        args: Map<String, Any?>,
+        durationMs: Long,
+        action: String,
+    ): Map<String, Any?> {
         val snap = driver.snapshot()
         val selector = UiSelector.fromArgs(args)
         val node = selector?.find(snap)
         if (node != null && !node.enabled) {
-            throw AppStateCommandException("The element matching ${selector.describe()} is disabled.")
+            throw AppStateCommandException(
+                "The element matching ${selector.describe()} is disabled.",
+            )
         }
-        val (x, y) = if (node != null) {
-            node.centerX to node.centerY
-        } else {
-            val px = args.intArgOrNull("x")
-            val py = args.intArgOrNull("y")
-            if (px == null || py == null) {
-                throw AppStateCommandException("$action needs a target: x and y (screenshot pixels), tag, or text.")
+        val (x, y) =
+            if (node != null) {
+                node.centerX to node.centerY
+            } else {
+                val px = args.intArgOrNull("x")
+                val py = args.intArgOrNull("y")
+                if (px == null || py == null) {
+                    throw AppStateCommandException(
+                        "$action needs a target: x and y (screenshot pixels), tag, or text.",
+                    )
+                }
+                px to py
             }
-            px to py
-        }
         requireOnScreen(snap, x, y)
         val window = driver.stroke(x, y, x, y, durationMs = durationMs, holdMs = 0L)
         return buildMap {
@@ -258,9 +290,13 @@ class AppUiController(
 
     private suspend fun swipe(args: Map<String, Any?>): Map<String, Any?> {
         val snap = driver.snapshot()
-        val coords = listOf("x1", "y1", "x2", "y2").map {
-            args.intArgOrNull(it) ?: throw AppStateCommandException("swipe needs x1, y1, x2 and y2 (screenshot pixels).")
-        }
+        val coords =
+            listOf("x1", "y1", "x2", "y2").map {
+                args.intArgOrNull(it)
+                    ?: throw AppStateCommandException(
+                        "swipe needs x1, y1, x2 and y2 (screenshot pixels).",
+                    )
+            }
         val (x1, y1, x2, y2) = coords
         requireOnScreen(snap, x1, y1)
         requireOnScreen(snap, x2, y2)
@@ -285,14 +321,18 @@ class AppUiController(
         val snap = driver.snapshot()
         val direction = (args["direction"] as? String)?.lowercase() ?: "down"
         if (direction !in DIRECTIONS) {
-            throw AppStateCommandException("direction must be one of ${DIRECTIONS.joinToString(", ")}.")
+            throw AppStateCommandException(
+                "direction must be one of ${DIRECTIONS.joinToString(", ")}.",
+            )
         }
-        val amount = ((args["amount"] as? Number)?.toDouble() ?: DEFAULT_SCROLL_AMOUNT).coerceIn(0.05, 0.9)
+        val amount =
+            ((args["amount"] as? Number)?.toDouble() ?: DEFAULT_SCROLL_AMOUNT).coerceIn(0.05, 0.9)
         val selector = UiSelector.fromArgs(args)
         val top = snap.windows.lastOrNull()?.index
-        val container = selector?.find(snap)
-            ?: snap.nodes.filter { it.scrollable && it.window == top }.maxByOrNull { it.area }
-            ?: snap.nodes.filter { it.scrollable }.maxByOrNull { it.area }
+        val container =
+            selector?.find(snap)
+                ?: snap.nodes.filter { it.scrollable && it.window == top }.maxByOrNull { it.area }
+                ?: snap.nodes.filter { it.scrollable }.maxByOrNull { it.area }
         val left = container?.left ?: 0
         val topEdge = container?.top ?: 0
         val right = container?.right ?: snap.width
@@ -301,13 +341,15 @@ class AppUiController(
         val cy = (topEdge + bottom) / 2
         val dx = ((right - left) * amount / 2).roundToInt()
         val dy = ((bottom - topEdge) * amount / 2).roundToInt()
-        val (x1, y1, x2, y2) = when (direction) {
-            "down" -> listOf(cx, cy + dy, cx, cy - dy)
-            "up" -> listOf(cx, cy - dy, cx, cy + dy)
-            "right" -> listOf(cx + dx, cy, cx - dx, cy)
-            else -> listOf(cx - dx, cy, cx + dx, cy)
-        }
-        val window = driver.stroke(x1, y1, x2, y2, durationMs = SCROLL_DRAG_MS, holdMs = SCROLL_HOLD_MS)
+        val (x1, y1, x2, y2) =
+            when (direction) {
+                "down" -> listOf(cx, cy + dy, cx, cy - dy)
+                "up" -> listOf(cx, cy - dy, cx, cy + dy)
+                "right" -> listOf(cx + dx, cy, cx - dx, cy)
+                else -> listOf(cx - dx, cy, cx + dx, cy)
+            }
+        val window =
+            driver.stroke(x1, y1, x2, y2, durationMs = SCROLL_DRAG_MS, holdMs = SCROLL_HOLD_MS)
         return buildMap {
             put("action", "scroll")
             put("direction", direction)
@@ -319,23 +361,35 @@ class AppUiController(
     }
 
     private suspend fun type(args: Map<String, Any?>): Map<String, Any?> {
-        // "text" is the text to enter here, so the field is picked by tag or by "field" (its label/content).
-        val text = args["text"] as? String ?: throw AppStateCommandException("type needs 'text': the text to enter.")
+        // "text" is the text to enter here, so the field is picked by tag or by "field" (its
+        // label/content).
+        val text =
+            args["text"] as? String
+                ?: throw AppStateCommandException("type needs 'text': the text to enter.")
         val snap = driver.snapshot()
-        val selector = UiSelector.fromArgs(
-            mapOf("tag" to args["tag"], "text" to args["field"], "exact" to args["exact"], "index" to args["index"]),
-        )
-        val node = if (selector != null) {
-            selector.find(snap)
-        } else {
-            snap.nodes.firstOrNull { it.editable && it.focused }
-                ?: snap.nodes.filter { it.editable }.singleOrNull()
-                ?: throw AppStateCommandException(
-                    "No text field has focus. Tap one first, or name it with tag or field.",
-                )
-        }
+        val selector =
+            UiSelector.fromArgs(
+                mapOf(
+                    "tag" to args["tag"],
+                    "text" to args["field"],
+                    "exact" to args["exact"],
+                    "index" to args["index"],
+                ),
+            )
+        val node =
+            if (selector != null) {
+                selector.find(snap)
+            } else {
+                snap.nodes.firstOrNull { it.editable && it.focused }
+                    ?: snap.nodes.filter { it.editable }.singleOrNull()
+                    ?: throw AppStateCommandException(
+                        "No text field has focus. Tap one first, or name it with tag or field.",
+                    )
+            }
         if (!node.editable) {
-            throw AppStateCommandException("The element matching ${selector?.describe()} is not a text field.")
+            throw AppStateCommandException(
+                "The element matching ${selector?.describe()} is not a text field.",
+            )
         }
         if (!node.enabled) throw AppStateCommandException("That text field is disabled.")
         val replace = args["replace"] == true
@@ -351,19 +405,31 @@ class AppUiController(
         )
     }
 
-    private suspend fun key(args: Map<String, Any?>): Map<String, Any?> = when (val key = (args["key"] as? String)?.lowercase()) {
-        "back" -> mapOf("action" to "key", "key" to "back", "outcome" to driver.pressBack().name.lowercase())
+    private suspend fun key(args: Map<String, Any?>): Map<String, Any?> =
+        when (val key = (args["key"] as? String)?.lowercase()) {
+            "back" ->
+                mapOf(
+                    "action" to "key",
+                    "key" to "back",
+                    "outcome" to driver.pressBack().name.lowercase(),
+                )
 
-        "enter" -> {
-            val snap = driver.snapshot()
-            val node = snap.nodes.firstOrNull { it.editable && it.focused }
-                ?: throw AppStateCommandException("No text field has focus; 'enter' runs the focused field's keyboard action.")
-            driver.imeAction(node.id)
-            mapOf("action" to "key", "key" to "enter", "node" to node.toMap())
+            "enter" -> {
+                val snap = driver.snapshot()
+                val node =
+                    snap.nodes.firstOrNull { it.editable && it.focused }
+                        ?: throw AppStateCommandException(
+                            "No text field has focus; 'enter' runs the focused field's keyboard action.",
+                        )
+                driver.imeAction(node.id)
+                mapOf("action" to "key", "key" to "enter", "node" to node.toMap())
+            }
+
+            else ->
+                throw AppStateCommandException(
+                    "Unknown key '${key ?: ""}'. Supported: ${KEYS.joinToString(", ")}.",
+                )
         }
-
-        else -> throw AppStateCommandException("Unknown key '${key ?: ""}'. Supported: ${KEYS.joinToString(", ")}.")
-    }
 
     private fun requireOnScreen(snap: UiSnapshot, x: Int, y: Int) {
         if (x < 0 || y < 0 || x >= snap.width || y >= snap.height) {
@@ -374,9 +440,11 @@ class AppUiController(
         }
     }
 
-    private fun Map<String, Any?>.intArgOrNull(name: String): Int? = (this[name] as? Number)?.toDouble()?.roundToInt()
+    private fun Map<String, Any?>.intArgOrNull(name: String): Int? =
+        (this[name] as? Number)?.toDouble()?.roundToInt()
 
-    private fun Map<String, Any?>.longArg(name: String, default: Long): Long = (this[name] as? Number)?.toLong() ?: default
+    private fun Map<String, Any?>.longArg(name: String, default: Long): Long =
+        (this[name] as? Number)?.toLong() ?: default
 
     companion object {
         /** Read-only; allowed with remote inspection alone. */

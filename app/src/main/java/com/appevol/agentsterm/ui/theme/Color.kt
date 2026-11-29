@@ -83,16 +83,17 @@ val LunaTooltip = Color(0xFFFFFFE1)
 
 // The Luna title bar: a bright highlight along the top edge, a long mid-blue body, and a dark lip
 // along the bottom edge.
-val LunaTitleBarBands = BandedGradient(
-    0.00f to Color(0xFF0997FF),
-    0.08f to Color(0xFF0053EE),
-    0.40f to Color(0xFF0050EE),
-    0.88f to Color(0xFF0066FF),
-    0.93f to Color(0xFF0066FF),
-    0.95f to Color(0xFF005BFF),
-    0.96f to Color(0xFF003DD7),
-    1.00f to Color(0xFF003DD7),
-)
+val LunaTitleBarBands =
+    BandedGradient(
+        0.00f to Color(0xFF0997FF),
+        0.08f to Color(0xFF0053EE),
+        0.40f to Color(0xFF0050EE),
+        0.88f to Color(0xFF0066FF),
+        0.93f to Color(0xFF0066FF),
+        0.95f to Color(0xFF005BFF),
+        0.96f to Color(0xFF003DD7),
+        1.00f to Color(0xFF003DD7),
+    )
 
 // For thumbnails too small to show the bands.
 val LunaTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0066FF))
@@ -110,13 +111,15 @@ val LunaWindowFrameEdge = Color(0xFF001EA0)
 // Push buttons: a white-to-warm-grey face inside a navy border.
 val LunaButtonBorder = Color(0xFF003C74)
 val LunaButtonBorderDisabled = Color(0xFFC9C7BA)
-val LunaButtonFaceBands = BandedGradient(0.00f to Color.White, 0.86f to Color(0xFFECEBE5), 1.00f to Color(0xFFD8D0C4))
-val LunaButtonPressedBands = BandedGradient(
-    0.00f to Color(0xFFCDCAC3),
-    0.08f to Color(0xFFE3E3DB),
-    0.94f to Color(0xFFE5E5DE),
-    1.00f to Color(0xFFF2F2F1),
-)
+val LunaButtonFaceBands =
+    BandedGradient(0.00f to Color.White, 0.86f to Color(0xFFECEBE5), 1.00f to Color(0xFFD8D0C4))
+val LunaButtonPressedBands =
+    BandedGradient(
+        0.00f to Color(0xFFCDCAC3),
+        0.08f to Color(0xFFE3E3DB),
+        0.94f to Color(0xFFE5E5DE),
+        1.00f to Color(0xFFF2F2F1),
+    )
 val LunaButtonFaceDisabled = Color(0xFFF5F4EA)
 
 // The ring inside the default button of a dialog.
@@ -130,13 +133,14 @@ val LunaCheckMark = Color(0xFF21A121)
 
 // The Start button.
 val LunaStartGreen = Color(0xFF3C923A)
-val LunaStartBands = BandedGradient(
-    0.00f to Color(0xFF7CC576),
-    0.08f to Color(0xFF47A341),
-    0.50f to Color(0xFF3C923A),
-    0.90f to Color(0xFF2F7E2E),
-    1.00f to Color(0xFF25681F),
-)
+val LunaStartBands =
+    BandedGradient(
+        0.00f to Color(0xFF7CC576),
+        0.08f to Color(0xFF47A341),
+        0.50f to Color(0xFF3C923A),
+        0.90f to Color(0xFF2F7E2E),
+        1.00f to Color(0xFF25681F),
+    )
 val LunaStartBorder = Color(0xFF1E5A1A)
 val LunaStartTextShadow = Color(0xFF1B4D16)
 
@@ -144,12 +148,13 @@ val LunaStartTextShadow = Color(0xFF1B4D16)
 val LunaTabBorder = Color(0xFF91A7B4)
 val LunaTabPageBorder = Color(0xFF919B9C)
 val LunaTabPage = Color(0xFFFCFCFE)
-val LunaTabFaceBands = BandedGradient(
-    0.00f to Color.White,
-    0.26f to Color(0xFFFAFAF9),
-    0.95f to Color(0xFFF0F0EA),
-    1.00f to Color(0xFFECEBE5),
-)
+val LunaTabFaceBands =
+    BandedGradient(
+        0.00f to Color.White,
+        0.26f to Color(0xFFFAFAF9),
+        0.95f to Color(0xFFF0F0EA),
+        1.00f to Color(0xFFECEBE5),
+    )
 val LunaTabCapEdge = Color(0xFFE68B2C)
 val LunaTabCap = Color(0xFFFFC73C)
 
@@ -161,28 +166,30 @@ val LunaTaskBody = Color(0xFFD6DFF7)
 
 // The sky, clouds (x, y and radius as fractions of the size) and hills of the XP backdrop.
 val LunaSkyColors = listOf(Color(0xFF1E5ACB), Color(0xFF3F86E6), Color(0xFF9CCBF7))
-val LunaClouds = listOf(
-    Triple(0.63f, 0.21f, 0.13f),
-    Triple(0.71f, 0.25f, 0.17f),
-    Triple(0.80f, 0.22f, 0.12f),
-    Triple(0.31f, 0.31f, 0.09f),
-    Triple(0.37f, 0.33f, 0.11f),
-)
+val LunaClouds =
+    listOf(
+        Triple(0.63f, 0.21f, 0.13f),
+        Triple(0.71f, 0.25f, 0.17f),
+        Triple(0.80f, 0.22f, 0.12f),
+        Triple(0.31f, 0.31f, 0.09f),
+        Triple(0.37f, 0.33f, 0.11f),
+    )
 val LunaFarHillColors = listOf(Color(0xFF6FB63A), Color(0xFF3E8A1E))
 val LunaNearHillColors = listOf(Color(0xFF8ED04B), Color(0xFF4C9F22))
 
 // The marquee progress bar's green blocks.
 val LunaProgressBorder = Color(0xFF686868)
-val LunaProgressBands = BandedGradient(
-    0.00f to Color(0xFFACEDAD),
-    0.14f to Color(0xFF7BE47D),
-    0.28f to Color(0xFF4CDA50),
-    0.42f to Color(0xFF2ED330),
-    0.57f to Color(0xFF42D845),
-    0.71f to Color(0xFF76E275),
-    0.85f to Color(0xFF8FE791),
-    1.00f to Color.White,
-)
+val LunaProgressBands =
+    BandedGradient(
+        0.00f to Color(0xFFACEDAD),
+        0.14f to Color(0xFF7BE47D),
+        0.28f to Color(0xFF4CDA50),
+        0.42f to Color(0xFF2ED330),
+        0.57f to Color(0xFF42D845),
+        0.71f to Color(0xFF76E275),
+        0.85f to Color(0xFF8FE791),
+        1.00f to Color.White,
+    )
 
 // Status colors that stay readable on the blue title bar.
 val LunaTitleInfo = Color(0xFFBFDCFF)

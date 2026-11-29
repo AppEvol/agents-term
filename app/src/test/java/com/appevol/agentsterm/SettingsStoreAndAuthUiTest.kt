@@ -37,18 +37,23 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 class SettingsStoreAndAuthUiTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var context: Context
 
     @Before
     fun clearPrefs() {
         context = ApplicationProvider.getApplicationContext()
-        context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
-            .edit(commit = true) { clear() }
-        context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit(commit = true) { clear() }
+        context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE).edit(
+            commit = true,
+        ) {
+            clear()
+        }
+        context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE).edit(
+            commit = true,
+        ) {
+            clear()
+        }
     }
 
     @Test
@@ -59,8 +64,10 @@ class SettingsStoreAndAuthUiTest {
 
         assertEquals(cfg, store.loadConnection())
 
-        val backedUpPrefs = context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
-        val localPrefs = context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+        val backedUpPrefs =
+            context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val localPrefs =
+            context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
         assertFalse(backedUpPrefs.contains("vm_token"))
         assertFalse(backedUpPrefs.contains("vm_host"))
         assertFalse(backedUpPrefs.contains("vm_port"))
@@ -70,8 +77,10 @@ class SettingsStoreAndAuthUiTest {
 
     @Test
     fun freshReinstallWithRestoredBackupPrefsRequiresRepairWhilePreservingSshProfile() {
-        // Simulate Android Auto Backup restoring non-secret SSH profile while local prefs are empty.
-        val backedUpPrefs = context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
+        // Simulate Android Auto Backup restoring non-secret SSH profile while local prefs are
+        // empty.
+        val backedUpPrefs =
+            context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
         backedUpPrefs.edit(commit = true) {
             putString("ssh_host", "example-vm")
             putInt("ssh_port", 22)
@@ -99,23 +108,32 @@ class SettingsStoreAndAuthUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 WorkspaceScaffold(
-                    state = WorkspaceChromeState(
-                        config = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "stale"),
-                        connectionState = ConnectionState.AUTH_ERROR,
-                        connectionError = "HTTP 401: Unauthorized",
-                    ),
+                    state =
+                        WorkspaceChromeState(
+                            config =
+                                ConnectionConfig(
+                                    host = "100.71.219.26",
+                                    port = 7501,
+                                    token = "stale",
+                                ),
+                            connectionState = ConnectionState.AUTH_ERROR,
+                            connectionError = "HTTP 401: Unauthorized",
+                        ),
                     isExpanded = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    actions = WorkspaceActions(
-                        onOpenSettings = { openSettingsClicks++ },
-                        onReconnect = { reconnectClicks++ },
-                    ),
+                    actions =
+                        WorkspaceActions(
+                            onOpenSettings = { openSettingsClicks++ },
+                            onReconnect = { reconnectClicks++ },
+                        ),
                 )
             }
         }
 
         composeRule.onNodeWithTag("connection_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Pairing token rejected — re-pair with your VM").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Pairing token rejected — re-pair with your VM")
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("banner_reconnect_button").assertDoesNotExist()
         composeRule.onNodeWithTag("banner_repair_button").assertIsDisplayed().performClick()
         assertEquals(1, openSettingsClicks)
@@ -130,18 +148,25 @@ class SettingsStoreAndAuthUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 ConnectScreen(
-                    state = ConnectScreenState(
-                        initialConfig = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "stale"),
-                        sshProfile = SshProfile(
-                            host = "example-vm",
-                            username = "ned",
-                            authMethod = SshAuthMethod.TAILSCALE_SSH,
+                    state =
+                        ConnectScreenState(
+                            initialConfig =
+                                ConnectionConfig(
+                                    host = "100.71.219.26",
+                                    port = 7501,
+                                    token = "stale",
+                                ),
+                            sshProfile =
+                                SshProfile(
+                                    host = "example-vm",
+                                    username = "ned",
+                                    authMethod = SshAuthMethod.TAILSCALE_SSH,
+                                ),
+                            bootstrapState = BootstrapUiState(),
+                            errorMessage = "HTTP 401: Unauthorized",
+                            canCancel = true,
+                            preferSshMode = true,
                         ),
-                        bootstrapState = BootstrapUiState(),
-                        errorMessage = "HTTP 401: Unauthorized",
-                        canCancel = true,
-                        preferSshMode = true,
-                    ),
                     tailscaleStatus = TailscaleStatus.Active("100.80.14.113"),
                 )
             }

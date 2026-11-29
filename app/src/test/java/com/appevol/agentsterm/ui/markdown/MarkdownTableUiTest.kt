@@ -40,25 +40,24 @@ import kotlin.math.abs
 @Config(sdk = [36], qualifiers = "w448dp-h915dp-420dpi")
 class MarkdownTableUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     @Test
     fun markdownTableRelayoutsColumnsWhenParentWidthChanges() {
-        val markdown = """
+        val markdown =
+            """
             | Column One | Column Two |
             | --- | --- |
             | Alpha beta gamma delta | Epsilon zeta eta theta |
             | Iota kappa lambda mu | Nu xi omicron pi |
-        """.trimIndent()
+            """
+                .trimIndent()
         var containerWidth by mutableStateOf(420.dp)
 
         composeRule.setContent {
             AgentsTermTheme {
                 Box(
-                    modifier = Modifier
-                        .width(containerWidth)
-                        .testTag("table_container"),
+                    modifier = Modifier.width(containerWidth).testTag("table_container"),
                 ) {
                     MarkdownText(markdown = markdown)
                 }
@@ -68,7 +67,8 @@ class MarkdownTableUiTest {
 
         val wideBounds = boundsForTag("table_container")
 
-        // Narrow the parent container: cells must wrap into taller rows instead of keeping stale wide widths.
+        // Narrow the parent container: cells must wrap into taller rows instead of keeping stale
+        // wide widths.
         containerWidth = 220.dp
         composeRule.waitForIdle()
         val narrowBounds = boundsForTag("table_container")

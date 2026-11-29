@@ -12,8 +12,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MarkdownMicrobenchmark {
 
-    @get:Rule
-    val benchmarkRule = BenchmarkRule()
+    @get:Rule val benchmarkRule = BenchmarkRule()
 
     @Test
     fun parseRichChatReply() {
@@ -67,7 +66,9 @@ class MarkdownMicrobenchmark {
                 appendLine("| Step $row | ${row * 14} ms | ${row * 3} ms | `ok` |")
             }
             appendLine()
-            appendLine("> Quote block summarizing **hot-path** behavior with `inlineCode()` and https://example.com/trace")
+            appendLine(
+                "> Quote block summarizing **hot-path** behavior with `inlineCode()` and https://example.com/trace",
+            )
             appendLine()
             appendLine("```kotlin")
             for (line in 1..40) {

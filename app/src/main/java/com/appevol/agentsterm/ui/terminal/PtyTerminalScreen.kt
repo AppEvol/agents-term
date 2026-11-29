@@ -96,10 +96,14 @@ internal data class PtyTerminalActions(
     val onToggleCtrl: () -> Unit = {},
     val onToggleAlt: () -> Unit = {},
     val onCommitText: (String) -> Unit = {},
-    val onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit = { _, _, _, _ -> },
+    val onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit =
+        { _, _, _, _ ->
+        },
     val onToolbarKey: (key: Int, mods: Int, unshiftedCodepoint: Int) -> Unit = { _, _, _ -> },
     val onAltScreenScrollKey: ((isUp: Boolean) -> Unit)? = null,
-    val onResize: (cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit = { _, _, _, _ -> },
+    val onResize: (cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit =
+        { _, _, _, _ ->
+        },
     val onScrollLines: (Int) -> Unit = {},
     val onScrollToBottom: () -> Unit = {},
     val onReconnect: () -> Unit = {},
@@ -115,15 +119,18 @@ internal data class PtyTerminalActions(
 
 @Composable
 internal fun terminalThemePalette(theme: PtyTheme = PtyTheme.FOLLOW_APP): TerminalThemePalette {
-    val isDark = when (theme) {
-        PtyTheme.FOLLOW_APP ->
-            return AppTheme.spec.terminalPalette
-                ?: if (MaterialTheme.colorScheme.background.luminance() < 0.5f) TerminalThemePalette.Dark else TerminalThemePalette.Light
+    val isDark =
+        when (theme) {
+            PtyTheme.FOLLOW_APP ->
+                return AppTheme.spec.terminalPalette
+                    ?: if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+                        TerminalThemePalette.Dark
+                    else TerminalThemePalette.Light
 
-        PtyTheme.LIGHT -> false
+            PtyTheme.LIGHT -> false
 
-        PtyTheme.DARK -> true
-    }
+            PtyTheme.DARK -> true
+        }
     return if (isDark) TerminalThemePalette.Dark else TerminalThemePalette.Light
 }
 
@@ -148,86 +155,91 @@ fun PtyTerminalWorkspace(
         session.ensureConnected()
     }
 
-    val actions = remember(tab.id, session, clipboard, onShowMessage) {
-        fun consumeLatchedMods(): Int {
-            var mods = GhosttyMods.NONE
-            if (ctrlLatched) mods = mods or GhosttyMods.CTRL
-            if (altLatched) mods = mods or GhosttyMods.ALT
-            if (mods != GhosttyMods.NONE) {
-                ctrlLatched = false
-                altLatched = false
+    val actions =
+        remember(tab.id, session, clipboard, onShowMessage) {
+            fun consumeLatchedMods(): Int {
+                var mods = GhosttyMods.NONE
+                if (ctrlLatched) mods = mods or GhosttyMods.CTRL
+                if (altLatched) mods = mods or GhosttyMods.ALT
+                if (mods != GhosttyMods.NONE) {
+                    ctrlLatched = false
+                    altLatched = false
+                }
+                return mods
             }
-            return mods
-        }
 
-        PtyTerminalActions(
-            onToggleCtrl = { ctrlLatched = !ctrlLatched },
-            onToggleAlt = { altLatched = !altLatched },
-            onCommitText = { committed ->
-                val mods = consumeLatchedMods()
-                session.sendText(committed, latchedMods = mods)
-            },
-            onSpecialKey = { key, mods, codepoint, utf8 ->
-                val combinedMods = mods or consumeLatchedMods()
-                session.sendKey(
-                    key = key,
-                    mods = combinedMods,
-                    utf8 = utf8,
-                    unshiftedCodepoint = codepoint,
-                )
-            },
-            onToolbarKey = { key, mods, codepoint ->
-                val combinedMods = mods or consumeLatchedMods()
-                session.sendKey(key = key, mods = combinedMods, unshiftedCodepoint = codepoint)
-            },
-            onAltScreenScrollKey = { isUp ->
-                session.sendKey(
-                    key = if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
-                    mods = GhosttyMods.NONE,
-                    unshiftedCodepoint = 0,
-                )
-            },
-            onResize = { cols, rows, cw, ch ->
-                session.resize(cols = cols, rows = rows, cellWidthPx = cw, cellHeightPx = ch)
-            },
-            onScrollLines = { delta -> session.scrollLines(delta) },
-            onScrollToBottom = { session.scrollToBottom() },
-            onReconnect = { session.connect() },
-            onRestart = { session.restart() },
-            onPaste = {
-                val clipText = clipboard.getText()?.text.orEmpty()
-                if (clipText.isNotEmpty()) {
-                    when (val outcome = session.pasteText(clipText, allowUnsafe = false)) {
-                        PtyPasteOutcome.Sent -> Unit
-                        PtyPasteOutcome.Empty -> Unit
-                        is PtyPasteOutcome.NeedsConfirmation -> pendingUnsafePaste = outcome.text
+            PtyTerminalActions(
+                onToggleCtrl = { ctrlLatched = !ctrlLatched },
+                onToggleAlt = { altLatched = !altLatched },
+                onCommitText = { committed ->
+                    val mods = consumeLatchedMods()
+                    session.sendText(committed, latchedMods = mods)
+                },
+                onSpecialKey = { key, mods, codepoint, utf8 ->
+                    val combinedMods = mods or consumeLatchedMods()
+                    session.sendKey(
+                        key = key,
+                        mods = combinedMods,
+                        utf8 = utf8,
+                        unshiftedCodepoint = codepoint,
+                    )
+                },
+                onToolbarKey = { key, mods, codepoint ->
+                    val combinedMods = mods or consumeLatchedMods()
+                    session.sendKey(key = key, mods = combinedMods, unshiftedCodepoint = codepoint)
+                },
+                onAltScreenScrollKey = { isUp ->
+                    session.sendKey(
+                        key = if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
+                        mods = GhosttyMods.NONE,
+                        unshiftedCodepoint = 0,
+                    )
+                },
+                onResize = { cols, rows, cw, ch ->
+                    session.resize(cols = cols, rows = rows, cellWidthPx = cw, cellHeightPx = ch)
+                },
+                onScrollLines = { delta -> session.scrollLines(delta) },
+                onScrollToBottom = { session.scrollToBottom() },
+                onReconnect = { session.connect() },
+                onRestart = { session.restart() },
+                onPaste = {
+                    val clipText = clipboard.getText()?.text.orEmpty()
+                    if (clipText.isNotEmpty()) {
+                        when (val outcome = session.pasteText(clipText, allowUnsafe = false)) {
+                            PtyPasteOutcome.Sent -> Unit
+                            PtyPasteOutcome.Empty -> Unit
+                            is PtyPasteOutcome.NeedsConfirmation ->
+                                pendingUnsafePaste = outcome.text
+                        }
                     }
-                }
-            },
-            onCopyScreen = {
-                val text = session.uiState.value.frame?.toPlainText().orEmpty()
-                if (text.isNotEmpty()) {
-                    clipboard.setText(AnnotatedString(text))
-                    onShowMessage("Copied terminal screen")
-                }
-            },
-            onZoomIn = { fontSizeSp = (fontSizeSp + 1.5f).coerceAtMost(MAX_TERMINAL_FONT_SP) },
-            onZoomOut = { fontSizeSp = (fontSizeSp - 1.5f).coerceAtLeast(MIN_TERMINAL_FONT_SP) },
-            onToggleKeyboard = { inputViewRef?.toggleKeyboard() },
-            onRequestKeyboard = { inputViewRef?.focusAndShowKeyboard() },
-            onInputViewBound = { inputViewRef = it },
-        )
-    }
+                },
+                onCopyScreen = {
+                    val text = session.uiState.value.frame?.toPlainText().orEmpty()
+                    if (text.isNotEmpty()) {
+                        clipboard.setText(AnnotatedString(text))
+                        onShowMessage("Copied terminal screen")
+                    }
+                },
+                onZoomIn = { fontSizeSp = (fontSizeSp + 1.5f).coerceAtMost(MAX_TERMINAL_FONT_SP) },
+                onZoomOut = {
+                    fontSizeSp = (fontSizeSp - 1.5f).coerceAtLeast(MIN_TERMINAL_FONT_SP)
+                },
+                onToggleKeyboard = { inputViewRef?.toggleKeyboard() },
+                onRequestKeyboard = { inputViewRef?.focusAndShowKeyboard() },
+                onInputViewBound = { inputViewRef = it },
+            )
+        }
 
     PtyTerminalContent(
         uiState = uiState,
-        display = PtyTerminalDisplayState(
-            palette = palette,
-            fontSizeSp = fontSizeSp,
-            ctrlLatched = ctrlLatched,
-            altLatched = altLatched,
-            sessionKey = tab.id,
-        ),
+        display =
+            PtyTerminalDisplayState(
+                palette = palette,
+                fontSizeSp = fontSizeSp,
+                ctrlLatched = ctrlLatched,
+                altLatched = altLatched,
+                sessionKey = tab.id,
+            ),
         modifier = modifier,
         actions = actions,
     )
@@ -288,24 +300,31 @@ internal fun PtyTerminalContent(
     modifier: Modifier = Modifier,
     actions: PtyTerminalActions = PtyTerminalActions(),
 ) {
-    val bgColor = remember(uiState.frame?.defaultBgArgb, display.palette) {
-        Color(uiState.frame?.defaultBgArgb ?: (0xFF000000.toInt() or display.palette.backgroundRgb))
-    }
-    val altScreenScrollKey = actions.onAltScreenScrollKey ?: { isUp ->
-        actions.onToolbarKey(
-            if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
-            GhosttyMods.NONE,
-            0,
-        )
-    }
+    val bgColor =
+        remember(uiState.frame?.defaultBgArgb, display.palette) {
+            Color(
+                uiState.frame?.defaultBgArgb
+                    ?: (0xFF000000.toInt() or display.palette.backgroundRgb),
+            )
+        }
+    val altScreenScrollKey =
+        actions.onAltScreenScrollKey
+            ?: { isUp ->
+                actions.onToolbarKey(
+                    if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
+                    GhosttyMods.NONE,
+                    0,
+                )
+            }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(bgColor)
-            .navigationBarsPadding()
-            .imePadding()
-            .testTag("pty_terminal_workspace"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(bgColor)
+                .navigationBarsPadding()
+                .imePadding()
+                .testTag("pty_terminal_workspace"),
     ) {
         PtyStatusBanner(
             uiState = uiState,
@@ -314,18 +333,14 @@ internal fun PtyTerminalContent(
         )
 
         Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             // Hidden Android IME anchor view for direct soft-keyboard + hardware-key input.
             TerminalImeInputAnchor(
                 onCommitText = actions.onCommitText,
                 onSpecialKey = actions.onSpecialKey,
                 onBound = actions.onInputViewBound,
-                modifier = Modifier
-                    .size(1.dp)
-                    .align(Alignment.TopStart),
+                modifier = Modifier.size(1.dp).align(Alignment.TopStart),
             )
 
             TerminalGridCanvas(
@@ -346,10 +361,10 @@ internal fun PtyTerminalContent(
                     onClick = actions.onScrollToBottom,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                        .testTag("pty_scroll_bottom_button"),
+                    modifier =
+                        Modifier.align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .testTag("pty_scroll_bottom_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ArrowDownward,
@@ -363,10 +378,10 @@ internal fun PtyTerminalContent(
                 Surface(
                     shape = themedCorner(8.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .testTag("pty_password_indicator"),
+                    modifier =
+                        Modifier.align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .testTag("pty_password_indicator"),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -404,12 +419,11 @@ private fun PtyStatusBanner(
     onRestart: () -> Unit,
 ) {
     when (uiState.connectionState) {
-        PtyConnectionState.CONNECTING, PtyConnectionState.RECONNECTING -> {
+        PtyConnectionState.CONNECTING,
+        PtyConnectionState.RECONNECTING -> {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pty_status_connecting"),
+                modifier = Modifier.fillMaxWidth().testTag("pty_status_connecting"),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -421,11 +435,12 @@ private fun PtyStatusBanner(
                         strokeWidth = 2.dp,
                     )
                     Text(
-                        text = if (uiState.connectionState == PtyConnectionState.RECONNECTING) {
-                            stringResource(R.string.pty_status_reconnecting)
-                        } else {
-                            stringResource(R.string.pty_status_connecting)
-                        },
+                        text =
+                            if (uiState.connectionState == PtyConnectionState.RECONNECTING) {
+                                stringResource(R.string.pty_status_reconnecting)
+                            } else {
+                                stringResource(R.string.pty_status_connecting)
+                            },
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.weight(1f),
                     )
@@ -442,18 +457,17 @@ private fun PtyStatusBanner(
         PtyConnectionState.EXITED -> {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pty_status_exited"),
+                modifier = Modifier.fillMaxWidth().testTag("pty_status_exited"),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val codeLabel = uiState.exitCode?.let { " (exit $it)" }
-                        ?: uiState.exitSignal?.let { " (signal $it)" }
-                        ?: ""
+                    val codeLabel =
+                        uiState.exitCode?.let { " (exit $it)" }
+                            ?: uiState.exitSignal?.let { " (signal $it)" }
+                            ?: ""
                     Text(
                         text = stringResource(R.string.pty_status_exited, codeLabel),
                         style = MaterialTheme.typography.labelSmall,
@@ -479,9 +493,7 @@ private fun PtyStatusBanner(
         PtyConnectionState.ERROR -> {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pty_status_error"),
+                modifier = Modifier.fillMaxWidth().testTag("pty_status_error"),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -489,7 +501,9 @@ private fun PtyStatusBanner(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = uiState.errorMessage ?: stringResource(R.string.pty_status_error_default),
+                        text =
+                            uiState.errorMessage
+                                ?: stringResource(R.string.pty_status_error_default),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         maxLines = 2,
@@ -512,7 +526,8 @@ private fun PtyStatusBanner(
             }
         }
 
-        PtyConnectionState.IDLE, PtyConnectionState.CONNECTED -> Unit
+        PtyConnectionState.IDLE,
+        PtyConnectionState.CONNECTED -> Unit
     }
 }
 
@@ -524,15 +539,13 @@ private fun PtyControlToolbar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("pty_control_toolbar"),
+        modifier = Modifier.fillMaxWidth().testTag("pty_control_toolbar"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -650,24 +663,27 @@ private fun PtyKeyCap(
 ) {
     Surface(
         shape = themedCorner(8.dp),
-        color = if (active) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        border = BorderStroke(
-            width = if (active) 1.5.dp else 1.dp,
-            color = if (active) {
-                MaterialTheme.colorScheme.primary
+        color =
+            if (active) {
+                MaterialTheme.colorScheme.primaryContainer
             } else {
-                MaterialTheme.colorScheme.outlineVariant
+                MaterialTheme.colorScheme.surfaceContainerHigh
             },
-        ),
-        modifier = Modifier
-            .defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
-            .clip(themedCorner(8.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag),
+        border =
+            BorderStroke(
+                width = if (active) 1.5.dp else 1.dp,
+                color =
+                    if (active) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+            ),
+        modifier =
+            Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
+                .clip(themedCorner(8.dp))
+                .clickable(onClick = onClick)
+                .testTag(tag),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -678,11 +694,12 @@ private fun PtyKeyCap(
                 style = MaterialTheme.typography.labelMedium,
                 fontFamily = MonoFontFamily,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (active) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
+                color =
+                    if (active) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
             )
         }
     }
@@ -699,11 +716,11 @@ private fun PtyIconKeyCap(
         shape = themedCorner(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
-            .clip(themedCorner(8.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag),
+        modifier =
+            Modifier.defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
+                .clip(themedCorner(8.dp))
+                .clickable(onClick = onClick)
+                .testTag(tag),
     ) {
         Box(
             contentAlignment = Alignment.Center,

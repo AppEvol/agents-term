@@ -40,15 +40,15 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class AppUpdateUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     private val sampleRelease = appReleaseInfoFromTag("v0.3.457-cc4da24")!!
 
-    private val connectedState = WorkspaceChromeState(
-        config = ConnectionConfig(host = "100.71.219.26", port = 7501),
-        connectionState = ConnectionState.CONNECTED,
-    )
+    private val connectedState =
+        WorkspaceChromeState(
+            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+            connectionState = ConnectionState.CONNECTED,
+        )
 
     @Test
     fun settingsStorePersistsAppUpdateCacheAndDismissal() {
@@ -75,25 +75,30 @@ class AppUpdateUiTest {
                     state = connectedState,
                     isExpanded = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    uiState = WorkspaceChromeUiState(
-                        showOverflowMenu = showOverflow,
-                        appUpdateState = AppUpdateUiState(
-                            currentVersionLabel = "v0.3.450-1111111",
-                            isLocalDevBuild = false,
-                            latestRelease = sampleRelease,
-                            updateAvailable = true,
-                            badgeDismissed = false,
+                    uiState =
+                        WorkspaceChromeUiState(
+                            showOverflowMenu = showOverflow,
+                            appUpdateState =
+                                AppUpdateUiState(
+                                    currentVersionLabel = "v0.3.450-1111111",
+                                    isLocalDevBuild = false,
+                                    latestRelease = sampleRelease,
+                                    updateAvailable = true,
+                                    badgeDismissed = false,
+                                ),
                         ),
-                    ),
-                    actions = WorkspaceActions(
-                        onToggleOverflow = { showOverflow = it },
-                        onOpenAppUpdate = { openedUpdateDialog = true },
-                    ),
+                    actions =
+                        WorkspaceActions(
+                            onToggleOverflow = { showOverflow = it },
+                            onOpenAppUpdate = { openedUpdateDialog = true },
+                        ),
                 )
             }
         }
 
-        composeRule.onNodeWithTag("overflow_update_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("overflow_update_badge", useUnmergedTree = true)
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_update").assertIsDisplayed()
         composeRule.onNodeWithText("v0.3.457 ready to download").assertIsDisplayed()
@@ -111,26 +116,32 @@ class AppUpdateUiTest {
                     state = connectedState,
                     isExpanded = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    uiState = WorkspaceChromeUiState(
-                        showOverflowMenu = showOverflow,
-                        appUpdateState = AppUpdateUiState(
-                            currentVersionLabel = "v0.3.450-1111111",
-                            isLocalDevBuild = false,
-                            latestRelease = sampleRelease,
-                            updateAvailable = true,
-                            badgeDismissed = true,
+                    uiState =
+                        WorkspaceChromeUiState(
+                            showOverflowMenu = showOverflow,
+                            appUpdateState =
+                                AppUpdateUiState(
+                                    currentVersionLabel = "v0.3.450-1111111",
+                                    isLocalDevBuild = false,
+                                    latestRelease = sampleRelease,
+                                    updateAvailable = true,
+                                    badgeDismissed = true,
+                                ),
                         ),
-                    ),
-                    actions = WorkspaceActions(
-                        onToggleOverflow = { showOverflow = it },
-                    ),
+                    actions =
+                        WorkspaceActions(
+                            onToggleOverflow = { showOverflow = it },
+                        ),
                 )
             }
         }
 
         assertEquals(
             0,
-            composeRule.onAllNodesWithTag("overflow_update_badge", useUnmergedTree = true).fetchSemanticsNodes().size,
+            composeRule
+                .onAllNodesWithTag("overflow_update_badge", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .size,
         )
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_update").assertIsDisplayed()
@@ -145,23 +156,29 @@ class AppUpdateUiTest {
                     state = connectedState,
                     isExpanded = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    uiState = WorkspaceChromeUiState(
-                        showOverflowMenu = showOverflow,
-                        appUpdateState = AppUpdateUiState(
-                            currentVersionLabel = "v0.3.457-cc4da24",
-                            isLocalDevBuild = false,
-                            latestRelease = sampleRelease,
-                            updateAvailable = false,
+                    uiState =
+                        WorkspaceChromeUiState(
+                            showOverflowMenu = showOverflow,
+                            appUpdateState =
+                                AppUpdateUiState(
+                                    currentVersionLabel = "v0.3.457-cc4da24",
+                                    isLocalDevBuild = false,
+                                    latestRelease = sampleRelease,
+                                    updateAvailable = false,
+                                ),
                         ),
-                    ),
-                    actions = WorkspaceActions(
-                        onToggleOverflow = { showOverflow = it },
-                    ),
+                    actions =
+                        WorkspaceActions(
+                            onToggleOverflow = { showOverflow = it },
+                        ),
                 )
             }
         }
 
-        assertEquals(0, composeRule.onAllNodesWithTag("overflow_update_badge").fetchSemanticsNodes().size)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("overflow_update_badge").fetchSemanticsNodes().size,
+        )
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         assertEquals(0, composeRule.onAllNodesWithTag("menu_app_update").fetchSemanticsNodes().size)
     }
@@ -213,17 +230,20 @@ class AppUpdateUiTest {
                     recentEventsProvider = { emptyList() },
                     onBack = {},
                     onOpenVmConnection = {},
-                    appUpdateState = AppUpdateUiState(
-                        currentVersionLabel = "v0.3.450-1111111",
-                        isLocalDevBuild = false,
-                        latestRelease = sampleRelease,
-                        updateAvailable = true,
-                    ),
+                    appUpdateState =
+                        AppUpdateUiState(
+                            currentVersionLabel = "v0.3.450-1111111",
+                            isLocalDevBuild = false,
+                            latestRelease = sampleRelease,
+                            updateAvailable = true,
+                        ),
                     onCheckForAppUpdates = { checkClicks += 1 },
                     onOpenUpdateUrl = { openedUrls += it },
                     onUpdateDebugSettings = {},
                     onUploadDumpToVm = { _, _ -> },
-                    onExportOfflineZip = { _, _ -> Result.failure(IllegalStateException("unused")) },
+                    onExportOfflineZip = { _, _ ->
+                        Result.failure(IllegalStateException("unused"))
+                    },
                     onClearDebugBuffer = {},
                 )
             }
@@ -233,9 +253,18 @@ class AppUpdateUiTest {
         composeRule.onNodeWithText("Installed: v0.3.450-1111111").assertIsDisplayed()
         composeRule.onNodeWithText("New release available: v0.3.457-cc4da24").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_app_update_download_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("settings_app_update_release_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("settings_app_update_check_button").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("settings_app_update_download_button")
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag("settings_app_update_release_button")
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag("settings_app_update_check_button")
+            .performScrollTo()
+            .performClick()
 
         assertEquals(listOf(sampleRelease.apkDownloadUrl, sampleRelease.releasePageUrl), openedUrls)
         assertEquals(1, checkClicks)

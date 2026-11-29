@@ -38,8 +38,8 @@ data class AppUpdateUiState(
 /**
  * Tracks whether a newer official AgentsTerm APK release is available on GitHub.
  *
- * Automatic checks are throttled to at most once every 2 hours after a successful check (and
- * 15 minutes after a network failure), and are skipped for unversioned local dev builds unless
+ * Automatic checks are throttled to at most once every 2 hours after a successful check (and 15
+ * minutes after a network failure), and are skipped for unversioned local dev builds unless
  * explicitly triggered via [checkNow].
  */
 class AppUpdateController(
@@ -67,34 +67,42 @@ class AppUpdateController(
         lastSuccessCheckMs = cached.lastSuccessCheckMs
         dismissedTag = cached.dismissedTag
         val cachedRelease = cached.latestTag?.let { appReleaseInfoFromTag(it, releasesBaseUrl) }
-        val available = cachedRelease != null &&
-            isNewerReleaseAvailable(cachedRelease, currentVersionName, currentVersionCode)
+        val available =
+            cachedRelease != null &&
+                isNewerReleaseAvailable(cachedRelease, currentVersionName, currentVersionCode)
         val badgeDismissed = available && dismissedTag == cachedRelease.tagName
-        _uiState = MutableStateFlow(
-            AppUpdateUiState(
-                currentVersionLabel = formatInstalledAppVersionLabel(currentVersionName),
-                isLocalDevBuild = isLocalDev,
-                latestRelease = cachedRelease,
-                updateAvailable = available,
-                badgeDismissed = badgeDismissed,
-                lastCheckedAtMs = cached.lastSuccessCheckMs.takeIf { it > 0L },
-            ),
-        )
+        _uiState =
+            MutableStateFlow(
+                AppUpdateUiState(
+                    currentVersionLabel = formatInstalledAppVersionLabel(currentVersionName),
+                    isLocalDevBuild = isLocalDev,
+                    latestRelease = cachedRelease,
+                    updateAvailable = available,
+                    badgeDismissed = badgeDismissed,
+                    lastCheckedAtMs = cached.lastSuccessCheckMs.takeIf { it > 0L },
+                ),
+            )
         uiState = _uiState.asStateFlow()
     }
 
-    /**
-     * Runs a silent background check if this is a versioned build and the cooldown has elapsed.
-     */
+    /** Runs a silent background check if this is a versioned build and the cooldown has elapsed. */
     fun checkIfDue() {
         if (BuildConfig.BENCHMARK_HARNESS_ENABLED) return
         if (isLocalDev) return
         if (checkJob?.isActive == true) return
         val now = clockMs()
-        if (lastSuccessCheckMs > 0L && now >= lastSuccessCheckMs && now - lastSuccessCheckMs < successCooldownMs) {
+        if (
+            lastSuccessCheckMs > 0L &&
+                now >= lastSuccessCheckMs &&
+                now - lastSuccessCheckMs < successCooldownMs
+        ) {
             return
         }
-        if (lastFailureCheckMs > 0L && now >= lastFailureCheckMs && now - lastFailureCheckMs < failureBackoffMs) {
+        if (
+            lastFailureCheckMs > 0L &&
+                now >= lastFailureCheckMs &&
+                now - lastFailureCheckMs < failureBackoffMs
+        ) {
             return
         }
         runCheck(surfaceError = false)
@@ -136,7 +144,8 @@ class AppUpdateController(
                     lastSuccessCheckMs = checkedAt
                     lastFailureCheckMs = 0L
                     prefs.saveLastAppUpdateCheck(release.tagName, checkedAt)
-                    val available = isNewerReleaseAvailable(release, currentVersionName, currentVersionCode)
+                    val available =
+                        isNewerReleaseAvailable(release, currentVersionName, currentVersionCode)
                     val dismissed = available && dismissedTag == release.tagName
                     _uiState.update { cur ->
                         cur.copy(
@@ -154,12 +163,13 @@ class AppUpdateController(
                     _uiState.update { cur ->
                         cur.copy(
                             isChecking = false,
-                            lastCheckError = if (surfaceError) {
-                                err.message?.trim()?.takeIf { it.isNotEmpty() }
-                                    ?: "Unable to check for updates"
-                            } else {
-                                cur.lastCheckError
-                            },
+                            lastCheckError =
+                                if (surfaceError) {
+                                    err.message?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?: "Unable to check for updates"
+                                } else {
+                                    cur.lastCheckError
+                                },
                         )
                     }
                 },

@@ -17,10 +17,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -29,6 +25,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.Deflater
 import java.util.zip.Inflater
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 const val ARTIFACT_VIEWER_BASE_URL = "https://appevol.github.io/agents-term/view/"
 const val ARTIFACT_SHARE_LINK_WARNING_CHARS = 4096
@@ -55,7 +55,8 @@ data class EncodedArtifactLink(
 
 /**
  * Pure-Kotlin encoder/decoder for the backend-less GitHub Pages HTML artifact viewer:
- * - `#v1.<base64url(deflate-raw(utf8_html))>` (no padding, matching `DecompressionStream('deflate-raw')`)
+ * - `#v1.<base64url(deflate-raw(utf8_html))>` (no padding, matching
+ *   `DecompressionStream('deflate-raw')`)
  * - `#gist=<gistId>` (strictly validated 10..64 hex chars)
  */
 object HtmlArtifactCodec {
@@ -103,7 +104,8 @@ object HtmlArtifactCodec {
         return String(raw, Charsets.UTF_8)
     }
 
-    fun isValidGistId(gistId: String?): Boolean = !gistId.isNullOrBlank() && GIST_ID_REGEX.matches(gistId.trim())
+    fun isValidGistId(gistId: String?): Boolean =
+        !gistId.isNullOrBlank() && GIST_ID_REGEX.matches(gistId.trim())
 
     fun buildGistViewerUrl(
         gistId: String,
@@ -124,13 +126,11 @@ object HtmlArtifactCodec {
     }
 
     fun sanitizeFilename(title: String, artifactId: String): String {
-        val slug = NON_SLUG_CHARS.replace(title.lowercase(Locale.US), "-")
-            .trim('-')
-            .take(48)
-            .ifBlank {
-                NON_SLUG_CHARS.replace(artifactId.lowercase(Locale.US), "-")
-                    .trim('-')
-                    .ifBlank { "artifact" }
+        val slug =
+            NON_SLUG_CHARS.replace(title.lowercase(Locale.US), "-").trim('-').take(48).ifBlank {
+                NON_SLUG_CHARS.replace(artifactId.lowercase(Locale.US), "-").trim('-').ifBlank {
+                    "artifact"
+                }
             }
         return "$slug.html"
     }
@@ -187,14 +187,18 @@ object HtmlArtifactCodec {
         }
     }
 
-    // Pure-Kotlin RFC 4648 §5 Base64URL (no padding) so it works identically on API 24+ and plain JVM tests.
-    private const val BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    // Pure-Kotlin RFC 4648 §5 Base64URL (no padding) so it works identically on API 24+ and plain
+    // JVM tests.
+    private const val BASE64URL_ALPHABET =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
-    private val BASE64URL_DECODE_TABLE = IntArray(128) { -1 }.apply {
-        for (i in BASE64URL_ALPHABET.indices) {
-            this[BASE64URL_ALPHABET[i].code] = i
-        }
-    }
+    private val BASE64URL_DECODE_TABLE =
+        IntArray(128) { -1 }
+            .apply {
+                for (i in BASE64URL_ALPHABET.indices) {
+                    this[BASE64URL_ALPHABET[i].code] = i
+                }
+            }
 
     internal fun encodeBase64UrlNoPadding(bytes: ByteArray): String {
         if (bytes.isEmpty()) return ""
@@ -249,10 +253,9 @@ object HtmlArtifactCodec {
 }
 
 /**
- * Caches HTML artifact contents in memory and in the app's cache folder so re-opening or sharing
- * an artifact does not download it again. An artifact's HTML can be replaced on the VM
- * (`artifact update`), so a cached copy is only used while it still matches the artifact's
- * current `sha256`.
+ * Caches HTML artifact contents in memory and in the app's cache folder so re-opening or sharing an
+ * artifact does not download it again. An artifact's HTML can be replaced on the VM (`artifact
+ * update`), so a cached copy is only used while it still matches the artifact's current `sha256`.
  */
 class ArtifactContentStore(
     private val cacheDir: File?,
@@ -260,34 +263,47 @@ class ArtifactContentStore(
     private val download: suspend (tabId: String, artifactId: String) -> Result<String>,
 ) {
     private val memoryLock = Any()
-    private val memory = object : LinkedHashMap<String, String>(MEMORY_CACHE_ENTRIES + 1, 0.75f, true) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, String>?,
-        ): Boolean = size > MEMORY_CACHE_ENTRIES
-    }
+    private val memory =
+        object : LinkedHashMap<String, String>(MEMORY_CACHE_ENTRIES + 1, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, String>?,
+            ): Boolean = size > MEMORY_CACHE_ENTRIES
+        }
 
-    private fun memoryKey(artifactId: String, sha256: String?): String = if (sha256.isNullOrBlank()) artifactId else "$artifactId@$sha256"
+    private fun memoryKey(artifactId: String, sha256: String?): String =
+        if (sha256.isNullOrBlank()) artifactId else "$artifactId@$sha256"
 
     private fun putMemory(artifactId: String, sha256: String?, html: String) {
         synchronized(memoryLock) { memory[memoryKey(artifactId, sha256)] = html }
     }
 
     /**
-     * Returns the HTML of [artifactId]. [sha256] is the artifact's current content hash; when it
-     * is known, a cached copy with a different hash is discarded and downloaded again.
+     * Returns the HTML of [artifactId]. [sha256] is the artifact's current content hash; when it is
+     * known, a cached copy with a different hash is discarded and downloaded again.
      */
-    suspend fun loadContent(tabId: String, artifactId: String, sha256: String? = null): Result<String> {
+    suspend fun loadContent(
+        tabId: String,
+        artifactId: String,
+        sha256: String? = null,
+    ): Result<String> {
         val inMemory = synchronized(memoryLock) { memory[memoryKey(artifactId, sha256)] }
         if (inMemory != null) return Result.success(inMemory)
         val diskFile = cacheFile(artifactId)
         if (diskFile != null) {
-            val onDisk = withContext(ioDispatcher) {
-                runCatching {
-                    diskFile.takeIf { it.isFile }?.readBytes()?.takeIf { bytes ->
-                        sha256.isNullOrBlank() || sha256Hex(bytes).equals(sha256, ignoreCase = true)
-                    }?.toString(Charsets.UTF_8)
-                }.getOrNull()
-            }
+            val onDisk =
+                withContext(ioDispatcher) {
+                    runCatching {
+                        diskFile
+                            .takeIf { it.isFile }
+                            ?.readBytes()
+                            ?.takeIf { bytes ->
+                                sha256.isNullOrBlank() ||
+                                    sha256Hex(bytes).equals(sha256, ignoreCase = true)
+                            }
+                            ?.toString(Charsets.UTF_8)
+                    }
+                        .getOrNull()
+                }
             if (onDisk != null) {
                 putMemory(artifactId, sha256, onDisk)
                 return Result.success(onDisk)
@@ -344,15 +360,16 @@ class HtmlArtifactController(
     private val debugRecorder: DebugRecorder? = null,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    val contentStore = ArtifactContentStore(cacheDir, ioDispatcher) { tabId, artifactId ->
-        val cfg = readConfig()
-        if (!cfg.isValid) {
-            Result.failure(IllegalStateException("Not connected to a VM daemon"))
-        } else {
-            runCatching { api.downloadArtifactContent(cfg, tabId, artifactId) }
-                .onFailure { err -> if (err is CancellationException) throw err }
+    val contentStore =
+        ArtifactContentStore(cacheDir, ioDispatcher) { tabId, artifactId ->
+            val cfg = readConfig()
+            if (!cfg.isValid) {
+                Result.failure(IllegalStateException("Not connected to a VM daemon"))
+            } else {
+                runCatching { api.downloadArtifactContent(cfg, tabId, artifactId) }
+                    .onFailure { err -> if (err is CancellationException) throw err }
+            }
         }
-    }
 
     suspend fun loadContent(tabId: String, artifact: HtmlArtifact): Result<String> {
         val currentHash = artifact.sha256
@@ -377,13 +394,16 @@ class HtmlArtifactController(
             val resp = api.publishArtifactGist(cfg, tabId, artifactId, force = force)
             onArtifactUpdated(tabId, resp.artifact)
             resp
-        }.onFailure { err ->
-            if (err is CancellationException) throw err
         }
+            .onFailure { err ->
+                if (err is CancellationException) throw err
+            }
     }
 }
 
-/** Writes [html] to a FileProvider-accessible cache file and prunes stale exports older than 24h. */
+/**
+ * Writes [html] to a FileProvider-accessible cache file and prunes stale exports older than 24h.
+ */
 fun exportHtmlArtifactFile(
     context: Context,
     artifact: HtmlArtifact,
@@ -407,23 +427,26 @@ fun shareHtmlArtifactFile(
     title: String,
     chooserTitle: String,
 ) {
-    val uri = FileProvider.getUriForFile(
-        context,
-        context.packageName + ARTIFACT_FILE_PROVIDER_SUFFIX,
-        file,
-    )
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/html"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, title)
-        clipData = ClipData.newRawUri(file.name, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    val chooser = Intent.createChooser(shareIntent, chooserTitle).apply {
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val uri =
+        FileProvider.getUriForFile(
+            context,
+            context.packageName + ARTIFACT_FILE_PROVIDER_SUFFIX,
+            file,
+        )
+    val shareIntent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/html"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            clipData = ClipData.newRawUri(file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-    }
+    val chooser =
+        Intent.createChooser(shareIntent, chooserTitle).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     context.startActivity(chooser)
 }
 
@@ -434,16 +457,18 @@ fun shareArtifactLink(
     title: String,
     chooserTitle: String,
 ) {
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, url)
-        putExtra(Intent.EXTRA_SUBJECT, title)
-    }
-    val chooser = Intent.createChooser(shareIntent, chooserTitle).apply {
-        if (context !is Activity) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val shareIntent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+            putExtra(Intent.EXTRA_SUBJECT, title)
         }
-    }
+    val chooser =
+        Intent.createChooser(shareIntent, chooserTitle).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     context.startActivity(chooser)
 }
 
@@ -451,36 +476,41 @@ fun shareArtifactLink(
  * Security policy for the in-app HTML artifact WebView:
  * - Loaded via `loadDataWithBaseURL(baseUrl = null, ...)` so the document executes in an opaque
  *   `about:blank` origin (`origin === "null"`), completely isolated from the daemon host & token.
- * - Zero exposed `@JavascriptInterface` bridges, `allowFileAccess = false`, `allowContentAccess = false`,
- *   no DOM storage / database / geolocation / mixed content / third-party cookies.
- * - Subresource requests are restricted to `https://` (excluding the daemon host and loopback/link-local
- *   addresses) plus internal `about:blank`/`data:`/`blob:`. All `http://`, `file://`, `content://`,
- *   custom schemes, and daemon-targeted requests are blocked with HTTP 403.
+ * - Zero exposed `@JavascriptInterface` bridges, `allowFileAccess = false`, `allowContentAccess =
+ *   false`, no DOM storage / database / geolocation / mixed content / third-party cookies.
+ * - Subresource requests are restricted to `https://` (excluding the daemon host and
+ *   loopback/link-local addresses) plus internal `about:blank`/`data:`/`blob:`. All `http://`,
+ *   `file://`, `content://`, custom schemes, and daemon-targeted requests are blocked with
+ *   HTTP 403.
  * - Top-level navigations never load inside the WebView; safe `https://` links may open externally.
  */
 object ArtifactWebViewPolicy {
 
     private const val MAX_CONSOLE_MESSAGE_CHARS = 300
 
-    /** Base URL passed to `WebView.loadDataWithBaseURL` — `null` gives an opaque `about:blank` origin. */
+    /**
+     * Base URL passed to `WebView.loadDataWithBaseURL` — `null` gives an opaque `about:blank`
+     * origin.
+     */
     val OPAQUE_BASE_URL: String? = null
 
     fun normalizeHost(rawHost: String?): String? {
-        val cleaned = rawHost
-            ?.trim()
-            ?.removePrefix("http://")
-            ?.removePrefix("https://")
-            ?.substringBefore('/')
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: return null
-        val withoutBrackets = if (cleaned.startsWith("[")) {
-            cleaned.substringAfter('[').substringBefore(']')
-        } else if (cleaned.count { it == ':' } == 1) {
-            cleaned.substringBefore(':')
-        } else {
-            cleaned
-        }
+        val cleaned =
+            rawHost
+                ?.trim()
+                ?.removePrefix("http://")
+                ?.removePrefix("https://")
+                ?.substringBefore('/')
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return null
+        val withoutBrackets =
+            if (cleaned.startsWith("[")) {
+                cleaned.substringAfter('[').substringBefore(']')
+            } else if (cleaned.count { it == ':' } == 1) {
+                cleaned.substringBefore(':')
+            } else {
+                cleaned
+            }
         val withoutZone = withoutBrackets.substringBefore('%')
         return withoutZone.trimEnd('.').lowercase(Locale.US).takeIf { it.isNotEmpty() }
     }
@@ -494,19 +524,24 @@ object ArtifactWebViewPolicy {
         return isBlockedOrNonCanonicalIpv4(normalized)
     }
 
-    private fun isBlockedHostname(host: String): Boolean = host == "localhost" ||
-        host.endsWith(".localhost") ||
-        host.endsWith(".ts.net") ||
-        host.endsWith(".local")
+    private fun isBlockedHostname(host: String): Boolean =
+        host == "localhost" ||
+            host.endsWith(".localhost") ||
+            host.endsWith(".ts.net") ||
+            host.endsWith(".local")
 
     private fun isBlockedIpv4Bytes(a: Int, b: Int, c: Int, d: Int): Boolean {
         val isUnspecifiedOrLoopback = a == 0 || a == 127
-        val isPrivateOrCgnat = a == 10 ||
-            (a == 100 && b in 64..127) ||
-            (a == 172 && b in 16..31) ||
-            (a == 192 && b == 168)
+        val isPrivateOrCgnat =
+            a == 10 ||
+                (a == 100 && b in 64..127) ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168)
         val isLinkLocalOrReserved = (a == 169 && b == 254) || a >= 224
-        return isUnspecifiedOrLoopback || isPrivateOrCgnat || isLinkLocalOrReserved || (c < 0 || d < 0)
+        return isUnspecifiedOrLoopback ||
+            isPrivateOrCgnat ||
+            isLinkLocalOrReserved ||
+            (c < 0 || d < 0)
     }
 
     private fun isNumericIpv4Label(label: String): Boolean {
@@ -571,7 +606,8 @@ object ArtifactWebViewPolicy {
         if (compressedIdx >= 0 && host.indexOf("::", compressedIdx + 2) >= 0) return null
         val leftPart = if (compressedIdx >= 0) host.substring(0, compressedIdx) else host
         val rightPart = if (compressedIdx >= 0) host.substring(compressedIdx + 2) else ""
-        val leftGroups = parseIpv6Side(leftPart, allowEmbeddedIpv4 = compressedIdx < 0) ?: return null
+        val leftGroups =
+            parseIpv6Side(leftPart, allowEmbeddedIpv4 = compressedIdx < 0) ?: return null
         val rightGroups = parseIpv6Side(rightPart, allowEmbeddedIpv4 = true) ?: return null
         val totalGroups = leftGroups.size + rightGroups.size
         if (compressedIdx < 0 && totalGroups != 8) return null
@@ -620,8 +656,9 @@ object ArtifactWebViewPolicy {
     fun shouldAllowSubresourceRequest(url: String?, daemonHost: String?): Boolean {
         val trimmed = url?.trim().orEmpty()
         if (trimmed.isEmpty()) return false
-        if (trimmed.equals("about:blank", ignoreCase = true) ||
-            trimmed.equals("about:srcdoc", ignoreCase = true)
+        if (
+            trimmed.equals("about:blank", ignoreCase = true) ||
+                trimmed.equals("about:srcdoc", ignoreCase = true)
         ) {
             return true
         }
@@ -654,7 +691,8 @@ object ArtifactWebViewPolicy {
         onPageFinished: (() -> Unit)? = null,
     ) {
         with(webView.settings) {
-            // Interactive HTML artifacts require JavaScript; isolation is enforced by opaque origin,
+            // Interactive HTML artifacts require JavaScript; isolation is enforced by opaque
+            // origin,
             // zero JS bridges, disabled file/content/storage access, and strict request filtering.
             javaScriptEnabled = true
             allowFileAccess = false
@@ -679,63 +717,69 @@ object ArtifactWebViewPolicy {
         runCatching {
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
         }
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onGeolocationPermissionsShowPrompt(
-                origin: String?,
-                callback: GeolocationPermissions.Callback?,
-            ) {
-                callback?.invoke(origin, false, false)
-            }
-
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                request?.deny()
-            }
-
-            override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
-                if (message != null && onConsoleMessage != null) {
-                    val level = message.messageLevel().name.lowercase(Locale.US)
-                    val text = message.message().take(MAX_CONSOLE_MESSAGE_CHARS)
-                    onConsoleMessage("$level: $text (line ${message.lineNumber()})")
+        webView.webChromeClient =
+            object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?,
+                ) {
+                    callback?.invoke(origin, false, false)
                 }
-                return super.onConsoleMessage(message)
-            }
-        }
-        webView.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
-                onPageFinished?.invoke()
-            }
 
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?,
-            ): WebResourceResponse? {
-                val requestUrl = request?.url?.toString()
-                if (shouldAllowSubresourceRequest(requestUrl, daemonHost)) {
-                    return null
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    request?.deny()
                 }
-                return WebResourceResponse(
-                    "text/plain",
-                    "utf-8",
-                    403,
-                    "Forbidden",
-                    emptyMap(),
-                    ByteArrayInputStream(ByteArray(0)),
-                )
-            }
 
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?,
-            ): Boolean {
-                val targetUrl = request?.url?.toString()
-                val isUserMainNav = request?.isForMainFrame == true && request.hasGesture()
-                if (isUserMainNav && targetUrl != null && shouldOpenExternalNavigation(targetUrl, daemonHost)) {
-                    onExternalUrl(targetUrl)
+                override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                    if (message != null && onConsoleMessage != null) {
+                        val level = message.messageLevel().name.lowercase(Locale.US)
+                        val text = message.message().take(MAX_CONSOLE_MESSAGE_CHARS)
+                        onConsoleMessage("$level: $text (line ${message.lineNumber()})")
+                    }
+                    return super.onConsoleMessage(message)
                 }
-                // Always block in-WebView navigation so the artifact stays sandboxed.
-                return true
             }
-        }
+        webView.webViewClient =
+            object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    onPageFinished?.invoke()
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    val requestUrl = request?.url?.toString()
+                    if (shouldAllowSubresourceRequest(requestUrl, daemonHost)) {
+                        return null
+                    }
+                    return WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        403,
+                        "Forbidden",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val targetUrl = request?.url?.toString()
+                    val isUserMainNav = request?.isForMainFrame == true && request.hasGesture()
+                    if (
+                        isUserMainNav &&
+                            targetUrl != null &&
+                            shouldOpenExternalNavigation(targetUrl, daemonHost)
+                    ) {
+                        onExternalUrl(targetUrl)
+                    }
+                    // Always block in-WebView navigation so the artifact stays sandboxed.
+                    return true
+                }
+            }
     }
 
     fun loadIsolatedHtml(webView: WebView, html: String) {

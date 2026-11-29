@@ -27,37 +27,39 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ModelPickerUsageUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val sampleModels = listOf(
-        AgentModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
-        AgentModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
-    )
+    private val sampleModels =
+        listOf(
+            AgentModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            AgentModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+        )
 
-    private fun sampleUsageResponse(nowMs: Long) = AgentUsageResponse(
-        agent = "agy",
-        fetchedAt = nowMs,
-        plan = "pro",
-        items = listOf(
-            AgentUsageItem(
-                id = "gemini-3-flash",
-                label = "Gemini Models",
-                remainingPercent = 76.0,
-                usedPercent = 24.0,
-                resetsAtMs = nowMs + (2L * 3_600_000L) + (35L * 60_000L),
-                modelPrefixes = listOf("gemini-"),
-            ),
-            AgentUsageItem(
-                id = "claude-opus-5-5-high",
-                label = "Claude Opus 5.5",
-                remainingPercent = 100.0,
-                usedPercent = 0.0,
-                resetsAtMs = nowMs + (5L * 3_600_000L),
-                modelIds = listOf("claude-opus-5-5-high"),
-            ),
-        ),
-    )
+    private fun sampleUsageResponse(nowMs: Long) =
+        AgentUsageResponse(
+            agent = "agy",
+            fetchedAt = nowMs,
+            plan = "pro",
+            items =
+                listOf(
+                    AgentUsageItem(
+                        id = "gemini-3-flash",
+                        label = "Gemini Models",
+                        remainingPercent = 76.0,
+                        usedPercent = 24.0,
+                        resetsAtMs = nowMs + (2L * 3_600_000L) + (35L * 60_000L),
+                        modelPrefixes = listOf("gemini-"),
+                    ),
+                    AgentUsageItem(
+                        id = "claude-opus-5-5-high",
+                        label = "Claude Opus 5.5",
+                        remainingPercent = 100.0,
+                        usedPercent = 0.0,
+                        resetsAtMs = nowMs + (5L * 3_600_000L),
+                        modelIds = listOf("claude-opus-5-5-high"),
+                    ),
+                ),
+        )
 
     @Test
     fun throughputAppearsOnTheMatchingModelWithoutCheckingQuota() {
@@ -77,7 +79,9 @@ class ModelPickerUsageUiTest {
             }
         }
         composeRule.runOnIdle { rates = mapOf(sampleModels.first().id to "24.5 tokens/s") }
-        composeRule.onNodeWithTag("model_option_${sampleModels.first().id}").assertTextContains("24.5 tokens/s")
+        composeRule
+            .onNodeWithTag("model_option_${sampleModels.first().id}")
+            .assertTextContains("24.5 tokens/s")
         composeRule.runOnIdle { rates = emptyMap() }
         composeRule.onNodeWithText("24.5 tokens/s").assertDoesNotExist()
     }
@@ -108,7 +112,10 @@ class ModelPickerUsageUiTest {
             }
         }
 
-        assertEquals(0, composeRule.onAllNodesWithTag("model_picker_usage_panel").fetchSemanticsNodes().size)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("model_picker_usage_panel").fetchSemanticsNodes().size,
+        )
 
         composeRule.onNodeWithTag("model_picker_usage_button").assertIsDisplayed().performClick()
         assertEquals(1, checkClicks)

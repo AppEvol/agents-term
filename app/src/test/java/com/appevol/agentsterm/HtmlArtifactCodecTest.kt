@@ -4,13 +4,13 @@ import com.appevol.agentsterm.data.ARTIFACT_SHARE_LINK_SOFT_MAX_CHARS
 import com.appevol.agentsterm.data.ARTIFACT_SHARE_LINK_WARNING_CHARS
 import com.appevol.agentsterm.data.ARTIFACT_VIEWER_BASE_URL
 import com.appevol.agentsterm.data.HtmlArtifactCodec
+import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Random
 
 /** Unit tests for the backend-less URL-hash codec, Gist URL builder, and formatting helpers. */
 class HtmlArtifactCodecTest {
@@ -37,7 +37,8 @@ class HtmlArtifactCodecTest {
 
     @Test
     fun roundTripsUnicodeEmojiAndInteractiveHtmlWithoutPadding() {
-        val html = """
+        val html =
+            """
             <!doctype html>
             <html lang="en">
             <head><meta charset="utf-8"><title>🚀 Dashboard — Café</title></head>
@@ -46,7 +47,8 @@ class HtmlArtifactCodecTest {
               <script>console.log("hello + / = world");</script>
             </body>
             </html>
-        """.trimIndent()
+            """
+                .trimIndent()
 
         val encoded = HtmlArtifactCodec.encodeUrlHashLink(html)
         assertTrue(encoded.url.startsWith("${ARTIFACT_VIEWER_BASE_URL}#v1."))

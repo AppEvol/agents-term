@@ -79,28 +79,35 @@ class AgentsTermE2ETest {
         }
     }
 
-    @get:Rule(order = 1)
-    val composeRule = createEmptyComposeRule()
+    @get:Rule(order = 1) val composeRule = createEmptyComposeRule()
 
     private fun shell(command: String): String {
-        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-        return android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+        val fd =
+            InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use {
+            it.readText()
+        }
     }
 
     private fun queryWindowFocusDiagnostics(): String = runCatching {
-        val lines = sequenceOf("dumpsys window displays", "dumpsys window")
-            .map { shell(it) }
-            .map { output ->
-                output.lineSequence()
-                    .filter { "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it }
-                    .map { it.trim() }
-                    .distinct()
-                    .toList()
-            }
-            .firstOrNull { it.isNotEmpty() }
-            .orEmpty()
+        val lines =
+            sequenceOf("dumpsys window displays", "dumpsys window")
+                .map { shell(it) }
+                .map { output ->
+                    output
+                        .lineSequence()
+                        .filter {
+                            "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it
+                        }
+                        .map { it.trim() }
+                        .distinct()
+                        .toList()
+                }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
         if (lines.isEmpty()) "(none found)" else lines.joinToString(" | ")
-    }.getOrElse { "unavailable: $it" }
+    }
+        .getOrElse { "unavailable: $it" }
 
     private fun closeSoftKeyboard() {
         scenario?.onActivity { activity ->
@@ -117,10 +124,11 @@ class AgentsTermE2ETest {
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             var imeVisible = false
             scenario?.onActivity { activity ->
-                imeVisible = appWindowRoots(activity).any { root ->
-                    ViewCompat.getRootWindowInsets(root)
-                        ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-                }
+                imeVisible =
+                    appWindowRoots(activity).any { root ->
+                        ViewCompat.getRootWindowInsets(root)
+                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    }
             }
             !imeVisible
         }
@@ -130,13 +138,15 @@ class AgentsTermE2ETest {
     private fun pressBack() {
         scenario?.onActivity { activity ->
             val decorView = activity.window.decorView
-            val top = appWindowRoots(activity).last { root ->
-                root === decorView ||
-                    ((root.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0) and
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
-            }
-            val dispatcher = top.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher
-                ?: activity.onBackPressedDispatcher
+            val top =
+                appWindowRoots(activity).last { root ->
+                    root === decorView ||
+                        ((root.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0) and
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+                }
+            val dispatcher =
+                top.findViewTreeOnBackPressedDispatcherOwner()?.onBackPressedDispatcher
+                    ?: activity.onBackPressedDispatcher
             dispatcher.onBackPressed()
         }
         composeRule.waitForIdle()
@@ -155,11 +165,13 @@ class AgentsTermE2ETest {
     @Before
     fun clearAppPreferences() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        context.getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
+        context
+            .getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
-        context.getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
+        context
+            .getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
@@ -178,31 +190,37 @@ class AgentsTermE2ETest {
     private fun startDaemon(
         initialTabs: List<TabRecord> = emptyList(),
         initialMessages: Map<String, List<ChatMessage>> = emptyMap(),
-    ): FakeAgentsTermDaemon = FakeAgentsTermDaemon(
-        initialTabs = initialTabs,
-        initialMessages = initialMessages,
-    ).also {
-        it.start()
-        daemon = it
-    }
+    ): FakeAgentsTermDaemon =
+        FakeAgentsTermDaemon(
+                initialTabs = initialTabs,
+                initialMessages = initialMessages,
+            )
+            .also {
+                it.start()
+                daemon = it
+            }
 
     private fun launchMainActivity(intent: Intent? = null) {
-        scenario = if (intent != null) {
-            ActivityScenario.launch(intent)
-        } else {
-            ActivityScenario.launch(MainActivity::class.java)
-        }
+        scenario =
+            if (intent != null) {
+                ActivityScenario.launch(intent)
+            } else {
+                ActivityScenario.launch(MainActivity::class.java)
+            }
     }
 
     private fun formatTimeoutDiagnostics(header: String): String {
         val focus = queryWindowFocusDiagnostics()
         val reqs = daemon?.recordedRequests?.joinToString("\n  ") ?: "(no daemon)"
-        val dbg = com.appevol.agentsterm.ui.MainViewModel.latestDebugRecorder
-            ?.snapshot()
-            ?.takeLast(30)
-            ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }
-            ?: "(no debug events)"
-        val roots = runCatching { composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE) }
+        val dbg =
+            com.appevol.agentsterm.ui.MainViewModel.latestDebugRecorder
+                ?.snapshot()
+                ?.takeLast(30)
+                ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }
+                ?: "(no debug events)"
+        val roots = runCatching {
+            composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)
+        }
             .getOrElse { it.toString() }
         return "$header\n" +
             "[window focus at failure] $focus\n" +
@@ -235,31 +253,47 @@ class AgentsTermE2ETest {
 
     private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 10_000L) {
         waitForCondition("text='$text' (substring=$substring)", timeoutMs) {
-            composeRule.onAllNodesWithText(text, substring = substring)
+            composeRule
+                .onAllNodesWithText(text, substring = substring)
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
     }
 
-    private fun waitForTextGone(text: String, substring: Boolean = false, timeoutMs: Long = 10_000L) {
+    private fun waitForTextGone(
+        text: String,
+        substring: Boolean = false,
+        timeoutMs: Long = 10_000L,
+    ) {
         waitForCondition("text='$text' (substring=$substring) to disappear", timeoutMs) {
-            composeRule.onAllNodesWithText(text, substring = substring)
+            composeRule
+                .onAllNodesWithText(text, substring = substring)
                 .fetchSemanticsNodes()
                 .isEmpty()
         }
     }
 
-    private fun waitForTag(tag: String, timeoutMs: Long = 10_000L, useUnmergedTree: Boolean = false) {
+    private fun waitForTag(
+        tag: String,
+        timeoutMs: Long = 10_000L,
+        useUnmergedTree: Boolean = false,
+    ) {
         waitForCondition("tag='$tag'", timeoutMs) {
-            composeRule.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+            composeRule
+                .onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
     }
 
-    private fun waitForTagGone(tag: String, timeoutMs: Long = 10_000L, useUnmergedTree: Boolean = false) {
+    private fun waitForTagGone(
+        tag: String,
+        timeoutMs: Long = 10_000L,
+        useUnmergedTree: Boolean = false,
+    ) {
         waitForCondition("tag='$tag' to disappear", timeoutMs) {
-            composeRule.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+            composeRule
+                .onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
                 .fetchSemanticsNodes()
                 .isEmpty()
         }
@@ -275,29 +309,48 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
         waitForCondition("composer_input to clear after sending '$text'", timeoutMs = 5_000L) {
             val nodes = composeRule.onAllNodesWithTag("composer_input").fetchSemanticsNodes()
-            nodes.isEmpty() || nodes.all { node ->
-                node.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty().isEmpty()
-            }
+            nodes.isEmpty() ||
+                nodes.all { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.EditableText)
+                        ?.text
+                        .orEmpty()
+                        .isEmpty()
+                }
         }
     }
 
-    /** Submits the open NewTabSheet and waits for the sheet to close before matching [expectedTitle]. */
+    /**
+     * Submits the open NewTabSheet and waits for the sheet to close before matching
+     * [expectedTitle].
+     */
     private fun submitNewTab(expectedTitle: String) {
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("create_tab_button")
+        composeRule
+            .onNodeWithTag("create_tab_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("create_tab_button")
         waitForText(expectedTitle)
     }
 
-    private fun connectDirectlyThroughUi(targetDaemon: FakeAgentsTermDaemon, token: String = targetDaemon.token) {
+    private fun connectDirectlyThroughUi(
+        targetDaemon: FakeAgentsTermDaemon,
+        token: String = targetDaemon.token,
+    ) {
         composeRule.onNodeWithTag("mode_direct_uri").performClick()
-        composeRule.onNodeWithTag("host_input").performScrollTo().performTextReplacement(targetDaemon.host)
-        composeRule.onNodeWithTag("port_input").performScrollTo().performTextReplacement(targetDaemon.port.toString())
+        composeRule
+            .onNodeWithTag("host_input")
+            .performScrollTo()
+            .performTextReplacement(targetDaemon.host)
+        composeRule
+            .onNodeWithTag("port_input")
+            .performScrollTo()
+            .performTextReplacement(targetDaemon.port.toString())
         composeRule.onNodeWithTag("token_input").performScrollTo().performTextReplacement(token)
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("connect_button")
+        composeRule
+            .onNodeWithTag("connect_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
     }
@@ -329,15 +382,20 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon()
         launchMainActivity()
 
-        // First attempt with wrong bearer token should display daemon error and stay on ConnectScreen
+        // First attempt with wrong bearer token should display daemon error and stay on
+        // ConnectScreen
         connectDirectlyThroughUi(activeDaemon, token = "wrong-token")
         waitForText("Invalid bearer token")
         composeRule.onNodeWithText("Invalid bearer token").assertIsDisplayed()
 
         // Correcting the token succeeds and opens the connected empty workspace
-        composeRule.onNodeWithTag("token_input").performScrollTo().performTextReplacement(activeDaemon.token)
+        composeRule
+            .onNodeWithTag("token_input")
+            .performScrollTo()
+            .performTextReplacement(activeDaemon.token)
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("connect_button")
+        composeRule
+            .onNodeWithTag("connect_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -364,13 +422,17 @@ class AgentsTermE2ETest {
 
         // Pick Claude agent, enter a custom tab title, and create the tab
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("E2E Claude Tab")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("E2E Claude Tab")
         submitNewTab("E2E Claude Tab")
         waitForText("Claude · projects")
         waitForTag("composer_input")
 
         // This daemon predates image attachments and skills (its /api/info does not offer them),
-        // so the composer `+` menu must offer Skills only (with HTML Artifacts disabled) and never Camera/Photos.
+        // so the composer `+` menu must offer Skills only (with HTML Artifacts disabled) and never
+        // Camera/Photos.
         waitForTag("composer_plus_button")
         composeRule.onNodeWithTag("composer_plus_button").performClick()
         waitForTag("composer_menu_skills")
@@ -378,7 +440,10 @@ class AgentsTermE2ETest {
         assertTrue(composeRule.onAllNodesWithTag("attach_photos").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("composer_menu_skills").performClick()
         waitForTag("skills_picker_sheet")
-        composeRule.onNodeWithTag("skill_option_html-artifacts").assertIsDisplayed().assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("skill_option_html-artifacts")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
         pressBack()
         waitForTagGone("skills_picker_sheet")
 
@@ -403,41 +468,51 @@ class AgentsTermE2ETest {
 
     @Test
     fun interruptWorkingAgentAndRetryBlockedPermissionWithFullAccess() {
-        val seedTab = TabRecord(
-            id = "tab_seed",
-            title = "Antigravity · app",
-            agent = "agy",
-            cwd = "/home/ci/projects",
-            permissionMode = "default",
-            status = "idle",
-        )
+        val seedTab =
+            TabRecord(
+                id = "tab_seed",
+                title = "Antigravity · app",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                permissionMode = "default",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
 
         // Deep link auto-connects directly into the workspace with the seed tab active
         waitForText("Antigravity · app")
         waitForTag("composer_input")
 
-        // 1) Trigger a long-running working turn; tapping send while empty shows hint and does NOT interrupt
+        // 1) Trigger a long-running working turn; tapping send while empty shows hint and does NOT
+        // interrupt
         sendComposerMessage("hold_working long job")
 
         waitForText("Processing prompt...")
         waitForTag("streaming_working_badge")
         composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("hold_to_interrupt_hint")
-        assertTrue("Accidental tap must not interrupt active turn", activeDaemon.interruptedTabIds.isEmpty())
+        assertTrue(
+            "Accidental tap must not interrupt active turn",
+            activeDaemon.interruptedTabIds.isEmpty(),
+        )
 
-        // 2) Typing while working queues messages by default; queued items can be inspected and removed
+        // 2) Typing while working queues messages by default; queued items can be inspected and
+        // removed
         sendComposerMessage("First queued follow-up")
         waitForTag("queued_messages_tray")
         waitForText("Queued (1)")
         waitForText("First queued follow-up")
-        assertTrue("Queueing must not interrupt active turn", activeDaemon.interruptedTabIds.isEmpty())
+        assertTrue(
+            "Queueing must not interrupt active turn",
+            activeDaemon.interruptedTabIds.isEmpty(),
+        )
 
         sendComposerMessage("Drop this queued item")
         waitForText("Queued (2)")
@@ -449,16 +524,21 @@ class AgentsTermE2ETest {
                 nodes[0].performClick()
             } else {
                 // Fallback by content description if counter shifts
-                composeRule.onAllNodes(
-                    androidx.compose.ui.test.hasContentDescription("Remove queued message"),
-                )[1].performClick()
+                composeRule
+                    .onAllNodes(
+                        androidx.compose.ui.test.hasContentDescription("Remove queued message"),
+                    )[1]
+                    .performClick()
             }
         }
         waitForText("Queued (1)")
 
-        // 3) Press & hold send button with a draft to force interrupt AND process all queued messages + draft
+        // 3) Press & hold send button with a draft to force interrupt AND process all queued
+        // messages + draft
         composeRule.onNodeWithTag("composer_input").performTextInput("Final urgent follow-up")
-        composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule
+            .onNodeWithTag("send_button")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
 
         waitForText("Repository is clean on main branch.")
         waitForText("First queued follow-up\n\nFinal urgent follow-up")
@@ -466,12 +546,16 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("chat_message_list").performScrollToIndex(0)
         waitForText("Interrupted by user")
         assertTrue(activeDaemon.interruptedTabIds.contains("tab_seed"))
-        assertTrue(composeRule.onAllNodesWithTag("queued_messages_tray").fetchSemanticsNodes().isEmpty())
+        assertTrue(
+            composeRule.onAllNodesWithTag("queued_messages_tray").fetchSemanticsNodes().isEmpty(),
+        )
 
         // 4) Trigger another working turn and press & hold empty send button to stop cleanly
         sendComposerMessage("hold_working stop only")
         waitForText("Processing prompt...")
-        composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule
+            .onNodeWithTag("send_button")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             composeRule.onAllNodesWithText("Processing prompt...").fetchSemanticsNodes().isEmpty()
         }
@@ -481,7 +565,9 @@ class AgentsTermE2ETest {
 
         waitForTag("allow_full_access_button")
         composeRule.onNodeWithText("Permission Required").assertIsDisplayed()
-        composeRule.onNodeWithTag("allow_full_access_button").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule
+            .onNodeWithTag("allow_full_access_button")
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         waitForText("Full access granted. Command completed successfully.")
         assertTrue(activeDaemon.receivedOverrideModes.contains("full-access"))
@@ -489,33 +575,50 @@ class AgentsTermE2ETest {
 
     @Test
     fun newTabControlsTrackTheLastSlotAcrossClients() {
-        val tabs = (1..9).map { TabRecord(id = "tab_$it", title = "Tab $it", agent = "shell", cwd = "/home/ci") }
+        val tabs =
+            (1..9).map {
+                TabRecord(id = "tab_$it", title = "Tab $it", agent = "shell", cwd = "/home/ci")
+            }
         val activeDaemon = startDaemon(initialTabs = tabs)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val uri = activeDaemon.pairingUri()
-        launchMainActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setClass(context, MainActivity::class.java))
+        launchMainActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setClass(context, MainActivity::class.java),
+        )
         waitForText("Tab 1")
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForTag("create_tab_button")
 
         val otherClient = AgentsTermApiClient()
         val config = requireNotNull(ConnectionConfig.parsePairingUri(uri))
-        val tenth = runBlocking { otherClient.createTab(config, CreateTabRequest(agent = "claude")) }
+        val tenth = runBlocking {
+            otherClient.createTab(config, CreateTabRequest(agent = "claude"))
+        }
         val limitLabel = "10-tab limit reached"
         composeRule.waitUntil(10_000L) {
-            composeRule.onAllNodes(hasTestTag("create_tab_button") and hasText(limitLabel)).fetchSemanticsNodes().isNotEmpty()
+            composeRule
+                .onAllNodes(hasTestTag("create_tab_button") and hasText(limitLabel))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
         }
         composeRule.onNodeWithTag("create_tab_button").performScrollTo().assertIsNotEnabled()
         pressBack()
         composeRule.onNodeWithTag("top_new_tab_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("open_drawer_button").performClick()
         waitForText("PERSISTENT TABS (10)")
-        composeRule.onNodeWithTag("drawer_new_tab_button").assertIsNotEnabled().assertTextContains(limitLabel)
+        composeRule
+            .onNodeWithTag("drawer_new_tab_button")
+            .assertIsNotEnabled()
+            .assertTextContains(limitLabel)
 
         runBlocking { otherClient.deleteTab(config, tenth.id) }
         waitForText("PERSISTENT TABS (9)")
         composeRule.onNodeWithTag("drawer_new_tab_button").assertIsEnabled().performClick()
-        composeRule.onNodeWithTag("create_tab_button").performScrollTo().assertIsEnabled().performClick()
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .performScrollTo()
+            .assertIsEnabled()
+            .performClick()
         waitForTagGone("create_tab_button")
         waitForTag("quick_tab_tab_11")
         composeRule.onNodeWithTag("top_new_tab_button").assertIsNotEnabled()
@@ -523,30 +626,34 @@ class AgentsTermE2ETest {
 
     @Test
     fun manageMultipleTabsDrawerRenameCloseAndSettingsRoundTrip() {
-        val tab1 = TabRecord(
-            id = "tab_1",
-            title = "Primary Agent",
-            agent = "agy",
-            cwd = "/home/ci/projects",
-            status = "idle",
-            taskSummary = "Inspect CI build logs",
-        )
-        val msg1 = ChatMessage(
-            id = "m_1",
-            tabId = "tab_1",
-            role = "assistant",
-            text = "Hello from Primary Agent",
-            status = "complete",
-        )
-        val activeDaemon = startDaemon(
-            initialTabs = listOf(tab1),
-            initialMessages = mapOf("tab_1" to listOf(msg1)),
-        )
+        val tab1 =
+            TabRecord(
+                id = "tab_1",
+                title = "Primary Agent",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "idle",
+                taskSummary = "Inspect CI build logs",
+            )
+        val msg1 =
+            ChatMessage(
+                id = "m_1",
+                tabId = "tab_1",
+                role = "assistant",
+                text = "Hello from Primary Agent",
+                status = "complete",
+            )
+        val activeDaemon =
+            startDaemon(
+                initialTabs = listOf(tab1),
+                initialMessages = mapOf("tab_1" to listOf(msg1)),
+            )
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("herdr"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("herdr"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
 
         waitForText("Hello from Primary Agent")
@@ -555,10 +662,14 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Build Shell")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Build Shell")
         submitNewTab("Build Shell")
 
-        // Quick tab strip appears with 2 tabs; switch back to tab_1 and verify its summary & transcript load
+        // Quick tab strip appears with 2 tabs; switch back to tab_1 and verify its summary &
+        // transcript load
         waitForTag("quick_tab_tab_1")
         composeRule.onNodeWithTag("quick_tab_tab_1").performClick()
         waitForTag("tab_task_summary_card")
@@ -577,7 +688,9 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithText("Rename tab").performClick()
         waitForText("Rename Tab")
-        composeRule.onNode(hasSetTextAction() and hasText("Build Shell")).performTextReplacement("Renamed Shell")
+        composeRule
+            .onNode(hasSetTextAction() and hasText("Build Shell"))
+            .performTextReplacement("Renamed Shell")
         composeRule.onNodeWithText("Save").performClick()
         waitForTextGone("Rename Tab")
         waitForText("Renamed Shell")
@@ -597,19 +710,21 @@ class AgentsTermE2ETest {
 
     @Test
     fun settingsDebugSharingUploadsDumpToVmAndEnablesQuickBugButton() {
-        val tab1 = TabRecord(
-            id = "tab_1",
-            title = "Antigravity · app",
-            agent = "agy",
-            cwd = "/home/ci/projects",
-            status = "idle",
-        )
+        val tab1 =
+            TabRecord(
+                id = "tab_1",
+                title = "Antigravity · app",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Antigravity · app")
 
@@ -617,19 +732,27 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
         waitForTag("debug_sharing_switch")
-        composeRule.onNodeWithTag("settings_copy_setup_link_button").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("settings_copy_setup_link_button")
+            .performScrollTo()
+            .assertIsDisplayed()
 
         // Enable Debug Sharing to VM and upload a dump with a note
         composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("debug_note_input").performScrollTo().performTextInput("agy glitched on comment")
+        composeRule
+            .onNodeWithTag("debug_note_input")
+            .performScrollTo()
+            .performTextInput("agy glitched on comment")
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("upload_debug_dump_button")
+        composeRule
+            .onNodeWithTag("upload_debug_dump_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
 
         // Wait for VM upload confirmation card showing remote dump directory
         waitForTag("last_uploaded_dump_card")
-        composeRule.onNodeWithText("20261124_", substring = true)
+        composeRule
+            .onNodeWithText("20261124_", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
         assertTrue(activeDaemon.uploadedDebugDumps.any { it.note == "agy glitched on comment" })
@@ -640,7 +763,9 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_debug_dump_button").performClick()
         waitForTag("quick_debug_note_input")
         composeRule.onNodeWithTag("quick_debug_note_input").performTextInput("quick dump from chat")
-        composeRule.onNodeWithTag("quick_debug_upload_confirm").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule
+            .onNodeWithTag("quick_debug_upload_confirm")
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.uploadedDebugDumps.any { it.note == "quick dump from chat" }
@@ -650,18 +775,20 @@ class AgentsTermE2ETest {
     @Test
     @Suppress("UNCHECKED_CAST")
     fun appStateReporterAnswersVmRequestsOnlyWhileUserAllowsInspection() {
-        val tab1 = TabRecord(
-            id = "tab_1",
-            title = "Antigravity · app",
-            agent = "agy",
-            cwd = "/home/ci/projects",
-            status = "idle",
-        )
+        val tab1 =
+            TabRecord(
+                id = "tab_1",
+                title = "Antigravity · app",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Antigravity · app")
 
@@ -678,9 +805,15 @@ class AgentsTermE2ETest {
         waitForTag("debug_sharing_switch")
         composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
         composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.latestAppHello()?.get("enabled") == true }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.latestAppHello()?.get("enabled") == true
+        }
         val commands = activeDaemon.latestAppHello()!!["commands"] as List<String>
-        assertTrue(commands.containsAll(listOf("ping", "state", "logs", "logcat", "crash", "screenshot", "dump")))
+        assertTrue(
+            commands.containsAll(
+                listOf("ping", "state", "logs", "logcat", "crash", "screenshot", "dump"),
+            ),
+        )
 
         // state: live UI + workspace, with the token reported only as a boolean.
         val state = activeDaemon.requestAppState("state")
@@ -705,16 +838,23 @@ class AgentsTermE2ETest {
         // screenshot: a real PNG of the app window.
         val shot = activeDaemon.requestAppState("screenshot")
         assertEquals("screenshot failed: ${shot["error"]}", true, shot["ok"])
-        val png = android.util.Base64.decode(
-            (shot["result"] as Map<String, Any?>)["pngBase64"] as String,
-            android.util.Base64.DEFAULT,
-        )
+        val png =
+            android.util.Base64.decode(
+                (shot["result"] as Map<String, Any?>)["pngBase64"] as String,
+                android.util.Base64.DEFAULT,
+            )
         assertTrue("screenshot too small: ${png.size} bytes", png.size > 2_000)
-        assertEquals(listOf(0x89, 'P'.code, 'N'.code, 'G'.code), png.take(4).map { it.toInt() and 0xFF })
+        assertEquals(
+            listOf(0x89, 'P'.code, 'N'.code, 'G'.code),
+            png.take(4).map { it.toInt() and 0xFF },
+        )
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)
         assertTrue(bitmap.width > 100 && bitmap.height > 100)
 
-        assertEquals(false, (activeDaemon.requestAppState("crash")["result"] as Map<String, Any?>)["hasCrash"])
+        assertEquals(
+            false,
+            (activeDaemon.requestAppState("crash")["result"] as Map<String, Any?>)["hasCrash"],
+        )
         assertEquals(false, activeDaemon.requestAppState("bogus")["ok"])
 
         // Nothing the app sent may contain the bearer token.
@@ -722,30 +862,36 @@ class AgentsTermE2ETest {
 
         // Turning the switch off takes effect immediately.
         composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.latestAppHello()?.get("enabled") == false }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.latestAppHello()?.get("enabled") == false
+        }
         assertEquals(false, activeDaemon.requestAppState("state")["ok"])
     }
 
     @Test
     @Suppress("UNCHECKED_CAST")
     fun vmAgentDrivesTheAppOnceTheUserAllowsControl() {
-        val tab1 = TabRecord(
-            id = "tab_1",
-            title = "Antigravity · app",
-            agent = "agy",
-            cwd = "/home/ci/projects",
-            status = "idle",
-        )
+        val tab1 =
+            TabRecord(
+                id = "tab_1",
+                title = "Antigravity · app",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Antigravity · app")
 
-        // What the VM agent does, through the same frames the daemon relays for agents_term_app_cli.
-        // Under the Compose test rule the UI only advances while the test thread is inside the rule,
+        // What the VM agent does, through the same frames the daemon relays for
+        // agents_term_app_cli.
+        // Under the Compose test rule the UI only advances while the test thread is inside the
+        // rule,
         // so each step ends with waitForIdle and waits go through waitUntil.
         fun agent(command: String, argsJson: String = "{}"): Map<String, Any?> {
             val response = activeDaemon.requestAppState(command, argsJson)
@@ -753,17 +899,21 @@ class AgentsTermE2ETest {
             assertEquals("'$command' $argsJson failed: ${response["error"]}", true, response["ok"])
             return response["result"] as Map<String, Any?>
         }
-        fun nodes(argsJson: String = "{}") = agent("ui", argsJson)["nodes"] as List<Map<String, Any?>>
+        fun nodes(argsJson: String = "{}") =
+            agent("ui", argsJson)["nodes"] as List<Map<String, Any?>>
         fun screen() = (agent("state")["ui"] as Map<String, Any?>)["screen"]
         fun agentWaitsFor(what: String, condition: () -> Boolean) {
             try {
                 composeRule.waitUntil(timeoutMillis = 10_000L) { condition() }
             } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
-                throw AssertionError("Timed out waiting for $what. On screen: ${nodes().map { it["tag"] ?: it["text"] }}")
+                throw AssertionError(
+                    "Timed out waiting for $what. On screen: ${nodes().map { it["tag"] ?: it["text"] }}",
+                )
             }
         }
 
-        // Like `agents_term_app_cli wait --tag … && agents_term_app_cli tap --tag …`: screens change asynchronously.
+        // Like `agents_term_app_cli wait --tag … && agents_term_app_cli tap --tag …`: screens
+        // change asynchronously.
         fun agentTaps(tag: String): Map<String, Any?> {
             agentWaitsFor("'$tag' to tap") { nodes("""{"tag":"$tag"}""").isNotEmpty() }
             return agent("tap", """{"tag":"$tag"}""")
@@ -775,7 +925,9 @@ class AgentsTermE2ETest {
         waitForTag("debug_sharing_switch")
         composeRule.onNodeWithTag("debug_sharing_switch").performScrollTo().performClick()
         composeRule.onNodeWithTag("debug_remote_inspection_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.latestAppHello()?.get("enabled") == true }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.latestAppHello()?.get("enabled") == true
+        }
         assertEquals(false, activeDaemon.latestAppHello()!!["controlEnabled"])
         composeRule.onNodeWithTag("debug_remote_control_switch").performScrollTo()
         assertEquals(
@@ -790,35 +942,49 @@ class AgentsTermE2ETest {
 
         // The user allows control too.
         composeRule.onNodeWithTag("debug_remote_control_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.latestAppHello()?.get("controlEnabled") == true }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.latestAppHello()?.get("controlEnabled") == true
+        }
         // The hello can reach the daemon before the switch is redrawn.
         agentWaitsFor("the control switch to show on") {
             nodes("""{"tag":"debug_remote_control_switch"}""").singleOrNull()?.get("toggle") == "on"
         }
         assertTrue(
-            (activeDaemon.latestAppHello()!!["commands"] as List<String>)
-                .containsAll(listOf("ui", "tap", "long_press", "swipe", "scroll", "type", "key")),
+            (activeDaemon.latestAppHello()!!["commands"] as List<String>).containsAll(
+                listOf("ui", "tap", "long_press", "swipe", "scroll", "type", "key"),
+            ),
         )
 
         // Scroll the settings list back up, by dragging it.
         val scrolled = agent("scroll", """{"direction":"up"}""")
         assertEquals("activity", (scrolled["window"] as Map<String, Any?>)["type"])
-        agentWaitsFor("the top of Settings") { nodes("""{"tag":"settings_back_button"}""").isNotEmpty() }
+        agentWaitsFor("the top of Settings") {
+            nodes("""{"tag":"settings_back_button"}""").isNotEmpty()
+        }
 
         // Back leaves Settings.
         assertEquals("handled", agent("key", """{"key":"back"}""")["outcome"])
         agentWaitsFor("the workspace") { screen() == "workspace" }
 
-        // Open the overflow menu. It is a separate window, and shows up in the UI tree and screenshot.
+        // Open the overflow menu. It is a separate window, and shows up in the UI tree and
+        // screenshot.
         agentTaps("overflow_menu_button")
         agentWaitsFor("the overflow menu") { nodes("""{"tag":"menu_app_settings"}""").isNotEmpty() }
         val menuItem = nodes("""{"tag":"menu_app_settings"}""").single()
-        assertTrue("the menu item should be in a window above the Activity", (menuItem["window"] as Number).toInt() >= 1)
+        assertTrue(
+            "the menu item should be in a window above the Activity",
+            (menuItem["window"] as Number).toInt() >= 1,
+        )
         val shot = agent("screenshot")
-        val png = android.util.Base64.decode(shot["pngBase64"] as String, android.util.Base64.DEFAULT)
+        val png =
+            android.util.Base64.decode(shot["pngBase64"] as String, android.util.Base64.DEFAULT)
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)
         val ui = agent("ui")
-        assertEquals("ui and screenshot share one coordinate space", bitmap.width, (ui["width"] as Number).toInt())
+        assertEquals(
+            "ui and screenshot share one coordinate space",
+            bitmap.width,
+            (ui["width"] as Number).toInt(),
+        )
         assertEquals(bitmap.height, (ui["height"] as Number).toInt())
 
         // Back closes the menu and nothing else.
@@ -826,7 +992,8 @@ class AgentsTermE2ETest {
         agentWaitsFor("the menu to close") { nodes("""{"tag":"menu_app_settings"}""").isEmpty() }
         assertEquals("workspace", screen())
 
-        // Tap a menu item by the position read from the UI tree, like an agent working from a screenshot.
+        // Tap a menu item by the position read from the UI tree, like an agent working from a
+        // screenshot.
         agentTaps("overflow_menu_button")
         agentWaitsFor("the overflow menu") { nodes("""{"tag":"menu_app_settings"}""").isNotEmpty() }
         val center = nodes("""{"tag":"menu_app_settings"}""").single()["center"] as List<Number>
@@ -841,15 +1008,20 @@ class AgentsTermE2ETest {
         val typed = agent("type", """{"tag":"composer_input","text":"Summarize the repo"}""")
         assertEquals(18, (typed["chars"] as Number).toInt())
         agentWaitsFor("the prompt in the composer") {
-            nodes("""{"tag":"composer_input"}""").singleOrNull()?.get("value") == "Summarize the repo"
+            nodes("""{"tag":"composer_input"}""").singleOrNull()?.get("value") ==
+                "Summarize the repo"
         }
         agentTaps("send_button")
-        agentWaitsFor("the agent's reply") { nodes("""{"text":"Repository is clean on main branch."}""").isNotEmpty() }
+        agentWaitsFor("the agent's reply") {
+            nodes("""{"text":"Repository is clean on main branch."}""").isNotEmpty()
+        }
         waitForText("Repository is clean on main branch.")
 
         // Every control action is in the app's debug log, and no frame leaked the token.
-        val logged = (agent("logs", """{"categories":["app_state"],"limit":200}""")["events"] as List<Map<String, Any?>>)
-            .map { it["detail"] as String }
+        val logged =
+            (agent("logs", """{"categories":["app_state"],"limit":200}""")["events"]
+                    as List<Map<String, Any?>>)
+                .map { it["detail"] as String }
         assertTrue(logged.any { it.contains("'tap'") })
         assertTrue(logged.any { it.contains("'type'") })
         assertTrue(activeDaemon.receivedAppFrames.none { it.contains(activeDaemon.token) })
@@ -859,15 +1031,22 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("menu_app_settings").performClick()
         waitForTag("debug_sharing_switch")
         composeRule.onNodeWithTag("debug_remote_control_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.latestAppHello()?.get("controlEnabled") == false }
-        assertEquals(false, activeDaemon.requestAppState("tap", """{"tag":"settings_back_button"}""")["ok"])
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.latestAppHello()?.get("controlEnabled") == false
+        }
+        assertEquals(
+            false,
+            activeDaemon.requestAppState("tap", """{"tag":"settings_back_button"}""")["ok"],
+        )
         assertEquals("settings", screen())
 
         // Screen recording has its own switch, off by default.
         assertEquals(false, activeDaemon.latestAppHello()!!["recordingEnabled"])
         assertEquals("recording_disabled", activeDaemon.requestAppState("record_status")["code"])
         composeRule.onNodeWithTag("debug_remote_recording_switch").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.latestAppHello()?.get("recordingEnabled") == true }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.latestAppHello()?.get("recordingEnabled") == true
+        }
         val recording = activeDaemon.requestAppState("record_status")
         assertEquals("idle", (recording["result"] as Map<String, Any?>)["state"])
     }
@@ -876,29 +1055,44 @@ class AgentsTermE2ETest {
     fun sshBootstrapWithFakeVmStreamsAgyAndConnectsToAgentWorkspace() {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val fakeSsh = FakeSshVmServer(
-            context = context,
-            expectedUsername = "ned",
-            allowNoneAuth = true,
-            pairingUri = activeDaemon.pairingUri("herdr"),
-            daemonPort = activeDaemon.port,
-        ).also {
-            it.start()
-            sshServer = it
-        }
+        val fakeSsh =
+            FakeSshVmServer(
+                    context = context,
+                    expectedUsername = "ned",
+                    allowNoneAuth = true,
+                    pairingUri = activeDaemon.pairingUri("herdr"),
+                    daemonPort = activeDaemon.port,
+                )
+                .also {
+                    it.start()
+                    sshServer = it
+                }
 
         launchMainActivity()
 
         // Default unconfigured screen opens in SSH + agy Setup mode (Tailscale SSH / none auth)
         waitForTag("ssh_host_input")
-        composeRule.onNodeWithTag("ssh_host_input").performScrollTo().performTextReplacement(fakeSsh.host)
-        composeRule.onNodeWithTag("ssh_username_input").performScrollTo().performTextReplacement("ned")
-        composeRule.onNodeWithTag("ssh_port_input").performScrollTo().performTextReplacement(fakeSsh.port.toString())
-        composeRule.onNodeWithTag("ssh_daemon_port_input").performScrollTo().performTextReplacement(activeDaemon.port.toString())
+        composeRule
+            .onNodeWithTag("ssh_host_input")
+            .performScrollTo()
+            .performTextReplacement(fakeSsh.host)
+        composeRule
+            .onNodeWithTag("ssh_username_input")
+            .performScrollTo()
+            .performTextReplacement("ned")
+        composeRule
+            .onNodeWithTag("ssh_port_input")
+            .performScrollTo()
+            .performTextReplacement(fakeSsh.port.toString())
+        composeRule
+            .onNodeWithTag("ssh_daemon_port_input")
+            .performScrollTo()
+            .performTextReplacement(activeDaemon.port.toString())
         closeSoftKeyboard()
 
         // Start SSH bootstrap against the in-process fake VM SSH server
-        composeRule.onNodeWithTag("ssh_bootstrap_button")
+        composeRule
+            .onNodeWithTag("ssh_bootstrap_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
 
@@ -912,7 +1106,10 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("SSH Agy Tab")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("SSH Agy Tab")
         submitNewTab("SSH Agy Tab")
         waitForTag("composer_input")
         sendComposerMessage("Diagnose phone glitch")
@@ -923,20 +1120,22 @@ class AgentsTermE2ETest {
 
     @Test
     fun emptyAgentCompletionShowsFallbackNoticeAndAllowsSubsequentTurn() {
-        val seedTab = TabRecord(
-            id = "tab_agy_empty",
-            title = "agents-term",
-            agent = "agy",
-            cwd = "/home/ci/projects/agents-term",
-            permissionMode = "full-access",
-            status = "idle",
-        )
+        val seedTab =
+            TabRecord(
+                id = "tab_agy_empty",
+                title = "agents-term",
+                agent = "agy",
+                cwd = "/home/ci/projects/agents-term",
+                permissionMode = "full-access",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForTag("composer_input")
 
@@ -955,49 +1154,72 @@ class AgentsTermE2ETest {
     @Test
     fun sshSetupDeepLinkAndSmartPasteAutofillConnectScreen() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val sshDeepLink = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("agentsterm://ssh?host=100.71.219.26&user=ned&sshPort=2222&daemonPort=7502&auth=password"),
-        ).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val sshDeepLink =
+            Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(
+                        "agentsterm://ssh?host=100.71.219.26&user=ned&sshPort=2222&daemonPort=7502&auth=password",
+                    ),
+                )
+                .apply {
+                    setClass(context, MainActivity::class.java)
+                }
         launchMainActivity(sshDeepLink)
 
         // Deep link opens ConnectScreen in SSH mode with every field autofilled
         waitForTag("ssh_host_input")
-        composeRule.onNodeWithTag("ssh_autofill_clipboard_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("ssh_host_input").performScrollTo().assertTextContains("100.71.219.26")
+        composeRule
+            .onNodeWithTag("ssh_autofill_clipboard_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("ssh_host_input")
+            .performScrollTo()
+            .assertTextContains("100.71.219.26")
         composeRule.onNodeWithTag("ssh_username_input").performScrollTo().assertTextContains("ned")
         composeRule.onNodeWithTag("ssh_port_input").performScrollTo().assertTextContains("2222")
-        composeRule.onNodeWithTag("ssh_daemon_port_input").performScrollTo().assertTextContains("7502")
+        composeRule
+            .onNodeWithTag("ssh_daemon_port_input")
+            .performScrollTo()
+            .assertTextContains("7502")
         composeRule.onNodeWithTag("ssh_password_input").performScrollTo().assertIsDisplayed()
 
-        // Pasting an ssh CLI target directly into the host field splits and autofills host, user, and port
-        composeRule.onNodeWithTag("ssh_host_input")
+        // Pasting an ssh CLI target directly into the host field splits and autofills host, user,
+        // and port
+        composeRule
+            .onNodeWithTag("ssh_host_input")
             .performScrollTo()
             .performTextReplacement("ssh -p 2200 alice@dev-vm.ts.net")
 
-        composeRule.onNodeWithTag("ssh_host_input").performScrollTo().assertTextContains("dev-vm.ts.net")
-        composeRule.onNodeWithTag("ssh_username_input").performScrollTo().assertTextContains("alice")
+        composeRule
+            .onNodeWithTag("ssh_host_input")
+            .performScrollTo()
+            .assertTextContains("dev-vm.ts.net")
+        composeRule
+            .onNodeWithTag("ssh_username_input")
+            .performScrollTo()
+            .assertTextContains("alice")
         composeRule.onNodeWithTag("ssh_port_input").performScrollTo().assertTextContains("2200")
     }
 
     @Test
     fun reconnectOnForegroundAfterSocketDropStabilizesWithoutReconnectStorm() {
-        val seedTab = TabRecord(
-            id = "tab_reconnect",
-            title = "Antigravity · stable",
-            agent = "agy",
-            cwd = "/home/ci/projects/agents-term",
-            permissionMode = "full-access",
-            status = "idle",
-        )
+        val seedTab =
+            TabRecord(
+                id = "tab_reconnect",
+                title = "Antigravity · stable",
+                agent = "agy",
+                cwd = "/home/ci/projects/agents-term",
+                permissionMode = "full-access",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Antigravity · stable")
         waitForTag("composer_input")
@@ -1016,9 +1238,7 @@ class AgentsTermE2ETest {
         // is not enough: it is hidden while still connecting, when the composer cannot send yet.
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.webSocketUpgradeCount.get() > initialUpgrades &&
-                composeRule.onAllNodesWithTag("connection_banner")
-                    .fetchSemanticsNodes()
-                    .isEmpty()
+                composeRule.onAllNodesWithTag("connection_banner").fetchSemanticsNodes().isEmpty()
         }
 
         // Send a prompt to confirm the recovered socket is healthy
@@ -1039,9 +1259,10 @@ class AgentsTermE2ETest {
     fun modelPickerAndSlashModelCommandSwitchAgentModelEndToEnd() {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Connected to ci-test-vm")
 
@@ -1049,8 +1270,14 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_model_claude-sonnet-5-5").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Claude Model Tab")
+        composeRule
+            .onNodeWithTag("new_tab_model_claude-sonnet-5-5")
+            .performScrollTo()
+            .performClick()
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Claude Model Tab")
         submitNewTab("Claude Model Tab")
         waitForTag("model_picker_chip")
         composeRule.onNodeWithTag("model_picker_chip").assertTextContains("Sonnet 5.5")
@@ -1063,7 +1290,10 @@ class AgentsTermE2ETest {
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.tabModel("tab_1") == "claude-opus-5-5" &&
-                composeRule.onAllNodes(hasTestTag("model_picker_chip") and hasText("Opus 5.5", substring = true))
+                composeRule
+                    .onAllNodes(
+                        hasTestTag("model_picker_chip") and hasText("Opus 5.5", substring = true),
+                    )
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
@@ -1073,7 +1303,11 @@ class AgentsTermE2ETest {
         sendComposerMessage("/model default")
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.tabModel("tab_1") == null &&
-                composeRule.onAllNodes(hasTestTag("model_picker_chip") and hasText("Default model", substring = true))
+                composeRule
+                    .onAllNodes(
+                        hasTestTag("model_picker_chip") and
+                            hasText("Default model", substring = true),
+                    )
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
@@ -1082,15 +1316,23 @@ class AgentsTermE2ETest {
         // 4) Use /model (bare command) to open the ModelPickerSheet and apply a custom model ID
         sendComposerMessage("/model")
         waitForTag("custom_model_input")
-        composeRule.onNodeWithTag("custom_model_input").performScrollTo().performTextInput("claude-custom-exp")
+        composeRule
+            .onNodeWithTag("custom_model_input")
+            .performScrollTo()
+            .performTextInput("claude-custom-exp")
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("custom_model_apply_button")
+        composeRule
+            .onNodeWithTag("custom_model_apply_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.tabModel("tab_1") == "claude-custom-exp" &&
-                composeRule.onAllNodes(hasTestTag("model_picker_chip") and hasText("claude-custom-exp", substring = true))
+                composeRule
+                    .onAllNodes(
+                        hasTestTag("model_picker_chip") and
+                            hasText("claude-custom-exp", substring = true),
+                    )
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
@@ -1100,7 +1342,10 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Plain Shell")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Plain Shell")
         submitNewTab("Plain Shell")
         composeRule.waitForIdle()
         assertTrue(
@@ -1113,9 +1358,10 @@ class AgentsTermE2ETest {
     fun newTabDefaultsToLastFolderLocationAndFallsBackToHomeWhenDeleted() {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Connected to ci-test-vm")
 
@@ -1127,14 +1373,21 @@ class AgentsTermE2ETest {
         waitForText("agents-term")
         composeRule.onNodeWithText("agents-term").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodes(hasTestTag("new_tab_cwd_input") and hasText("/home/ci/projects/agents-term"))
+            composeRule
+                .onAllNodes(
+                    hasTestTag("new_tab_cwd_input") and hasText("/home/ci/projects/agents-term"),
+                )
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Worktree Tab")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Worktree Tab")
         submitNewTab("Worktree Tab")
 
-        // 2) Close the tab (returning to empty workspace) and open New Tab: must remember last folder
+        // 2) Close the tab (returning to empty workspace) and open New Tab: must remember last
+        // folder
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithText("Close tab").performClick()
         waitForText("Connected to ci-test-vm")
@@ -1142,22 +1395,29 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodes(hasTestTag("new_tab_cwd_input") and hasText("/home/ci/projects/agents-term"))
+            composeRule
+                .onAllNodes(
+                    hasTestTag("new_tab_cwd_input") and hasText("/home/ci/projects/agents-term"),
+                )
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithTag("new_tab_cwd_input").assertTextContains("/home/ci/projects/agents-term")
+        composeRule
+            .onNodeWithTag("new_tab_cwd_input")
+            .assertTextContains("/home/ci/projects/agents-term")
 
         // Dismiss sheet before simulating folder deletion
         pressBack()
         waitForTag("empty_new_tab_button")
 
-        // 3) Delete /home/ci/projects/agents-term on VM and open New Tab: must fall back to /home/ci
+        // 3) Delete /home/ci/projects/agents-term on VM and open New Tab: must fall back to
+        // /home/ci
         activeDaemon.deleteDirectory("/home/ci/projects/agents-term")
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodes(hasTestTag("new_tab_cwd_input") and hasText("/home/ci"))
+            composeRule
+                .onAllNodes(hasTestTag("new_tab_cwd_input") and hasText("/home/ci"))
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
@@ -1168,19 +1428,21 @@ class AgentsTermE2ETest {
 
     @Test
     fun multiToolTurnGroupsCallsAndExpandsDetailsOnTap() {
-        val seedTab = TabRecord(
-            id = "tab_tools",
-            title = "Claude · agents-term",
-            agent = "claude",
-            cwd = "/home/ci/projects/agents-term",
-            permissionMode = "full-access",
-            status = "idle",
-        )
+        val seedTab =
+            TabRecord(
+                id = "tab_tools",
+                title = "Claude · agents-term",
+                agent = "claude",
+                cwd = "/home/ci/projects/agents-term",
+                permissionMode = "full-access",
+                status = "idle",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForTag("composer_input")
 
@@ -1191,7 +1453,9 @@ class AgentsTermE2ETest {
         waitForText("All repository checks passed.")
 
         // Individual completed calls stay collapsed until the summary row is tapped
-        assertTrue(composeRule.onAllNodesWithText("Check git status").fetchSemanticsNodes().isEmpty())
+        assertTrue(
+            composeRule.onAllNodesWithText("Check git status").fetchSemanticsNodes().isEmpty(),
+        )
 
         composeRule.onNodeWithTag("tool_run_header").performClick()
         waitForText("Check git status")
@@ -1206,17 +1470,22 @@ class AgentsTermE2ETest {
     fun systemPromptDefaultsOnNewTabCanBeEditedOrLeftEmptyEndToEnd() {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Connected to ci-test-vm")
 
-        // 1) Default new coding-agent tab includes the default mobile + live-debugging system prompt
+        // 1) Default new coding-agent tab includes the default mobile + live-debugging system
+        // prompt
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Default Prompt Tab")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Default Prompt Tab")
         submitNewTab("Default Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_1") }
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
@@ -1230,13 +1499,17 @@ class AgentsTermE2ETest {
         // 2) Edit the tab's system prompt via overflow menu -> custom, then clear to empty
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         waitForTag("menu_system_prompt")
-        composeRule.onNodeWithTag("menu_system_prompt").assertTextContains("Default", substring = true)
+        composeRule
+            .onNodeWithTag("menu_system_prompt")
+            .assertTextContains("Default", substring = true)
         composeRule.onNodeWithTag("menu_system_prompt").performClick()
         waitForTag("edit_tab_system_prompt_input")
-        composeRule.onNodeWithTag("edit_tab_system_prompt_input")
+        composeRule
+            .onNodeWithTag("edit_tab_system_prompt_input")
             .performTextReplacement("Respond in short bullet points only.")
         closeSoftKeyboard()
-        composeRule.onNodeWithTag("edit_tab_system_prompt_save")
+        composeRule
+            .onNodeWithTag("edit_tab_system_prompt_save")
             .performSemanticsAction(SemanticsActions.OnClick)
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
@@ -1245,7 +1518,9 @@ class AgentsTermE2ETest {
 
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         waitForTag("menu_system_prompt")
-        composeRule.onNodeWithTag("menu_system_prompt").assertTextContains("Custom", substring = true)
+        composeRule
+            .onNodeWithTag("menu_system_prompt")
+            .assertTextContains("Custom", substring = true)
         composeRule.onNodeWithTag("menu_system_prompt").performClick()
         waitForTag("edit_tab_system_prompt_switch")
         composeRule.onNodeWithTag("edit_tab_system_prompt_switch").performClick()
@@ -1260,7 +1535,10 @@ class AgentsTermE2ETest {
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_claude").performScrollTo().performClick()
         composeRule.onNodeWithTag("new_tab_permission_plan").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Plan Prompt Tab")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Plan Prompt Tab")
         submitNewTab("Plan Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_2") }
         val planSaved = activeDaemon.tabSystemPrompt("tab_2")
@@ -1276,7 +1554,10 @@ class AgentsTermE2ETest {
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_agy").performScrollTo().performClick()
         composeRule.onNodeWithTag("new_tab_system_prompt_switch").performScrollTo().performClick()
-        composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performTextInput("Empty Prompt Tab")
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextInput("Empty Prompt Tab")
         submitNewTab("Empty Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_3") }
         assertNull(activeDaemon.tabSystemPrompt("tab_3"))
@@ -1287,38 +1568,46 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         assertTrue(
             "Shell tab should not show system prompt toggle",
-            composeRule.onAllNodesWithTag("new_tab_system_prompt_switch").fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithTag("new_tab_system_prompt_switch")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
     }
 
     @Test
     fun finishedTaskTabShowsDoneIndicatorsInPersistentTabsMenuAndCanBeClosed() {
-        val activeTab = TabRecord(
-            id = "tab_active",
-            title = "Active Agent",
-            agent = "agy",
-            cwd = "/home/ci/projects",
-            status = "idle",
-        )
-        val finishedTab = TabRecord(
-            id = "tab_done",
-            title = "Finished Agent",
-            agent = "claude",
-            cwd = "/home/ci/projects",
-            status = "done",
-            statusDetail = "Task finished",
-            lastMessagePreview = "This task is finished — you can close this tab.",
-        )
+        val activeTab =
+            TabRecord(
+                id = "tab_active",
+                title = "Active Agent",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "idle",
+            )
+        val finishedTab =
+            TabRecord(
+                id = "tab_done",
+                title = "Finished Agent",
+                agent = "claude",
+                cwd = "/home/ci/projects",
+                status = "done",
+                statusDetail = "Task finished",
+                lastMessagePreview = "This task is finished — you can close this tab.",
+            )
         val activeDaemon = startDaemon(initialTabs = listOf(activeTab, finishedTab))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
 
         // Quick tab strip shows checkmark icon on the finished tab
         waitForTag("quick_tab_done_icon_tab_done", useUnmergedTree = true)
-        composeRule.onNodeWithTag("quick_tab_done_icon_tab_done", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("quick_tab_done_icon_tab_done", useUnmergedTree = true)
+            .assertIsDisplayed()
 
         // Selecting the finished tab shows Done indicator in top bar
         composeRule.onNodeWithTag("quick_tab_tab_done").performClick()
@@ -1328,7 +1617,8 @@ class AgentsTermE2ETest {
         // Open Persistent Tabs drawer, verify finished-task UI, and close finished tabs
         verifyAndCloseFinishedTabInDrawer(finishedTabId = "tab_done", activeTabId = "tab_active")
 
-        // Select remaining active tab, trigger a turn that finishes its task, verify Done appears, then mark active
+        // Select remaining active tab, trigger a turn that finishes its task, verify Done appears,
+        // then mark active
         composeRule.onNodeWithTag("drawer_tab_tab_active").performClick()
         composeRule.waitForIdle()
         waitForTag("composer_input")
@@ -1347,38 +1637,45 @@ class AgentsTermE2ETest {
 
     @Test
     fun daemonSelfUpdateDeferCancelForceRestartAndSettingsRollbackEndToEnd() {
-        val workingTab = TabRecord(
-            id = "tab_busy",
-            title = "Busy Agent",
-            agent = "claude",
-            cwd = "/home/ci/projects",
-            status = "working",
-            statusDetail = "Running task...",
-        )
-        val activeDaemon = FakeAgentsTermDaemon(
-            initialTabs = listOf(workingTab),
-            protocolVersion = 0,
-            initialBuildHash = "1111111000000000000000000000000000000001",
-            initialSelfUpdate = DaemonSelfUpdateInfo(
-                supported = true,
-                rollbackAvailable = false,
-                lastError = "Prior test update rolled back",
-            ),
-        ).also {
-            it.start()
-            daemon = it
-        }
+        val workingTab =
+            TabRecord(
+                id = "tab_busy",
+                title = "Busy Agent",
+                agent = "claude",
+                cwd = "/home/ci/projects",
+                status = "working",
+                statusDetail = "Running task...",
+            )
+        val activeDaemon =
+            FakeAgentsTermDaemon(
+                    initialTabs = listOf(workingTab),
+                    protocolVersion = 0,
+                    initialBuildHash = "1111111000000000000000000000000000000001",
+                    initialSelfUpdate =
+                        DaemonSelfUpdateInfo(
+                            supported = true,
+                            rollbackAvailable = false,
+                            lastError = "Prior test update rolled back",
+                        ),
+                )
+                .also {
+                    it.start()
+                    daemon = it
+                }
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
-            setClass(context, MainActivity::class.java)
-        }
+        val deepLink =
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+                setClass(context, MainActivity::class.java)
+            }
         launchMainActivity(deepLink)
         waitForText("Busy Agent")
 
         // 1) Auto-rollback error notice appears and can be dismissed
         waitForTag("daemon_auto_rollback_banner")
-        composeRule.onNodeWithText("Prior test update rolled back", substring = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Prior test update rolled back", substring = true)
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("banner_dismiss_auto_rollback_button").performClick()
         waitForTagGone("daemon_auto_rollback_banner")
 
@@ -1395,7 +1692,9 @@ class AgentsTermE2ETest {
         waitForTag("banner_cancel_update_button")
         assertEquals("defer", activeDaemon.recordedDaemonUpdateRequests.last().whenBusy)
         composeRule.onNodeWithTag("banner_cancel_update_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.daemonUpdateCancelCount.get() >= 1 }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            activeDaemon.daemonUpdateCancelCount.get() >= 1
+        }
         waitForTagGone("daemon_update_status_banner")
 
         waitForTag("outdated_daemon_banner")
@@ -1428,32 +1727,39 @@ class AgentsTermE2ETest {
     fun sshBreakglassRollbackExecutesPrevBinaryCommandOverSsh() {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val fakeSsh = FakeSshVmServer(
-            context = context,
-            pairingUri = activeDaemon.pairingUri("agentsterm"),
-            daemonPort = activeDaemon.port,
-        ).also {
-            it.start()
-            sshServer = it
-        }
+        val fakeSsh =
+            FakeSshVmServer(
+                    context = context,
+                    pairingUri = activeDaemon.pairingUri("agentsterm"),
+                    daemonPort = activeDaemon.port,
+                )
+                .also {
+                    it.start()
+                    sshServer = it
+                }
         val settings = com.appevol.agentsterm.data.SettingsStore(context)
         val client = com.appevol.agentsterm.data.SshBootstrapClient(settings)
         val logs = mutableListOf<String>()
         val result = runBlocking {
             client.rollbackVmDaemon(
-                config = com.appevol.agentsterm.data.SshBootstrapConfig(
-                    host = fakeSsh.host,
-                    sshPort = fakeSsh.port,
-                    username = "ned",
-                    authMethod = com.appevol.agentsterm.data.SshAuthMethod.TAILSCALE_SSH,
-                    daemonPort = activeDaemon.port,
-                ),
+                config =
+                    com.appevol.agentsterm.data.SshBootstrapConfig(
+                        host = fakeSsh.host,
+                        sshPort = fakeSsh.port,
+                        username = "ned",
+                        authMethod = com.appevol.agentsterm.data.SshAuthMethod.TAILSCALE_SSH,
+                        daemonPort = activeDaemon.port,
+                    ),
                 onPhase = {},
                 onHostFingerprint = {},
                 onLog = { logs += it },
             )
         }
-        assertTrue(fakeSsh.receivedCommands.any { it.contains("agentsterm-daemon.prev") && it.contains("rollback") })
+        assertTrue(
+            fakeSsh.receivedCommands.any {
+                it.contains("agentsterm-daemon.prev") && it.contains("rollback")
+            },
+        )
         assertEquals(activeDaemon.token, result.connectionConfig.token)
         assertTrue(logs.any { it.contains("Restoring previous AgentsTerm daemon") })
     }
@@ -1462,20 +1768,34 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("open_drawer_button").performClick()
         waitForTag("drawer_finished_count_badge")
         composeRule.onNodeWithTag("drawer_finished_count_badge").assertTextContains("1 finished")
-        composeRule.onNodeWithTag("drawer_tab_done_icon_$finishedTabId", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_tab_done_badge_$finishedTabId", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_tab_done_hint_$finishedTabId", useUnmergedTree = true)
+        composeRule
+            .onNodeWithTag("drawer_tab_done_icon_$finishedTabId", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("drawer_tab_done_badge_$finishedTabId", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("drawer_tab_done_hint_$finishedTabId", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("Task finished", substring = true)
 
         composeRule.onNodeWithTag("drawer_close_finished_button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            composeRule.onAllNodesWithTag("drawer_tab_$finishedTabId").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithTag("drawer_tab_$activeTabId").fetchSemanticsNodes().isNotEmpty()
+            composeRule
+                .onAllNodesWithTag("drawer_tab_$finishedTabId")
+                .fetchSemanticsNodes()
+                .isEmpty() &&
+                composeRule
+                    .onAllNodesWithTag("drawer_tab_$activeTabId")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
         }
         assertTrue(
             "Finished count badge should disappear after closing finished tabs",
-            composeRule.onAllNodesWithTag("drawer_finished_count_badge").fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithTag("drawer_finished_count_badge")
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
     }
 }

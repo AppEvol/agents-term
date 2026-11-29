@@ -99,7 +99,8 @@ fun TabDrawerContent(
 
 /** The background of the tab list. XP lists are white. */
 internal val sidebarColor: Color
-    @Composable @ReadOnlyComposable
+    @Composable
+    @ReadOnlyComposable
     get() = if (isLunaControls) Color.White else MaterialTheme.colorScheme.surfaceContainerLow
 
 @Composable
@@ -117,11 +118,12 @@ fun TabSidebarBody(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxHeight()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         // VM connection status card
         val header = AppTheme.chrome.panelHeader
@@ -130,43 +132,43 @@ fun TabSidebarBody(
             color = Color.Transparent,
             contentColor = header.content,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(themedCorner(16.dp))
-                .barBackground(header),
+            modifier = Modifier.fillMaxWidth().clip(themedCorner(16.dp)).barBackground(header),
         ) {
             Row(
                 modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val connColor = when (state.connectionState) {
-                    ConnectionState.CONNECTED -> header.semantic.success
-                    ConnectionState.CONNECTING -> header.semantic.info
-                    ConnectionState.ERROR, ConnectionState.AUTH_ERROR -> header.semantic.danger
-                    ConnectionState.DISCONNECTED -> header.semantic.idle
-                }
+                val connColor =
+                    when (state.connectionState) {
+                        ConnectionState.CONNECTED -> header.semantic.success
+                        ConnectionState.CONNECTING -> header.semantic.info
+                        ConnectionState.ERROR,
+                        ConnectionState.AUTH_ERROR -> header.semantic.danger
+                        ConnectionState.DISCONNECTED -> header.semantic.idle
+                    }
                 Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(connColor),
+                    modifier = Modifier.size(10.dp).clip(CircleShape).background(connColor),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = state.serverInfo?.hostname?.ifBlank { state.config.host }
-                            ?: state.config.host.ifBlank { stringResource(R.string.drawer_not_connected) },
+                        text =
+                            state.serverInfo?.hostname?.ifBlank { state.config.host }
+                                ?: state.config.host.ifBlank {
+                                    stringResource(R.string.drawer_not_connected)
+                                },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (state.config.host.isNotBlank()) {
-                            "${state.config.host}:${state.config.port}"
-                        } else {
-                            "—"
-                        },
+                        text =
+                            if (state.config.host.isNotBlank()) {
+                                "${state.config.host}:${state.config.port}"
+                            } else {
+                                "—"
+                            },
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = MonoFontFamily,
                         color = header.mutedContent,
@@ -202,10 +204,7 @@ fun TabSidebarBody(
         PrimaryActionButton(
             onClick = onNewTab,
             enabled = state.canCreateTab,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("drawer_new_tab_button"),
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("drawer_new_tab_button"),
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
@@ -219,9 +218,7 @@ fun TabSidebarBody(
 
         val finishedTabIds = state.finishedTabIds
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -244,9 +241,9 @@ fun TabSidebarBody(
                     Surface(
                         shape = themedCorner(8.dp),
                         color = AppTheme.colors.success.copy(alpha = 0.16f),
-                        modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("drawer_finished_count_badge"),
+                        modifier =
+                            Modifier.semantics(mergeDescendants = true) {}
+                                .testTag("drawer_finished_count_badge"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -260,11 +257,12 @@ fun TabSidebarBody(
                                 modifier = Modifier.size(11.dp),
                             )
                             Text(
-                                text = pluralStringResource(
-                                    R.plurals.drawer_finished_count,
-                                    finishedTabIds.size,
-                                    finishedTabIds.size,
-                                ),
+                                text =
+                                    pluralStringResource(
+                                        R.plurals.drawer_finished_count,
+                                        finishedTabIds.size,
+                                        finishedTabIds.size,
+                                    ),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AppTheme.colors.success,
@@ -277,10 +275,10 @@ fun TabSidebarBody(
                         shape = themedCorner(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .clip(themedCorner(8.dp))
-                            .clickable(onClick = onCloseFinishedTabs)
-                            .testTag("drawer_close_finished_button"),
+                        modifier =
+                            Modifier.clip(themedCorner(8.dp))
+                                .clickable(onClick = onCloseFinishedTabs)
+                                .testTag("drawer_close_finished_button"),
                     ) {
                         Text(
                             text = stringResource(R.string.drawer_close_finished),
@@ -300,9 +298,7 @@ fun TabSidebarBody(
 
         if (state.tabs.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -337,11 +333,11 @@ fun TabSidebarBody(
             shape = themedCorner(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(themedCorner(14.dp))
-                .clickable(onClick = onOpenRecentlyClosed)
-                .testTag("drawer_recently_closed_button"),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .clip(themedCorner(14.dp))
+                    .clickable(onClick = onOpenRecentlyClosed)
+                    .testTag("drawer_recently_closed_button"),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -351,11 +347,12 @@ fun TabSidebarBody(
                 Icon(
                     imageVector = Icons.Rounded.History,
                     contentDescription = null,
-                    tint = if (state.closedTabs.isNotEmpty()) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    tint =
+                        if (state.closedTabs.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     modifier = Modifier.size(19.dp),
                 )
                 Text(
@@ -375,9 +372,9 @@ fun TabSidebarBody(
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                                .testTag("drawer_recently_closed_count"),
+                            modifier =
+                                Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .testTag("drawer_recently_closed_count"),
                         )
                     }
                 }
@@ -390,11 +387,11 @@ fun TabSidebarBody(
             shape = themedCorner(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(themedCorner(14.dp))
-                .clickable(onClick = onOpenAppSettings)
-                .testTag("drawer_app_settings_button"),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .clip(themedCorner(14.dp))
+                    .clickable(onClick = onOpenAppSettings)
+                    .testTag("drawer_app_settings_button"),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
@@ -402,9 +399,12 @@ fun TabSidebarBody(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = if (debugSharingEnabled) Icons.Rounded.BugReport else Icons.Rounded.Tune,
+                    imageVector =
+                        if (debugSharingEnabled) Icons.Rounded.BugReport else Icons.Rounded.Tune,
                     contentDescription = null,
-                    tint = if (debugSharingEnabled) AppTheme.colors.success else MaterialTheme.colorScheme.primary,
+                    tint =
+                        if (debugSharingEnabled) AppTheme.colors.success
+                        else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(19.dp),
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -440,29 +440,31 @@ private fun DrawerTabRow(
     val semantic = selection?.semantic ?: AppTheme.colors
     val muted = selection?.mutedContent ?: MaterialTheme.colorScheme.onSurfaceVariant
     val accent = selection?.content ?: MaterialTheme.colorScheme.primary
-    val bg = when {
-        selection != null -> Color.Transparent
-        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-        isFinished -> semantic.success.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
-    val border = when {
-        selection != null -> null
-        selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-        isFinished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
-        else -> null
-    }
+    val bg =
+        when {
+            selection != null -> Color.Transparent
+            selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            isFinished -> semantic.success.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        }
+    val border =
+        when {
+            selection != null -> null
+            selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            isFinished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
+            else -> null
+        }
     Surface(
         shape = themedCorner(14.dp),
         color = bg,
         contentColor = selection?.content ?: MaterialTheme.colorScheme.onSurface,
         border = border,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(themedCorner(14.dp))
-            .then(if (selection != null) Modifier.barBackground(selection) else Modifier)
-            .clickable(onClick = onClick)
-            .testTag("drawer_tab_${tab.id}"),
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(themedCorner(14.dp))
+                .then(if (selection != null) Modifier.barBackground(selection) else Modifier)
+                .clickable(onClick = onClick)
+                .testTag("drawer_tab_${tab.id}"),
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -473,9 +475,7 @@ private fun DrawerTabRow(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = statusLabel("done"),
                     tint = semantic.success,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .testTag("drawer_tab_done_icon_${tab.id}"),
+                    modifier = Modifier.size(18.dp).testTag("drawer_tab_done_icon_${tab.id}"),
                 )
             } else {
                 TabStatusDot(
@@ -493,7 +493,9 @@ private fun DrawerTabRow(
                     Text(
                         text = tab.title,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (selected || tab.unread || isFinished) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight =
+                            if (selected || tab.unread || isFinished) FontWeight.SemiBold
+                            else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -541,9 +543,11 @@ private fun DrawerTabRow(
                     // Finished tabs say so in the hint below; every other tab is one of these two.
                     val working = activity == TabActivity.WORKING
                     Text(
-                        text = stringResource(
-                            if (working) R.string.tab_activity_working else R.string.tab_activity_waiting,
-                        ),
+                        text =
+                            stringResource(
+                                if (working) R.string.tab_activity_working
+                                else R.string.tab_activity_waiting,
+                            ),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (working) FontWeight.SemiBold else FontWeight.Normal,
                         color = statusColor(tab.status, semantic),
@@ -573,8 +577,11 @@ private fun DrawerTabRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val summaryText = tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf { it.isNotEmpty() }
+                val summaryText =
+                    tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf {
+                            it.isNotEmpty()
+                        }
                 if (summaryText != null) {
                     Text(
                         text = summaryText,
@@ -591,10 +598,13 @@ private fun DrawerTabRow(
                 modifier = Modifier.testTag("delete_tab_${tab.id}"),
             ) {
                 Icon(
-                    imageVector = if (isFinished) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(
-                        if (isFinished) R.string.action_close_finished_tab else R.string.action_close_tab,
-                    ),
+                    imageVector =
+                        if (isFinished) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
+                    contentDescription =
+                        stringResource(
+                            if (isFinished) R.string.action_close_finished_tab
+                            else R.string.action_close_tab,
+                        ),
                     modifier = Modifier.size(18.dp),
                     tint = if (isFinished) semantic.success else muted,
                 )
