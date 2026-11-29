@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from test_utils_py.analytics.metrics import collect_metrics, format_duration_ms
+from infra.analytics.metrics import collect_metrics, format_duration_ms
 
 
 def _escape_md_cell(value: str) -> str:

@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
-from test_utils_py.reporters.allure_model import (
+from infra.reporters.allure_model import (
     build_result,
     copy_file_attachment,
     now_ms,

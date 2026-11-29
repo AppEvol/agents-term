@@ -10,10 +10,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from test_utils_py import REPO_ROOT
-from test_utils_py.reporters.allure_model import read_results, write_result
-from test_utils_py.retry import record_attempt, retry_case
-from test_utils_py.runners.cargo_runner import (
+from infra import REPO_ROOT
+from infra.reporters.allure_model import read_results, write_result
+from infra.retry import record_attempt, retry_case
+from infra.runners.cargo_runner import (
     CARGO_DOCTEST_RE,
     CARGO_RUNNING_RE,
     CARGO_SUMMARY_RE,
@@ -117,7 +117,7 @@ def retry_results(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    from test_utils_py.cli import build_parser
+    from infra.cli import build_parser
 
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(raw_argv)

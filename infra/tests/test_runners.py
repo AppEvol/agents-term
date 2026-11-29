@@ -1,4 +1,4 @@
-"""Unit tests for test_utils_py runners (unittest, cargo, process streaming)."""
+"""Unit tests for infra runners (unittest, cargo, process streaming)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict, List
 
-from test_utils_py import REPO_ROOT
-from test_utils_py.process import stream_command
-from test_utils_py.runners.cargo_runner import parse_cargo_test_output
+from infra import REPO_ROOT
+from infra.process import stream_command
+from infra.runners.cargo_runner import parse_cargo_test_output
 
 ALLURE_RESULTS_SCRIPT = REPO_ROOT / "scripts" / "allure_results.py"
 

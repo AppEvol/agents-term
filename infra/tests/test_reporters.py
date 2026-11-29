@@ -14,19 +14,19 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict, List
 
-from test_utils_py import REPO_ROOT
-from test_utils_py.analytics.badges import generate_badges
-from test_utils_py.reporters.allure_cli import (
+from infra import REPO_ROOT
+from infra.analytics.badges import generate_badges
+from infra.reporters.allure_cli import (
     ALLURE_VERSION,
     MIN_NODE_MAJOR,
     MIN_NODE_MINOR,
     generate_report,
     parse_node_version,
 )
-from test_utils_py.reporters.junit_converter import convert_junit_xml
-from test_utils_py.reporters.markdown import build_markdown_summary
-from test_utils_py.reporters.merger import merge_results
-from test_utils_py.runners.cargo_runner import parse_cargo_test_output
+from infra.reporters.junit_converter import convert_junit_xml
+from infra.reporters.markdown import build_markdown_summary
+from infra.reporters.merger import merge_results
+from infra.runners.cargo_runner import parse_cargo_test_output
 
 ALLURERC_JSON = REPO_ROOT / "allurerc.json"
 GENERATE_CI_PY = REPO_ROOT / "scripts" / "ci" / "generate_allure_report.py"

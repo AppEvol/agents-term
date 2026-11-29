@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 
-from test_utils_py.analytics.history import history_metrics
-from test_utils_py.analytics.metrics import collect_metrics
-from test_utils_py.reporters.flakiness import write_flakiness_page
+from infra.analytics.history import history_metrics
+from infra.analytics.metrics import collect_metrics
+from infra.reporters.flakiness import write_flakiness_page
 
 
 def _estimate_svg_text_width(text: str) -> int:

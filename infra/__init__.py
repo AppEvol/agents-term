@@ -1,4 +1,4 @@
-"""Reusable Python test runner, retry, Allure reporting, and analytics utilities."""
+"""Reusable Python infrastructure: CI automation, test runners, retries, Allure reporting, and analytics."""
 
 from __future__ import annotations
 

@@ -1,0 +1,3 @@
+- **Automated GitHub Release Cleanup & `infra/` Package Layout** ([PR #235](https://github.com/AppEvol/agents-term/pull/235)):
+  - Renamed `test_utils_py/` to `infra/` and added `infra/ci/` for core Python CI automation logic invoked via thin wrappers under `scripts/ci/`.
+  - Added `infra/ci/cleanup_releases.py`, `scripts/ci/cleanup_old_releases.py`, and `.github/workflows/cleanup-old-releases.yml` (daily cron + manual `workflow_dispatch` with `dry_run` and `retention_hours`) to delete non-major CI GitHub Releases and their git tags older than 48 hours while preserving major/minor releases (`v0.3`, `v0.4`, ...), the rolling `latest` alias, and the current GitHub Latest release.

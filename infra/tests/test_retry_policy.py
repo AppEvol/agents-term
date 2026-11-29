@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock, call
 
-from test_utils_py.retry import retry_case
+from infra.retry import retry_case
 
 
 class RetryPolicyTest(unittest.TestCase):

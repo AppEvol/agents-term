@@ -14,10 +14,10 @@ from functools import partial
 from pathlib import Path
 from typing import Dict, Generator, List, Optional, Sequence, Tuple
 
-from test_utils_py.process import acquire_file_lock, stream_command
-from test_utils_py.process import lock_path_for as process_lock_path_for
-from test_utils_py.reporters.junit_converter import convert_junit_xml
-from test_utils_py.retry import record_attempt, retry_case
+from infra.process import acquire_file_lock, stream_command
+from infra.process import lock_path_for as process_lock_path_for
+from infra.reporters.junit_converter import convert_junit_xml
+from infra.retry import record_attempt, retry_case
 
 Case = Tuple[str, str]
 BUILD = Path("app/build")

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from test_utils_py.reporters.allure_model import label_value
+from infra.reporters.allure_model import label_value
 
 
 def format_duration_ms(duration_ms: int) -> str:
