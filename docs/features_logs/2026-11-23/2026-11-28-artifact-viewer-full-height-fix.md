@@ -1,0 +1,3 @@
+- **Fixed blank full-height pages in the HTML artifact viewer** ([PR #248](https://github.com/AppEvol/agents-term/pull/248)):
+  - Pages built on `html, body { height: 100% }` (slide decks, dashboards) rendered as a nearly blank screen because the viewer's WebView was attached as wrap-content, which makes percentage heights resolve to zero.
+  - The WebView now gets `MATCH_PARENT` layout params, and an instrumented test opens a full-height page in the real viewer dialog.
