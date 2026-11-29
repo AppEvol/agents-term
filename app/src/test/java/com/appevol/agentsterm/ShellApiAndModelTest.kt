@@ -11,7 +11,7 @@ import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.ui.NewTabController
-import com.appevol.agentsterm.ui.shouldShowAssistantErrorBanner
+import com.appevol.agentsterm.ui.chat.shouldShowAssistantErrorBanner
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking

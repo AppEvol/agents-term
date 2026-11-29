@@ -1,4 +1,4 @@
-package com.appevol.agentsterm.ui
+package com.appevol.agentsterm.ui.chat
 
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -47,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +79,8 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AttachmentImageStore
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.ui.PendingAttachment
+import com.appevol.agentsterm.ui.PendingAttachmentState
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File
@@ -86,6 +89,7 @@ import java.io.File
 val LocalAttachmentImages = staticCompositionLocalOf<AttachmentImageStore?> { null }
 
 /** What the composer needs to attach images. Absent when the tab cannot take images. */
+@Immutable
 class ComposerAttachments(
     val limits: AttachmentLimits,
     val pending: List<PendingAttachment>,

@@ -30,11 +30,12 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.ui.ChatWorkspace
-import com.appevol.agentsterm.ui.ComposerAttachments
-import com.appevol.agentsterm.ui.LocalAttachmentImages
 import com.appevol.agentsterm.ui.PendingAttachment
 import com.appevol.agentsterm.ui.PendingAttachmentState
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
+import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -98,10 +99,10 @@ class ChatAttachmentsUiTest {
                         messages = messages,
                         isLoading = false,
                         isConnected = true,
-                        onSendMessage = { sent += it },
-                        onInterrupt = {},
-                        onForceInterrupt = { forced += it },
-                        onRetryFullAccess = {},
+                        actions = ChatWorkspaceActions(
+                            onSendMessage = { sent += it },
+                            onForceInterrupt = { forced += it },
+                        ),
                         attachments = attachments(),
                     )
                 }

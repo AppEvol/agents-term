@@ -20,10 +20,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.ui.AgentKeyboard
-import com.appevol.agentsterm.ui.ChatWorkspace
-import com.appevol.agentsterm.ui.ComposerKeyboard
-import com.appevol.agentsterm.ui.ShellKeyboard
+import com.appevol.agentsterm.ui.chat.AgentKeyboard
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ComposerKeyboard
+import com.appevol.agentsterm.ui.chat.ShellKeyboard
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.BodyFontFamily
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -102,9 +102,6 @@ class ComposerKeyboardTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -135,9 +132,6 @@ class ComposerKeyboardTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -176,9 +170,6 @@ class ComposerKeyboardTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
@@ -222,9 +213,6 @@ class ComposerKeyboardTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onRetryFullAccess = {},
                     keyboard = customKeyboard,
                 )
             }

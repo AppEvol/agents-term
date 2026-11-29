@@ -17,7 +17,8 @@ import androidx.compose.ui.test.performTouchInput
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.ui.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspace
+import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -55,10 +56,11 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = { sent.add(it) },
-                    onInterrupt = { forced.add("<legacy>") },
-                    onForceInterrupt = { forced.add(it) },
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onSendMessage = { sent.add(it) },
+                        onInterrupt = { forced.add("<legacy>") },
+                        onForceInterrupt = { forced.add(it) },
+                    ),
                 )
             }
         }
@@ -92,11 +94,9 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = {},
-                    onRemoveQueuedMessage = { removed.add(it) },
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onRemoveQueuedMessage = { removed.add(it) },
+                    ),
                 )
             }
         }
@@ -125,10 +125,10 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = { sent.add(it) },
-                    onInterrupt = {},
-                    onForceInterrupt = { forced.add(it) },
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onSendMessage = { sent.add(it) },
+                        onForceInterrupt = { forced.add(it) },
+                    ),
                 )
             }
         }
@@ -151,10 +151,9 @@ class ChatQueueUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = { forced.add(it) },
-                    onRetryFullAccess = {},
+                    actions = ChatWorkspaceActions(
+                        onForceInterrupt = { forced.add(it) },
+                    ),
                 )
             }
         }
@@ -193,10 +192,6 @@ class ChatQueueUiTest {
                     throughput = mapOf("model-a" to "50 tokens/s"),
                     isLoading = false,
                     isConnected = true,
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = {},
-                    onRetryFullAccess = {},
                 )
             }
         }
