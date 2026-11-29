@@ -100,7 +100,7 @@ agents_term_app_cli wait --tag menu_app_settings --gone
 `record` captures a video of the phone screen (MP4, H.264, no audio), for example as evidence of a QA run or to show an animation glitch that a screenshot misses.
 
 ```bash
-agents_term_app_cli record start --max-duration 120     # waits up to 75 s for the user to approve
+agents_term_app_cli record start --max-duration 120 --fps 15  # waits up to 75 s for the user to approve
 agents_term_app_cli tap --tag send_button               # ...drive the app...
 agents_term_app_cli record stop -o /tmp/flow.mp4        # stop and download; prints path, bytes, durationMs
 agents_term_app_cli record status                       # idle | recording | finished
@@ -109,6 +109,7 @@ agents_term_app_cli record status                       # idle | recording | fin
 - The app must be in the foreground when the recording starts: Android shows its own "start recording?" dialog and the user has to accept it. Tell the user before you run `record start`. If they decline or do not answer within 60 seconds, the command exits `4`.
 - The video is recorded by Android's screen capture, so it shows the whole screen, including the keyboard and system bars. If the user picks "a single app" in the dialog, it shows only that app. Other apps and notifications that appear on screen are recorded too.
 - The video uses the same pixel space as `screenshot` (at most 1080 pixels wide).
+- `--fps N` sets the frame rate the video is encoded at, from 1 to 60 (default 30). It is a target, not a strict cap: Android only sends a frame when the screen changes, so a still screen gives fewer frames. Use a lower rate to make long recordings smaller to download, or a higher one to catch quick animations.
 - A recording ends by itself after `--max-duration` seconds (default 60, at most 600), when the user stops it from the notification or the status bar, or when they turn the setting off. `record stop` then downloads what was recorded; `stopReason` says why it ended.
 - The phone keeps only the last recording, and `record start` discards it. Download it with `record stop` first.
 - The video is downloaded in chunks over the app's WebSocket, at up to about 20 MB per minute of video. Keep recordings short.
@@ -155,7 +156,7 @@ When the user taps **Upload Debug Dump to VM** (or the top-bar bug icon, or `age
 
 Artifact preview: `artifact_preview` (`html`, optional `waitMs`) returns `pngBase64`, `widthPx`, `heightPx`, `pageLoaded`, `viewport` (`width`, `height`, `devicePixelRatio`, `scrollHeight`), `console` and `webViewVersion`.
 
-Recording commands: `record_start` (`maxDurationSec`), `record_stop`, `record_status`, and `record_read` (`recordingId`, `offset`, `length`), which returns one chunk of the finished video as `dataBase64` with `totalBytes` and `eof`.
+Recording commands: `record_start` (`maxDurationSec`, `fps`), `record_stop`, `record_status`, and `record_read` (`recordingId`, `offset`, `length`), which returns one chunk of the finished video as `dataBase64` with `totalBytes` and `eof`.
 
 REST: `GET /api/app/status` and `POST /api/app/command` with body `{"command":"logs","args":{…},"timeoutMs":15000}` (bearer auth).
 
