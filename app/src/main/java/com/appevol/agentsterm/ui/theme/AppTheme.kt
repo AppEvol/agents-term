@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import com.appevol.agentsterm.data.AppThemeId
+import com.appevol.agentsterm.terminal.TerminalThemePalette
 
 /** Status and accent colors that Material's color scheme has no slot for. */
 @Immutable
@@ -75,6 +76,18 @@ data class ChromeStyle(
     val lightStatusBarIcons: Boolean,
 )
 
+/** The fonts a theme sets its text in. Chat Markdown follows this too. */
+enum class FontStyle {
+    /** The app's own display and body fonts. */
+    BRAND,
+
+    /** The platform sans-serif. */
+    SYSTEM,
+
+    /** Monospaced throughout. */
+    MONO,
+}
+
 /** Everything that defines one theme. Add a theme by building one of these in Themes.kt. */
 @Immutable
 data class AppThemeSpec(
@@ -85,6 +98,9 @@ data class AppThemeSpec(
     val chrome: ChromeStyle,
     val typography: Typography,
     val shapes: Shapes,
+    val fonts: FontStyle = FontStyle.BRAND,
+    /** The terminal colors that go with this theme, or null for the stock dark or light ones. */
+    val terminalPalette: TerminalThemePalette? = null,
 )
 
 internal val LocalAppThemeSpec = staticCompositionLocalOf { MidnightTheme }

@@ -72,6 +72,7 @@ import com.appevol.agentsterm.terminal.PtyPasteOutcome
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.PtyTabUiState
 import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
@@ -115,8 +116,12 @@ internal data class PtyTerminalActions(
 @Composable
 internal fun terminalThemePalette(theme: PtyTheme = PtyTheme.FOLLOW_APP): TerminalThemePalette {
     val isDark = when (theme) {
-        PtyTheme.FOLLOW_APP -> MaterialTheme.colorScheme.background.luminance() < 0.5f
+        PtyTheme.FOLLOW_APP ->
+            return AppTheme.spec.terminalPalette
+                ?: if (MaterialTheme.colorScheme.background.luminance() < 0.5f) TerminalThemePalette.Dark else TerminalThemePalette.Light
+
         PtyTheme.LIGHT -> false
+
         PtyTheme.DARK -> true
     }
     return if (isDark) TerminalThemePalette.Dark else TerminalThemePalette.Light

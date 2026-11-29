@@ -1,0 +1,5 @@
+- **Matrix theme** (PR link pending):
+  - Added a "Matrix" option to Settings > Appearance: green phosphor on near-black, squared corners and a glowing green title.
+  - All text, including chat Markdown, is set in the bundled JetBrains Mono.
+  - With the PTY shell theme on "Follow app theme", the terminal gets a matching green palette whose ANSI colors keep their hues.
+  - Tab statuses keep distinct colors (teal working, amber blocked, red error) so they stay readable on a green screen.

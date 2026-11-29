@@ -53,7 +53,7 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
     enum class Viewport(
         val widthDp: Int,
         val dpi: Int,
-        val darkTheme: Boolean = true,
+        val theme: AppThemeId = AppThemeId.MIDNIGHT,
         val fontScale: Float = 1f,
     ) {
         /** Small phones, and larger ones with Android's "Display size" turned up. */
@@ -64,7 +64,10 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
 
         /** Google Pixel 8, 9 and 9a. */
         PIXEL_412(widthDp = 412, dpi = 420),
-        PIXEL_412_LIGHT(widthDp = 412, dpi = 420, darkTheme = false),
+        PIXEL_412_LIGHT(widthDp = 412, dpi = 420, theme = AppThemeId.DAYLIGHT),
+
+        /** The Matrix theme: everything monospaced, green on black. */
+        PIXEL_412_MATRIX(widthDp = 412, dpi = 420, theme = AppThemeId.MATRIX),
 
         /** Android's "Font size" setting two steps up, on the Pixel. */
         PIXEL_412_LARGE_FONT(widthDp = 412, dpi = 420, fontScale = 1.3f),
@@ -86,7 +89,7 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
-                    AgentsTermTheme(theme = if (viewport.darkTheme) AppThemeId.MIDNIGHT else AppThemeId.DAYLIGHT) {
+                    AgentsTermTheme(theme = viewport.theme) {
                         Box(
                             Modifier
                                 .testTag(ROOT_TAG)

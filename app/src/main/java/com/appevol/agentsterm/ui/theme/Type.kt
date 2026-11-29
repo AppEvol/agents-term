@@ -29,6 +29,14 @@ val MonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.SemiBold),
 )
 
+/** [MonoFontFamily] for whole screens of text: the heavier weights use the real bold file. */
+val MonoTextFontFamily = FontFamily(
+    Font(R.font.jetbrains_mono, FontWeight.Normal),
+    Font(R.font.jetbrains_mono, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
+)
+
 val AgentsTermTypography = appTypography(display = DisplayFontFamily, body = BodyFontFamily)
 
 private fun style(
