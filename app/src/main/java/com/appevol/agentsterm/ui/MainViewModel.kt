@@ -34,6 +34,8 @@ import com.appevol.agentsterm.data.ForegroundActivityTracker
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
 import com.appevol.agentsterm.data.HostKeyMismatchException
+import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.HtmlArtifactController
 import com.appevol.agentsterm.data.PtyTheme
 import com.appevol.agentsterm.data.ScreenRecordingCommands
 import com.appevol.agentsterm.data.ScreenRecordingService
@@ -115,6 +117,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = repo.state.value.activeMessages,
         )
 
+    /** HTML artifacts for the currently selected tab only (including any not linked to a message). */
+    val activeArtifacts: StateFlow<List<HtmlArtifact>> = repo.state
+        .map { it.activeArtifacts }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = repo.state.value.activeArtifacts,
+        )
+
     private val _route = MutableStateFlow<AppRoute>(
         if (settings.loadConnection().isValid) AppRoute.Workspace else AppRoute.Connect(),
     )
@@ -178,6 +190,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val attachmentImages = AttachmentImageStore(application.cacheDir) { tabId, attachmentId ->
         runCatching { api.downloadAttachment(state.value.config, tabId, attachmentId) }
     }
+
+    /** Cached HTML artifact payloads and Secret Gist publishing for in-app preview & sharing. */
+    val artifacts = HtmlArtifactController(
+        cacheDir = application.cacheDir,
+        api = api,
+        readConfig = { state.value.config },
+        onArtifactUpdated = { tabId, artifact -> repo.applyArtifactUpdate(tabId, artifact) },
+        debugRecorder = debugRecorder,
+    )
     val attachments = attachmentControllerFor(application, viewModelScope, attachmentImages, repo::showBanner) { tabId, bytes, mimeType ->
         runCatching { api.uploadAttachment(state.value.config, tabId, bytes, mimeType) }
     }

@@ -42,6 +42,8 @@ import com.appevol.agentsterm.data.resolvePreferredNewTabCwd
 import com.appevol.agentsterm.data.shareDebugBundleFile
 import com.appevol.agentsterm.ui.AppUpdateDialog
 import com.appevol.agentsterm.ui.AppUpdateUiState
+import com.appevol.agentsterm.ui.HtmlArtifactShareSheet
+import com.appevol.agentsterm.ui.HtmlArtifactViewerDialog
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.ModelPickerSheet
 import com.appevol.agentsterm.ui.NewTabSheet
@@ -278,6 +280,48 @@ internal fun WorkspaceModalHost(
                     },
                 )
             }
+        }
+
+        is WorkspaceModal.ArtifactViewer -> {
+            val activeArtifacts by viewModel.activeArtifacts.collectAsStateWithLifecycle()
+            val latestArtifact = activeArtifacts.firstOrNull { it.id == modal.artifact.id } ?: modal.artifact
+            val resolvedTabId = latestArtifact.tabId.ifBlank { state.activeTab?.id.orEmpty() }
+            var showShareSheet by remember(modal.artifact.id) { mutableStateOf(false) }
+
+            HtmlArtifactViewerDialog(
+                artifact = latestArtifact,
+                daemonHost = state.config.host,
+                loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact.id) },
+                onShare = { showShareSheet = true },
+                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                onDismiss = onDismiss,
+            )
+
+            if (showShareSheet) {
+                HtmlArtifactShareSheet(
+                    artifact = latestArtifact,
+                    gistPublishAvailable = state.serverInfo?.supportsGistPublish == true,
+                    loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact.id) },
+                    onPublishGist = { viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id) },
+                    onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                    onDismiss = { showShareSheet = false },
+                )
+            }
+        }
+
+        is WorkspaceModal.ArtifactShare -> {
+            val activeArtifacts by viewModel.activeArtifacts.collectAsStateWithLifecycle()
+            val latestArtifact = activeArtifacts.firstOrNull { it.id == modal.artifact.id } ?: modal.artifact
+            val resolvedTabId = latestArtifact.tabId.ifBlank { state.activeTab?.id.orEmpty() }
+
+            HtmlArtifactShareSheet(
+                artifact = latestArtifact,
+                gistPublishAvailable = state.serverInfo?.supportsGistPublish == true,
+                loadHtml = { viewModel.artifacts.loadContent(resolvedTabId, latestArtifact.id) },
+                onPublishGist = { viewModel.artifacts.publishGist(resolvedTabId, latestArtifact.id) },
+                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                onDismiss = onDismiss,
+            )
         }
     }
 }

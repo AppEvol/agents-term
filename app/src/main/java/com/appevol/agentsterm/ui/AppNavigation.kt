@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui
 
+import com.appevol.agentsterm.data.HtmlArtifact
+
 /**
  * Top-level screen route driven by [MainViewModel].
  *
@@ -59,4 +61,6 @@ sealed interface WorkspaceModal {
     data object SystemPrompt : WorkspaceModal
     data class QuickDebugDump(val screenshotBase64: String?) : WorkspaceModal
     data object AppUpdate : WorkspaceModal
+    data class ArtifactViewer(val artifact: HtmlArtifact) : WorkspaceModal
+    data class ArtifactShare(val artifact: HtmlArtifact) : WorkspaceModal
 }

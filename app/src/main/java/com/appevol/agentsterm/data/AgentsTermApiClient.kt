@@ -31,6 +31,7 @@ class HttpStatusException(
     val statusCode: Int,
     message: String,
     val isUnknownEndpoint: Boolean = isUnknownEndpointResponse(statusCode, message),
+    val errorCode: String? = null,
 ) : IOException(message)
 
 val Throwable.isAuthError: Boolean
@@ -115,9 +116,10 @@ open class AgentsTermApiClient(
         val bodyStr = resp.body?.string().orEmpty()
         if (!resp.isSuccessful) {
             val parsedErr = runCatching {
-                decodeAgentsTermJson<ErrorResponse>(bodyStr).error
+                decodeAgentsTermJson<ErrorResponse>(bodyStr)
             }.getOrNull()
-            val errMsg = parsedErr ?: "HTTP ${resp.code}: ${resp.message}"
+            val errMsg = parsedErr?.error ?: "HTTP ${resp.code}: ${resp.message}"
+            val errCode = parsedErr?.code
             debugRecorder?.record(
                 category = "http",
                 event = "http_error",
@@ -129,9 +131,10 @@ open class AgentsTermApiClient(
                     statusCode = resp.code,
                     message = OUTDATED_DAEMON_ENDPOINT_ERROR,
                     isUnknownEndpoint = true,
+                    errorCode = errCode,
                 )
             }
-            throw HttpStatusException(resp.code, errMsg)
+            throw HttpStatusException(resp.code, errMsg, errorCode = errCode)
         }
         debugRecorder?.record(
             category = "http",
@@ -424,6 +427,73 @@ open class AgentsTermApiClient(
             }
         }
         throw lastError ?: IOException("Attachment download failed")
+    }
+
+    open suspend fun listTabArtifacts(
+        config: ConnectionConfig,
+        tabId: String,
+    ): List<HtmlArtifact> {
+        val req = Request.Builder()
+            .url(buildApiUrl(config, "api", "tabs", tabId, "artifacts"))
+            .withAuth(config)
+            .get()
+            .build()
+        return executeJson<ArtifactsResponse>(req).artifacts
+    }
+
+    open suspend fun getArtifact(
+        config: ConnectionConfig,
+        tabId: String,
+        artifactId: String,
+    ): HtmlArtifact {
+        val req = Request.Builder()
+            .url(buildApiUrl(config, "api", "tabs", tabId, "artifacts", artifactId))
+            .withAuth(config)
+            .get()
+            .build()
+        return executeJson<SingleArtifactResponse>(req).artifact
+    }
+
+    open suspend fun downloadArtifactContent(
+        config: ConnectionConfig,
+        tabId: String,
+        artifactId: String,
+    ): String {
+        var lastError: IOException? = null
+        val url = buildApiUrl(config, "api", "tabs", tabId, "artifacts", artifactId, "content")
+        for (attempt in 1..ATTACHMENT_DOWNLOAD_MAX_ATTEMPTS) {
+            val req = Request.Builder()
+                .url(url)
+                .withAuth(config)
+                .apply {
+                    if (attempt > 1) header("Connection", "close")
+                }
+                .get()
+                .build()
+            try {
+                return String(executeAttachmentDownload(req), Charsets.UTF_8)
+            } catch (err: HttpStatusException) {
+                throw err
+            } catch (err: IOException) {
+                lastError = err
+            }
+        }
+        throw lastError ?: IOException("Artifact download failed")
+    }
+
+    open suspend fun publishArtifactGist(
+        config: ConnectionConfig,
+        tabId: String,
+        artifactId: String,
+        force: Boolean = false,
+    ): PublishArtifactGistResponse {
+        val json = encodeAgentsTermJson(PublishArtifactGistRequest(force = force))
+        val req = Request.Builder()
+            .url(buildApiUrl(config, "api", "tabs", tabId, "artifacts", artifactId, "publish-gist"))
+            .withAuth(config)
+            .post(json.toRequestBody(jsonMediaType))
+            .build()
+        return executeJson(req)
     }
 
     private suspend fun executeAttachmentDownload(request: Request): ByteArray = suspendCancellableCoroutine { cont ->

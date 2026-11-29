@@ -67,9 +67,11 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
+import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.ui.HtmlArtifactCard
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
@@ -97,6 +99,8 @@ data class ChatWorkspaceActions(
     val onForceInterrupt: ((String?) -> Unit)? = null,
     val onRemoveQueuedMessage: (String) -> Unit = {},
     val onRetryFullAccess: () -> Unit = {},
+    val onOpenArtifact: (HtmlArtifact) -> Unit = {},
+    val onShareArtifact: (HtmlArtifact) -> Unit = {},
 )
 
 private sealed interface ChatFeedItem {
@@ -199,26 +203,48 @@ private sealed interface ChatFeedItem {
         override val contentType: String get() = "assistant_footer"
         override val addMessageGap: Boolean get() = false
     }
+
+    data class ArtifactCard(
+        override val key: String,
+        val artifact: HtmlArtifact,
+        override val addMessageGap: Boolean = false,
+    ) : ChatFeedItem {
+        override val contentType: String get() = "artifact_card"
+    }
 }
 
 private fun buildChatFeedItems(
     tab: TabRecord,
     messages: List<ChatMessage>,
+    tabArtifacts: List<HtmlArtifact>,
     markdownCache: ChatMarkdownCache,
 ): List<ChatFeedItem> {
-    if (messages.isEmpty()) return emptyList()
-    val items = ArrayList<ChatFeedItem>(messages.size * 4)
+    if (messages.isEmpty() && tabArtifacts.isEmpty()) return emptyList()
+    val items = ArrayList<ChatFeedItem>(messages.size * 4 + tabArtifacts.size)
+    val emittedArtifactIds = HashSet<String>()
     messages.forEachIndexed { msgIndex, msg ->
         val addMessageGap = msgIndex > 0
         if (msg.role == "user") {
             items.add(ChatFeedItem.UserMessage(key = "${msg.id}:user", addMessageGap = addMessageGap, message = msg))
         } else {
+            msg.artifacts.forEach { emittedArtifactIds.add(it.id) }
             items.appendAssistantFeedItems(
                 tab = tab,
                 message = msg,
                 addMessageGap = addMessageGap,
                 isLatestMessage = msgIndex == messages.lastIndex,
                 markdownCache = markdownCache,
+            )
+        }
+    }
+    for (artifact in tabArtifacts) {
+        if (emittedArtifactIds.add(artifact.id)) {
+            items.add(
+                ChatFeedItem.ArtifactCard(
+                    key = "tab_artifact:${artifact.id}",
+                    artifact = artifact,
+                    addMessageGap = items.isNotEmpty(),
+                ),
             )
         }
     }
@@ -251,6 +277,14 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
         )
     }
     appendAssistantBodyItems(this, tab, message, isStreaming, markdownCache)
+    for (artifact in message.artifacts) {
+        add(
+            ChatFeedItem.ArtifactCard(
+                key = "${message.id}:artifact:${artifact.id}",
+                artifact = artifact,
+            ),
+        )
+    }
     appendAssistantStatusAndFooter(this, tab, message, isStreaming, isLatestMessage)
 }
 
@@ -266,7 +300,7 @@ private fun appendAssistantBodyItems(
         appendAssistantDisplayBlocks(items, message, displayBlocks, isStreaming, markdownCache)
         return
     }
-    if (!message.thinking.isNullOrBlank()) return
+    if (!message.thinking.isNullOrBlank() || message.artifacts.isNotEmpty()) return
     if (isStreaming) {
         items.add(ChatFeedItem.StreamingActivity(key = "${message.id}:activity", statusDetail = tab.statusDetail))
     } else if (isEmptyAssistantResponse(message)) {
@@ -276,7 +310,10 @@ private fun appendAssistantBodyItems(
 
 private fun isEmptyAssistantResponse(message: ChatMessage): Boolean {
     if (message.status != "complete") return false
-    return message.error.isNullOrBlank() && message.deniedActions.isEmpty() && message.exitCode == null
+    return message.error.isNullOrBlank() &&
+        message.deniedActions.isEmpty() &&
+        message.artifacts.isEmpty() &&
+        message.exitCode == null
 }
 
 internal fun shouldShowAssistantErrorBanner(message: ChatMessage): Boolean {
@@ -383,6 +420,7 @@ fun ChatWorkspace(
     isConnected: Boolean,
     modifier: Modifier = Modifier,
     actions: ChatWorkspaceActions = ChatWorkspaceActions(),
+    artifacts: List<HtmlArtifact> = emptyList(),
     modelLabel: String? = null,
     hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
@@ -407,10 +445,18 @@ fun ChatWorkspace(
         onDispose { markdownCache.cancelAll() }
     }
     val markdownStyle = rememberMarkdownStyle(MaterialTheme.colorScheme.onSurface)
-    val feedItems = remember(messages, tab.status, tab.statusDetail, tab.permissionMode, markdownCache.commitVersion) {
+    val feedItems = remember(
+        messages,
+        artifacts,
+        tab.status,
+        tab.statusDetail,
+        tab.permissionMode,
+        markdownCache.commitVersion,
+    ) {
         buildChatFeedItems(
             tab = tab,
             messages = messages,
+            tabArtifacts = artifacts,
             markdownCache = markdownCache,
         )
     }
@@ -432,6 +478,7 @@ fun ChatWorkspace(
         tabId = tab.id,
         listState = listState,
         messages = messages,
+        artifacts = artifacts,
         feedItemCount = feedItems.size,
         markdownCommitVersion = markdownCache.commitVersion,
     )
@@ -456,7 +503,7 @@ fun ChatWorkspace(
                     start = 16.dp,
                     top = 14.dp,
                     end = 16.dp,
-                    bottom = if (messages.isEmpty()) 14.dp else 0.dp,
+                    bottom = if (messages.isEmpty() && artifacts.isEmpty()) 14.dp else 0.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -482,6 +529,8 @@ fun ChatWorkspace(
                                 tab = tab,
                                 markdownStyle = markdownStyle,
                                 onRetryFullAccess = actions.onRetryFullAccess,
+                                onOpenArtifact = actions.onOpenArtifact,
+                                onShareArtifact = actions.onShareArtifact,
                             )
                         }
                     }
@@ -493,9 +542,9 @@ fun ChatWorkspace(
                 }
             }
 
-            if (isLoading && messages.isEmpty()) {
+            if (isLoading && messages.isEmpty() && artifacts.isEmpty()) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-            } else if (messages.isEmpty()) {
+            } else if (messages.isEmpty() && artifacts.isEmpty()) {
                 EmptyChatState(
                     tab = tab,
                     onPickPrompt = { prompt ->
@@ -708,6 +757,8 @@ private fun ChatFeedItemContent(
     tab: TabRecord,
     markdownStyle: MarkdownStyle,
     onRetryFullAccess: () -> Unit,
+    onOpenArtifact: (HtmlArtifact) -> Unit,
+    onShareArtifact: (HtmlArtifact) -> Unit,
 ) {
     when (item) {
         is ChatFeedItem.UserMessage -> UserMessageBubble(item.message)
@@ -765,6 +816,12 @@ private fun ChatFeedItemContent(
             text = item.text,
             usageSummary = listOfNotNull(item.usageSummary, throughput[item.model]).joinToString(" · ").ifEmpty { null },
             exitCode = item.exitCode,
+        )
+
+        is ChatFeedItem.ArtifactCard -> HtmlArtifactCard(
+            artifact = item.artifact,
+            onOpen = { onOpenArtifact(item.artifact) },
+            onShare = { onShareArtifact(item.artifact) },
         )
     }
 }

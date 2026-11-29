@@ -389,6 +389,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
             },
             onRemoveQueuedMessage = { queuedId -> viewModel.removeQueuedMessage(queuedId) },
             onRetryFullAccess = { viewModel.retryLastUserPromptWithFullAccess() },
+            onOpenArtifact = { artifact -> activeModal = WorkspaceModal.ArtifactViewer(artifact) },
+            onShareArtifact = { artifact -> activeModal = WorkspaceModal.ArtifactShare(artifact) },
             ptySessionProvider = { tabId, palette ->
                 viewModel.ptySessions.getOrCreate(tabId, viewModel.chromeState.value.config, palette)
             },
@@ -426,6 +428,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 chatActions = workspaceChatActions,
                 daemonUpdateActions = daemonUpdateActions,
                 activeMessagesFlow = viewModel.activeMessages,
+                activeArtifactsFlow = viewModel.activeArtifacts,
                 composerAttachments = composerAttachments,
                 activeDraft = activeDraft,
             )
