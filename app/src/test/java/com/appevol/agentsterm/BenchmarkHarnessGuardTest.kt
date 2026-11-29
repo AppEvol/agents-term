@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.ui.MainViewModel
+import com.appevol.agentsterm.ui.applyOfflineBenchmarkEvent
 import com.appevol.agentsterm.ui.loadOfflineBenchmarkState
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,12 +34,20 @@ class BenchmarkHarnessGuardTest {
         )
 
         val viewModel = MainViewModel(app)
-        var threw = false
+        var loadThrew = false
         try {
             viewModel.loadOfflineBenchmarkState(WorkspaceState())
         } catch (_: IllegalStateException) {
-            threw = true
+            loadThrew = true
         }
-        assertTrue("loadOfflineBenchmarkState must reject non-benchmark builds", threw)
+        assertTrue("loadOfflineBenchmarkState must reject non-benchmark builds", loadThrew)
+
+        var eventThrew = false
+        try {
+            viewModel.applyOfflineBenchmarkEvent(WsServerEnvelope(type = "message_delta"))
+        } catch (_: IllegalStateException) {
+            eventThrew = true
+        }
+        assertTrue("applyOfflineBenchmarkEvent must reject non-benchmark builds", eventThrew)
     }
 }

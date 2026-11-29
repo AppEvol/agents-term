@@ -557,7 +557,7 @@ def render_macrobenchmarks_html(
     sections: List[str] = []
     if sampled_rows:
         sections.append(
-            "<h3>UI Frame Timing (Scroll &amp; Tab Switching)</h3>"
+            "<h3>UI Frame Timing (Scroll, Tab Switching &amp; Streaming)</h3>"
             "<div class='table-wrap'><table><thead><tr>"
             "<th>Benchmark</th><th>Metric</th><th class='num'>P50</th><th class='num'>P90</th>"
             "<th class='num'>P95</th><th class='num'>P99</th><th class='num'>P95 vs prev</th>"
