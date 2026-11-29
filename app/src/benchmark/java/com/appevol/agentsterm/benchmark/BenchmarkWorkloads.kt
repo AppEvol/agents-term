@@ -10,6 +10,22 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WsServerEnvelope
+
+/**
+ * Deterministic sequence of synthetic WebSocket envelopes replayed on the repository's 60 ms delta
+ * flush cadence for the offline streaming-reply macrobenchmark.
+ */
+internal data class StreamingReplyPlan(
+    val tabId: String,
+    val messageId: String,
+    val deltaIntervalMs: Long,
+    val tabWorkingEvent: WsServerEnvelope,
+    val messageCreatedEvent: WsServerEnvelope,
+    val deltaEvents: List<WsServerEnvelope>,
+    val messageUpdatedEvent: WsServerEnvelope,
+    val tabIdleEvent: WsServerEnvelope,
+)
 
 /**
  * Deterministic, zero-network chat workspace fixtures for Jetpack Macrobenchmark.
@@ -19,25 +35,35 @@ import com.appevol.agentsterm.data.WorkspaceState
  * JSON inputs, and multi-tab switching across distinct heavy transcripts.
  */
 internal object BenchmarkWorkloads {
+    const val MODE_HEAVY_SCROLL = "heavy_scroll"
+    const val MODE_STREAMING_REPLY = "streaming_reply"
+
     const val TAB_SCROLL_AUDIT_ID = "bench-tab-1"
     const val TAB_DAEMON_REFACTOR_ID = "bench-tab-2"
     const val TAB_CI_PIPELINE_ID = "bench-tab-3"
 
+    const val STREAMING_MESSAGE_ID = "bench-tab-1-stream-reply"
+    const val STREAMING_DELTA_INTERVAL_MS = 60L
+
     private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
+    private const val STREAM_TIMESTAMP_MS = BASE_TIMESTAMP_MS + 120_000L
+
+    private fun scrollAuditTab(): TabRecord =
+        TabRecord(
+            id = TAB_SCROLL_AUDIT_ID,
+            title = "Scroll Audit",
+            agent = "agy",
+            cwd = "/workspace/agents-term",
+            model = "gemini-4-neon-high",
+            status = "idle",
+            createdAt = BASE_TIMESTAMP_MS,
+            updatedAt = BASE_TIMESTAMP_MS + 60_000L,
+        )
 
     fun heavyWorkspace(): WorkspaceState {
         val tabs =
             listOf(
-                TabRecord(
-                    id = TAB_SCROLL_AUDIT_ID,
-                    title = "Scroll Audit",
-                    agent = "agy",
-                    cwd = "/workspace/agents-term",
-                    model = "gemini-4-neon-high",
-                    status = "idle",
-                    createdAt = BASE_TIMESTAMP_MS,
-                    updatedAt = BASE_TIMESTAMP_MS + 60_000L,
-                ),
+                scrollAuditTab(),
                 TabRecord(
                     id = TAB_DAEMON_REFACTOR_ID,
                     title = "Daemon Refactor",
@@ -91,6 +117,208 @@ internal object BenchmarkWorkloads {
                     TAB_CI_PIPELINE_ID to buildCiPipelineTranscript(TAB_CI_PIPELINE_ID),
                 ),
         )
+    }
+
+    /**
+     * Seeds [heavyWorkspace] with an additional user turn at the tail of [TAB_SCROLL_AUDIT_ID] so
+     * live streaming deltas rebuild a realistic multi-message feed in `buildChatFeedItems`.
+     */
+    fun streamingWorkspace(): WorkspaceState {
+        val base = heavyWorkspace()
+        val existing = base.messagesByTab[TAB_SCROLL_AUDIT_ID].orEmpty()
+        val prompt =
+            ChatMessage(
+                id = "$TAB_SCROLL_AUDIT_ID-u-stream",
+                tabId = TAB_SCROLL_AUDIT_ID,
+                role = "user",
+                text =
+                    "Stream a live frame-timing audit covering `buildChatFeedItems`, `ChatMarkdownCache`, " +
+                        "`StreamingMarkdownState`, and a reference Kotlin streaming patch.",
+                createdAt = STREAM_TIMESTAMP_MS - 1_000L,
+                updatedAt = STREAM_TIMESTAMP_MS - 1_000L,
+            )
+        return base.copy(
+            messagesByTab = base.messagesByTab + (TAB_SCROLL_AUDIT_ID to (existing + prompt)),
+        )
+    }
+
+    /**
+     * Builds a deterministic 60 ms-batched streaming reply sequence (`tab_updated` ->
+     * `message_created` -> `message_delta` chunks across thinking, completed paragraphs, inline
+     * code spans, a bullet/task list, and a growing open fenced code block -> `message_updated`
+     * complete -> `tab_updated` idle).
+     */
+    fun streamingReplyPlan(): StreamingReplyPlan {
+        val baseTab = scrollAuditTab()
+        val thinkingChunks =
+            listOf(
+                "Collecting frame timeline across seeded history (`buildChatFeedItems`, `ChatMarkdownCache`, `LazyColumn`). ",
+                "Tracing 60 ms delta flushes through `AsyncMarkdownSession` and `ChatAutoScrollState`.",
+            )
+        val textChunks = buildStreamingTextChunks()
+        val deltaEvents = buildStreamingDeltaEvents(thinkingChunks, textChunks)
+        val durationMs = deltaEvents.size * STREAMING_DELTA_INTERVAL_MS
+        val initialMessage = streamingInitialMessage()
+        val fullText = textChunks.joinToString("")
+        val completedMessage =
+            initialMessage.copy(
+                text = fullText,
+                thinking = thinkingChunks.joinToString(""),
+                segments = listOf(MessageSegment(type = "text", text = fullText)),
+                status = "complete",
+                usage =
+                    UsageStats(
+                        inputTokens = 18_420L,
+                        outputTokens = 1_640L,
+                        durationMs = durationMs,
+                    ),
+                updatedAt = STREAM_TIMESTAMP_MS + durationMs,
+            )
+        return StreamingReplyPlan(
+            tabId = TAB_SCROLL_AUDIT_ID,
+            messageId = STREAMING_MESSAGE_ID,
+            deltaIntervalMs = STREAMING_DELTA_INTERVAL_MS,
+            tabWorkingEvent =
+                tabStatusEvent(
+                    baseTab,
+                    status = "working",
+                    detail = "Streaming frame audit…",
+                    atMs = STREAM_TIMESTAMP_MS,
+                ),
+            messageCreatedEvent =
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = TAB_SCROLL_AUDIT_ID,
+                    message = initialMessage,
+                ),
+            deltaEvents = deltaEvents,
+            messageUpdatedEvent =
+                WsServerEnvelope(
+                    type = "message_updated",
+                    tabId = TAB_SCROLL_AUDIT_ID,
+                    message = completedMessage,
+                ),
+            tabIdleEvent =
+                tabStatusEvent(
+                    baseTab,
+                    status = "idle",
+                    detail = null,
+                    atMs = STREAM_TIMESTAMP_MS + durationMs,
+                ),
+        )
+    }
+
+    private fun streamingInitialMessage(): ChatMessage =
+        ChatMessage(
+            id = STREAMING_MESSAGE_ID,
+            tabId = TAB_SCROLL_AUDIT_ID,
+            role = "assistant",
+            text = "",
+            status = "streaming",
+            model = "gemini-4-neon-high",
+            createdAt = STREAM_TIMESTAMP_MS,
+            updatedAt = STREAM_TIMESTAMP_MS,
+        )
+
+    private fun tabStatusEvent(
+        baseTab: TabRecord,
+        status: String,
+        detail: String?,
+        atMs: Long,
+    ): WsServerEnvelope =
+        WsServerEnvelope(
+            type = "tab_updated",
+            tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
+        )
+
+    private fun buildStreamingDeltaEvents(
+        thinkingChunks: List<String>,
+        textChunks: List<String>,
+    ): List<WsServerEnvelope> = buildList {
+        for (chunk in thinkingChunks) {
+            add(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = TAB_SCROLL_AUDIT_ID,
+                    messageId = STREAMING_MESSAGE_ID,
+                    thinkingDelta = chunk,
+                ),
+            )
+        }
+        for (chunk in textChunks) {
+            add(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = TAB_SCROLL_AUDIT_ID,
+                    messageId = STREAMING_MESSAGE_ID,
+                    textDelta = chunk,
+                ),
+            )
+        }
+    }
+
+    private fun buildStreamingTextChunks(): List<String> = buildList {
+        // Completed heading + dense inline-code paragraphs crossing multiple block boundaries.
+        add("## Live Streaming Frame Audit\n\n")
+        add("Inspecting `ChatScreen.kt`, `ChatAutoScrollState.kt`, and `AsyncMarkdownParser.kt` ")
+        add(
+            "while deltas arrive on the repository's **60 ms** `PendingDeltaBuffer` flush cadence. ",
+        )
+        add("Every flush emits a fresh `activeMessages` list to `ChatWorkspace`.\n\n")
+        add(
+            "During active streaming, `buildChatFeedItems` iterates over the full seeded transcript ",
+        )
+        add("(`12` historical messages plus the live reply) and resolves cached blocks through ")
+        add("`ChatMarkdownCache.displayBlocksFor` and `StreamingMarkdownState`. ")
+        add(
+            "Completed paragraphs freeze once a trailing newline lands, keeping *incremental parses* bounded.\n\n",
+        )
+        add("Inline rendering hits `buildInlineText`, `InlineTextCache`, `CodeChipCache`, and ")
+        add(
+            "`VirtualizedMarkdownBlock` while `LazyColumn` pins the viewport via `ChatAutoScrollState`. ",
+        )
+        add(
+            "See [Jetpack Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) ",
+        )
+        add("for `FrameTimingMetric` P50/P90/P95/P99 interpretation.\n\n")
+
+        // Incremental bullet & task list items with inline code spans.
+        add("### Streaming Pipeline Checklist\n\n")
+        for (item in 1..16) {
+            val marker = if (item % 4 == 0) "[ ]" else "[x]"
+            add(
+                "- $marker Check #$item: verify `FeedSlice$item`, `InlineTextCache`, and " +
+                    "`scrollToItem(sentinelIndex)` stay within the 16.6 ms budget for `chunk_$item`\n",
+            )
+        }
+        add("\n")
+
+        // Transition prose + growing open fenced Kotlin code block (exercises O(1) open-fence fast
+        // path).
+        add("### Streaming Boundary Prototype\n\n")
+        add("Below is a candidate streaming feed helper that keeps `frozenPrefix` items untouched ")
+        add("while appending live tail blocks for `StreamingMarkdownState`:\n\n")
+        add("```kotlin\n")
+        add("internal class StreamingFeedSnapshot(\n")
+        add("    val frozenPrefix: List<String>,\n")
+        add("    val liveTail: List<String>,\n")
+        add(") {\n")
+        add("    val totalCount: Int get() = frozenPrefix.size + liveTail.size\n\n")
+        for (line in 1..20) {
+            add(
+                "    fun evaluateChunk$line(deltaChars: Int, blockCount: Int): Int = " +
+                    "(deltaChars * $line + blockCount).coerceAtLeast(0)\n",
+            )
+        }
+        add("}\n")
+        add("```\n\n")
+
+        // Concluding summary paragraph with deterministic completion text.
+        add(
+            "All 60 ms-batched paragraphs, bullet lists, inline code spans, and open fenced code lines ",
+        )
+        add("finished streaming cleanly across the seeded multi-message chat history. ")
+        add("Streaming frame audit complete.")
     }
 
     private fun buildScrollAuditTranscript(tabId: String): List<ChatMessage> = buildList {
