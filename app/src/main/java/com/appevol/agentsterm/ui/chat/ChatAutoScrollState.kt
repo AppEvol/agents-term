@@ -45,11 +45,14 @@ internal fun packScrollSnapshot(
 
 internal fun unpackScrollIndex(packed: Long): Int = (packed and SCROLL_INDEX_MASK).toInt()
 
-internal fun unpackScrollOffset(packed: Long): Int = ((packed ushr SCROLL_OFFSET_SHIFT) and SCROLL_OFFSET_MASK).toInt()
+internal fun unpackScrollOffset(packed: Long): Int =
+    ((packed ushr SCROLL_OFFSET_SHIFT) and SCROLL_OFFSET_MASK).toInt()
 
-internal fun unpackCanScrollForward(packed: Long): Boolean = (packed and SCROLL_CAN_FORWARD_BIT) != 0L
+internal fun unpackCanScrollForward(packed: Long): Boolean =
+    (packed and SCROLL_CAN_FORWARD_BIT) != 0L
 
-internal fun unpackIsScrollInProgress(packed: Long): Boolean = (packed and SCROLL_IN_PROGRESS_BIT) != 0L
+internal fun unpackIsScrollInProgress(packed: Long): Boolean =
+    (packed and SCROLL_IN_PROGRESS_BIT) != 0L
 
 private data class ChatAutoScrollSignal(
     val messageCount: Int,
@@ -82,15 +85,16 @@ internal class ChatAutoScrollState(
     var isProgrammaticScroll by mutableStateOf(false)
     var sendGeneration by mutableIntStateOf(0)
 
-    val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
-        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            // Dragging downward (available.y > 0) scrolls up toward earlier messages.
-            if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                autoScrollPinned = false
+    val nestedScrollConnection: NestedScrollConnection =
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Dragging downward (available.y > 0) scrolls up toward earlier messages.
+                if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                    autoScrollPinned = false
+                }
+                return Offset.Zero
             }
-            return Offset.Zero
         }
-    }
 
     val showScrollToBottom: Boolean by derivedStateOf {
         val messages = latestMessages()
@@ -138,14 +142,15 @@ internal fun rememberChatAutoScrollState(
     val latestMessages by rememberUpdatedState(messages)
     val latestFeedItemCount by rememberUpdatedState(feedItemCount)
 
-    val scrollState = remember(tabId, listState, scope) {
-        ChatAutoScrollState(
-            listState = listState,
-            scope = scope,
-            latestFeedItemCount = { latestFeedItemCount },
-            latestMessages = { latestMessages },
-        )
-    }
+    val scrollState =
+        remember(tabId, listState, scope) {
+            ChatAutoScrollState(
+                listState = listState,
+                scope = scope,
+                latestFeedItemCount = { latestFeedItemCount },
+                latestMessages = { latestMessages },
+            )
+        }
 
     // Track manual scrolls (including non-touch scrolls) to pause/resume auto-scroll.
     LaunchedEffect(tabId, listState, scrollState) {
@@ -158,46 +163,47 @@ internal fun rememberChatAutoScrollState(
                 canScrollForward = listState.canScrollForward,
                 isScrollInProgress = listState.isScrollInProgress,
             )
-        }.collect { packed ->
-            val index = unpackScrollIndex(packed)
-            val offset = unpackScrollOffset(packed)
-            val canScrollForward = unpackCanScrollForward(packed)
-            val isScrollInProgress = unpackIsScrollInProgress(packed)
-            val movedBackward = index < prevIndex ||
-                (index == prevIndex && offset < prevOffset)
-            if (!scrollState.isProgrammaticScroll) {
-                if (!canScrollForward && !isScrollInProgress) {
-                    scrollState.autoScrollPinned = true
-                } else if (canScrollForward && movedBackward) {
-                    scrollState.autoScrollPinned = false
-                }
-            }
-            prevIndex = index
-            prevOffset = offset
         }
+            .collect { packed ->
+                val index = unpackScrollIndex(packed)
+                val offset = unpackScrollOffset(packed)
+                val canScrollForward = unpackCanScrollForward(packed)
+                val isScrollInProgress = unpackIsScrollInProgress(packed)
+                val movedBackward = index < prevIndex || (index == prevIndex && offset < prevOffset)
+                if (!scrollState.isProgrammaticScroll) {
+                    if (!canScrollForward && !isScrollInProgress) {
+                        scrollState.autoScrollPinned = true
+                    } else if (canScrollForward && movedBackward) {
+                        scrollState.autoScrollPinned = false
+                    }
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
     }
 
     // Auto-scroll to the bottom sentinel when pinned and new messages or streaming deltas arrive.
     val lastMessage = messages.lastOrNull()
-    val autoScrollSignal = ChatAutoScrollSignal(
-        messageCount = messages.size,
-        feedItemCount = feedItemCount,
-        markdownCommitVersion = markdownCommitVersion,
-        lastMessageId = lastMessage?.id,
-        lastTextLength = lastMessage?.text?.length ?: 0,
-        lastThinkingLength = lastMessage?.thinking?.length ?: 0,
-        lastToolCount = lastMessage?.toolCalls?.size ?: 0,
-        lastToolStatus = lastMessage?.toolCalls?.lastOrNull()?.status,
-        lastSegmentCount = lastMessage?.segments?.size ?: 0,
-        lastSegmentTextLength = lastMessage?.segments?.lastOrNull()?.text?.length ?: 0,
-        lastStatus = lastMessage?.status,
-        lastExitCode = lastMessage?.exitCode,
-        hasError = !lastMessage?.error.isNullOrBlank(),
-        deniedActionCount = lastMessage?.deniedActions?.size ?: 0,
-        lastArtifactCount = lastMessage?.artifacts?.size ?: 0,
-        tabArtifactCount = artifacts.size,
-        sendGeneration = scrollState.sendGeneration,
-    )
+    val autoScrollSignal =
+        ChatAutoScrollSignal(
+            messageCount = messages.size,
+            feedItemCount = feedItemCount,
+            markdownCommitVersion = markdownCommitVersion,
+            lastMessageId = lastMessage?.id,
+            lastTextLength = lastMessage?.text?.length ?: 0,
+            lastThinkingLength = lastMessage?.thinking?.length ?: 0,
+            lastToolCount = lastMessage?.toolCalls?.size ?: 0,
+            lastToolStatus = lastMessage?.toolCalls?.lastOrNull()?.status,
+            lastSegmentCount = lastMessage?.segments?.size ?: 0,
+            lastSegmentTextLength = lastMessage?.segments?.lastOrNull()?.text?.length ?: 0,
+            lastStatus = lastMessage?.status,
+            lastExitCode = lastMessage?.exitCode,
+            hasError = !lastMessage?.error.isNullOrBlank(),
+            deniedActionCount = lastMessage?.deniedActions?.size ?: 0,
+            lastArtifactCount = lastMessage?.artifacts?.size ?: 0,
+            tabArtifactCount = artifacts.size,
+            sendGeneration = scrollState.sendGeneration,
+        )
     LaunchedEffect(tabId, autoScrollSignal) {
         if (feedItemCount == 0 || !scrollState.autoScrollPinned) return@LaunchedEffect
         if (listState.isScrollInProgress) {

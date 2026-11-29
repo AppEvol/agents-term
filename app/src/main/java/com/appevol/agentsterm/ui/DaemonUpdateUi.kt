@@ -68,7 +68,12 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 
 @Composable
 internal fun formatUpdatePhaseLabel(status: DaemonUpdateStatus): String {
-    status.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    status.detail
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let {
+            return it
+        }
     return when (status.state) {
         "checking" -> stringResource(R.string.status_daemon_update_checking)
 
@@ -83,10 +88,11 @@ internal fun formatUpdatePhaseLabel(status: DaemonUpdateStatus): String {
             pluralStringResource(R.plurals.status_daemon_update_pending_restart, count, count)
         }
 
-        "error" -> stringResource(
-            R.string.status_daemon_update_error_prefix,
-            status.error?.ifBlank { null } ?: "Unknown error",
-        )
+        "error" ->
+            stringResource(
+                R.string.status_daemon_update_error_prefix,
+                status.error?.ifBlank { null } ?: "Unknown error",
+            )
 
         else -> stringResource(R.string.status_daemon_update_checking)
     }
@@ -103,74 +109,85 @@ fun DaemonUpdateStatusBanner(
     onOpenSshSetup: () -> Unit,
     onDismissError: () -> Unit,
 ) {
-    val errorText = localError?.takeIf { it.isNotBlank() }
-        ?: status?.takeIf { it.isError }?.error?.takeIf { it.isNotBlank() }
-        ?: status?.takeIf { it.isError }?.detail?.takeIf { it.isNotBlank() }
+    val errorText =
+        localError?.takeIf { it.isNotBlank() }
+            ?: status?.takeIf { it.isError }?.error?.takeIf { it.isNotBlank() }
+            ?: status?.takeIf { it.isError }?.detail?.takeIf { it.isNotBlank() }
     val isPending = status?.isPendingRestart == true && errorText == null
-    val isInProgress = (status?.isCheckingOrApplying == true || status?.isRestarting == true || isSubmitting) &&
-        errorText == null &&
-        !isPending
+    val isInProgress =
+        (status?.isCheckingOrApplying == true || status?.isRestarting == true || isSubmitting) &&
+            errorText == null &&
+            !isPending
 
     if (!isInProgress && !isPending && errorText == null) return
 
-    val bgColor = when {
-        errorText != null -> MaterialTheme.colorScheme.errorContainer
-        isPending -> AppTheme.colors.warning.copy(alpha = 0.2f)
-        else -> MaterialTheme.colorScheme.primaryContainer
-    }
-    val contentColor = when {
-        errorText != null -> MaterialTheme.colorScheme.onErrorContainer
-        isPending -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.onPrimaryContainer
-    }
+    val bgColor =
+        when {
+            errorText != null -> MaterialTheme.colorScheme.errorContainer
+            isPending -> AppTheme.colors.warning.copy(alpha = 0.2f)
+            else -> MaterialTheme.colorScheme.primaryContainer
+        }
+    val contentColor =
+        when {
+            errorText != null -> MaterialTheme.colorScheme.onErrorContainer
+            isPending -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onPrimaryContainer
+        }
 
     Surface(
         color = bgColor,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("daemon_update_status_banner"),
+        modifier = Modifier.fillMaxWidth().testTag("daemon_update_status_banner"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when {
-                isInProgress -> CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor,
-                )
+                isInProgress ->
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = contentColor,
+                    )
 
-                errorText != null -> Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(16.dp),
-                )
+                errorText != null ->
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(16.dp),
+                    )
 
-                else -> Icon(
-                    imageVector = Icons.Rounded.Warning,
-                    contentDescription = null,
-                    tint = AppTheme.colors.warning,
-                    modifier = Modifier.size(16.dp),
-                )
+                else ->
+                    Icon(
+                        imageVector = Icons.Rounded.Warning,
+                        contentDescription = null,
+                        tint = AppTheme.colors.warning,
+                        modifier = Modifier.size(16.dp),
+                    )
             }
 
-            val message = when {
-                errorText != null -> stringResource(R.string.status_daemon_update_error_prefix, errorText)
+            val message =
+                when {
+                    errorText != null ->
+                        stringResource(R.string.status_daemon_update_error_prefix, errorText)
 
-                isPending -> {
-                    val count = status.effectiveActiveTurnCount.coerceAtLeast(1)
-                    pluralStringResource(R.plurals.status_daemon_update_pending_restart, count, count)
+                    isPending -> {
+                        val count = status.effectiveActiveTurnCount.coerceAtLeast(1)
+                        pluralStringResource(
+                            R.plurals.status_daemon_update_pending_restart,
+                            count,
+                            count,
+                        )
+                    }
+
+                    status != null -> formatUpdatePhaseLabel(status)
+
+                    else -> stringResource(R.string.status_daemon_update_checking)
                 }
-
-                status != null -> formatUpdatePhaseLabel(status)
-
-                else -> stringResource(R.string.status_daemon_update_checking)
-            }
 
             Text(
                 text = message,
@@ -209,9 +226,7 @@ fun DaemonUpdateStatusBanner(
                 }
                 IconButton(
                     onClick = onDismissError,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .testTag("banner_dismiss_update_error_button"),
+                    modifier = Modifier.size(30.dp).testTag("banner_dismiss_update_error_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -233,14 +248,12 @@ internal fun DaemonAutoRollbackBanner(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("daemon_auto_rollback_banner"),
+        modifier = Modifier.fillMaxWidth().testTag("daemon_auto_rollback_banner"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -266,9 +279,7 @@ internal fun DaemonAutoRollbackBanner(
             }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier
-                    .size(32.dp)
-                    .testTag("banner_dismiss_auto_rollback_button"),
+                modifier = Modifier.size(32.dp).testTag("banner_dismiss_auto_rollback_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -290,14 +301,10 @@ internal fun DaemonBreakglassRecoveryBanner(
     val command = remember(daemonPort) { displayBreakglassRollbackCommand(daemonPort) }
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("daemon_breakglass_recovery_banner"),
+        modifier = Modifier.fillMaxWidth().testTag("daemon_breakglass_recovery_banner"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
@@ -420,20 +427,22 @@ internal fun RollbackConfirmDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(
-                        R.string.dialog_rollback_body,
-                        previousBuildHashShort ?: "saved backup",
-                    ),
+                    text =
+                        stringResource(
+                            R.string.dialog_rollback_body,
+                            previousBuildHashShort ?: "saved backup",
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (workingTabCount > 0) {
                     Text(
-                        text = pluralStringResource(
-                            R.plurals.dialog_rollback_active_warning,
-                            workingTabCount,
-                            workingTabCount,
-                        ),
+                        text =
+                            pluralStringResource(
+                                R.plurals.dialog_rollback_active_warning,
+                                workingTabCount,
+                                workingTabCount,
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = AppTheme.colors.warning,
                         fontWeight = FontWeight.Medium,
@@ -473,12 +482,14 @@ internal fun BreakglassSshRollbackDialog(
     onCopyCommand: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val host = remember(sshProfile, connectionConfig) {
-        sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
-    }
-    val daemonPort = remember(sshProfile, connectionConfig) {
-        if (connectionConfig.port in 1..65535) connectionConfig.port else sshProfile.daemonPort
-    }
+    val host =
+        remember(sshProfile, connectionConfig) {
+            sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
+        }
+    val daemonPort =
+        remember(sshProfile, connectionConfig) {
+            if (connectionConfig.port in 1..65535) connectionConfig.port else sshProfile.daemonPort
+        }
     val command = remember(daemonPort) { displayBreakglassRollbackCommand(daemonPort) }
     var username by remember(sshProfile) { mutableStateOf(sshProfile.username) }
     var password by remember { mutableStateOf("") }
@@ -487,22 +498,24 @@ internal fun BreakglassSshRollbackDialog(
     val needsPassword = sshProfile.authMethod == SshAuthMethod.PASSWORD
     val needsPrivateKey = sshProfile.authMethod == SshAuthMethod.PRIVATE_KEY
 
-    fun buildConfig(): SshBootstrapConfig = SshBootstrapConfig(
-        host = host,
-        sshPort = sshProfile.sshPort,
-        username = username.trim(),
-        authMethod = sshProfile.authMethod,
-        password = password,
-        privateKey = privateKey,
-        passphrase = passphrase,
-        daemonPort = daemonPort,
-    )
+    fun buildConfig(): SshBootstrapConfig =
+        SshBootstrapConfig(
+            host = host,
+            sshPort = sshProfile.sshPort,
+            username = username.trim(),
+            authMethod = sshProfile.authMethod,
+            password = password,
+            privateKey = privateKey,
+            passphrase = passphrase,
+            daemonPort = daemonPort,
+        )
 
-    val canRun = !sshRollbackState.isRunning &&
-        host.isNotBlank() &&
-        username.trim().isNotBlank() &&
-        (!needsPassword || password.isNotEmpty()) &&
-        (!needsPrivateKey || privateKey.isNotBlank())
+    val canRun =
+        !sshRollbackState.isRunning &&
+            host.isNotBlank() &&
+            username.trim().isNotBlank() &&
+            (!needsPassword || password.isNotEmpty()) &&
+            (!needsPrivateKey || privateKey.isNotBlank())
 
     LaunchedEffect(sshRollbackState.succeeded) {
         if (sshRollbackState.succeeded) {
@@ -520,9 +533,7 @@ internal fun BreakglassSshRollbackDialog(
         },
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -544,23 +555,23 @@ internal fun BreakglassSshRollbackDialog(
                     ) {
                         Text(
                             text = command,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontSize = 11.sp,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("breakglass_command_text"),
+                            style =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.sp,
+                                ),
+                            modifier = Modifier.weight(1f).testTag("breakglass_command_text"),
                         )
                         IconButton(
                             onClick = { onCopyCommand(command) },
-                            modifier = Modifier
-                                .size(30.dp)
-                                .testTag("breakglass_dialog_copy_command_button"),
+                            modifier =
+                                Modifier.size(30.dp)
+                                    .testTag("breakglass_dialog_copy_command_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = stringResource(R.string.action_copy_rollback_command),
+                                contentDescription =
+                                    stringResource(R.string.action_copy_rollback_command),
                                 modifier = Modifier.size(16.dp),
                             )
                         }
@@ -574,9 +585,7 @@ internal fun BreakglassSshRollbackDialog(
                         label = { Text(stringResource(R.string.ssh_username_label)) },
                         singleLine = true,
                         enabled = !sshRollbackState.isRunning,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("breakglass_ssh_username_input"),
+                        modifier = Modifier.fillMaxWidth().testTag("breakglass_ssh_username_input"),
                     )
                 }
                 if (needsPassword) {
@@ -587,9 +596,7 @@ internal fun BreakglassSshRollbackDialog(
                         singleLine = true,
                         enabled = !sshRollbackState.isRunning,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("breakglass_ssh_password_input"),
+                        modifier = Modifier.fillMaxWidth().testTag("breakglass_ssh_password_input"),
                     )
                 } else if (needsPrivateKey) {
                     ThemedTextField(
@@ -599,9 +606,8 @@ internal fun BreakglassSshRollbackDialog(
                         minLines = 2,
                         maxLines = 4,
                         enabled = !sshRollbackState.isRunning,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("breakglass_ssh_private_key_input"),
+                        modifier =
+                            Modifier.fillMaxWidth().testTag("breakglass_ssh_private_key_input"),
                     )
                     ThemedTextField(
                         value = passphrase,
@@ -619,7 +625,10 @@ internal fun BreakglassSshRollbackDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
                         Text(
                             text = "Running breakglass rollback on $host…",
                             style = MaterialTheme.typography.labelSmall,
@@ -638,25 +647,26 @@ internal fun BreakglassSshRollbackDialog(
 
                 if (sshRollbackState.logs.isNotEmpty()) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 150.dp)
-                            .verticalScroll(rememberScrollState())
-                            .background(
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                shape = themedCorner(8.dp),
-                            )
-                            .padding(8.dp),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .heightIn(max = 150.dp)
+                                .verticalScroll(rememberScrollState())
+                                .background(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = themedCorner(8.dp),
+                                )
+                                .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         for (line in sshRollbackState.logs) {
                             Text(
                                 text = line,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
-                                ),
+                                style =
+                                    MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                    ),
                             )
                         }
                     }
@@ -717,9 +727,7 @@ internal fun DaemonSelfUpdateSettingsSection(
         Surface(
             shape = themedCorner(12.dp),
             color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_auto_rollback_card"),
+            modifier = Modifier.fillMaxWidth().testTag("settings_auto_rollback_card"),
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -751,24 +759,25 @@ internal fun DaemonSelfUpdateSettingsSection(
         }
     }
 
-    val errorText = updateUiState.localError?.takeIf { it.isNotBlank() }
-        ?: updateStatus?.takeIf { it.isError }?.error?.takeIf { it.isNotBlank() }
-        ?: updateStatus?.takeIf { it.isError }?.detail?.takeIf { it.isNotBlank() }
-    val hideTimedOutRestart = updateUiState.reconnectTimedOutAfterUpdate && updateStatus?.isRestarting == true
+    val errorText =
+        updateUiState.localError?.takeIf { it.isNotBlank() }
+            ?: updateStatus?.takeIf { it.isError }?.error?.takeIf { it.isNotBlank() }
+            ?: updateStatus?.takeIf { it.isError }?.detail?.takeIf { it.isNotBlank() }
+    val hideTimedOutRestart =
+        updateUiState.reconnectTimedOutAfterUpdate && updateStatus?.isRestarting == true
     val hasActiveStatus = updateStatus?.isActiveOverlay == true && !hideTimedOutRestart
     val showLiveStatus = hasActiveStatus || updateUiState.isSubmitting || errorText != null
     if (showLiveStatus) {
         Surface(
             shape = themedCorner(12.dp),
-            color = if (errorText != null) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
+            color =
+                if (errorText != null) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_daemon_update_status_card"),
+            modifier = Modifier.fillMaxWidth().testTag("settings_daemon_update_status_card"),
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -779,39 +788,51 @@ internal fun DaemonSelfUpdateSettingsSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (errorText == null && updateStatus?.isPendingRestart != true) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
                     } else {
                         Icon(
-                            imageVector = if (errorText != null) Icons.Rounded.ErrorOutline else Icons.Rounded.Warning,
+                            imageVector =
+                                if (errorText != null) Icons.Rounded.ErrorOutline
+                                else Icons.Rounded.Warning,
                             contentDescription = null,
-                            tint = if (errorText != null) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                AppTheme.colors.warning
-                            },
+                            tint =
+                                if (errorText != null) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    AppTheme.colors.warning
+                                },
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    val statusMsg = when {
-                        errorText != null -> errorText
+                    val statusMsg =
+                        when {
+                            errorText != null -> errorText
 
-                        updateStatus?.isPendingRestart == true -> {
-                            val count = updateStatus.effectiveActiveTurnCount.coerceAtLeast(1)
-                            pluralStringResource(R.plurals.status_daemon_update_pending_restart, count, count)
+                            updateStatus?.isPendingRestart == true -> {
+                                val count = updateStatus.effectiveActiveTurnCount.coerceAtLeast(1)
+                                pluralStringResource(
+                                    R.plurals.status_daemon_update_pending_restart,
+                                    count,
+                                    count,
+                                )
+                            }
+
+                            updateStatus != null -> formatUpdatePhaseLabel(updateStatus)
+
+                            else -> stringResource(R.string.status_daemon_update_checking)
                         }
-
-                        updateStatus != null -> formatUpdatePhaseLabel(updateStatus)
-
-                        else -> stringResource(R.string.status_daemon_update_checking)
-                    }
                     Text(
                         text = statusMsg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (errorText != null) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        color =
+                            if (errorText != null) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -839,7 +860,11 @@ internal fun DaemonSelfUpdateSettingsSection(
                             shape = themedCorner(10.dp),
                             modifier = Modifier.testTag("settings_retry_update_button"),
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.action_retry))
                         }
@@ -858,17 +883,21 @@ internal fun DaemonSelfUpdateSettingsSection(
     if (daemonCompat.isOutdated) {
         SettingsOutdatedOrMismatchCard(
             daemonCompat = daemonCompat,
-            enabled = !updateUiState.isSubmitting && updateStatus?.isCheckingOrApplying != true && updateStatus?.isRestarting != true,
+            enabled =
+                !updateUiState.isSubmitting &&
+                    updateStatus?.isCheckingOrApplying != true &&
+                    updateStatus?.isRestarting != true,
             onUpdate = onStartSelfUpdate,
         )
     } else if (isConnected) {
         ThemedOutlinedButton(
             onClick = onStartSelfUpdate,
-            enabled = !updateUiState.isSubmitting && updateStatus?.isCheckingOrApplying != true && updateStatus?.isRestarting != true,
+            enabled =
+                !updateUiState.isSubmitting &&
+                    updateStatus?.isCheckingOrApplying != true &&
+                    updateStatus?.isRestarting != true,
             shape = themedCorner(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_manual_update_daemon_button"),
+            modifier = Modifier.fillMaxWidth().testTag("settings_manual_update_daemon_button"),
         ) {
             Icon(
                 imageVector = Icons.Rounded.SystemUpdateAlt,
@@ -880,18 +909,18 @@ internal fun DaemonSelfUpdateSettingsSection(
         }
     }
 
-    val rollbackAvailable = daemonCompat.rollbackAvailable || updateStatus?.rollbackAvailable == true
-    val prevShort = daemonCompat.shortPreviousBuildHash
-        ?: updateStatus?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
+    val rollbackAvailable =
+        daemonCompat.rollbackAvailable || updateStatus?.rollbackAvailable == true
+    val prevShort =
+        daemonCompat.shortPreviousBuildHash
+            ?: updateStatus?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
     if (isConnected && rollbackAvailable) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ThemedOutlinedButton(
                 onClick = onRequestRollback,
                 enabled = !updateUiState.isSubmitting && updateStatus?.isRestarting != true,
                 shape = themedCorner(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_revert_daemon_button"),
+                modifier = Modifier.fillMaxWidth().testTag("settings_revert_daemon_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.History,
@@ -917,9 +946,7 @@ internal fun DaemonSelfUpdateSettingsSection(
         Surface(
             shape = themedCorner(12.dp),
             color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_breakglass_card"),
+            modifier = Modifier.fillMaxWidth().testTag("settings_breakglass_card"),
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
@@ -964,9 +991,7 @@ private fun SettingsOutdatedOrMismatchCard(
         shape = themedCorner(12.dp),
         color = AppTheme.colors.warning.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.45f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_outdated_daemon_card"),
+        modifier = Modifier.fillMaxWidth().testTag("settings_outdated_daemon_card"),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -989,13 +1014,15 @@ private fun SettingsOutdatedOrMismatchCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            val targetLabel = daemonCompat.expectedReleaseTag.ifBlank { daemonCompat.appVersionLabel }
+            val targetLabel =
+                daemonCompat.expectedReleaseTag.ifBlank { daemonCompat.appVersionLabel }
             Text(
-                text = stringResource(
-                    R.string.settings_daemon_self_update_body,
-                    daemonCompat.daemonVersionLabel,
-                    targetLabel,
-                ),
+                text =
+                    stringResource(
+                        R.string.settings_daemon_self_update_body,
+                        daemonCompat.daemonVersionLabel,
+                        targetLabel,
+                    ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1003,9 +1030,7 @@ private fun SettingsOutdatedOrMismatchCard(
                 onClick = onUpdate,
                 enabled = enabled,
                 shape = themedCorner(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_update_daemon_button"),
+                modifier = Modifier.fillMaxWidth().testTag("settings_update_daemon_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SystemUpdateAlt,
@@ -1030,13 +1055,15 @@ internal fun buildAutoBreakglassRollbackConfig(
     connectionConfig: ConnectionConfig,
 ): SshBootstrapConfig? {
     val host = sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
-    if (host.isBlank() ||
-        sshProfile.username.isBlank() ||
-        sshProfile.authMethod != SshAuthMethod.TAILSCALE_SSH
+    if (
+        host.isBlank() ||
+            sshProfile.username.isBlank() ||
+            sshProfile.authMethod != SshAuthMethod.TAILSCALE_SSH
     ) {
         return null
     }
-    val port = if (connectionConfig.port in 1..65535) connectionConfig.port else sshProfile.daemonPort
+    val port =
+        if (connectionConfig.port in 1..65535) connectionConfig.port else sshProfile.daemonPort
     return SshBootstrapConfig(
         host = host,
         sshPort = sshProfile.sshPort,
@@ -1073,9 +1100,9 @@ internal fun DaemonUpdateDialogs(
 
         DaemonUpdateDialog.FORCE_RESTART -> {
             val workingTabCount = workspaceState.tabs.count { it.status == "working" }
-            val activeCount = workspaceState.daemonUpdateStatus?.effectiveActiveTurnCount
-                ?.takeIf { it > 0 }
-                ?: workingTabCount.coerceAtLeast(1)
+            val activeCount =
+                workspaceState.daemonUpdateStatus?.effectiveActiveTurnCount?.takeIf { it > 0 }
+                    ?: workingTabCount.coerceAtLeast(1)
             ForceRestartConfirmDialog(
                 activeTabCount = activeCount,
                 onConfirm = {
@@ -1088,8 +1115,13 @@ internal fun DaemonUpdateDialogs(
 
         DaemonUpdateDialog.ROLLBACK -> {
             val workingTabCount = workspaceState.tabs.count { it.status == "working" }
-            val prevShort = daemonCompat.shortPreviousBuildHash
-                ?: workspaceState.daemonUpdateStatus?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
+            val prevShort =
+                daemonCompat.shortPreviousBuildHash
+                    ?: workspaceState.daemonUpdateStatus
+                        ?.previousBuildHash
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.take(7)
             RollbackConfirmDialog(
                 previousBuildHashShort = prevShort,
                 workingTabCount = workingTabCount,

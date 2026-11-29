@@ -24,10 +24,11 @@ class BenchmarkHarnessGuardTest {
         )
 
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val resolved = app.packageManager.queryIntentActivities(
-            Intent("com.appevol.agentsterm.BENCHMARK").setPackage(app.packageName),
-            0,
-        )
+        val resolved =
+            app.packageManager.queryIntentActivities(
+                Intent("com.appevol.agentsterm.BENCHMARK").setPackage(app.packageName),
+                0,
+            )
         assertTrue(
             "BenchmarkActivity must not be registered in non-benchmark manifests",
             resolved.isEmpty(),

@@ -1,9 +1,9 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.security.MessageDigest
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
-import java.io.File
-import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,8 +15,8 @@ plugins {
 
 /**
  * Computes the exact 40-char AGENTSTERM_BUILD_HASH produced by `daemon-rs/build.rs` and
- * `scripts/daemon-build-hash.py` in a configuration-cache-safe ValueSource so Gradle tracks
- * changes to daemon sources without spawning external processes.
+ * `scripts/daemon-build-hash.py` in a configuration-cache-safe ValueSource so Gradle tracks changes
+ * to daemon sources without spawning external processes.
  */
 abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashValueSource.Params> {
     interface Params : ValueSourceParameters {
@@ -51,15 +51,16 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
     }
 
     companion object {
-        private val STATIC_FILES = listOf(
-            listOf("Cargo.toml"),
-            listOf("Cargo.lock"),
-            listOf("build.rs"),
-            listOf("..", "rust-toolchain.toml"),
-            listOf("..", "scripts", "ci", "build_rust_daemon.sh"),
-            listOf("..", "docs", "live-debugging.md"),
-            listOf("..", "docs", "agents_debugging_tips.md"),
-        )
+        private val STATIC_FILES =
+            listOf(
+                listOf("Cargo.toml"),
+                listOf("Cargo.lock"),
+                listOf("build.rs"),
+                listOf("..", "rust-toolchain.toml"),
+                listOf("..", "scripts", "ci", "build_rust_daemon.sh"),
+                listOf("..", "docs", "live-debugging.md"),
+                listOf("..", "docs", "agents_debugging_tips.md"),
+            )
 
         private fun collectFiles(
             dir: File,
@@ -77,11 +78,12 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
             }
         }
 
-        private fun componentRank(part: String): Int = when (part) {
-            "." -> 0
-            ".." -> 1
-            else -> 2
-        }
+        private fun componentRank(part: String): Int =
+            when (part) {
+                "." -> 0
+                ".." -> 1
+                else -> 2
+            }
 
         private fun compareUnsignedBytes(a: ByteArray, b: ByteArray): Int {
             val len = minOf(a.size, b.size)
@@ -99,10 +101,11 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
                 val rankB = componentRank(b[i])
                 if (rankA != rankB) return rankA - rankB
                 if (rankA == 2) {
-                    val byteCmp = compareUnsignedBytes(
-                        a[i].toByteArray(Charsets.UTF_8),
-                        b[i].toByteArray(Charsets.UTF_8),
-                    )
+                    val byteCmp =
+                        compareUnsignedBytes(
+                            a[i].toByteArray(Charsets.UTF_8),
+                            b[i].toByteArray(Charsets.UTF_8),
+                        )
                     if (byteCmp != 0) return byteCmp
                 }
             }
@@ -111,32 +114,54 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
     }
 }
 
-val ciVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
-    ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
-    ?: 1
-val ciVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() }
-    ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
-    ?: "0.3"
-val daemonReleaseBaseUrl = providers.gradleProperty("daemonReleaseBaseUrl").orNull?.takeIf { it.isNotBlank() }
-    ?: providers.environmentVariable("AGENTSTERM_DAEMON_RELEASE_BASE_URL").orNull?.takeIf { it.isNotBlank() }
-    ?: "https://github.com/AppEvol/agents-term/releases/latest/download"
-val pinnedDaemonReleaseTagRegex = Regex(".*/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9a-f]{7,40}(?:-preview)?)/?$")
-val expectedDaemonReleaseTag = providers.gradleProperty("expectedDaemonReleaseTag").orNull?.trim()?.takeIf { it.isNotEmpty() }
-    ?: providers.environmentVariable("AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG").orNull?.trim()?.takeIf { it.isNotEmpty() }
-    ?: pinnedDaemonReleaseTagRegex.matchEntire(daemonReleaseBaseUrl)?.groupValues?.get(1)
-    ?: ""
-val expectedDaemonBuildHash = providers.gradleProperty("expectedDaemonBuildHash").orNull?.trim()?.takeIf { it.isNotEmpty() }
-    ?: providers.environmentVariable("AGENTSTERM_EXPECTED_DAEMON_BUILD_HASH").orNull?.trim()?.takeIf { it.isNotEmpty() }
-    ?: providers.of(DaemonBuildHashValueSource::class) {
-        parameters.daemonDir.set(rootProject.layout.projectDirectory.dir("daemon-rs"))
-    }.get()
-val daemonReleaseSigningPubkeySpkiB64 = providers.fileContents(
-    rootProject.layout.projectDirectory.file("daemon-rs/src/release_signing.pub"),
-).asText.get()
-    .lineSequence()
-    .map { it.trim() }
-    .filter { it.isNotEmpty() && !it.startsWith("-----") }
-    .joinToString("")
+val ciVersionCode =
+    providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+        ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
+        ?: 1
+val ciVersionName =
+    providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
+        ?: "0.3"
+val daemonReleaseBaseUrl =
+    providers.gradleProperty("daemonReleaseBaseUrl").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("AGENTSTERM_DAEMON_RELEASE_BASE_URL").orNull?.takeIf {
+            it.isNotBlank()
+        }
+        ?: "https://github.com/AppEvol/agents-term/releases/latest/download"
+val pinnedDaemonReleaseTagRegex =
+    Regex(".*/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9a-f]{7,40}(?:-preview)?)/?$")
+val expectedDaemonReleaseTag =
+    providers.gradleProperty("expectedDaemonReleaseTag").orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers
+            .environmentVariable("AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG")
+            .orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        ?: pinnedDaemonReleaseTagRegex.matchEntire(daemonReleaseBaseUrl)?.groupValues?.get(1)
+        ?: ""
+val expectedDaemonBuildHash =
+    providers.gradleProperty("expectedDaemonBuildHash").orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers
+            .environmentVariable("AGENTSTERM_EXPECTED_DAEMON_BUILD_HASH")
+            .orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        ?: providers
+            .of(DaemonBuildHashValueSource::class) {
+                parameters.daemonDir.set(rootProject.layout.projectDirectory.dir("daemon-rs"))
+            }
+            .get()
+val daemonReleaseSigningPubkeySpkiB64 =
+    providers
+        .fileContents(
+            rootProject.layout.projectDirectory.file("daemon-rs/src/release_signing.pub"),
+        )
+        .asText
+        .get()
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("-----") }
+        .joinToString("")
 
 // "record" rewrites the golden images of the screenshot tests; anything else verifies them.
 val goldensMode = providers.gradleProperty("goldens").orNull
@@ -153,31 +178,35 @@ val unitTestJavaLauncher = javaToolchains.launcherFor {
 fun resolveMainWorktreeDir(projectRoot: File): File? {
     val dotGit = projectRoot.resolve(".git")
     if (!dotGit.isFile) return null
-    val gitDirPath = dotGit.readLines()
-        .firstOrNull { it.startsWith("gitdir:") }
-        ?.removePrefix("gitdir:")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: return null
+    val gitDirPath =
+        dotGit
+            .readLines()
+            .firstOrNull { it.startsWith("gitdir:") }
+            ?.removePrefix("gitdir:")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: return null
     val gitDir = projectRoot.resolve(gitDirPath).normalize()
     val commonDirFile = gitDir.resolve("commondir")
-    val commonGitDir = if (commonDirFile.isFile) {
-        val commonDirPath = commonDirFile.readText().trim()
-        if (commonDirPath.isEmpty()) return null
-        gitDir.resolve(commonDirPath).normalize()
-    } else {
-        gitDir
-    }
+    val commonGitDir =
+        if (commonDirFile.isFile) {
+            val commonDirPath = commonDirFile.readText().trim()
+            if (commonDirPath.isEmpty()) return null
+            gitDir.resolve(commonDirPath).normalize()
+        } else {
+            gitDir
+        }
     return commonGitDir.parentFile?.takeIf { it.isDirectory }
 }
 
 // Prefer `$rootDir/debug.keystore` (CI decodes DEBUG_KEYSTORE_BASE64 here), then the main
 // worktree's `debug.keystore` for linked git worktrees; if neither exists, fall back to AGP's
 // built-in `debug` signing config (`~/.android/debug.keystore`, auto-created if missing).
-val resolvedDebugKeystore = listOfNotNull(
-    rootProject.file("debug.keystore"),
-    resolveMainWorktreeDir(rootDir)?.resolve("debug.keystore"),
-).firstOrNull { it.isFile }
+val resolvedDebugKeystore =
+    listOfNotNull(
+            rootProject.file("debug.keystore"),
+            resolveMainWorktreeDir(rootDir)?.resolve("debug.keystore"),
+        )
+        .firstOrNull { it.isFile }
 
 android {
     namespace = "com.appevol.agentsterm"
@@ -224,8 +253,12 @@ android {
         release {
             isCrunchPngs = false
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Do not remove or modify this signingConfig assignment. It is necessary for Android
+            // apps in
             // AI Studio.
             signingConfig = signingConfigs.getByName("release")
         }
@@ -233,20 +266,22 @@ android {
             // Use debugConfig when a repo/main-worktree debug.keystore is available; otherwise
             // fall back to AGP's default debug signing config so fresh clones/worktrees build
             // without manual keystore setup.
-            signingConfig = if (resolvedDebugKeystore != null) {
-                signingConfigs.getByName("debugConfig")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig =
+                if (resolvedDebugKeystore != null) {
+                    signingConfigs.getByName("debugConfig")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
         }
         create("benchmark") {
             initWith(buildTypes.getByName("release"))
             isDebuggable = false
-            signingConfig = if (resolvedDebugKeystore != null) {
-                signingConfigs.getByName("debugConfig")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig =
+                if (resolvedDebugKeystore != null) {
+                    signingConfigs.getByName("debugConfig")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
             matchingFallbacks += listOf("release")
             buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "true")
         }
@@ -262,7 +297,9 @@ android {
     sourceSets {
         getByName("main") {
             kotlin.directories.add("src/skills")
-            jniLibs.directories.add(layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path)
+            jniLibs.directories.add(
+                layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path,
+            )
         }
         getByName("androidTest") {
             setRoot("src/test/integration")
@@ -273,7 +310,8 @@ android {
             isIncludeAndroidResources = true
             all { test ->
                 test.javaLauncher = unitTestJavaLauncher
-                val ghosttyHostLibDir = layout.buildDirectory.dir("ghostty-vt/host").get().asFile.absolutePath
+                val ghosttyHostLibDir =
+                    layout.buildDirectory.dir("ghostty-vt/host").get().asFile.absolutePath
                 val existingLibPath = System.getProperty("java.library.path").orEmpty()
                 test.systemProperty(
                     "java.library.path",
@@ -289,8 +327,13 @@ android {
                 test.systemProperty("roborazzi.test.record", record)
                 test.systemProperty("roborazzi.test.verify", !record)
                 test.inputs.dir("src/test/snapshots").withPathSensitivity(PathSensitivity.RELATIVE)
-                test.inputs.dir(rootProject.file("contracts")).withPathSensitivity(PathSensitivity.RELATIVE)
-                test.systemProperty("agentsterm.contractsDir", rootProject.file("contracts/wire-v1").absolutePath)
+                test.inputs
+                    .dir(rootProject.file("contracts"))
+                    .withPathSensitivity(PathSensitivity.RELATIVE)
+                test.systemProperty(
+                    "agentsterm.contractsDir",
+                    rootProject.file("contracts/wire-v1").absolutePath,
+                )
                 if (record) test.outputs.upToDateWhen { false }
             }
         }
@@ -301,20 +344,28 @@ android {
         abortOnError = true
         // Findings that predate the check. Fix them rather than adding to this file.
         baseline = file("lint-baseline.xml")
-        // "A newer version exists" nags would break CI whenever a dependency or SDK ships a release.
-        disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+        // "A newer version exists" nags would break CI whenever a dependency or SDK ships a
+        // release.
+        disable +=
+            listOf(
+                "GradleDependency",
+                "NewerVersionAvailable",
+                "AndroidGradlePluginVersion",
+                "OldTargetApi",
+            )
     }
     packaging {
         resources {
-            excludes += listOf(
-                "META-INF/DEPENDENCIES",
-                "META-INF/LICENSE",
-                "META-INF/LICENSE.txt",
-                "META-INF/NOTICE",
-                "META-INF/NOTICE.txt",
-                "META-INF/INDEX.LIST",
-                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
-            )
+            excludes +=
+                listOf(
+                    "META-INF/DEPENDENCIES",
+                    "META-INF/LICENSE",
+                    "META-INF/LICENSE.txt",
+                    "META-INF/NOTICE",
+                    "META-INF/NOTICE.txt",
+                    "META-INF/INDEX.LIST",
+                    "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                )
         }
     }
     dependenciesInfo {
@@ -405,28 +456,41 @@ dependencies {
     "ksp"(libs.moshi.kotlin.codegen)
 }
 
-val buildGhosttyVtHostNative = tasks.register<Exec>("buildGhosttyVtHostNative") {
-    description = "Builds libghostty-vt 1.0.2 and the host Linux JNI library for JVM unit tests."
-    workingDir = rootProject.projectDir
-    commandLine("bash", rootProject.file("scripts/build-libghostty-vt.sh").absolutePath, "--host-only")
-    inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
-    inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
-    outputs.file(layout.buildDirectory.file("ghostty-vt/host/libghostty_vt_jni.so"))
-}
+val buildGhosttyVtHostNative =
+    tasks.register<Exec>("buildGhosttyVtHostNative") {
+        description =
+            "Builds libghostty-vt 1.0.2 and the host Linux JNI library for JVM unit tests."
+        workingDir = rootProject.projectDir
+        commandLine(
+            "bash",
+            rootProject.file("scripts/build-libghostty-vt.sh").absolutePath,
+            "--host-only",
+        )
+        inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
+        inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
+        outputs.file(layout.buildDirectory.file("ghostty-vt/host/libghostty_vt_jni.so"))
+    }
 
-val buildGhosttyVtAndroidNative = tasks.register<Exec>("buildGhosttyVtAndroidNative") {
-    description = "Cross-builds libghostty-vt 1.0.2 and the Android JNI libraries."
-    workingDir = rootProject.projectDir
-    commandLine("bash", rootProject.file("scripts/build-libghostty-vt.sh").absolutePath, "--android-only")
-    inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
-    inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
-    outputs.dir(layout.buildDirectory.dir("ghostty-vt/jniLibs"))
-}
+val buildGhosttyVtAndroidNative =
+    tasks.register<Exec>("buildGhosttyVtAndroidNative") {
+        description = "Cross-builds libghostty-vt 1.0.2 and the Android JNI libraries."
+        workingDir = rootProject.projectDir
+        commandLine(
+            "bash",
+            rootProject.file("scripts/build-libghostty-vt.sh").absolutePath,
+            "--android-only",
+        )
+        inputs.file(file("src/main/jni/ghostty_vt_jni.c"))
+        inputs.file(rootProject.file("scripts/build-libghostty-vt.sh"))
+        outputs.dir(layout.buildDirectory.dir("ghostty-vt/jniLibs"))
+    }
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildGhosttyVtHostNative)
 }
 
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
-    dependsOn(buildGhosttyVtAndroidNative)
-}
+tasks
+    .matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
+    .configureEach {
+        dependsOn(buildGhosttyVtAndroidNative)
+    }

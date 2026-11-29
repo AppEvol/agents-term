@@ -32,7 +32,6 @@ import com.appevol.agentsterm.data.buildDaemonBootstrapCommand
 import com.appevol.agentsterm.data.buildSanitizedWorkspaceJson
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.data.encodeBase64Utf8
 import com.appevol.agentsterm.data.extractPairingUriFromOutput
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.formatToolCallSummary
@@ -54,21 +53,22 @@ import com.appevol.agentsterm.data.sanitizeDebugText
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.data.summarizeCommandForDisplay
 import com.appevol.agentsterm.data.summarizeTaskPromptForDisplay
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.Base64
 
 class ModelsAndStateTest {
 
     @Test
     fun parsePairingUriExtractsHostPortAndToken() {
-        val cfg = ConnectionConfig.parsePairingUri(
-            "herdr://connect?host=100.71.219.26&port=7501&token=abc_123",
-        )
+        val cfg =
+            ConnectionConfig.parsePairingUri(
+                "herdr://connect?host=100.71.219.26&port=7501&token=abc_123",
+            )
         assertNotNull(cfg)
         assertEquals("100.71.219.26", cfg!!.host)
         assertEquals(7501, cfg.port)
@@ -86,78 +86,88 @@ class ModelsAndStateTest {
 
     @Test
     fun reduceWorkspaceEventStreamsDeltasAndToolUpdates() {
-        val tab = TabRecord(
-            id = "tab_1",
-            title = "Antigravity · app",
-            agent = "agy",
-            cwd = "/home/ned/app",
-            status = "working",
-        )
-        var state = reduceWorkspaceEvent(
-            WorkspaceState(),
-            WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "tab_1"),
-        )
+        val tab =
+            TabRecord(
+                id = "tab_1",
+                title = "Antigravity · app",
+                agent = "agy",
+                cwd = "/home/ned/app",
+                status = "working",
+            )
+        var state =
+            reduceWorkspaceEvent(
+                WorkspaceState(),
+                WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "tab_1"),
+            )
         assertEquals("tab_1", state.selectedTabId)
 
-        val msg = ChatMessage(
-            id = "msg_1",
-            tabId = "tab_1",
-            role = "assistant",
-            text = "",
-            status = "streaming",
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(type = "message_created", tabId = "tab_1", message = msg),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "message_delta",
+        val msg =
+            ChatMessage(
+                id = "msg_1",
                 tabId = "tab_1",
-                messageId = "msg_1",
-                textDelta = "Hello ",
-                thinkingDelta = "Step 1",
-            ),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "message_delta",
-                tabId = "tab_1",
-                messageId = "msg_1",
-                textDelta = "Android!",
-            ),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "tool_update",
-                tabId = "tab_1",
-                messageId = "msg_1",
-                toolCall = ToolCallItem(
-                    id = "t1",
-                    name = "Bash",
-                    inputSummary = "npm test",
-                    status = "running",
+                role = "assistant",
+                text = "",
+                status = "streaming",
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(type = "message_created", tabId = "tab_1", message = msg),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    textDelta = "Hello ",
+                    thinkingDelta = "Step 1",
                 ),
-            ),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "tool_update",
-                tabId = "tab_1",
-                messageId = "msg_1",
-                toolCall = ToolCallItem(
-                    id = "t1",
-                    name = "Bash",
-                    inputSummary = "npm test",
-                    output = "pass",
-                    status = "done",
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    textDelta = "Android!",
                 ),
-            ),
-        )
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    toolCall =
+                        ToolCallItem(
+                            id = "t1",
+                            name = "Bash",
+                            inputSummary = "npm test",
+                            status = "running",
+                        ),
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    toolCall =
+                        ToolCallItem(
+                            id = "t1",
+                            name = "Bash",
+                            inputSummary = "npm test",
+                            output = "pass",
+                            status = "done",
+                        ),
+                ),
+            )
 
         val finalMsg = state.activeMessages.single()
         assertEquals("Hello Android!", finalMsg.text)
@@ -169,7 +179,8 @@ class ModelsAndStateTest {
 
     @Test
     fun deserializesServerSnapshotJsonEnvelope() {
-        val raw = """
+        val raw =
+            """
             {
               "type": "snapshot",
               "server": {
@@ -182,7 +193,8 @@ class ModelsAndStateTest {
               "tabs": [],
               "activeTabId": null
             }
-        """.trimIndent()
+            """
+                .trimIndent()
         val env = decodeAgentsTermJson<WsServerEnvelope>(raw)
         assertEquals("snapshot", env.type)
         assertEquals("example-vm", env.server?.hostname)
@@ -192,11 +204,13 @@ class ModelsAndStateTest {
     @Test
     fun extractPairingUriHandlesAnsiAndMarkdownOutput() {
         val esc = '\u001B'
-        val rawOutput = """
+        val rawOutput =
+            """
             >>> Invoking Antigravity (agy --dangerously-skip-permissions) on dev-vm...
             Setup complete! Connect using:
             $esc[32m`herdr://connect?host=100.88.12.4&port=7501&token=tok_xyz99`.$esc[0m
-        """.trimIndent()
+        """
+                .trimIndent()
 
         val extracted = extractPairingUriFromOutput(rawOutput)
         assertNotNull(extracted)
@@ -210,11 +224,12 @@ class ModelsAndStateTest {
     @Test
     fun buildDaemonBootstrapCommandDownloadsVerifiesAndInstallsStaticBinary() {
         val expectedHash = "a".repeat(40)
-        val cmd = buildDaemonBootstrapCommand(
-            daemonPort = 7600,
-            releaseBaseUrl = "https://example.invalid/releases",
-            expectedBuildHash = expectedHash,
-        )
+        val cmd =
+            buildDaemonBootstrapCommand(
+                daemonPort = 7600,
+                releaseBaseUrl = "https://example.invalid/releases",
+                expectedBuildHash = expectedHash,
+            )
         assertTrue(cmd.startsWith("printf '%s' '"))
         assertTrue(cmd.endsWith("' | base64 -d | sh -s"))
 
@@ -235,34 +250,40 @@ class ModelsAndStateTest {
 
     @Test
     fun bootstrapRejectsUnsafeReleaseUrlAndTreatsNonZeroExitAsFailure() {
-        for (bad in listOf(
-            "https://a; rm -rf ~",
-            "\$(whoami)",
-            "a b",
-            "x'y",
-            "",
-            "http://127.0.0.1:18080/releases/v0.3.1",
-            "http://example.com/releases",
-            "file:///tmp/releases",
-            "https://user@evil.example/releases",
-        )) {
+        for (bad in
+            listOf(
+                "https://a; rm -rf ~",
+                "\$(whoami)",
+                "a b",
+                "x'y",
+                "",
+                "http://127.0.0.1:18080/releases/v0.3.1",
+                "http://example.com/releases",
+                "file:///tmp/releases",
+                "https://user@evil.example/releases",
+            )) {
             assertTrue(
                 "Expected URL '$bad' to be rejected by default",
                 runCatching { buildDaemonBootstrapCommand(releaseBaseUrl = bad) }.isFailure,
             )
         }
         // Non-loopback HTTP and userinfo tricks remain rejected even with test opt-in.
-        for (badLoopback in listOf(
-            "http://example.com/releases",
-            "http://127.0.0.1:80@evil.example/releases",
-            "http://127.0.0.1.evil.example/releases",
-            "file:///tmp/releases",
-        )) {
+        for (badLoopback in
+            listOf(
+                "http://example.com/releases",
+                "http://127.0.0.1:80@evil.example/releases",
+                "http://127.0.0.1.evil.example/releases",
+                "file:///tmp/releases",
+            )) {
             assertTrue(
                 "Expected URL '$badLoopback' to be rejected even with test opt-in",
                 runCatching {
-                    buildDaemonBootstrapCommand(releaseBaseUrl = badLoopback, allowInsecureHttpForTests = true)
-                }.isFailure,
+                    buildDaemonBootstrapCommand(
+                        releaseBaseUrl = badLoopback,
+                        allowInsecureHttpForTests = true,
+                    )
+                }
+                    .isFailure,
             )
         }
         // Loopback HTTP is allowed only when allowInsecureHttpForTests = true.
@@ -281,11 +302,14 @@ class ModelsAndStateTest {
                     releaseBaseUrl = "https://example.invalid/releases",
                     expectedBuildHash = "not-a-hash",
                 )
-            }.isFailure,
+            }
+                .isFailure,
         )
 
         assertFalse(com.appevol.agentsterm.data.bootstrapExitIsFailure(0))
-        assertFalse(com.appevol.agentsterm.data.bootstrapExitIsFailure(-1)) // dropped connection: handled separately
+        assertFalse(
+            com.appevol.agentsterm.data.bootstrapExitIsFailure(-1),
+        ) // dropped connection: handled separately
         assertTrue(com.appevol.agentsterm.data.bootstrapExitIsFailure(3))
         assertTrue(com.appevol.agentsterm.data.bootstrapExitIsFailure(4))
         assertTrue(com.appevol.agentsterm.data.bootstrapExitIsFailure(127))
@@ -309,7 +333,8 @@ class ModelsAndStateTest {
 
     @Test
     fun debugRecorderRedactsSecretsEnforcesRingLimitAndSerializesNdjson() {
-        val rawSecret = "Authorization: Bearer super_secret_tok_99 and ws://100.1.2.3:7501/ws?token=abc_secret_2 and Token: -PpQT9y2xIYJ0u9U"
+        val rawSecret =
+            "Authorization: Bearer super_secret_tok_99 and ws://100.1.2.3:7501/ws?token=abc_secret_2 and Token: -PpQT9y2xIYJ0u9U"
         val cleaned = sanitizeDebugText(rawSecret)
         assertFalse(cleaned.contains("super_secret_tok_99"))
         assertFalse(cleaned.contains("abc_secret_2"))
@@ -338,26 +363,29 @@ class ModelsAndStateTest {
 
     @Test
     fun everyTabIsWorkingWaitingOrFinishedAndTheBadgeCountsUnopenedResults() {
-        fun tab(id: String, status: String = "idle", unread: Boolean = false) = TabRecord(
-            id = id,
-            title = id,
-            agent = "claude",
-            cwd = "/home/ned/app",
-            status = status,
-            unread = unread,
-        )
+        fun tab(id: String, status: String = "idle", unread: Boolean = false) =
+            TabRecord(
+                id = id,
+                title = id,
+                agent = "claude",
+                cwd = "/home/ned/app",
+                status = status,
+                unread = unread,
+            )
 
-        val state = WorkspaceState(
-            tabs = listOf(
-                tab("t1", unread = true),
-                tab("t2", unread = true),
-                tab("t3", status = "blocked"),
-                tab("t4", status = "error", unread = true),
-                tab("t5", status = "working"),
-                tab("t6", status = "done", unread = true),
-            ),
-            selectedTabId = "t1",
-        )
+        val state =
+            WorkspaceState(
+                tabs =
+                    listOf(
+                        tab("t1", unread = true),
+                        tab("t2", unread = true),
+                        tab("t3", status = "blocked"),
+                        tab("t4", status = "error", unread = true),
+                        tab("t5", status = "working"),
+                        tab("t6", status = "done", unread = true),
+                    ),
+                selectedTabId = "t1",
+            )
         assertEquals(
             listOf(
                 TabActivity.WAITING,
@@ -370,46 +398,68 @@ class ModelsAndStateTest {
             state.tabs.map { state.activityOf(it) },
         )
         // The badge is the unread tabs other than the one on screen, whatever state they are in.
-        assertEquals(listOf("t2", "t4", "t6"), state.tabs.filter { state.isTabUnread(it) }.map { it.id })
+        assertEquals(
+            listOf("t2", "t4", "t6"),
+            state.tabs.filter { state.isTabUnread(it) }.map { it.id },
+        )
         assertEquals(3, state.attentionCount)
         assertEquals(4, state.copy(selectedTabId = "t5").attentionCount)
         // With no explicit selection the first tab is the one shown.
         assertEquals(3, state.copy(selectedTabId = null).attentionCount)
-        assertEquals(0, WorkspaceState(tabs = listOf(tab("t1", unread = true)), selectedTabId = "t1").attentionCount)
+        assertEquals(
+            0,
+            WorkspaceState(tabs = listOf(tab("t1", unread = true)), selectedTabId = "t1")
+                .attentionCount,
+        )
     }
 
     @Test
     fun debugDumpUploadSerializationAndWorkspaceRedaction() {
-        val state = WorkspaceState(
-            config = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "my_private_bearer_token"),
-            tabs = listOf(
-                TabRecord(id = "t1", title = "Agy", agent = "agy", cwd = "/home/ned/app", status = "working"),
-            ),
-            selectedTabId = "t1",
-        )
+        val state =
+            WorkspaceState(
+                config =
+                    ConnectionConfig(
+                        host = "100.71.219.26",
+                        port = 7501,
+                        token = "my_private_bearer_token",
+                    ),
+                tabs =
+                    listOf(
+                        TabRecord(
+                            id = "t1",
+                            title = "Agy",
+                            agent = "agy",
+                            cwd = "/home/ned/app",
+                            status = "working",
+                        ),
+                    ),
+                selectedTabId = "t1",
+            )
         val stateJson = buildSanitizedWorkspaceJson(state)
         assertFalse(stateJson.contains("my_private_bearer_token"))
         assertTrue(stateJson.contains("100.71.219.26"))
 
-        val req = DebugDumpUploadRequest(
-            dumpId = "abcd1234",
-            createdAt = 1700000000000L,
-            note = "agy agent mode glitched",
-            appVersion = "1.0",
-            deviceInfo = "Pixel 8",
-            connectionSummary = "100.71.219.26:7501 (CONNECTED)",
-            workspaceStateJson = stateJson,
-            eventsNdjson = "",
-        )
+        val req =
+            DebugDumpUploadRequest(
+                dumpId = "abcd1234",
+                createdAt = 1700000000000L,
+                note = "agy agent mode glitched",
+                appVersion = "1.0",
+                deviceInfo = "Pixel 8",
+                connectionSummary = "100.71.219.26:7501 (CONNECTED)",
+                workspaceStateJson = stateJson,
+                eventsNdjson = "",
+            )
         val encoded = com.appevol.agentsterm.data.encodeAgentsTermJson(req)
         val decoded = decodeAgentsTermJson<DebugDumpUploadRequest>(encoded)
         assertEquals("abcd1234", decoded.dumpId)
         assertEquals("agy agent mode glitched", decoded.note)
 
-        val resp = decodeAgentsTermJson<DebugDumpUploadResponse>(
-            """{"ok":true,"dumpId":"abcd1234","remoteDir":"/home/ned/.agents-term/debug-dumps/latest",""" +
-                """"latestSymlink":"/home/ned/.agents-term/debug-dumps/latest","files":["summary.md","events.ndjson"]}""",
-        )
+        val resp =
+            decodeAgentsTermJson<DebugDumpUploadResponse>(
+                """{"ok":true,"dumpId":"abcd1234","remoteDir":"/home/ned/.agents-term/debug-dumps/latest",""" +
+                    """"latestSymlink":"/home/ned/.agents-term/debug-dumps/latest","files":["summary.md","events.ndjson"]}""",
+            )
         assertTrue(resp.ok)
         assertEquals("abcd1234", resp.dumpId)
         assertEquals(2, resp.files.size)
@@ -417,13 +467,14 @@ class ModelsAndStateTest {
 
     @Test
     fun sshSetupUriRoundTripAndDoesNotCollideWithPairingUri() {
-        val profile = SshProfile(
-            host = "100.71.219.26",
-            sshPort = 2222,
-            username = "ned",
-            authMethod = SshAuthMethod.PRIVATE_KEY,
-            daemonPort = 7502,
-        )
+        val profile =
+            SshProfile(
+                host = "100.71.219.26",
+                sshPort = 2222,
+                username = "ned",
+                authMethod = SshAuthMethod.PRIVATE_KEY,
+                daemonPort = 7502,
+            )
         val uri = profile.toSetupUri()
         assertNotNull(uri)
         assertTrue(uri!!.startsWith("agentsterm://ssh?"))
@@ -437,9 +488,10 @@ class ModelsAndStateTest {
         assertEquals(7502, parsed.daemonPort)
         assertEquals(SshAuthMethod.PRIVATE_KEY, parsed.authMethod)
 
-        val herdrUri = parseSshSetupUri(
-            "herdr://ssh?host=example-vm&username=ubuntu&port=2200&daemonPort=7505&authMethod=password",
-        )
+        val herdrUri =
+            parseSshSetupUri(
+                "herdr://ssh?host=example-vm&username=ubuntu&port=2200&daemonPort=7505&authMethod=password",
+            )
         assertNotNull(herdrUri)
         assertEquals("example-vm", herdrUri!!.host)
         assertEquals("ubuntu", herdrUri.username)
@@ -461,7 +513,8 @@ class ModelsAndStateTest {
         assertEquals("ned", cliSimple.username)
         assertNull(cliSimple.sshPort)
 
-        val cliWithFlags = parseSshSetupInput("ssh -p 2222 -i ~/.ssh/id_ed25519 ned@example-vm.tail1234.ts.net")
+        val cliWithFlags =
+            parseSshSetupInput("ssh -p 2222 -i ~/.ssh/id_ed25519 ned@example-vm.tail1234.ts.net")
         assertNotNull(cliWithFlags)
         assertEquals("example-vm.tail1234.ts.net", cliWithFlags!!.host)
         assertEquals("ned", cliWithFlags.username)
@@ -506,7 +559,8 @@ class ModelsAndStateTest {
         assertNull(parseModelSlashCommand("Explain /model usage"))
 
         // Server catalog + backward-compatible snapshot deserialization
-        val raw = """
+        val raw =
+            """
             {
               "type": "snapshot",
               "server": {
@@ -532,7 +586,8 @@ class ModelsAndStateTest {
               },
               "tabs": []
             }
-        """.trimIndent()
+            """
+                .trimIndent()
         val env = decodeAgentsTermJson<WsServerEnvelope>(raw)
         val agents = env.server!!.agents
 
@@ -543,9 +598,18 @@ class ModelsAndStateTest {
         assertEquals("claude-opus-5-5", resolveModelIdFromQuery("CLAUDE-OPUS-5-5", claudeModels))
         assertEquals("custom-slug", resolveModelIdFromQuery("custom-slug", claudeModels))
 
-        assertEquals("Opus 5.5", formatModelChipLabel("claude-opus-5-5", claudeModels, claudeDefault))
-        assertEquals("Default · Sonnet 5.5", formatModelChipLabel(null, claudeModels, claudeDefault))
-        assertEquals("custom-slug", formatModelChipLabel("custom-slug", claudeModels, claudeDefault))
+        assertEquals(
+            "Opus 5.5",
+            formatModelChipLabel("claude-opus-5-5", claudeModels, claudeDefault),
+        )
+        assertEquals(
+            "Default · Sonnet 5.5",
+            formatModelChipLabel(null, claudeModels, claudeDefault),
+        )
+        assertEquals(
+            "custom-slug",
+            formatModelChipLabel("custom-slug", claudeModels, claudeDefault),
+        )
 
         // Older daemon without models falls back to built-in suggestions; shell stays empty
         val (codexModels, _) = resolveAgentModelCatalog("codex", agents)
@@ -596,13 +660,15 @@ class ModelsAndStateTest {
         assertEquals("/", normalizeFsPath("///"))
         assertEquals("/home/ned/projects", normalizeFsPath(" /home/ned/projects/ "))
 
-        val legacyFs = decodeAgentsTermJson<FsListResponse>(
-            """{"path":"/home/ned","parent":"/home","directories":[]}""",
-        )
+        val legacyFs =
+            decodeAgentsTermJson<FsListResponse>(
+                """{"path":"/home/ned","parent":"/home","directories":[]}""",
+            )
         assertNull(legacyFs.exists)
-        val explicitFs = decodeAgentsTermJson<FsListResponse>(
-            """{"path":"/home/ned/gone","parent":"/home/ned","directories":[],"exists":false}""",
-        )
+        val explicitFs =
+            decodeAgentsTermJson<FsListResponse>(
+                """{"path":"/home/ned/gone","parent":"/home/ned","directories":[],"exists":false}""",
+            )
         assertEquals(false, explicitFs.exists)
     }
 
@@ -615,7 +681,8 @@ class ModelsAndStateTest {
                     id = "t1",
                     name = "Bash",
                     inputSummary = "cd ~/projects/agents-term-app-state && ./gradlew test",
-                    inputJson = """{"command":"cd ~/projects/agents-term-app-state && ./gradlew test","description":"Run unit tests"}""",
+                    inputJson =
+                        """{"command":"cd ~/projects/agents-term-app-state && ./gradlew test","description":"Run unit tests"}""",
                     status = "done",
                 ),
             ),
@@ -627,7 +694,8 @@ class ModelsAndStateTest {
                     id = "t2",
                     name = "run_command",
                     inputSummary = "cd ~/projects/app && git status",
-                    inputJson = """{"CommandLine":"cd ~/projects/app && git status","toolSummary":"Check git status"}""",
+                    inputJson =
+                        """{"CommandLine":"cd ~/projects/app && git status","toolSummary":"Check git status"}""",
                     status = "done",
                 ),
             ),
@@ -639,15 +707,22 @@ class ModelsAndStateTest {
                     id = "t3",
                     name = "Bash",
                     inputSummary = "cd ~/projects/agents-term-app-state && git diff --stat",
-                    inputJson = """{"command":"cd ~/projects/agents-term-app-state && git diff --stat"}""",
+                    inputJson =
+                        """{"command":"cd ~/projects/agents-term-app-state && git diff --stat"}""",
                     status = "done",
                 ),
             ),
         )
-        assertEquals("pytest -q", summarizeCommandForDisplay("""cd "/tmp/my app" && cd sub && pytest -q"""))
+        assertEquals(
+            "pytest -q",
+            summarizeCommandForDisplay("""cd "/tmp/my app" && cd sub && pytest -q"""),
+        )
         assertEquals("git log -n 5", summarizeCommandForDisplay("cd ~/projects/app\ngit log -n 5"))
         assertEquals("cd ~/projects/app", summarizeCommandForDisplay("cd ~/projects/app"))
-        assertEquals("ls -la", summarizeCommandForDisplay("/bin/bash -lc 'cd /work/repo && ls -la'"))
+        assertEquals(
+            "ls -la",
+            summarizeCommandForDisplay("/bin/bash -lc 'cd /work/repo && ls -la'"),
+        )
     }
 
     @Test
@@ -661,7 +736,8 @@ class ModelsAndStateTest {
                     id = "t_huge_desc",
                     name = "Write",
                     inputSummary = "",
-                    inputJson = """{"Content":"$hugeContent","nested":{"a":[1,2,3]},"description":"Write big file"}""",
+                    inputJson =
+                        """{"Content":"$hugeContent","nested":{"a":[1,2,3]},"description":"Write big file"}""",
                     status = "done",
                 ),
             ),
@@ -673,7 +749,8 @@ class ModelsAndStateTest {
                     id = "t_huge_detail",
                     name = "Write",
                     inputSummary = "",
-                    inputJson = """{"Content":"$hugeContent","url":"https://example.com","file_path":"/src/Main.kt"}""",
+                    inputJson =
+                        """{"Content":"$hugeContent","url":"https://example.com","file_path":"/src/Main.kt"}""",
                     status = "done",
                 ),
             ),
@@ -713,7 +790,8 @@ class ModelsAndStateTest {
                     id = "t_prio_desc",
                     name = "Bash",
                     inputSummary = "fallback",
-                    inputJson = """{"title":"T","summary":"S","toolSummary":"TS","description":"Highest rank description"}""",
+                    inputJson =
+                        """{"title":"T","summary":"S","toolSummary":"TS","description":"Highest rank description"}""",
                     status = "done",
                 ),
             ),
@@ -725,7 +803,8 @@ class ModelsAndStateTest {
                     id = "t_prio_blank",
                     name = "Bash",
                     inputSummary = "fallback",
-                    inputJson = """{"description":"   ","title":"Title","toolSummary":"Tool summary wins over title"}""",
+                    inputJson =
+                        """{"description":"   ","title":"Title","toolSummary":"Tool summary wins over title"}""",
                     status = "done",
                 ),
             ),
@@ -737,7 +816,8 @@ class ModelsAndStateTest {
                     id = "t_non_string",
                     name = "Bash",
                     inputSummary = "",
-                    inputJson = """{"description":42,"command":["ls"],"CommandLine":"cd /repo && git status"}""",
+                    inputJson =
+                        """{"description":42,"command":["ls"],"CommandLine":"cd /repo && git status"}""",
                     status = "done",
                 ),
             ),
@@ -771,22 +851,27 @@ class ModelsAndStateTest {
             formatToolRunSummary(listOf(t1, t3, t4, t5)),
         )
 
-        val interleaved = ChatMessage(
-            id = "m1",
-            tabId = "tab_1",
-            role = "assistant",
-            text = "Step 1\n\nStep 2\n\nDone.",
-            toolCalls = listOf(t1, t2, t3),
-            segments = listOf(
-                MessageSegment(type = "text", text = "Step 1"),
-                MessageSegment(type = "tool", toolCallId = "t1"),
-                MessageSegment(type = "text", text = "   "), // blank text must not split run
-                MessageSegment(type = "tool", toolCallId = "t2"),
-                MessageSegment(type = "text", text = "Step 2"),
-                MessageSegment(type = "tool", toolCallId = "t3"),
-                MessageSegment(type = "text", text = "Done."),
-            ),
-        )
+        val interleaved =
+            ChatMessage(
+                id = "m1",
+                tabId = "tab_1",
+                role = "assistant",
+                text = "Step 1\n\nStep 2\n\nDone.",
+                toolCalls = listOf(t1, t2, t3),
+                segments =
+                    listOf(
+                        MessageSegment(type = "text", text = "Step 1"),
+                        MessageSegment(type = "tool", toolCallId = "t1"),
+                        MessageSegment(
+                            type = "text",
+                            text = "   ",
+                        ), // blank text must not split run
+                        MessageSegment(type = "tool", toolCallId = "t2"),
+                        MessageSegment(type = "text", text = "Step 2"),
+                        MessageSegment(type = "tool", toolCallId = "t3"),
+                        MessageSegment(type = "text", text = "Done."),
+                    ),
+            )
         val blocks = buildAssistantDisplayBlocks(interleaved)
         assertEquals(
             listOf(
@@ -800,14 +885,15 @@ class ModelsAndStateTest {
         )
 
         // Legacy message without segments falls back to tool run then text
-        val legacy = ChatMessage(
-            id = "m_old",
-            tabId = "tab_1",
-            role = "assistant",
-            text = "Final answer",
-            toolCalls = listOf(t1, t2),
-            segments = emptyList(),
-        )
+        val legacy =
+            ChatMessage(
+                id = "m_old",
+                tabId = "tab_1",
+                role = "assistant",
+                text = "Final answer",
+                toolCalls = listOf(t1, t2),
+                segments = emptyList(),
+            )
         assertEquals(
             listOf(
                 AssistantDisplayBlock.ToolRunBlock(listOf(t1, t2)),
@@ -819,20 +905,23 @@ class ModelsAndStateTest {
 
     @Test
     fun assistantDisplayBlocksHideLeadingTaskSummaryTag() {
-        val leaked = "<tab_task_summary>Retry the publish step.</tab_task_summary>\nI'll check GitHub access."
+        val leaked =
+            "<tab_task_summary>Retry the publish step.</tab_task_summary>\nI'll check GitHub access."
         val tool = ToolCallItem(id = "t1", name = "Bash", status = "done")
-        val segmented = ChatMessage(
-            id = "a1",
-            tabId = "tab_1",
-            role = "assistant",
-            text = "$leaked\n\nPR is open.",
-            toolCalls = listOf(tool),
-            segments = listOf(
-                MessageSegment(type = "text", text = leaked),
-                MessageSegment(type = "tool", toolCallId = "t1"),
-                MessageSegment(type = "text", text = "PR is open."),
-            ),
-        )
+        val segmented =
+            ChatMessage(
+                id = "a1",
+                tabId = "tab_1",
+                role = "assistant",
+                text = "$leaked\n\nPR is open.",
+                toolCalls = listOf(tool),
+                segments =
+                    listOf(
+                        MessageSegment(type = "text", text = leaked),
+                        MessageSegment(type = "tool", toolCallId = "t1"),
+                        MessageSegment(type = "text", text = "PR is open."),
+                    ),
+            )
         assertEquals(
             listOf(
                 AssistantDisplayBlock.TextBlock("I'll check GitHub access."),
@@ -859,38 +948,65 @@ class ModelsAndStateTest {
     @Test
     fun reduceWorkspaceEventBuildsSegmentsLiveAndPreservesAcrossLegacyUpdate() {
         val tab = TabRecord("tab_1", "Claude · app", "claude", "/home/ned/app", status = "working")
-        var state = reduceWorkspaceEvent(
-            WorkspaceState(),
-            WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "tab_1"),
-        )
-        val msg = ChatMessage(id = "msg_1", tabId = "tab_1", role = "assistant", text = "", status = "streaming")
-        state = reduceWorkspaceEvent(state, WsServerEnvelope(type = "message_created", tabId = "tab_1", message = msg))
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(type = "message_delta", tabId = "tab_1", messageId = "msg_1", textDelta = "Checking now."),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "tool_update",
+        var state =
+            reduceWorkspaceEvent(
+                WorkspaceState(),
+                WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "tab_1"),
+            )
+        val msg =
+            ChatMessage(
+                id = "msg_1",
                 tabId = "tab_1",
-                messageId = "msg_1",
-                toolCall = ToolCallItem("t1", "Bash", "git status", status = "running"),
-            ),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(
-                type = "tool_update",
-                tabId = "tab_1",
-                messageId = "msg_1",
-                toolCall = ToolCallItem("t1", "Bash", "git status", output = "clean", status = "done"),
-            ),
-        )
-        state = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(type = "message_delta", tabId = "tab_1", messageId = "msg_1", textDelta = "\n\nAll done."),
-        )
+                role = "assistant",
+                text = "",
+                status = "streaming",
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(type = "message_created", tabId = "tab_1", message = msg),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    textDelta = "Checking now.",
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    toolCall = ToolCallItem("t1", "Bash", "git status", status = "running"),
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    toolCall =
+                        ToolCallItem("t1", "Bash", "git status", output = "clean", status = "done"),
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "tab_1",
+                    messageId = "msg_1",
+                    textDelta = "\n\nAll done.",
+                ),
+            )
 
         val streamed = state.activeMessages.single()
         assertEquals("Checking now.\n\nAll done.", streamed.text)
@@ -903,22 +1019,26 @@ class ModelsAndStateTest {
             streamed.segments,
         )
 
-        // Legacy daemon sends message_updated without segments: streamed segments should be preserved
+        // Legacy daemon sends message_updated without segments: streamed segments should be
+        // preserved
         val legacyFinal = streamed.copy(status = "complete", segments = emptyList())
-        val afterLegacyUpdate = reduceWorkspaceEvent(
-            state,
-            WsServerEnvelope(type = "message_updated", tabId = "tab_1", message = legacyFinal),
-        )
+        val afterLegacyUpdate =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(type = "message_updated", tabId = "tab_1", message = legacyFinal),
+            )
         assertEquals(streamed.segments, afterLegacyUpdate.activeMessages.single().segments)
 
         // JSON backward compatibility: decodes with and without segments
-        val withoutSegments = decodeAgentsTermJson<ChatMessage>(
-            """{"id":"m1","tabId":"t1","role":"assistant","text":"Hi","toolCalls":[]}""",
-        )
+        val withoutSegments =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m1","tabId":"t1","role":"assistant","text":"Hi","toolCalls":[]}""",
+            )
         assertTrue(withoutSegments.segments.isEmpty())
-        val withSegments = decodeAgentsTermJson<ChatMessage>(
-            """{"id":"m2","tabId":"t1","role":"assistant","text":"Hi","toolCalls":[],"segments":[{"type":"text","text":"Hi"}]}""",
-        )
+        val withSegments =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m2","tabId":"t1","role":"assistant","text":"Hi","toolCalls":[],"segments":[{"type":"text","text":"Hi"}]}""",
+            )
         assertEquals(listOf(MessageSegment(type = "text", text = "Hi")), withSegments.segments)
     }
 
@@ -929,14 +1049,25 @@ class ModelsAndStateTest {
         assertTrue(DEFAULT_AGENT_SYSTEM_PROMPT.contains(".agents-term/live-debugging.md"))
         assertTrue(DEFAULT_AGENT_SYSTEM_PROMPT.contains("read-only"))
         assertFalse(DEFAULT_AGENT_SYSTEM_PROMPT.contains("close this tab", ignoreCase = true))
-        assertTrue(DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT.contains("close this tab", ignoreCase = true))
+        assertTrue(
+            DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT.contains("close this tab", ignoreCase = true),
+        )
 
         assertEquals(DEFAULT_AGENT_SYSTEM_PROMPT, resolveDefaultSystemPrompt(null, "default"))
-        assertEquals(DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT, resolveDefaultSystemPrompt(null, "full-access"))
-        assertEquals(DEFAULT_AGENT_SYSTEM_PROMPT, resolveDefaultSystemPrompt(ServerInfo(defaultSystemPrompt = "   "), "plan"))
+        assertEquals(
+            DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT,
+            resolveDefaultSystemPrompt(null, "full-access"),
+        )
+        assertEquals(
+            DEFAULT_AGENT_SYSTEM_PROMPT,
+            resolveDefaultSystemPrompt(ServerInfo(defaultSystemPrompt = "   "), "plan"),
+        )
         assertEquals(
             "Daemon custom default",
-            resolveDefaultSystemPrompt(ServerInfo(defaultSystemPrompt = "  Daemon custom default  "), "accept-edits"),
+            resolveDefaultSystemPrompt(
+                ServerInfo(defaultSystemPrompt = "  Daemon custom default  "),
+                "accept-edits",
+            ),
         )
         assertEquals(
             "Daemon full access default",
@@ -948,40 +1079,47 @@ class ModelsAndStateTest {
                 "full-access",
             ),
         )
-        val fallbackFullAccess = resolveDefaultSystemPrompt(
-            ServerInfo(defaultSystemPrompt = "Daemon custom default"),
-            "full-access",
-        )
+        val fallbackFullAccess =
+            resolveDefaultSystemPrompt(
+                ServerInfo(defaultSystemPrompt = "Daemon custom default"),
+                "full-access",
+            )
         assertTrue(fallbackFullAccess.startsWith("Daemon custom default"))
         assertTrue(fallbackFullAccess.contains("close this tab", ignoreCase = true))
 
-        val snapshotWithPrompt = decodeAgentsTermJson<WsServerEnvelope>(
-            """
-            {
-              "type": "snapshot",
-              "server": {
-                "version": "0.2.0",
-                "hostname": "vm",
-                "defaultSystemPrompt": "From daemon",
-                "defaultSystemPromptFullAccess": "From daemon full access"
-              },
-              "tabs": [
+        val snapshotWithPrompt =
+            decodeAgentsTermJson<WsServerEnvelope>(
+                """
                 {
-                  "id": "tab_1",
-                  "title": "Agy",
-                  "agent": "agy",
-                  "cwd": "/home/ned",
-                  "systemPrompt": "Per-tab prompt"
+                  "type": "snapshot",
+                  "server": {
+                    "version": "0.2.0",
+                    "hostname": "vm",
+                    "defaultSystemPrompt": "From daemon",
+                    "defaultSystemPromptFullAccess": "From daemon full access"
+                  },
+                  "tabs": [
+                    {
+                      "id": "tab_1",
+                      "title": "Agy",
+                      "agent": "agy",
+                      "cwd": "/home/ned",
+                      "systemPrompt": "Per-tab prompt"
+                    }
+                  ]
                 }
-              ]
-            }
-            """.trimIndent(),
-        )
+                """
+                    .trimIndent(),
+            )
         assertEquals("From daemon", snapshotWithPrompt.server?.defaultSystemPrompt)
-        assertEquals("From daemon full access", snapshotWithPrompt.server?.defaultSystemPromptFullAccess)
+        assertEquals(
+            "From daemon full access",
+            snapshotWithPrompt.server?.defaultSystemPromptFullAccess,
+        )
         assertEquals("Per-tab prompt", snapshotWithPrompt.tabs?.single()?.systemPrompt)
 
-        val createEmptyJson = encodeAgentsTermJson(CreateTabRequest(agent = "claude", systemPrompt = ""))
+        val createEmptyJson =
+            encodeAgentsTermJson(CreateTabRequest(agent = "claude", systemPrompt = ""))
         assertTrue(createEmptyJson.contains("\"systemPrompt\":\"\""))
 
         val clearJson = encodeAgentsTermJson(UpdateTabRequest(systemPrompt = ""))
@@ -994,7 +1132,11 @@ class ModelsAndStateTest {
     fun workDoneTokenDetectionAndStrippingIgnoreCodeBlocks() {
         assertTrue(isTaskFinishedText("All tests pass.\n\n$WORK_DONE_TOKEN"))
         assertTrue(isTaskFinishedText("Done!\n${WORK_DONE_TOKEN.uppercase()}\n"))
-        assertFalse(isTaskFinishedText("This task is finished — you can close this tab whenever you're ready."))
+        assertFalse(
+            isTaskFinishedText(
+                "This task is finished — you can close this tab whenever you're ready.",
+            ),
+        )
         assertFalse(isTaskFinishedText("Do not close this tab yet."))
         assertFalse(isTaskFinishedText("I will emit `$WORK_DONE_TOKEN` once finished."))
         assertFalse(isTaskFinishedText("```text\n$WORK_DONE_TOKEN\n```"))
@@ -1016,14 +1158,16 @@ class ModelsAndStateTest {
             stripWorkDoneToken("Look at foo`bar above.\n\nDone!\n\n$WORK_DONE_TOKEN"),
         )
 
-        val msgWithRawToken = ChatMessage(
-            id = "m_done",
-            tabId = "t_tok",
-            role = "assistant",
-            text = "Shipped!\n\n$WORK_DONE_TOKEN",
-            segments = listOf(MessageSegment(type = "text", text = "Shipped!\n\n$WORK_DONE_TOKEN")),
-            status = "complete",
-        )
+        val msgWithRawToken =
+            ChatMessage(
+                id = "m_done",
+                tabId = "t_tok",
+                role = "assistant",
+                text = "Shipped!\n\n$WORK_DONE_TOKEN",
+                segments =
+                    listOf(MessageSegment(type = "text", text = "Shipped!\n\n$WORK_DONE_TOKEN")),
+                status = "complete",
+            )
         assertEquals(
             listOf(AssistantDisplayBlock.TextBlock("Shipped!")),
             buildAssistantDisplayBlocks(msgWithRawToken),
@@ -1033,31 +1177,35 @@ class ModelsAndStateTest {
     @Test
     fun finishedTaskDetectionAndWorkspaceStateWork() {
         val explicitDone = TabRecord("t_done", "Done Tab", "agy", "/home/ned", status = "done")
-        val tokenDone = TabRecord(
-            "t_token",
-            "Token Tab",
-            "claude",
-            "/home/ned",
-            status = "idle",
-            lastMessagePreview = "All set!\n$WORK_DONE_TOKEN",
-        )
-        val proseOnlyTab = TabRecord(
-            "t_prose",
-            "Prose Tab",
-            "claude",
-            "/home/ned",
-            status = "idle",
-            lastMessagePreview = "All set — you can close this tab.",
-        )
-        val workingTab = TabRecord("t_work", "Working Tab", "codex", "/home/ned", status = "working")
-        val shellTab = TabRecord(
-            "t_shell",
-            "Shell",
-            "shell",
-            "/home/ned",
-            status = "done",
-            lastMessagePreview = WORK_DONE_TOKEN,
-        )
+        val tokenDone =
+            TabRecord(
+                "t_token",
+                "Token Tab",
+                "claude",
+                "/home/ned",
+                status = "idle",
+                lastMessagePreview = "All set!\n$WORK_DONE_TOKEN",
+            )
+        val proseOnlyTab =
+            TabRecord(
+                "t_prose",
+                "Prose Tab",
+                "claude",
+                "/home/ned",
+                status = "idle",
+                lastMessagePreview = "All set — you can close this tab.",
+            )
+        val workingTab =
+            TabRecord("t_work", "Working Tab", "codex", "/home/ned", status = "working")
+        val shellTab =
+            TabRecord(
+                "t_shell",
+                "Shell",
+                "shell",
+                "/home/ned",
+                status = "done",
+                lastMessagePreview = WORK_DONE_TOKEN,
+            )
 
         assertTrue(isTabTaskFinished(explicitDone))
         assertTrue(isTabTaskFinished(tokenDone))
@@ -1067,7 +1215,10 @@ class ModelsAndStateTest {
         assertFalse(isTabTaskFinished(shellTab))
         assertEquals("All set!", resolveTabLatestDetail(tokenDone, null))
 
-        val ws = WorkspaceState(tabs = listOf(explicitDone, tokenDone, proseOnlyTab, workingTab, shellTab))
+        val ws =
+            WorkspaceState(
+                tabs = listOf(explicitDone, tokenDone, proseOnlyTab, workingTab, shellTab),
+            )
         assertEquals(setOf("t_done", "t_token"), ws.finishedTabIds)
 
         val statusJson = encodeAgentsTermJson(UpdateTabRequest(status = "done"))
@@ -1076,29 +1227,48 @@ class ModelsAndStateTest {
 
     @Test
     fun workspaceChromeStateDropsMessagesAndPreservesFinishedActivity() {
-        val messageDoneTab = TabRecord("t_msg_done", "Msg Done", "claude", "/home/ned", status = "idle", unread = true)
+        val messageDoneTab =
+            TabRecord(
+                "t_msg_done",
+                "Msg Done",
+                "claude",
+                "/home/ned",
+                status = "idle",
+                unread = true,
+            )
         val reopenedTab = TabRecord("t_reopened", "Reopened", "agy", "/home/ned", status = "idle")
-        val streamingTab = TabRecord("t_stream", "Streaming", "codex", "/home/ned", status = "working")
+        val streamingTab =
+            TabRecord("t_stream", "Streaming", "codex", "/home/ned", status = "working")
 
-        val doneMsg = ChatMessage(
-            id = "m_done",
-            tabId = "t_msg_done",
-            role = "assistant",
-            text = "Finished!\n$WORK_DONE_TOKEN",
-            createdAt = 1L,
-        )
-        val base = WorkspaceState(
-            tabs = listOf(messageDoneTab, reopenedTab, streamingTab),
-            selectedTabId = "t_stream",
-            messagesByTab = mapOf(
-                "t_msg_done" to listOf(doneMsg),
-                "t_reopened" to listOf(doneMsg.copy(id = "m_reopen", tabId = "t_reopened")),
-                "t_stream" to listOf(
-                    ChatMessage(id = "m_1", tabId = "t_stream", role = "assistant", text = "chunk 1", createdAt = 2L),
-                ),
-            ),
-            reopenedTabIds = setOf("t_reopened"),
-        )
+        val doneMsg =
+            ChatMessage(
+                id = "m_done",
+                tabId = "t_msg_done",
+                role = "assistant",
+                text = "Finished!\n$WORK_DONE_TOKEN",
+                createdAt = 1L,
+            )
+        val base =
+            WorkspaceState(
+                tabs = listOf(messageDoneTab, reopenedTab, streamingTab),
+                selectedTabId = "t_stream",
+                messagesByTab =
+                    mapOf(
+                        "t_msg_done" to listOf(doneMsg),
+                        "t_reopened" to listOf(doneMsg.copy(id = "m_reopen", tabId = "t_reopened")),
+                        "t_stream" to
+                            listOf(
+                                ChatMessage(
+                                    id = "m_1",
+                                    tabId = "t_stream",
+                                    role = "assistant",
+                                    text = "chunk 1",
+                                    createdAt = 2L,
+                                ),
+                            ),
+                    ),
+                reopenedTabIds = setOf("t_reopened"),
+            )
 
         val chromeBefore = base.toChromeState()
         assertEquals(setOf("t_msg_done"), chromeBefore.finishedTabIds)
@@ -1108,19 +1278,29 @@ class ModelsAndStateTest {
         assertEquals(1, chromeBefore.attentionCount)
         assertEquals("t_stream", chromeBefore.activeTab?.id)
 
-        // Streaming delta on messagesByTab without changing finished status must keep chromeState equal.
-        val updatedStreamMessages = listOf(
-            ChatMessage(id = "m_1", tabId = "t_stream", role = "assistant", text = "chunk 1 + chunk 2", createdAt = 2L),
-        )
-        val afterDelta = base.copy(
-            messagesByTab = base.messagesByTab + ("t_stream" to updatedStreamMessages),
-        )
+        // Streaming delta on messagesByTab without changing finished status must keep chromeState
+        // equal.
+        val updatedStreamMessages =
+            listOf(
+                ChatMessage(
+                    id = "m_1",
+                    tabId = "t_stream",
+                    role = "assistant",
+                    text = "chunk 1 + chunk 2",
+                    createdAt = 2L,
+                ),
+            )
+        val afterDelta =
+            base.copy(
+                messagesByTab = base.messagesByTab + ("t_stream" to updatedStreamMessages),
+            )
         assertEquals(chromeBefore, afterDelta.toChromeState())
 
         // Once a tab finishes via message token, chromeState reflects it and becomes distinct.
-        val afterFinish = base.copy(
-            reopenedTabIds = emptySet(),
-        )
+        val afterFinish =
+            base.copy(
+                reopenedTabIds = emptySet(),
+            )
         val chromeAfterFinish = afterFinish.toChromeState()
         assertEquals(setOf("t_msg_done", "t_reopened"), chromeAfterFinish.finishedTabIds)
         assertTrue(chromeBefore != chromeAfterFinish)
@@ -1129,35 +1309,40 @@ class ModelsAndStateTest {
     @Test
     fun queuedMessagesSerializationAndWorkspaceReductionRemainBackwardCompatible() {
         // Legacy tab JSON without queuedMessages decodes with an empty queue
-        val legacyTab = decodeAgentsTermJson<TabRecord>(
-            """{"id":"tab_legacy","title":"Agy","agent":"agy","cwd":"/home/ned","status":"working"}""",
-        )
+        val legacyTab =
+            decodeAgentsTermJson<TabRecord>(
+                """{"id":"tab_legacy","title":"Agy","agent":"agy","cwd":"/home/ned","status":"working"}""",
+            )
         assertTrue(legacyTab.queuedMessages.isEmpty())
 
         // Queued SendMessageResponse decodes cleanly without userMessage/assistantMessage
-        val queuedResp = decodeAgentsTermJson<SendMessageResponse>(
-            """
-            {
-              "queued": true,
-              "queuedMessage": {"id": "q_1", "text": "Follow up", "createdAt": 1700000001000},
-              "tab": {
-                "id": "tab_1",
-                "title": "Agy",
-                "agent": "agy",
-                "cwd": "/home/ned",
-                "status": "working",
-                "queuedMessages": [{"id": "q_1", "text": "Follow up", "createdAt": 1700000001000}]
-              }
-            }
-            """.trimIndent(),
-        )
+        val queuedResp =
+            decodeAgentsTermJson<SendMessageResponse>(
+                """
+                {
+                  "queued": true,
+                  "queuedMessage": {"id": "q_1", "text": "Follow up", "createdAt": 1700000001000},
+                  "tab": {
+                    "id": "tab_1",
+                    "title": "Agy",
+                    "agent": "agy",
+                    "cwd": "/home/ned",
+                    "status": "working",
+                    "queuedMessages": [{"id": "q_1", "text": "Follow up", "createdAt": 1700000001000}]
+                  }
+                }
+                """
+                    .trimIndent(),
+            )
         assertTrue(queuedResp.queued)
         assertNull(queuedResp.userMessage)
         assertEquals("q_1", queuedResp.queuedMessage?.id)
         assertEquals(listOf("Follow up"), queuedResp.tab?.queuedMessages?.map { it.text })
 
-        // InterruptTabRequest and QueueActionResponse round-trip cleanly (including legacy {"ok":true})
-        val intrJson = encodeAgentsTermJson(InterruptTabRequest(processQueue = true, text = "Run now"))
+        // InterruptTabRequest and QueueActionResponse round-trip cleanly (including legacy
+        // {"ok":true})
+        val intrJson =
+            encodeAgentsTermJson(InterruptTabRequest(processQueue = true, text = "Run now"))
         assertTrue(intrJson.contains("\"processQueue\":true"))
         assertTrue(intrJson.contains("\"text\":\"Run now\""))
         val legacyOk = decodeAgentsTermJson<QueueActionResponse>("""{"ok":true}""")
@@ -1165,44 +1350,60 @@ class ModelsAndStateTest {
         assertNull(legacyOk.tab)
 
         // reduceWorkspaceEvent propagates queuedMessages updates via tab_updated
-        val initial = reduceWorkspaceEvent(
-            WorkspaceState(),
-            WsServerEnvelope(type = "snapshot", tabs = listOf(legacyTab), activeTabId = "tab_legacy"),
+        val initial =
+            reduceWorkspaceEvent(
+                WorkspaceState(),
+                WsServerEnvelope(
+                    type = "snapshot",
+                    tabs = listOf(legacyTab),
+                    activeTabId = "tab_legacy",
+                ),
+            )
+        val withQueue =
+            legacyTab.copy(
+                queuedMessages = listOf(QueuedMessage(id = "q_1", text = "Second prompt")),
+            )
+        val afterUpdate =
+            reduceWorkspaceEvent(
+                initial,
+                WsServerEnvelope(type = "tab_updated", tab = withQueue),
+            )
+        assertEquals(
+            listOf("Second prompt"),
+            afterUpdate.activeTab?.queuedMessages?.map { it.text },
         )
-        val withQueue = legacyTab.copy(
-            queuedMessages = listOf(QueuedMessage(id = "q_1", text = "Second prompt")),
-        )
-        val afterUpdate = reduceWorkspaceEvent(
-            initial,
-            WsServerEnvelope(type = "tab_updated", tab = withQueue),
-        )
-        assertEquals(listOf("Second prompt"), afterUpdate.activeTab?.queuedMessages?.map { it.text })
     }
 
     @Test
     fun taskSummarySerializationAndFallbackResolutionWork() {
         // Legacy JSON without taskSummary decodes with null
-        val legacyTab = decodeAgentsTermJson<TabRecord>(
-            """{"id":"tab_old","title":"Agy","agent":"agy","cwd":"/home/ned","lastMessagePreview":"Done!"}""",
-        )
+        val legacyTab =
+            decodeAgentsTermJson<TabRecord>(
+                """{"id":"tab_old","title":"Agy","agent":"agy","cwd":"/home/ned","lastMessagePreview":"Done!"}""",
+            )
         assertNull(legacyTab.taskSummary)
 
         // Newer daemon JSON with taskSummary decodes cleanly
-        val modernTab = decodeAgentsTermJson<TabRecord>(
-            """
-            {
-              "id": "tab_new",
-              "title": "Agy",
-              "agent": "agy",
-              "cwd": "/home/ned",
-              "status": "idle",
-              "lastMessagePreview": "All tests pass.",
-              "taskSummary": "Fix daemon reconnect race condition"
-            }
-            """.trimIndent(),
-        )
+        val modernTab =
+            decodeAgentsTermJson<TabRecord>(
+                """
+                {
+                  "id": "tab_new",
+                  "title": "Agy",
+                  "agent": "agy",
+                  "cwd": "/home/ned",
+                  "status": "idle",
+                  "lastMessagePreview": "All tests pass.",
+                  "taskSummary": "Fix daemon reconnect race condition"
+                }
+                """
+                    .trimIndent(),
+            )
         assertEquals("Fix daemon reconnect race condition", modernTab.taskSummary)
-        assertEquals("Fix daemon reconnect race condition", resolveTabTaskSummary(modernTab, emptyList()))
+        assertEquals(
+            "Fix daemon reconnect race condition",
+            resolveTabTaskSummary(modernTab, emptyList()),
+        )
         assertEquals("All tests pass.", resolveTabLatestDetail(modernTab, modernTab.taskSummary))
         // Avoid repeating identical text in latest detail
         assertNull(
@@ -1213,16 +1414,17 @@ class ModelsAndStateTest {
         )
 
         // Older daemon fallback derives summary from first non-/model user message
-        val messages = listOf(
-            ChatMessage(id = "m1", tabId = "tab_old", role = "user", text = "/model opus"),
-            ChatMessage(id = "m2", tabId = "tab_old", role = "assistant", text = "Switched"),
-            ChatMessage(
-                id = "m3",
-                tabId = "tab_old",
-                role = "user",
-                text = "## Debug `ws` drop\nCheck [logs](https://example.com)",
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(id = "m1", tabId = "tab_old", role = "user", text = "/model opus"),
+                ChatMessage(id = "m2", tabId = "tab_old", role = "assistant", text = "Switched"),
+                ChatMessage(
+                    id = "m3",
+                    tabId = "tab_old",
+                    role = "user",
+                    text = "## Debug `ws` drop\nCheck [logs](https://example.com)",
+                ),
+            )
         assertEquals("Debug ws drop Check logs", resolveTabTaskSummary(legacyTab, messages))
         assertEquals("Done!", resolveTabTaskSummary(legacyTab, emptyList()))
         assertNull(resolveTabTaskSummary(legacyTab.copy(lastMessagePreview = null), emptyList()))
@@ -1230,27 +1432,39 @@ class ModelsAndStateTest {
         // Working / blocked / error latest detail uses statusDetail or clear fallback
         assertEquals(
             "Running pytest",
-            resolveTabLatestDetail(modernTab.copy(status = "working", statusDetail = "Running pytest"), modernTab.taskSummary),
+            resolveTabLatestDetail(
+                modernTab.copy(status = "working", statusDetail = "Running pytest"),
+                modernTab.taskSummary,
+            ),
         )
         assertEquals(
             "Waiting for approval",
-            resolveTabLatestDetail(modernTab.copy(status = "blocked", statusDetail = null), modernTab.taskSummary),
+            resolveTabLatestDetail(
+                modernTab.copy(status = "blocked", statusDetail = null),
+                modernTab.taskSummary,
+            ),
         )
         assertEquals(
             "Last turn failed",
-            resolveTabLatestDetail(modernTab.copy(status = "error", statusDetail = null), modernTab.taskSummary),
+            resolveTabLatestDetail(
+                modernTab.copy(status = "error", statusDetail = null),
+                modernTab.taskSummary,
+            ),
         )
 
         // Code-block stripping and clean truncation
         assertEquals(
             "Investigate crash in MainActivity",
-            summarizeTaskPromptForDisplay("Investigate crash in `MainActivity`\n```kotlin\nthrow Error()\n```"),
+            summarizeTaskPromptForDisplay(
+                "Investigate crash in `MainActivity`\n```kotlin\nthrow Error()\n```",
+            ),
         )
     }
 
     @Test
     fun agentUsageFormattingAndModelLookup() {
-        val raw = """
+        val raw =
+            """
             {
               "agent": "agy",
               "fetchedAt": 1700000000000,
@@ -1276,32 +1490,63 @@ class ModelsAndStateTest {
                 }
               ]
             }
-        """.trimIndent()
-        val parsed = com.appevol.agentsterm.data.decodeAgentsTermJson<com.appevol.agentsterm.data.AgentUsageResponse>(raw)
+            """
+                .trimIndent()
+        val parsed =
+            com.appevol.agentsterm.data.decodeAgentsTermJson<
+                com.appevol.agentsterm.data.AgentUsageResponse,
+            >(
+                raw,
+            )
         assertEquals("agy", parsed.agent)
         assertEquals("pro", parsed.plan)
         assertEquals(2, parsed.items.size)
 
-        assertEquals("76%", com.appevol.agentsterm.data.formatUsagePercent(parsed.items[0].remainingPercent))
-        assertEquals("<1%", com.appevol.agentsterm.data.formatUsagePercent(parsed.items[1].remainingPercent))
+        assertEquals(
+            "76%",
+            com.appevol.agentsterm.data.formatUsagePercent(parsed.items[0].remainingPercent),
+        )
+        assertEquals(
+            "<1%",
+            com.appevol.agentsterm.data.formatUsagePercent(parsed.items[1].remainingPercent),
+        )
         assertEquals("0%", com.appevol.agentsterm.data.formatUsagePercent(0.0))
         assertEquals("100%", com.appevol.agentsterm.data.formatUsagePercent(100.0))
 
         val now = 1_700_000_000_000L
-        assertEquals("Resets in 2h 35m", com.appevol.agentsterm.data.formatTimeUntilReset(now + 9_300_000L, now))
-        assertEquals("Resets in 1d 1h", com.appevol.agentsterm.data.formatTimeUntilReset(now + 90_000_000L, now))
-        assertEquals("Resets in 45m", com.appevol.agentsterm.data.formatTimeUntilReset(now + 2_700_000L, now))
-        assertEquals("Resets in <1m", com.appevol.agentsterm.data.formatTimeUntilReset(now + 20_000L, now))
-        assertEquals("Resets soon", com.appevol.agentsterm.data.formatTimeUntilReset(now - 5_000L, now))
+        assertEquals(
+            "Resets in 2h 35m",
+            com.appevol.agentsterm.data.formatTimeUntilReset(now + 9_300_000L, now),
+        )
+        assertEquals(
+            "Resets in 1d 1h",
+            com.appevol.agentsterm.data.formatTimeUntilReset(now + 90_000_000L, now),
+        )
+        assertEquals(
+            "Resets in 45m",
+            com.appevol.agentsterm.data.formatTimeUntilReset(now + 2_700_000L, now),
+        )
+        assertEquals(
+            "Resets in <1m",
+            com.appevol.agentsterm.data.formatTimeUntilReset(now + 20_000L, now),
+        )
+        assertEquals(
+            "Resets soon",
+            com.appevol.agentsterm.data.formatTimeUntilReset(now - 5_000L, now),
+        )
         assertNull(com.appevol.agentsterm.data.formatTimeUntilReset(null, now))
 
         assertEquals(
             "Gemini Models",
-            com.appevol.agentsterm.data.findUsageForModel("gemini-4-neon-high", parsed.items)?.label,
+            com.appevol.agentsterm.data
+                .findUsageForModel("gemini-4-neon-high", parsed.items)
+                ?.label,
         )
         assertEquals(
             "Claude Opus 5.5",
-            com.appevol.agentsterm.data.findUsageForModel("claude-opus-5-5-high", parsed.items)?.label,
+            com.appevol.agentsterm.data
+                .findUsageForModel("claude-opus-5-5-high", parsed.items)
+                ?.label,
         )
         assertNull(com.appevol.agentsterm.data.findUsageForModel("unknown-model", parsed.items))
     }

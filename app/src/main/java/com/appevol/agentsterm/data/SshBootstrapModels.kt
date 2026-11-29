@@ -7,17 +7,17 @@ import java.net.URLEncoder
 enum class SshAuthMethod(val storageKey: String) {
     TAILSCALE_SSH("tailscale_ssh"),
     PRIVATE_KEY("private_key"),
-    PASSWORD("password"),
-    ;
+    PASSWORD("password");
 
     companion object {
-        fun fromStorageKey(key: String?): SshAuthMethod = entries.firstOrNull { it.storageKey == key } ?: TAILSCALE_SSH
+        fun fromStorageKey(key: String?): SshAuthMethod =
+            entries.firstOrNull { it.storageKey == key } ?: TAILSCALE_SSH
     }
 }
 
 /**
- * Non-secret SSH connection profile persisted locally for convenience.
- * Passwords and private keys are NEVER saved to disk.
+ * Non-secret SSH connection profile persisted locally for convenience. Passwords and private keys
+ * are NEVER saved to disk.
  */
 data class SshProfile(
     val host: String = "",
@@ -28,8 +28,8 @@ data class SshProfile(
     val isBootstrapped: Boolean = false,
 ) {
     /**
-     * Builds a non-secret `agentsterm://ssh?...` setup link that can be bookmarked or pasted
-     * after a fresh reinstall to autofill the initial SSH setup fields.
+     * Builds a non-secret `agentsterm://ssh?...` setup link that can be bookmarked or pasted after
+     * a fresh reinstall to autofill the initial SSH setup fields.
      */
     fun toSetupUri(scheme: String = "agentsterm"): String? {
         val cleanedHost = cleanHost(host)
@@ -53,8 +53,8 @@ data class SshProfile(
 }
 
 /**
- * Parsed initial SSH setup values for autofilling ConnectScreen from a deep link,
- * clipboard `ssh` command, or `user@host[:port]` target string.
+ * Parsed initial SSH setup values for autofilling ConnectScreen from a deep link, clipboard `ssh`
+ * command, or `user@host[:port]` target string.
  */
 data class SshSetupAutofill(
     val host: String,
@@ -75,10 +75,11 @@ data class SshBootstrapConfig(
     val daemonPort: Int = 7501,
 ) {
     val isValid: Boolean
-        get() = isValidHost(host) &&
-            isValidUsername(username) &&
-            sshPort in 1..65535 &&
-            daemonPort in 1..65535
+        get() =
+            isValidHost(host) &&
+                isValidUsername(username) &&
+                sshPort in 1..65535 &&
+                daemonPort in 1..65535
 }
 
 enum class BootstrapPhase {
@@ -99,9 +100,10 @@ data class BootstrapUiState(
     val isHostKeyMismatch: Boolean = false,
 ) {
     val isRunning: Boolean
-        get() = phase == BootstrapPhase.CONNECTING_SSH ||
-            phase == BootstrapPhase.INSTALLING_DAEMON ||
-            phase == BootstrapPhase.VERIFYING_DAEMON
+        get() =
+            phase == BootstrapPhase.CONNECTING_SSH ||
+                phase == BootstrapPhase.INSTALLING_DAEMON ||
+                phase == BootstrapPhase.VERIFYING_DAEMON
 }
 
 class HostKeyMismatchException(
@@ -109,9 +111,10 @@ class HostKeyMismatchException(
     val port: Int,
     val expectedFingerprint: String,
     val receivedFingerprint: String,
-) : Exception(
-    "SSH host key changed for $host:$port.\nExpected: $expectedFingerprint\nReceived: $receivedFingerprint",
-)
+) :
+    Exception(
+        "SSH host key changed for $host:$port.\nExpected: $expectedFingerprint\nReceived: $receivedFingerprint",
+    )
 
 data class SshBootstrapResult(
     val connectionConfig: ConnectionConfig,
@@ -122,7 +125,8 @@ data class SshBootstrapResult(
 private val hostAllowedRegex = Regex("^[A-Za-z0-9._:\\-]+$")
 private val usernameAllowedRegex = Regex("^[A-Za-z0-9._\\-]+$")
 private val ansiEscapeRegex = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
-private val pairingUriRegex = Regex("""(?:agentsterm|herdr)://connect\?[^\s"'`<>)\]]+""", RegexOption.IGNORE_CASE)
+private val pairingUriRegex =
+    Regex("""(?:agentsterm|herdr)://connect\?[^\s"'`<>)\]]+""", RegexOption.IGNORE_CASE)
 
 fun isValidHost(raw: String): Boolean {
     val clean = raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
@@ -134,7 +138,8 @@ fun isValidUsername(raw: String): Boolean {
     return clean.isNotBlank() && usernameAllowedRegex.matches(clean)
 }
 
-fun cleanHost(raw: String): String = raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+fun cleanHost(raw: String): String =
+    raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
 
 fun stripAnsiCodes(line: String): String = ansiEscapeRegex.replace(line, "")
 
@@ -146,14 +151,14 @@ val AGENTSTERM_RELEASE_BASE_URL: String = BuildConfig.DAEMON_RELEASE_BASE_URL
  * Empty on unpinned local/PR builds.
  */
 val AGENTSTERM_EXPECTED_DAEMON_BUILD_HASH: String =
-    if (BuildConfig.EXPECTED_DAEMON_RELEASE_TAG.isNotBlank()) BuildConfig.EXPECTED_DAEMON_BUILD_HASH else ""
+    if (BuildConfig.EXPECTED_DAEMON_RELEASE_TAG.isNotBlank()) BuildConfig.EXPECTED_DAEMON_BUILD_HASH
+    else ""
 
 /** Ed25519 SubjectPublicKeyInfo public key (base64) used to verify `.sha256.sig` files. */
-val AGENTSTERM_RELEASE_SIGNING_PUBKEY_SPKI_B64: String = BuildConfig.DAEMON_RELEASE_SIGNING_PUBKEY_SPKI_B64
+val AGENTSTERM_RELEASE_SIGNING_PUBKEY_SPKI_B64: String =
+    BuildConfig.DAEMON_RELEASE_SIGNING_PUBKEY_SPKI_B64
 
-/**
- * Pure Kotlin RFC-4648 Base64 encoder (works on Android API 24+ and JVM unit tests).
- */
+/** Pure Kotlin RFC-4648 Base64 encoder (works on Android API 24+ and JVM unit tests). */
 fun encodeBase64Utf8(input: String): String {
     val bytes = input.toByteArray(Charsets.UTF_8)
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -178,8 +183,8 @@ fun encodeBase64Utf8(input: String): String {
  *
  * Requires only POSIX `sh` + `curl` or `wget` + `sha256sum` or `shasum` on the VM (zero `git`,
  * `python3`, `bash`, or `agy` dependencies):
- * 1. Detects `Linux` + `x86_64` / `aarch64` and validates the release URL is HTTPS
- *    (loopback HTTP is permitted only under explicit test opt-in).
+ * 1. Detects `Linux` + `x86_64` / `aarch64` and validates the release URL is HTTPS (loopback HTTP
+ *    is permitted only under explicit test opt-in).
  * 2. Downloads the release `.sha256` (and `.sha256.sig` when `openssl` is available, verifying the
  *    Ed25519 signature against the embedded release public key) and compares against
  *    `~/.agents-term/bin/agentsterm-daemon`.
@@ -187,161 +192,165 @@ fun encodeBase64Utf8(input: String): String {
  *    marker BEFORE `chmod 755`, atomically replaces `~/.agents-term/bin/agentsterm-daemon`, and
  *    executes `agentsterm-daemon install --port <port>`.
  */
-private val daemonBootstrapScriptTemplate = """
-        [ -f "${'$'}HOME/.profile" ] && command . "${'$'}HOME/.profile" >/dev/null 2>&1 || true
-        set -eu
-        APP_HOME="${'$'}{AGENTSTERM_HOME:-${'$'}HOME/.agents-term}"
-        export PATH="${'$'}APP_HOME/bin:${'$'}HOME/.local/bin:${'$'}HOME/.npm-global/bin:${'$'}HOME/.cargo/bin:/usr/local/bin:${'$'}PATH"
-        export FORCE_COLOR=0
-        DEFAULT_RELEASE_SIGNING_PUBKEY="__SIGNING_PUBKEY_SPKI_B64__"
-        BASE_URL="${'$'}{AGENTSTERM_RELEASE_BASE_URL:-__RELEASE_BASE_URL__}"
-        EXPECTED_BUILD_HASH="__EXPECTED_BUILD_HASH__"
-        ALLOW_INSECURE_HTTP="__ALLOW_INSECURE_HTTP__"
-        if [ "${'$'}ALLOW_INSECURE_HTTP" != "1" ]; then
-          ALLOW_INSECURE_HTTP="${'$'}{AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE:-0}"
-        fi
-        TEST_SIGNING_PUBKEY="${'$'}{AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY:-}"
-        BIN_DIR="${'$'}{AGENTSTERM_BIN_DIR:-${'$'}APP_HOME/bin}"
-        BIN_PATH="${'$'}BIN_DIR/agentsterm-daemon"
-        die() { code="${'$'}1"; shift; printf 'ERROR: %s\n' "${'$'}*" >&2; exit "${'$'}code"; }
-        OS=${'$'}(uname -s)
-        [ "${'$'}OS" = "Linux" ] || die 3 "Unsupported OS: ${'$'}OS (Linux required)."
-        RAW_ARCH=${'$'}(uname -m)
-        case "${'$'}RAW_ARCH" in
-          x86_64|amd64) ARCH="x86_64" ;;
-          aarch64|arm64) ARCH="aarch64" ;;
-          *) die 3 "Unsupported architecture: ${'$'}RAW_ARCH (supported: x86_64, aarch64)." ;;
-        esac
-        IS_LOOPBACK_HTTP=0
-        validate_release_url() {
-          url="${'$'}{1%/}"
-          case "${'$'}url" in
-            ""|-*|*[!A-Za-z0-9._:/\[\]+=-]*) die 3 "Invalid release base URL: ${'$'}1" ;;
+private val daemonBootstrapScriptTemplate =
+    """
+    [ -f "${'$'}HOME/.profile" ] && command . "${'$'}HOME/.profile" >/dev/null 2>&1 || true
+    set -eu
+    APP_HOME="${'$'}{AGENTSTERM_HOME:-${'$'}HOME/.agents-term}"
+    export PATH="${'$'}APP_HOME/bin:${'$'}HOME/.local/bin:${'$'}HOME/.npm-global/bin:${'$'}HOME/.cargo/bin:/usr/local/bin:${'$'}PATH"
+    export FORCE_COLOR=0
+    DEFAULT_RELEASE_SIGNING_PUBKEY="__SIGNING_PUBKEY_SPKI_B64__"
+    BASE_URL="${'$'}{AGENTSTERM_RELEASE_BASE_URL:-__RELEASE_BASE_URL__}"
+    EXPECTED_BUILD_HASH="__EXPECTED_BUILD_HASH__"
+    ALLOW_INSECURE_HTTP="__ALLOW_INSECURE_HTTP__"
+    if [ "${'$'}ALLOW_INSECURE_HTTP" != "1" ]; then
+      ALLOW_INSECURE_HTTP="${'$'}{AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE:-0}"
+    fi
+    TEST_SIGNING_PUBKEY="${'$'}{AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY:-}"
+    BIN_DIR="${'$'}{AGENTSTERM_BIN_DIR:-${'$'}APP_HOME/bin}"
+    BIN_PATH="${'$'}BIN_DIR/agentsterm-daemon"
+    die() { code="${'$'}1"; shift; printf 'ERROR: %s\n' "${'$'}*" >&2; exit "${'$'}code"; }
+    OS=${'$'}(uname -s)
+    [ "${'$'}OS" = "Linux" ] || die 3 "Unsupported OS: ${'$'}OS (Linux required)."
+    RAW_ARCH=${'$'}(uname -m)
+    case "${'$'}RAW_ARCH" in
+      x86_64|amd64) ARCH="x86_64" ;;
+      aarch64|arm64) ARCH="aarch64" ;;
+      *) die 3 "Unsupported architecture: ${'$'}RAW_ARCH (supported: x86_64, aarch64)." ;;
+    esac
+    IS_LOOPBACK_HTTP=0
+    validate_release_url() {
+      url="${'$'}{1%/}"
+      case "${'$'}url" in
+        ""|-*|*[!A-Za-z0-9._:/\[\]+=-]*) die 3 "Invalid release base URL: ${'$'}1" ;;
+      esac
+      case "${'$'}url" in
+        https://?*)
+          rest="${'$'}{url#https://}"
+          auth="${'$'}{rest%%/*}"
+          case "${'$'}auth" in
+            ""|*@*) die 3 "Invalid HTTPS release base URL: ${'$'}1" ;;
           esac
-          case "${'$'}url" in
-            https://?*)
-              rest="${'$'}{url#https://}"
-              auth="${'$'}{rest%%/*}"
-              case "${'$'}auth" in
-                ""|*@*) die 3 "Invalid HTTPS release base URL: ${'$'}1" ;;
+          ;;
+        http://?*)
+          [ "${'$'}ALLOW_INSECURE_HTTP" = "1" ] || die 3 "Insecure HTTP release base URL rejected (${'$'}1): HTTPS is required."
+          rest="${'$'}{url#http://}"
+          auth="${'$'}{rest%%/*}"
+          case "${'$'}auth" in
+            127.0.0.1|localhost|\[::1\]) ;;
+            127.0.0.1:*|localhost:*|\[::1\]:*)
+              port="${'$'}{auth##*:}"
+              case "${'$'}port" in
+                ""|0|*[!0-9]*) die 3 "Invalid loopback HTTP release base URL: ${'$'}1" ;;
               esac
               ;;
-            http://?*)
-              [ "${'$'}ALLOW_INSECURE_HTTP" = "1" ] || die 3 "Insecure HTTP release base URL rejected (${'$'}1): HTTPS is required."
-              rest="${'$'}{url#http://}"
-              auth="${'$'}{rest%%/*}"
-              case "${'$'}auth" in
-                127.0.0.1|localhost|\[::1\]) ;;
-                127.0.0.1:*|localhost:*|\[::1\]:*)
-                  port="${'$'}{auth##*:}"
-                  case "${'$'}port" in
-                    ""|0|*[!0-9]*) die 3 "Invalid loopback HTTP release base URL: ${'$'}1" ;;
-                  esac
-                  ;;
-                *) die 3 "Insecure HTTP release base URL is only allowed for loopback hosts: ${'$'}1" ;;
-              esac
-              IS_LOOPBACK_HTTP=1
-              ;;
-            *) die 3 "Unsupported release base URL (${'$'}1): HTTPS is required." ;;
+            *) die 3 "Insecure HTTP release base URL is only allowed for loopback hosts: ${'$'}1" ;;
           esac
-        }
-        validate_release_url "${'$'}BASE_URL"
-        BASE_URL="${'$'}{BASE_URL%/}"
-        PUBKEY_SPKI_B64="${'$'}DEFAULT_RELEASE_SIGNING_PUBKEY"
-        if [ -n "${'$'}TEST_SIGNING_PUBKEY" ]; then
-          [ "${'$'}IS_LOOPBACK_HTTP" = "1" ] || die 3 "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY is only allowed in loopback HTTP test mode."
-          PUBKEY_SPKI_B64=${'$'}(printf '%s' "${'$'}TEST_SIGNING_PUBKEY" | tr -d ' \t\r\n')
-          case "${'$'}PUBKEY_SPKI_B64" in
-            ""|*[!A-Za-z0-9+/=]*) die 3 "Invalid AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY format." ;;
-          esac
-        fi
-        ASSET="agentsterm-daemon-linux-${'$'}ARCH"
-        BIN_URL="${'$'}BASE_URL/${'$'}ASSET"
-        SHA_URL="${'$'}BIN_URL.sha256"
-        SIG_URL="${'$'}SHA_URL.sig"
-        fetch() {
-          if command -v curl >/dev/null 2>&1; then
-            case "${'$'}1" in
-              https://*) curl -fsSL --proto =https --proto-redir =https --retry 3 -o "${'$'}2" -- "${'$'}1" ;;
-              *) curl -fsSL --proto =http,https --proto-redir =http,https --retry 3 -o "${'$'}2" -- "${'$'}1" ;;
-            esac
-          elif command -v wget >/dev/null 2>&1; then
-            wget -qO "${'$'}2" -- "${'$'}1"
-          else
-            die 3 "Neither 'curl' nor 'wget' is installed on this VM."
-          fi
-        }
-        sha256_of() {
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "${'$'}1" | awk '{print ${'$'}1}'
-          elif command -v shasum >/dev/null 2>&1; then
-            shasum -a 256 "${'$'}1" | awk '{print ${'$'}1}'
-          else
-            die 3 "Neither 'sha256sum' nor 'shasum' is installed on this VM."
-          fi
-        }
-        verify_sig() {
-          if command -v openssl >/dev/null 2>&1; then
-            fetch "${'$'}SIG_URL" "${'$'}TMP_DIR/checksum.sha256.sig" || die 3 "Failed to download Ed25519 signature from ${'$'}SIG_URL"
-            printf '%s\n%s\n%s\n' '-----BEGIN PUBLIC KEY-----' "${'$'}PUBKEY_SPKI_B64" '-----END PUBLIC KEY-----' > "${'$'}TMP_DIR/release.pub.pem"
-            { printf 'agentsterm-release-sha256-v1\n'; cat "${'$'}1"; } > "${'$'}TMP_DIR/checksum.payload"
-            tr -d ' \t\r\n' < "${'$'}TMP_DIR/checksum.sha256.sig" | openssl base64 -d -A > "${'$'}TMP_DIR/checksum.sig.bin" 2>/dev/null || die 3 "Invalid base64 Ed25519 signature from ${'$'}SIG_URL"
-            openssl pkeyutl -verify -pubin -inkey "${'$'}TMP_DIR/release.pub.pem" -rawin -in "${'$'}TMP_DIR/checksum.payload" -sigfile "${'$'}TMP_DIR/checksum.sig.bin" >/dev/null 2>&1 || die 3 "Ed25519 signature verification failed for ${'$'}SHA_URL"
-          else
-            printf 'WARNING: openssl CLI not found; skipping Ed25519 signature verification.\n' >&2
-          fi
-        }
-        verify_build_hash() {
-          if [ -n "${'$'}EXPECTED_BUILD_HASH" ]; then
-            LC_ALL=C grep -Fq -- "AGENTSTERM_BUILD_HASH_V1:${'$'}EXPECTED_BUILD_HASH:END" "${'$'}1" || die 3 "Daemon binary build hash marker did not match expected hash ${'$'}EXPECTED_BUILD_HASH."
-          fi
-        }
-        mkdir -p "${'$'}APP_HOME" "${'$'}APP_HOME/tmp" "${'$'}BIN_DIR"
-        chmod 700 "${'$'}APP_HOME" "${'$'}APP_HOME/tmp" 2>/dev/null || true
-        TMP_DIR=${'$'}(mktemp -d "${'$'}APP_HOME/tmp/agentsterm-dl.XXXXXX")
-        chmod 700 "${'$'}TMP_DIR" 2>/dev/null || true
-        trap 'rm -rf "${'$'}TMP_DIR"' EXIT INT TERM
-        printf '>>> Checking latest AgentsTerm daemon (%s)...\n' "${'$'}ASSET"
-        fetch "${'$'}SHA_URL" "${'$'}TMP_DIR/checksum.sha256" || die 3 "Failed to download checksum from ${'$'}SHA_URL"
-        verify_sig "${'$'}TMP_DIR/checksum.sha256"
-        SHA_LINES=${'$'}(awk 'NF {c++} END {print c+0}' "${'$'}TMP_DIR/checksum.sha256")
-        [ "${'$'}SHA_LINES" -eq 1 ] || die 3 "Checksum file from ${'$'}SHA_URL must contain exactly one entry."
-        EXPECTED_SHA=${'$'}(awk 'NF {print tolower(${'$'}1); exit}' "${'$'}TMP_DIR/checksum.sha256")
-        LISTED_ASSET=${'$'}(awk 'NF {sub(/^\*/, "", ${'$'}2); print ${'$'}2; exit}' "${'$'}TMP_DIR/checksum.sha256")
-        case "${'$'}EXPECTED_SHA" in
-          *[!0-9a-f]*|"") die 3 "Invalid SHA-256 checksum from ${'$'}SHA_URL." ;;
+          IS_LOOPBACK_HTTP=1
+          ;;
+        *) die 3 "Unsupported release base URL (${'$'}1): HTTPS is required." ;;
+      esac
+    }
+    validate_release_url "${'$'}BASE_URL"
+    BASE_URL="${'$'}{BASE_URL%/}"
+    PUBKEY_SPKI_B64="${'$'}DEFAULT_RELEASE_SIGNING_PUBKEY"
+    if [ -n "${'$'}TEST_SIGNING_PUBKEY" ]; then
+      [ "${'$'}IS_LOOPBACK_HTTP" = "1" ] || die 3 "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY is only allowed in loopback HTTP test mode."
+      PUBKEY_SPKI_B64=${'$'}(printf '%s' "${'$'}TEST_SIGNING_PUBKEY" | tr -d ' \t\r\n')
+      case "${'$'}PUBKEY_SPKI_B64" in
+        ""|*[!A-Za-z0-9+/=]*) die 3 "Invalid AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY format." ;;
+      esac
+    fi
+    ASSET="agentsterm-daemon-linux-${'$'}ARCH"
+    BIN_URL="${'$'}BASE_URL/${'$'}ASSET"
+    SHA_URL="${'$'}BIN_URL.sha256"
+    SIG_URL="${'$'}SHA_URL.sig"
+    fetch() {
+      if command -v curl >/dev/null 2>&1; then
+        case "${'$'}1" in
+          https://*) curl -fsSL --proto =https --proto-redir =https --retry 3 -o "${'$'}2" -- "${'$'}1" ;;
+          *) curl -fsSL --proto =http,https --proto-redir =http,https --retry 3 -o "${'$'}2" -- "${'$'}1" ;;
         esac
-        [ "${'$'}{#EXPECTED_SHA}" -eq 64 ] || die 3 "Invalid SHA-256 checksum length from ${'$'}SHA_URL."
-        if [ -n "${'$'}LISTED_ASSET" ] && [ "${'$'}LISTED_ASSET" != "${'$'}ASSET" ]; then
-          die 3 "Checksum file asset '${'$'}LISTED_ASSET' does not match expected asset '${'$'}ASSET'."
-        fi
-        NEED_DL=1
-        if [ -x "${'$'}BIN_PATH" ]; then
-          CURRENT_SHA=${'$'}(sha256_of "${'$'}BIN_PATH" || true)
-          if [ "${'$'}CURRENT_SHA" = "${'$'}EXPECTED_SHA" ]; then
-            verify_build_hash "${'$'}BIN_PATH"
-            printf '>>> Installed binary already matches release SHA-256.\n'
-            NEED_DL=0
-          fi
-        fi
-        if [ "${'$'}NEED_DL" = 1 ]; then
-          printf '>>> Downloading %s...\n' "${'$'}BIN_URL"
-          fetch "${'$'}BIN_URL" "${'$'}TMP_DIR/${'$'}ASSET" || die 3 "Failed to download daemon binary from ${'$'}BIN_URL"
-          chmod 600 "${'$'}TMP_DIR/${'$'}ASSET"
-          ACTUAL_SHA=${'$'}(sha256_of "${'$'}TMP_DIR/${'$'}ASSET")
-          [ "${'$'}ACTUAL_SHA" = "${'$'}EXPECTED_SHA" ] || die 3 "SHA-256 mismatch for ${'$'}ASSET (expected ${'$'}EXPECTED_SHA, got ${'$'}ACTUAL_SHA)."
-          verify_build_hash "${'$'}TMP_DIR/${'$'}ASSET"
-          chmod 755 "${'$'}TMP_DIR/${'$'}ASSET"
-          mv "${'$'}TMP_DIR/${'$'}ASSET" "${'$'}BIN_DIR/.agentsterm-daemon.tmp.${'$'}${'$'}"
-          mv -f "${'$'}BIN_DIR/.agentsterm-daemon.tmp.${'$'}${'$'}" "${'$'}BIN_PATH"
-          printf '>>> Installed verified binary at %s\n' "${'$'}BIN_PATH"
-        fi
-        rm -rf "${'$'}TMP_DIR"
-        trap - EXIT INT TERM
-        exec "${'$'}BIN_PATH" install --port __DAEMON_PORT__
-""".trimIndent()
+      elif command -v wget >/dev/null 2>&1; then
+        wget -qO "${'$'}2" -- "${'$'}1"
+      else
+        die 3 "Neither 'curl' nor 'wget' is installed on this VM."
+      fi
+    }
+    sha256_of() {
+      if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "${'$'}1" | awk '{print ${'$'}1}'
+      elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "${'$'}1" | awk '{print ${'$'}1}'
+      else
+        die 3 "Neither 'sha256sum' nor 'shasum' is installed on this VM."
+      fi
+    }
+    verify_sig() {
+      if command -v openssl >/dev/null 2>&1; then
+        fetch "${'$'}SIG_URL" "${'$'}TMP_DIR/checksum.sha256.sig" || die 3 "Failed to download Ed25519 signature from ${'$'}SIG_URL"
+        printf '%s\n%s\n%s\n' '-----BEGIN PUBLIC KEY-----' "${'$'}PUBKEY_SPKI_B64" '-----END PUBLIC KEY-----' > "${'$'}TMP_DIR/release.pub.pem"
+        { printf 'agentsterm-release-sha256-v1\n'; cat "${'$'}1"; } > "${'$'}TMP_DIR/checksum.payload"
+        tr -d ' \t\r\n' < "${'$'}TMP_DIR/checksum.sha256.sig" | openssl base64 -d -A > "${'$'}TMP_DIR/checksum.sig.bin" 2>/dev/null || die 3 "Invalid base64 Ed25519 signature from ${'$'}SIG_URL"
+        openssl pkeyutl -verify -pubin -inkey "${'$'}TMP_DIR/release.pub.pem" -rawin -in "${'$'}TMP_DIR/checksum.payload" -sigfile "${'$'}TMP_DIR/checksum.sig.bin" >/dev/null 2>&1 || die 3 "Ed25519 signature verification failed for ${'$'}SHA_URL"
+      else
+        printf 'WARNING: openssl CLI not found; skipping Ed25519 signature verification.\n' >&2
+      fi
+    }
+    verify_build_hash() {
+      if [ -n "${'$'}EXPECTED_BUILD_HASH" ]; then
+        LC_ALL=C grep -Fq -- "AGENTSTERM_BUILD_HASH_V1:${'$'}EXPECTED_BUILD_HASH:END" "${'$'}1" || die 3 "Daemon binary build hash marker did not match expected hash ${'$'}EXPECTED_BUILD_HASH."
+      fi
+    }
+    mkdir -p "${'$'}APP_HOME" "${'$'}APP_HOME/tmp" "${'$'}BIN_DIR"
+    chmod 700 "${'$'}APP_HOME" "${'$'}APP_HOME/tmp" 2>/dev/null || true
+    TMP_DIR=${'$'}(mktemp -d "${'$'}APP_HOME/tmp/agentsterm-dl.XXXXXX")
+    chmod 700 "${'$'}TMP_DIR" 2>/dev/null || true
+    trap 'rm -rf "${'$'}TMP_DIR"' EXIT INT TERM
+    printf '>>> Checking latest AgentsTerm daemon (%s)...\n' "${'$'}ASSET"
+    fetch "${'$'}SHA_URL" "${'$'}TMP_DIR/checksum.sha256" || die 3 "Failed to download checksum from ${'$'}SHA_URL"
+    verify_sig "${'$'}TMP_DIR/checksum.sha256"
+    SHA_LINES=${'$'}(awk 'NF {c++} END {print c+0}' "${'$'}TMP_DIR/checksum.sha256")
+    [ "${'$'}SHA_LINES" -eq 1 ] || die 3 "Checksum file from ${'$'}SHA_URL must contain exactly one entry."
+    EXPECTED_SHA=${'$'}(awk 'NF {print tolower(${'$'}1); exit}' "${'$'}TMP_DIR/checksum.sha256")
+    LISTED_ASSET=${'$'}(awk 'NF {sub(/^\*/, "", ${'$'}2); print ${'$'}2; exit}' "${'$'}TMP_DIR/checksum.sha256")
+    case "${'$'}EXPECTED_SHA" in
+      *[!0-9a-f]*|"") die 3 "Invalid SHA-256 checksum from ${'$'}SHA_URL." ;;
+    esac
+    [ "${'$'}{#EXPECTED_SHA}" -eq 64 ] || die 3 "Invalid SHA-256 checksum length from ${'$'}SHA_URL."
+    if [ -n "${'$'}LISTED_ASSET" ] && [ "${'$'}LISTED_ASSET" != "${'$'}ASSET" ]; then
+      die 3 "Checksum file asset '${'$'}LISTED_ASSET' does not match expected asset '${'$'}ASSET'."
+    fi
+    NEED_DL=1
+    if [ -x "${'$'}BIN_PATH" ]; then
+      CURRENT_SHA=${'$'}(sha256_of "${'$'}BIN_PATH" || true)
+      if [ "${'$'}CURRENT_SHA" = "${'$'}EXPECTED_SHA" ]; then
+        verify_build_hash "${'$'}BIN_PATH"
+        printf '>>> Installed binary already matches release SHA-256.\n'
+        NEED_DL=0
+      fi
+    fi
+    if [ "${'$'}NEED_DL" = 1 ]; then
+      printf '>>> Downloading %s...\n' "${'$'}BIN_URL"
+      fetch "${'$'}BIN_URL" "${'$'}TMP_DIR/${'$'}ASSET" || die 3 "Failed to download daemon binary from ${'$'}BIN_URL"
+      chmod 600 "${'$'}TMP_DIR/${'$'}ASSET"
+      ACTUAL_SHA=${'$'}(sha256_of "${'$'}TMP_DIR/${'$'}ASSET")
+      [ "${'$'}ACTUAL_SHA" = "${'$'}EXPECTED_SHA" ] || die 3 "SHA-256 mismatch for ${'$'}ASSET (expected ${'$'}EXPECTED_SHA, got ${'$'}ACTUAL_SHA)."
+      verify_build_hash "${'$'}TMP_DIR/${'$'}ASSET"
+      chmod 755 "${'$'}TMP_DIR/${'$'}ASSET"
+      mv "${'$'}TMP_DIR/${'$'}ASSET" "${'$'}BIN_DIR/.agentsterm-daemon.tmp.${'$'}${'$'}"
+      mv -f "${'$'}BIN_DIR/.agentsterm-daemon.tmp.${'$'}${'$'}" "${'$'}BIN_PATH"
+      printf '>>> Installed verified binary at %s\n' "${'$'}BIN_PATH"
+    fi
+    rm -rf "${'$'}TMP_DIR"
+    trap - EXIT INT TERM
+    exec "${'$'}BIN_PATH" install --port __DAEMON_PORT__
+    """
+        .trimIndent()
 
-private fun hasUnsafeAuthorityChars(authority: String): Boolean = authority.any { it == '@' || it == '?' || it == '#' }
+private fun hasUnsafeAuthorityChars(authority: String): Boolean = authority.any {
+    it == '@' || it == '?' || it == '#'
+}
 
 private fun isLoopbackAuthority(authority: String): Boolean {
     if (authority.isEmpty() || hasUnsafeAuthorityChars(authority)) {
@@ -361,7 +370,10 @@ private fun isLoopbackAuthority(authority: String): Boolean {
     return port != null && port in 1..65535
 }
 
-internal fun validateReleaseBaseUrl(raw: String, allowInsecureHttpForTests: Boolean = false): String {
+internal fun validateReleaseBaseUrl(
+    raw: String,
+    allowInsecureHttpForTests: Boolean = false,
+): String {
     val trimmed = raw.trim().trimEnd('/')
     require(trimmed.isNotEmpty() && !trimmed.startsWith("-") && shellSafeRegex.matches(trimmed)) {
         "Unsafe release base URL: $raw"
@@ -386,7 +398,8 @@ internal fun validateReleaseBaseUrl(raw: String, allowInsecureHttpForTests: Bool
             trimmed
         }
 
-        else -> throw IllegalArgumentException("Unsupported release base URL (HTTPS required): $raw")
+        else ->
+            throw IllegalArgumentException("Unsupported release base URL (HTTPS required): $raw")
     }
 }
 
@@ -407,12 +420,13 @@ fun buildDaemonBootstrapCommand(
     require(spkiPubkeyRegex.matches(cleanPubkey)) {
         "Invalid Ed25519 release signing public key"
     }
-    val script = daemonBootstrapScriptTemplate
-        .replace("__RELEASE_BASE_URL__", validatedBase)
-        .replace("__EXPECTED_BUILD_HASH__", cleanExpectedHash)
-        .replace("__SIGNING_PUBKEY_SPKI_B64__", cleanPubkey)
-        .replace("__ALLOW_INSECURE_HTTP__", if (allowInsecureHttpForTests) "1" else "0")
-        .replace("__DAEMON_PORT__", daemonPort.toString())
+    val script =
+        daemonBootstrapScriptTemplate
+            .replace("__RELEASE_BASE_URL__", validatedBase)
+            .replace("__EXPECTED_BUILD_HASH__", cleanExpectedHash)
+            .replace("__SIGNING_PUBKEY_SPKI_B64__", cleanPubkey)
+            .replace("__ALLOW_INSECURE_HTTP__", if (allowInsecureHttpForTests) "1" else "0")
+            .replace("__DAEMON_PORT__", daemonPort.toString())
     val scriptB64 = encodeBase64Utf8(script)
     return "printf '%s' '$scriptB64' | base64 -d | sh -s"
 }
@@ -420,13 +434,15 @@ fun buildDaemonBootstrapCommand(
 const val DAEMON_BREAKGLASS_ROLLBACK_COMMAND = "~/.agents-term/bin/agentsterm-daemon.prev rollback"
 
 /**
- * Copyable breakglass SSH command shown to the user if the daemon fails to reconnect after an update.
+ * Copyable breakglass SSH command shown to the user if the daemon fails to reconnect after an
+ * update.
  */
-fun displayBreakglassRollbackCommand(daemonPort: Int = 7501): String = if (daemonPort in 1..65535 && daemonPort != 7501) {
-    "$DAEMON_BREAKGLASS_ROLLBACK_COMMAND --port $daemonPort"
-} else {
-    DAEMON_BREAKGLASS_ROLLBACK_COMMAND
-}
+fun displayBreakglassRollbackCommand(daemonPort: Int = 7501): String =
+    if (daemonPort in 1..65535 && daemonPort != 7501) {
+        "$DAEMON_BREAKGLASS_ROLLBACK_COMMAND --port $daemonPort"
+    } else {
+        DAEMON_BREAKGLASS_ROLLBACK_COMMAND
+    }
 
 /**
  * Constructs the remote shell command for one-tap breakglass rollback over SSH using the known-good
@@ -452,9 +468,7 @@ private val shellSafeRegex = Regex("^[A-Za-z0-9._:/\\[\\]+=-]+$")
 private val buildHashRegex = Regex("^[0-9a-f]{40}$")
 private val spkiPubkeyRegex = Regex("^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$")
 
-/**
- * Extracts the latest valid `herdr://connect?...` pairing URI from raw terminal output.
- */
+/** Extracts the latest valid `herdr://connect?...` pairing URI from raw terminal output. */
 fun extractPairingUriFromOutput(output: String): Pair<String, ConnectionConfig>? {
     val clean = stripAnsiCodes(output)
     val matches = pairingUriRegex.findAll(clean).toList()
@@ -468,13 +482,12 @@ fun extractPairingUriFromOutput(output: String): Pair<String, ConnectionConfig>?
     return null
 }
 
-/**
- * Parses an `agentsterm://ssh?...` or `herdr://ssh?...` deep link for autofilling SSH setup.
- */
+/** Parses an `agentsterm://ssh?...` or `herdr://ssh?...` deep link for autofilling SSH setup. */
 fun parseSshSetupUri(raw: String): SshSetupAutofill? {
     val trimmed = raw.trim()
-    val validPrefix = trimmed.startsWith("agentsterm://ssh?", ignoreCase = true) ||
-        trimmed.startsWith("herdr://ssh?", ignoreCase = true)
+    val validPrefix =
+        trimmed.startsWith("agentsterm://ssh?", ignoreCase = true) ||
+            trimmed.startsWith("herdr://ssh?", ignoreCase = true)
     if (!validPrefix) return null
     val queryIdx = trimmed.indexOf('?')
     if (queryIdx < 0) return null
@@ -484,8 +497,12 @@ fun parseSshSetupUri(raw: String): SshSetupAutofill? {
     for (part in query.split('&')) {
         val eq = part.indexOf('=')
         if (eq > 0) {
-            val k = runCatching { URLDecoder.decode(part.substring(0, eq), "UTF-8") }.getOrNull() ?: continue
-            val v = runCatching { URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrNull() ?: continue
+            val k =
+                runCatching { URLDecoder.decode(part.substring(0, eq), "UTF-8") }.getOrNull()
+                    ?: continue
+            val v =
+                runCatching { URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrNull()
+                    ?: continue
             params[k] = v
         }
     }
@@ -524,7 +541,9 @@ fun parseSshSetupInput(raw: String): SshSetupAutofill? {
     val trimmed = raw.trim().trim('`', '"', '\'')
     if (trimmed.isBlank()) return null
 
-    parseSshSetupUri(trimmed)?.let { return it }
+    parseSshSetupUri(trimmed)?.let {
+        return it
+    }
 
     // Standard ssh://[user@]host[:port] URI
     if (trimmed.startsWith("ssh://", ignoreCase = true)) {
@@ -539,10 +558,29 @@ fun parseSshSetupInput(raw: String): SshSetupAutofill? {
         var flagUser: String? = null
         var targetToken: String? = null
 
-        val flagsWithValue = setOf(
-            "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J",
-            "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w",
-        )
+        val flagsWithValue =
+            setOf(
+                "-b",
+                "-c",
+                "-D",
+                "-E",
+                "-e",
+                "-F",
+                "-I",
+                "-i",
+                "-J",
+                "-L",
+                "-l",
+                "-m",
+                "-O",
+                "-o",
+                "-p",
+                "-Q",
+                "-R",
+                "-S",
+                "-W",
+                "-w",
+            )
 
         var idx = 1
         while (idx < tokens.size) {

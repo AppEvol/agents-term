@@ -37,23 +37,24 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 class DrawerBackNavigationTest {
 
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private val sampleState = WorkspaceChromeState(
-        config = ConnectionConfig(host = "100.71.219.26", port = 7501),
-        connectionState = ConnectionState.CONNECTED,
-        tabs = listOf(
-            TabRecord(
-                id = "tab_1",
-                title = "Antigravity · agents-term",
-                agent = "agy",
-                cwd = "/home/ned/projects/agents-term",
-                status = "idle",
-            ),
-        ),
-        selectedTabId = "tab_1",
-    )
+    private val sampleState =
+        WorkspaceChromeState(
+            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+            connectionState = ConnectionState.CONNECTED,
+            tabs =
+                listOf(
+                    TabRecord(
+                        id = "tab_1",
+                        title = "Antigravity · agents-term",
+                        agent = "agy",
+                        cwd = "/home/ned/projects/agents-term",
+                        status = "idle",
+                    ),
+                ),
+            selectedTabId = "tab_1",
+        )
 
     @Test
     fun backPressClosesOpenDrawerInsteadOfExitingApp() {

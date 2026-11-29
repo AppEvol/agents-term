@@ -27,22 +27,25 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The drawer is 320dp wide. Its tab-list header holds a title, a "N finished" badge and the
- * "Close finished" button, which do not all fit in the wider (monospaced) themes or with a
- * larger system font size.
+ * The drawer is 320dp wide. Its tab-list header holds a title, a "N finished" badge and the "Close
+ * finished" button, which do not all fit in the wider (monospaced) themes or with a larger system
+ * font size.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
 // Real text measurement: the default Robolectric graphics make every label a few pixels wide.
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TabDrawerHeaderUiTest {
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun finishedBadgeAndCloseFinishedButtonStayOnOneLineInEveryTheme() {
-        val tabs = (1..12).map { TabRecord(id = "tab_$it", title = "Tab $it", agent = "claude", cwd = "/home") }
-        val state = WorkspaceChromeState(tabs = tabs, finishedTabIds = tabs.drop(1).map { it.id }.toSet())
+        val tabs =
+            (1..12).map {
+                TabRecord(id = "tab_$it", title = "Tab $it", agent = "claude", cwd = "/home")
+            }
+        val state =
+            WorkspaceChromeState(tabs = tabs, finishedTabIds = tabs.drop(1).map { it.id }.toSet())
         var theme by mutableStateOf(AppThemeId.entries.first())
         composeRule.setContent {
             // A larger system font size leaves the row short of room in every theme.

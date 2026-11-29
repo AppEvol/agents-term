@@ -3,8 +3,8 @@ package com.appevol.agentsterm.data
 import com.appevol.agentsterm.BuildConfig
 
 /**
- * Minimum VM daemon `protocolVersion` expected by this Android build.
- * Keep in lockstep with `PROTOCOL_VERSION` in `daemon-rs/src/config.rs`.
+ * Minimum VM daemon `protocolVersion` expected by this Android build. Keep in lockstep with
+ * `PROTOCOL_VERSION` in `daemon-rs/src/config.rs`.
  */
 const val EXPECTED_DAEMON_PROTOCOL_VERSION = 1
 
@@ -61,21 +61,23 @@ data class DaemonCompatibilityInfo(
 }
 
 fun ServerInfo.shortCommitOrHash(): String? {
-    val raw = commit?.trim()?.takeIf { it.isNotEmpty() }
-        ?: buildHash?.trim()?.takeIf { it.isNotEmpty() }
-        ?: return null
+    val raw =
+        commit?.trim()?.takeIf { it.isNotEmpty() }
+            ?: buildHash?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
     return raw.take(SHORT_COMMIT_LENGTH)
 }
 
 fun ServerInfo.displayVersionLabel(): String {
     val cleanVersion = version.trim().removePrefix("v")
     val shortCommit = shortCommitOrHash()
-    val base = when {
-        cleanVersion.isNotEmpty() && shortCommit != null -> "v$cleanVersion ($shortCommit)"
-        cleanVersion.isNotEmpty() -> "v$cleanVersion"
-        shortCommit != null -> shortCommit
-        else -> "unknown"
-    }
+    val base =
+        when {
+            cleanVersion.isNotEmpty() && shortCommit != null -> "v$cleanVersion ($shortCommit)"
+            cleanVersion.isNotEmpty() -> "v$cleanVersion"
+            shortCommit != null -> shortCommit
+            else -> "unknown"
+        }
     return if (protocolVersion != null) "$base · proto $protocolVersion" else base
 }
 
@@ -83,13 +85,15 @@ fun ServerInfo.displayVersionLabel(): String {
  * Stable identifier for a connected daemon instance, used to key dismissal of the outdated-daemon
  * banner so upgrading or switching VMs re-evaluates the warning cleanly.
  */
-fun ServerInfo.daemonIdentityKey(host: String, port: Int): String = listOf(
-    "$host:$port",
-    version.trim(),
-    (protocolVersion ?: 0).toString(),
-    shortCommitOrHash().orEmpty(),
-    buildHash?.trim().orEmpty(),
-).joinToString("|")
+fun ServerInfo.daemonIdentityKey(host: String, port: Int): String =
+    listOf(
+            "$host:$port",
+            version.trim(),
+            (protocolVersion ?: 0).toString(),
+            shortCommitOrHash().orEmpty(),
+            buildHash?.trim().orEmpty(),
+        )
+        .joinToString("|")
 
 /**
  * Compares the connected VM daemon's advertised protocol version and build hash against what this
@@ -128,19 +132,20 @@ fun evaluateDaemonCompatibility(
 
     val reportedProtocol = serverInfo.protocolVersion ?: 0
     val cleanDaemonHash = serverInfo.buildHash?.trim()?.takeIf { it.isNotEmpty() }
-    val status = when {
-        reportedProtocol < expectedProtocolVersion -> DaemonCompatibilityStatus.OUTDATED
+    val status =
+        when {
+            reportedProtocol < expectedProtocolVersion -> DaemonCompatibilityStatus.OUTDATED
 
-        reportedProtocol > expectedProtocolVersion -> DaemonCompatibilityStatus.COMPATIBLE
+            reportedProtocol > expectedProtocolVersion -> DaemonCompatibilityStatus.COMPATIBLE
 
-        cleanExpectedTag.isNotEmpty() &&
-            cleanExpectedHash.isNotEmpty() &&
-            cleanDaemonHash != null &&
-            !cleanDaemonHash.equals(cleanExpectedHash, ignoreCase = true) ->
-            DaemonCompatibilityStatus.BUILD_MISMATCH
+            cleanExpectedTag.isNotEmpty() &&
+                cleanExpectedHash.isNotEmpty() &&
+                cleanDaemonHash != null &&
+                !cleanDaemonHash.equals(cleanExpectedHash, ignoreCase = true) ->
+                DaemonCompatibilityStatus.BUILD_MISMATCH
 
-        else -> DaemonCompatibilityStatus.COMPATIBLE
-    }
+            else -> DaemonCompatibilityStatus.COMPATIBLE
+        }
     val selfUpdate = serverInfo.selfUpdate
     return DaemonCompatibilityInfo(
         status = status,
@@ -158,8 +163,8 @@ fun evaluateDaemonCompatibility(
 }
 
 /**
- * True when an HTTP 404 response indicates the VM daemon does not recognize the requested route
- * (as opposed to a valid resource-not-found error like `"Tab not found"`).
+ * True when an HTTP 404 response indicates the VM daemon does not recognize the requested route (as
+ * opposed to a valid resource-not-found error like `"Tab not found"`).
  */
 fun isUnknownEndpointResponse(statusCode: Int, rawError: String?): Boolean {
     if (statusCode != HTTP_NOT_FOUND) return false

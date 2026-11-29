@@ -1,6 +1,11 @@
 package com.appevol.agentsterm
 
 import android.content.Context
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.KeyPairGenerator
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import org.apache.sshd.common.io.nio2.Nio2ServiceFactoryFactory
 import org.apache.sshd.common.keyprovider.KeyPairProvider
 import org.apache.sshd.server.Environment
@@ -13,11 +18,6 @@ import org.apache.sshd.server.auth.password.UserAuthPasswordFactory
 import org.apache.sshd.server.channel.ChannelSession
 import org.apache.sshd.server.command.Command
 import org.apache.sshd.server.command.CommandFactory
-import java.io.InputStream
-import java.io.OutputStream
-import java.security.KeyPairGenerator
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
 
 /**
  * In-process embedded SSH server for Android E2E tests.
@@ -53,36 +53,38 @@ class FakeSshVmServer(
         val keyGen = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
         val hostKeyPair = keyGen.generateKeyPair()
 
-        server = SshServer.setUpDefaultServer().apply {
-            setHost("127.0.0.1")
-            setPort(0)
-            ioServiceFactoryFactory = Nio2ServiceFactoryFactory()
-            keyPairProvider = KeyPairProvider.wrap(hostKeyPair)
+        server =
+            SshServer.setUpDefaultServer().apply {
+                setHost("127.0.0.1")
+                setPort(0)
+                ioServiceFactoryFactory = Nio2ServiceFactoryFactory()
+                keyPairProvider = KeyPairProvider.wrap(hostKeyPair)
 
-            val authFactories = mutableListOf<UserAuthFactory>(UserAuthPasswordFactory.INSTANCE)
-            if (allowNoneAuth) {
-                authFactories.add(0, UserAuthNoneFactory.INSTANCE)
-            }
-            userAuthFactories = authFactories
+                val authFactories = mutableListOf<UserAuthFactory>(UserAuthPasswordFactory.INSTANCE)
+                if (allowNoneAuth) {
+                    authFactories.add(0, UserAuthNoneFactory.INSTANCE)
+                }
+                userAuthFactories = authFactories
 
-            passwordAuthenticator = PasswordAuthenticator { username, password, _ ->
-                val ok = username == expectedUsername && password == expectedPassword
-                if (ok) authenticatedUsers.add(username)
-                ok
-            }
+                passwordAuthenticator = PasswordAuthenticator { username, password, _ ->
+                    val ok = username == expectedUsername && password == expectedPassword
+                    if (ok) authenticatedUsers.add(username)
+                    ok
+                }
 
-            commandFactory = CommandFactory { channel: ChannelSession, command: String ->
-                channel.session?.username?.let { authenticatedUsers.add(it) }
-                receivedCommands.add(command)
-                val isRollback = command.contains("agentsterm-daemon.prev") && command.contains("rollback")
-                SimulatedDaemonBootstrapCommand(
-                    pairingUri = pairingUri,
-                    daemonPort = daemonPort,
-                    isRollback = isRollback,
-                    executor = executor,
-                )
+                commandFactory = CommandFactory { channel: ChannelSession, command: String ->
+                    channel.session?.username?.let { authenticatedUsers.add(it) }
+                    receivedCommands.add(command)
+                    val isRollback =
+                        command.contains("agentsterm-daemon.prev") && command.contains("rollback")
+                    SimulatedDaemonBootstrapCommand(
+                        pairingUri = pairingUri,
+                        daemonPort = daemonPort,
+                        isRollback = isRollback,
+                        executor = executor,
+                    )
+                }
             }
-        }
     }
 
     fun start() {
@@ -107,12 +109,15 @@ private class SimulatedDaemonBootstrapCommand(
     private var callback: ExitCallback? = null
 
     override fun setInputStream(inStream: InputStream?) = Unit
+
     override fun setOutputStream(out: OutputStream?) {
         this.out = out
     }
+
     override fun setErrorStream(err: OutputStream?) {
         this.err = err
     }
+
     override fun setExitCallback(callback: ExitCallback?) {
         this.callback = callback
     }
@@ -120,22 +125,23 @@ private class SimulatedDaemonBootstrapCommand(
     override fun start(channel: ChannelSession?, env: Environment?) {
         executor.submit {
             try {
-                val lines = if (isRollback) {
-                    listOf(
-                        ">>> Restoring previous AgentsTerm daemon from agentsterm-daemon.prev...",
-                        ">>> Daemon rolled back and healthy on 127.0.0.1:$daemonPort (hostname ci-test-vm)",
-                        pairingUri,
-                    )
-                } else {
-                    listOf(
-                        ">>> Checking latest AgentsTerm daemon (agentsterm-daemon-linux-x86_64)...",
-                        ">>> Installed verified binary at /home/ci/.agents-term/bin/agentsterm-daemon",
-                        ">>> Waiting for the daemon on http://127.0.0.1:$daemonPort ...",
-                        ">>> Daemon v0.3.0 (commit abcdef123456) healthy on 127.0.0.1:$daemonPort (hostname ci-test-vm)",
-                        ">>> Running as systemd --user (agentsterm-daemon.service)",
-                        pairingUri,
-                    )
-                }
+                val lines =
+                    if (isRollback) {
+                        listOf(
+                            ">>> Restoring previous AgentsTerm daemon from agentsterm-daemon.prev...",
+                            ">>> Daemon rolled back and healthy on 127.0.0.1:$daemonPort (hostname ci-test-vm)",
+                            pairingUri,
+                        )
+                    } else {
+                        listOf(
+                            ">>> Checking latest AgentsTerm daemon (agentsterm-daemon-linux-x86_64)...",
+                            ">>> Installed verified binary at /home/ci/.agents-term/bin/agentsterm-daemon",
+                            ">>> Waiting for the daemon on http://127.0.0.1:$daemonPort ...",
+                            ">>> Daemon v0.3.0 (commit abcdef123456) healthy on 127.0.0.1:$daemonPort (hostname ci-test-vm)",
+                            ">>> Running as systemd --user (agentsterm-daemon.service)",
+                            pairingUri,
+                        )
+                    }
                 val stream = out
                 if (stream != null) {
                     for (line in lines) {

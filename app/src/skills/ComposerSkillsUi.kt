@@ -72,9 +72,9 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 /**
  * ChatGPT-style `+` button anchored on the left of the composer.
  *
- * Opens a sleek rounded popup menu above `+` with circular-icon rows for Camera, Photos
- * (when image attachments are supported), and Skills (on agent tabs, opening [SkillsPickerSheet]).
- * Hidden completely when neither [attachments] nor [skills] are available.
+ * Opens a sleek rounded popup menu above `+` with circular-icon rows for Camera, Photos (when image
+ * attachments are supported), and Skills (on agent tabs, opening [SkillsPickerSheet]). Hidden
+ * completely when neither [attachments] nor [skills] are available.
  */
 @Composable
 internal fun ComposerPlusButton(
@@ -91,16 +91,21 @@ internal fun ComposerPlusButton(
     var skillsSheetOpen by remember { mutableStateOf(false) }
     var captureUri by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val maxPickItems = (attachments?.limits?.maxPerMessage ?: AttachmentLimits.DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE)
-        .coerceAtLeast(2)
-    val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxPickItems),
-    ) { uris -> if (uris.isNotEmpty()) onAttach?.invoke(uris) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val uri = captureUri?.let(Uri::parse)
-        captureUri = null
-        if (saved && uri != null) onAttach?.invoke(listOf(uri))
-    }
+    val maxPickItems =
+        (attachments?.limits?.maxPerMessage ?: AttachmentLimits.DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE)
+            .coerceAtLeast(2)
+    val photoPicker =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxPickItems),
+        ) { uris ->
+            if (uris.isNotEmpty()) onAttach?.invoke(uris)
+        }
+    val camera =
+        rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+            val uri = captureUri?.let(Uri::parse)
+            captureUri = null
+            if (saved && uri != null) onAttach?.invoke(listOf(uri))
+        }
 
     fun launchOrExplain(missingMessage: Int, launch: () -> Unit) {
         try {
@@ -113,22 +118,28 @@ internal fun ComposerPlusButton(
     Box(modifier = modifier) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = enabled) { menuOpen = true }
-                .testTag("composer_plus_button"),
+            modifier =
+                Modifier.size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = enabled) { menuOpen = true }
+                    .testTag("composer_plus_button"),
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (enabled) 0.9f else 0.45f),
+                color =
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(
+                        alpha = if (enabled) 0.9f else 0.45f,
+                    ),
                 modifier = Modifier.size(34.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = stringResource(R.string.action_composer_add),
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.9f else 0.4f),
+                        tint =
+                            MaterialTheme.colorScheme.onSurface.copy(
+                                alpha = if (enabled) 0.9f else 0.4f,
+                            ),
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -143,10 +154,9 @@ internal fun ComposerPlusButton(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            modifier = Modifier
-                .widthIn(min = 216.dp)
-                .testTag("composer_plus_menu"),
+            border =
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            modifier = Modifier.widthIn(min = 216.dp).testTag("composer_plus_menu"),
         ) {
             if (attachments != null) {
                 ComposerPlusMenuRow(
@@ -169,7 +179,9 @@ internal fun ComposerPlusButton(
                         menuOpen = false
                         launchOrExplain(R.string.attachment_no_picker) {
                             photoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
                             )
                         }
                     },
@@ -218,30 +230,33 @@ private fun ComposerPlusMenuRow(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Surface(
             shape = CircleShape,
-            color = if (accented) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHighest
-            },
+            color =
+                if (accented) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
             modifier = Modifier.size(36.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (accented) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
+                    tint =
+                        if (accented) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -301,12 +316,12 @@ internal fun SkillsPickerSheetContent(
     onToggleSkill: (String) -> Unit,
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp)
-            .testTag("skills_picker_sheet"),
+        modifier =
+            Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .testTag("skills_picker_sheet"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -345,51 +360,53 @@ private fun SkillOptionCard(
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
-    val containerColor = when {
-        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        else -> MaterialTheme.colorScheme.surfaceContainer
-    }
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
+    val containerColor =
+        when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        }
+    val borderColor =
+        when {
+            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        }
     Surface(
         shape = themedCorner(14.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (available) 1f else 0.58f)
-            .clip(themedCorner(14.dp))
-            .clickable(enabled = available, onClick = onClick)
-            .semantics { selected = isSelected }
-            .testTag("skill_option_${skill.id}"),
+        modifier =
+            Modifier.fillMaxWidth()
+                .alpha(if (available) 1f else 0.58f)
+                .clip(themedCorner(14.dp))
+                .clickable(enabled = available, onClick = onClick)
+                .semantics { selected = isSelected }
+                .testTag("skill_option_${skill.id}"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (isSelected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHighest
-                },
+                color =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
                 modifier = Modifier.size(40.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = skill.icon,
                         contentDescription = null,
-                        tint = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        tint =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -403,11 +420,12 @@ private fun SkillOptionCard(
                     text = skill.name,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -450,10 +468,11 @@ internal fun ActiveSkillsRow(
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .testTag("active_skills_row"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("active_skills_row"),
     ) {
         for (skill in active) {
             ActiveSkillChip(
@@ -496,11 +515,11 @@ private fun ActiveSkillChip(
             )
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRemove)
-                    .testTag("remove_skill_${skill.id}"),
+                modifier =
+                    Modifier.size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onRemove)
+                        .testTag("remove_skill_${skill.id}"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,

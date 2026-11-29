@@ -49,31 +49,36 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ComposerSkillsUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val fullServerInfo = ServerInfo(
-        attachments = AttachmentLimits(),
-        artifacts = ArtifactCapabilities(),
-        skills = SkillCapabilities(),
-    )
+    private val fullServerInfo =
+        ServerInfo(
+            attachments = AttachmentLimits(),
+            artifacts = ArtifactCapabilities(),
+            skills = SkillCapabilities(),
+        )
 
-    private val legacyServerInfo = ServerInfo(
-        attachments = null,
-        artifacts = null,
-        skills = null,
-    )
+    private val legacyServerInfo =
+        ServerInfo(
+            attachments = null,
+            artifacts = null,
+            skills = null,
+        )
 
-    private val agentTab1 = TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
-    private val agentTab2 = TabRecord(id = "tab_2", title = "Codex · api", agent = "codex", cwd = "/home/ned/api")
-    private val shellTab = TabRecord(id = "tab_sh", title = "Shell · app", agent = "shell", cwd = "/home/ned/app")
+    private val agentTab1 =
+        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+    private val agentTab2 =
+        TabRecord(id = "tab_2", title = "Codex · api", agent = "codex", cwd = "/home/ned/api")
+    private val shellTab =
+        TabRecord(id = "tab_sh", title = "Shell · app", agent = "shell", cwd = "/home/ned/app")
 
-    private fun composerAttachments() = ComposerAttachments(
-        limits = AttachmentLimits(),
-        pending = emptyList(),
-        onAttach = {},
-        onRemove = {},
-    )
+    private fun composerAttachments() =
+        ComposerAttachments(
+            limits = AttachmentLimits(),
+            pending = emptyList(),
+            onAttach = {},
+            onRemove = {},
+        )
 
     @Test
     fun plusMenuShowsCameraPhotosAndSkillsWithoutFilesStubAndHidesOnShellTab() {
@@ -84,17 +89,18 @@ class ComposerSkillsUiTest {
             AgentsTermTheme {
                 val activeByTab by controller.activeIdsByTab.collectAsState()
                 val isShell = currentTab.agent == "shell"
-                val skills = if (isShell) {
-                    null
-                } else {
-                    ComposerSkills(
-                        allSkills = SkillRegistry.all,
-                        active = SkillRegistry.resolveAll(activeByTab[currentTab.id].orEmpty()),
-                        serverInfo = fullServerInfo,
-                        onToggle = { controller.toggle(currentTab.id, it) },
-                        onRemove = { controller.remove(currentTab.id, it) },
-                    )
-                }
+                val skills =
+                    if (isShell) {
+                        null
+                    } else {
+                        ComposerSkills(
+                            allSkills = SkillRegistry.all,
+                            active = SkillRegistry.resolveAll(activeByTab[currentTab.id].orEmpty()),
+                            serverInfo = fullServerInfo,
+                            onToggle = { controller.toggle(currentTab.id, it) },
+                            onRemove = { controller.remove(currentTab.id, it) },
+                        )
+                    }
                 ChatWorkspace(
                     tab = currentTab,
                     messages = emptyList(),
@@ -134,13 +140,14 @@ class ComposerSkillsUiTest {
                     isLoading = false,
                     isConnected = true,
                     attachments = null,
-                    skills = ComposerSkills(
-                        allSkills = SkillRegistry.all,
-                        active = SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty()),
-                        serverInfo = fullServerInfo,
-                        onToggle = { controller.toggle(agentTab1.id, it) },
-                        onRemove = { controller.remove(agentTab1.id, it) },
-                    ),
+                    skills =
+                        ComposerSkills(
+                            allSkills = SkillRegistry.all,
+                            active = SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty()),
+                            serverInfo = fullServerInfo,
+                            onToggle = { controller.toggle(agentTab1.id, it) },
+                            onRemove = { controller.remove(agentTab1.id, it) },
+                        ),
                 )
             }
         }
@@ -162,14 +169,16 @@ class ComposerSkillsUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    skills = ComposerSkills(
-                        allSkills = SkillRegistry.all,
-                        active = SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty())
-                            .filter { it.isAvailable(legacyServerInfo) },
-                        serverInfo = legacyServerInfo,
-                        onToggle = { controller.toggle(agentTab1.id, it) },
-                        onRemove = { controller.remove(agentTab1.id, it) },
-                    ),
+                    skills =
+                        ComposerSkills(
+                            allSkills = SkillRegistry.all,
+                            active =
+                                SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty())
+                                    .filter { it.isAvailable(legacyServerInfo) },
+                            serverInfo = legacyServerInfo,
+                            onToggle = { controller.toggle(agentTab1.id, it) },
+                            onRemove = { controller.remove(agentTab1.id, it) },
+                        ),
                 )
             }
         }
@@ -179,12 +188,17 @@ class ComposerSkillsUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("skills_picker_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("skill_option_html-artifacts")
+        composeRule
+            .onNodeWithTag("skill_option_html-artifacts")
             .assertIsDisplayed()
             .assertIsNotEnabled()
             .assertIsNotSelected()
-        composeRule.onNodeWithTag("skill_unavailable_html-artifacts", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Update daemon to use", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("skill_unavailable_html-artifacts", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Update daemon to use", useUnmergedTree = true)
+            .assertIsDisplayed()
 
         // Tapping a disabled skill does not activate it.
         composeRule.onNodeWithTag("skill_option_html-artifacts").performClick()
@@ -202,13 +216,14 @@ class ComposerSkillsUiTest {
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
-                    skills = ComposerSkills(
-                        allSkills = SkillRegistry.all,
-                        active = SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty()),
-                        serverInfo = fullServerInfo,
-                        onToggle = { controller.toggle(agentTab1.id, it) },
-                        onRemove = { controller.remove(agentTab1.id, it) },
-                    ),
+                    skills =
+                        ComposerSkills(
+                            allSkills = SkillRegistry.all,
+                            active = SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty()),
+                            serverInfo = fullServerInfo,
+                            onToggle = { controller.toggle(agentTab1.id, it) },
+                            onRemove = { controller.remove(agentTab1.id, it) },
+                        ),
                 )
             }
         }
@@ -217,7 +232,8 @@ class ComposerSkillsUiTest {
         composeRule.onNodeWithTag("composer_plus_button").performClick()
         composeRule.onNodeWithTag("composer_menu_skills").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("skill_option_html-artifacts")
+        composeRule
+            .onNodeWithTag("skill_option_html-artifacts")
             .assertIsEnabled()
             .assertIsNotSelected()
             .performClick()
@@ -232,9 +248,7 @@ class ComposerSkillsUiTest {
         composeRule.onNodeWithTag("composer_plus_button").performClick()
         composeRule.onNodeWithTag("composer_menu_skills").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("skill_option_html-artifacts")
-            .assertIsSelected()
-            .performClick()
+        composeRule.onNodeWithTag("skill_option_html-artifacts").assertIsSelected().performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("active_skill_chip_html-artifacts").assertCountEquals(0)
 
@@ -259,34 +273,37 @@ class ComposerSkillsUiTest {
             AgentsTermTheme {
                 val tab = currentTabProvider()
                 val activeByTab by controller.activeIdsByTab.collectAsState()
-                val skills = remember(tab.id, activeByTab) {
-                    ComposerSkills(
-                        allSkills = SkillRegistry.all,
-                        active = SkillRegistry.resolveAll(activeByTab[tab.id].orEmpty()),
-                        serverInfo = fullServerInfo,
-                        onToggle = { controller.toggle(tab.id, it) },
-                        onRemove = { controller.remove(tab.id, it) },
-                    )
-                }
+                val skills =
+                    remember(tab.id, activeByTab) {
+                        ComposerSkills(
+                            allSkills = SkillRegistry.all,
+                            active = SkillRegistry.resolveAll(activeByTab[tab.id].orEmpty()),
+                            serverInfo = fullServerInfo,
+                            onToggle = { controller.toggle(tab.id, it) },
+                            onRemove = { controller.remove(tab.id, it) },
+                        )
+                    }
                 ChatWorkspace(
                     tab = tab,
                     messages = emptyList(),
                     isLoading = false,
                     isConnected = true,
                     skills = skills,
-                    actions = ChatWorkspaceActions(
-                        onSendMessage = { text ->
-                            onSend(text, controller.takeActivePayloads(tab.id, fullServerInfo))
-                        },
-                        onForceInterrupt = { text ->
-                            val taken = if (!text.isNullOrBlank()) {
-                                controller.takeActivePayloads(tab.id, fullServerInfo)
-                            } else {
-                                emptyList()
-                            }
-                            onInterrupt(text, taken)
-                        },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onSendMessage = { text ->
+                                onSend(text, controller.takeActivePayloads(tab.id, fullServerInfo))
+                            },
+                            onForceInterrupt = { text ->
+                                val taken =
+                                    if (!text.isNullOrBlank()) {
+                                        controller.takeActivePayloads(tab.id, fullServerInfo)
+                                    } else {
+                                        emptyList()
+                                    }
+                                onInterrupt(text, taken)
+                            },
+                        ),
                 )
             }
         }
@@ -319,7 +336,10 @@ class ComposerSkillsUiTest {
         composeRule.onNodeWithTag("composer_input").performTextInput("Build a Pomodoro timer")
         composeRule.onNodeWithTag("send_button").performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf("Build a Pomodoro timer" to listOf(HtmlArtifactsSkill.toWirePayload())), sentPayloads)
+        assertEquals(
+            listOf("Build a Pomodoro timer" to listOf(HtmlArtifactsSkill.toWirePayload())),
+            sentPayloads,
+        )
         composeRule.onAllNodesWithTag("active_skill_chip_html-artifacts").assertCountEquals(0)
 
         // Next message has NO skill attached
@@ -332,11 +352,14 @@ class ComposerSkillsUiTest {
         controller.toggle(agentTab1.id, HtmlArtifactsSkill.id)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer_input").performTextInput("Urgent dashboard")
-        composeRule.onNodeWithTag("send_button").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule
+            .onNodeWithTag("send_button")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
-        val expectedInterrupt = listOf<Pair<String?, List<MessageSkillPayload>>>(
-            "Urgent dashboard" to listOf(HtmlArtifactsSkill.toWirePayload()),
-        )
+        val expectedInterrupt =
+            listOf<Pair<String?, List<MessageSkillPayload>>>(
+                "Urgent dashboard" to listOf(HtmlArtifactsSkill.toWirePayload()),
+            )
         assertEquals(expectedInterrupt, interruptPayloads)
         composeRule.onAllNodesWithTag("active_skill_chip_html-artifacts").assertCountEquals(0)
     }
@@ -373,32 +396,36 @@ class ComposerSkillsUiTest {
 
     @Test
     fun sentUserMessagesAndQueuedMessagesDisplaySkillPills() {
-        val messages = listOf(
-            ChatMessage(
-                id = "m_skill",
-                tabId = agentTab1.id,
-                role = "user",
-                text = "Build a budget calculator",
-                skills = listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
-            ),
-            ChatMessage(
-                id = "m_plain",
-                tabId = agentTab1.id,
-                role = "user",
-                text = "Explain how this works",
-            ),
-        )
-        val queued = listOf(
-            QueuedMessage(
-                id = "q_skill",
-                text = "Build an SVG editor",
-                skills = listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
-            ),
-            QueuedMessage(
-                id = "q_plain",
-                text = "Run tests",
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "m_skill",
+                    tabId = agentTab1.id,
+                    role = "user",
+                    text = "Build a budget calculator",
+                    skills =
+                        listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
+                ),
+                ChatMessage(
+                    id = "m_plain",
+                    tabId = agentTab1.id,
+                    role = "user",
+                    text = "Explain how this works",
+                ),
+            )
+        val queued =
+            listOf(
+                QueuedMessage(
+                    id = "q_skill",
+                    text = "Build an SVG editor",
+                    skills =
+                        listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
+                ),
+                QueuedMessage(
+                    id = "q_plain",
+                    text = "Run tests",
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {

@@ -2,6 +2,11 @@ package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.ui.graphics.Color
 import com.appevol.agentsterm.data.ChatMessage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,19 +24,17 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StreamingMarkdownParserTest {
 
     private fun loadSample(name: String): String {
-        val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream("markdown-samples/$name.md")) {
-            "Missing sample resource: $name"
-        }
+        val stream =
+            requireNotNull(
+                javaClass.classLoader?.getResourceAsStream("markdown-samples/$name.md"),
+            ) {
+                "Missing sample resource: $name"
+            }
         return stream.bufferedReader().use { it.readText() }
     }
 
@@ -60,16 +63,17 @@ class StreamingMarkdownParserTest {
 
     @Test
     fun matchesFullParseAcrossAllGoldenSamplesWhenStreamedIncrementally() {
-        val samples = listOf(
-            "headings",
-            "inline_styles",
-            "inline_code",
-            "lists",
-            "code_blocks",
-            "quotes_and_rules",
-            "tables",
-            "chat_reply",
-        )
+        val samples =
+            listOf(
+                "headings",
+                "inline_styles",
+                "inline_code",
+                "lists",
+                "code_blocks",
+                "quotes_and_rules",
+                "tables",
+                "chat_reply",
+            )
         for (sample in samples) {
             assertStreamingMatchesFullParse(loadSample(sample), chunkSizes = listOf(1, 7, 29))
         }
@@ -77,7 +81,8 @@ class StreamingMarkdownParserTest {
 
     @Test
     fun matchesFullParseOnTrickyLooseListsFencesAndQuotes() {
-        val tricky = """
+        val tricky =
+            """
             Intro paragraph with `code`.
 
             - item 1
@@ -122,24 +127,28 @@ class StreamingMarkdownParserTest {
             Immediately after fence without blank line.
 
             Final paragraph.
-        """.trimIndent()
+            """
+                .trimIndent()
         assertStreamingMatchesFullParse(tricky, chunkSizes = listOf(1, 3, 11, 37))
     }
 
     @Test
     fun matchesFullParseOnBlockInterruptionEdgeCasesAndCrlf() {
-        val edgeCases = listOf(
-            // Backtick added to fence info string turns apparent fence back into inline code in paragraph.
-            "Hello\n```foo` bar\n\nAfter.\n",
-            // Thematic break invalidated by trailing character merges back into preceding paragraph.
-            "Hello\n***not a rule\n\nAfter.\n",
-            // Indented fenced code block with blank lines and partial closing fences inside.
-            "Intro.\n\n  ~~~~python\n  x = 1\n\n  ~~~\n    ~~~~\n  y = 2\n  ~~~~\n\nOutro.\n",
-            // CRLF line endings mixed with dot bullets and fenced code.
-            "• one\r\n\r\n• two\r\n\r\n```sh\r\necho hi\r\n• literal\r\n```\r\n\r\nDone.\r\n",
-            // Multi-line link reference definition and link reference inside blockquote.
-            "Ref [one][a] and [two][b].\n\nMiddle.\n\n[a]:\nhttps://example.com/a\n\n> [b]: https://example.com/b\n",
-        )
+        val edgeCases =
+            listOf(
+                // Backtick added to fence info string turns apparent fence back into inline code in
+                // paragraph.
+                "Hello\n```foo` bar\n\nAfter.\n",
+                // Thematic break invalidated by trailing character merges back into preceding
+                // paragraph.
+                "Hello\n***not a rule\n\nAfter.\n",
+                // Indented fenced code block with blank lines and partial closing fences inside.
+                "Intro.\n\n  ~~~~python\n  x = 1\n\n  ~~~\n    ~~~~\n  y = 2\n  ~~~~\n\nOutro.\n",
+                // CRLF line endings mixed with dot bullets and fenced code.
+                "• one\r\n\r\n• two\r\n\r\n```sh\r\necho hi\r\n• literal\r\n```\r\n\r\nDone.\r\n",
+                // Multi-line link reference definition and link reference inside blockquote.
+                "Ref [one][a] and [two][b].\n\nMiddle.\n\n[a]:\nhttps://example.com/a\n\n> [b]: https://example.com/b\n",
+            )
         for (doc in edgeCases) {
             assertStreamingMatchesFullParse(doc, chunkSizes = listOf(1, 5))
         }
@@ -168,18 +177,22 @@ class StreamingMarkdownParserTest {
     fun openCodeFenceFastPathHandlesGrowingFenceInO1UntilClosingFenceArrives() {
         val state = StreamingMarkdownState()
         val sb = StringBuilder("Intro paragraph.\n\n```kotlin\n")
-        assertEquals(MarkdownParser.parse(sb.toString()), state.update(sb.toString(), isStreaming = true))
+        assertEquals(
+            MarkdownParser.parse(sb.toString()),
+            state.update(sb.toString(), isStreaming = true),
+        )
         assertEquals(1, state.frozenBlockCount)
 
         // Append 150 lines including blank lines, dot bullets, and shorter backtick runs.
         for (i in 1..150) {
-            val line = when (i) {
-                25 -> "\n"
-                50 -> "• not a bullet\n"
-                75 -> "``not closing\n"
-                100 -> "    ```indented by four is literal\n"
-                else -> "val line$i = $i * 2\n"
-            }
+            val line =
+                when (i) {
+                    25 -> "\n"
+                    50 -> "• not a bullet\n"
+                    75 -> "``not closing\n"
+                    100 -> "    ```indented by four is literal\n"
+                    else -> "val line$i = $i * 2\n"
+                }
             sb.append(line)
             val current = sb.toString()
             // Estimated work stays proportional to the delta line, not the entire 150-line block.
@@ -200,7 +213,10 @@ class StreamingMarkdownParserTest {
             assertEquals(MarkdownParser.parse(current), state.update(current, isStreaming = true))
         }
         assertEquals(2, state.frozenBlockCount)
-        assertEquals(MarkdownParser.parse(sb.toString()), state.update(sb.toString(), isStreaming = false))
+        assertEquals(
+            MarkdownParser.parse(sb.toString()),
+            state.update(sb.toString(), isStreaming = false),
+        )
     }
 
     @Test
@@ -217,7 +233,9 @@ class StreamingMarkdownParserTest {
         val firstPara = blocksAfter.first() as MdBlock.Paragraph
         assertTrue(
             "Expected [the docs][d] to resolve into a link once definition streamed in",
-            firstPara.content.any { it is MdInline.Link && it.target == "https://example.com/docs" },
+            firstPara.content.any {
+                it is MdInline.Link && it.target == "https://example.com/docs"
+            },
         )
     }
 
@@ -236,43 +254,46 @@ class StreamingMarkdownParserTest {
     }
 
     @Test
-    fun asyncSessionParsesSmallDocsSyncAndCoalescesLargeBackgroundParsesWithMonotonicRevisions() = runTest {
-        val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val commits = mutableListOf<List<MdBlock>>()
-        val session = AsyncMarkdownSession(
-            scope = this,
-            parseDispatcher = bgDispatcher,
-            syncThresholdChars = 128,
-            onAsyncCommit = { commits.add(it) },
-        )
+    fun asyncSessionParsesSmallDocsSyncAndCoalescesLargeBackgroundParsesWithMonotonicRevisions() =
+        runTest {
+            val bgDispatcher = StandardTestDispatcher(testScheduler)
+            val commits = mutableListOf<List<MdBlock>>()
+            val session =
+                AsyncMarkdownSession(
+                    scope = this,
+                    parseDispatcher = bgDispatcher,
+                    syncThresholdChars = 128,
+                    onAsyncCommit = { commits.add(it) },
+                )
 
-        // Small static document parses synchronously on frame 1.
-        val small = "# Small\n\nShort reply."
-        val smallBlocks = session.requestBlocks(small, isStreaming = false)
-        session.launchIfNeeded()
-        assertEquals(MarkdownParser.parse(small), smallBlocks)
-        assertEquals(0, session.asyncDispatchCount)
-        assertTrue(commits.isEmpty())
+            // Small static document parses synchronously on frame 1.
+            val small = "# Small\n\nShort reply."
+            val smallBlocks = session.requestBlocks(small, isStreaming = false)
+            session.launchIfNeeded()
+            assertEquals(MarkdownParser.parse(small), smallBlocks)
+            assertEquals(0, session.asyncDispatchCount)
+            assertTrue(commits.isEmpty())
 
-        // Burst of large updates while background worker hasn't run yet coalesces to the latest revision.
-        val large1 = (1..20).joinToString("\n") { "| col$it | val$it |" }
-        val large2 = "$large1\n| col21 | val21 |"
-        val large3 = "| H1 | H2 |\n| --- | --- |\n$large2"
+            // Burst of large updates while background worker hasn't run yet coalesces to the latest
+            // revision.
+            val large1 = (1..20).joinToString("\n") { "| col$it | val$it |" }
+            val large2 = "$large1\n| col21 | val21 |"
+            val large3 = "| H1 | H2 |\n| --- | --- |\n$large2"
 
-        session.requestBlocks(large1, isStreaming = true)
-        session.launchIfNeeded()
-        session.requestBlocks(large2, isStreaming = true)
-        session.launchIfNeeded()
-        session.requestBlocks(large3, isStreaming = false)
-        session.launchIfNeeded()
+            session.requestBlocks(large1, isStreaming = true)
+            session.launchIfNeeded()
+            session.requestBlocks(large2, isStreaming = true)
+            session.launchIfNeeded()
+            session.requestBlocks(large3, isStreaming = false)
+            session.launchIfNeeded()
 
-        assertEquals(1, session.asyncDispatchCount)
-        advanceUntilIdle()
+            assertEquals(1, session.asyncDispatchCount)
+            advanceUntilIdle()
 
-        assertEquals(1, commits.size)
-        assertEquals(MarkdownParser.parse(large3), session.blocks)
-        assertEquals(MarkdownParser.parse(large3), commits.single())
-    }
+            assertEquals(1, commits.size)
+            assertEquals(MarkdownParser.parse(large3), session.blocks)
+            assertEquals(MarkdownParser.parse(large3), commits.single())
+        }
 
     @Test
     fun asyncSessionCommitsOnOwnerScopeDispatcher() {
@@ -287,23 +308,29 @@ class StreamingMarkdownParserTest {
         val largeDoc = (1..20).joinToString("\n\n") { "Paragraph $it with **bold** and `code`." }
 
         try {
-            val session = AsyncMarkdownSession(
-                scope = ownerScope,
-                parseDispatcher = Dispatchers.Default,
-                syncThresholdChars = 0,
-                onAsyncCommit = {
-                    observedCommitThread.set(Thread.currentThread())
-                    committed.countDown()
-                },
-            )
+            val session =
+                AsyncMarkdownSession(
+                    scope = ownerScope,
+                    parseDispatcher = Dispatchers.Default,
+                    syncThresholdChars = 0,
+                    onAsyncCommit = {
+                        observedCommitThread.set(Thread.currentThread())
+                        committed.countDown()
+                    },
+                )
 
             // Queue and launch on the owner thread (matching Compose UI thread ownership).
-            ownerExecutor.submit {
-                session.requestBlocks(largeDoc, isStreaming = false)
-                session.launchIfNeeded()
-            }.get(5, TimeUnit.SECONDS)
+            ownerExecutor
+                .submit {
+                    session.requestBlocks(largeDoc, isStreaming = false)
+                    session.launchIfNeeded()
+                }
+                .get(5, TimeUnit.SECONDS)
 
-            assertTrue("Timed out waiting for async markdown commit", committed.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Timed out waiting for async markdown commit",
+                committed.await(5, TimeUnit.SECONDS),
+            )
             assertSame(ownerThreadRef.get(), observedCommitThread.get())
             assertEquals(MarkdownParser.parse(largeDoc), session.blocks)
         } finally {
@@ -316,36 +343,50 @@ class StreamingMarkdownParserTest {
     @Test
     fun chatMarkdownCachePrepareFrameParsesNewestWithinBudgetAndDefersOlderOffUiThread() = runTest {
         val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val cache = ChatMarkdownCache(
-            scope = this,
-            parseDispatcher = bgDispatcher,
-            syncThresholdChars = 220,
-        )
-        val messages = (1..5).map { idx ->
-            ChatMessage(
-                id = "m$idx",
-                tabId = "tab1",
-                role = "assistant",
-                text = "Message $idx: " + "a".repeat(88),
-                status = "complete",
+        val cache =
+            ChatMarkdownCache(
+                scope = this,
+                parseDispatcher = bgDispatcher,
+                syncThresholdChars = 220,
             )
-        }
+        val messages =
+            (1..5).map { idx ->
+                ChatMessage(
+                    id = "m$idx",
+                    tabId = "tab1",
+                    role = "assistant",
+                    text = "Message $idx: " + "a".repeat(88),
+                    status = "complete",
+                )
+            }
 
-        // Total ~500 chars across 5 messages; budget=220 should sync-parse newest two (m5, m4) only.
+        // Total ~500 chars across 5 messages; budget=220 should sync-parse newest two (m5, m4)
+        // only.
         cache.prepareFrame(messages)
 
         assertTrue(
             "Newest message m5 should parse synchronously",
-            cache.blocksFor("m5:text:0", messages[4].text, isStreaming = false, maxSyncChars = 0).isNotEmpty(),
+            cache
+                .blocksFor("m5:text:0", messages[4].text, isStreaming = false, maxSyncChars = 0)
+                .isNotEmpty(),
         )
         assertTrue(
             "Second newest message m4 should fit in remaining sync budget",
-            cache.blocksFor("m4:text:0", messages[3].text, isStreaming = false, maxSyncChars = 0).isNotEmpty(),
+            cache
+                .blocksFor("m4:text:0", messages[3].text, isStreaming = false, maxSyncChars = 0)
+                .isNotEmpty(),
         )
         for (idx in 0..2) {
             assertTrue(
                 "Older message m${idx + 1} should defer off-UI until background dispatcher drains",
-                cache.blocksFor("m${idx + 1}:text:0", messages[idx].text, isStreaming = false, maxSyncChars = 0).isEmpty(),
+                cache
+                    .blocksFor(
+                        "m${idx + 1}:text:0",
+                        messages[idx].text,
+                        isStreaming = false,
+                        maxSyncChars = 0,
+                    )
+                    .isEmpty(),
             )
         }
 
@@ -353,11 +394,19 @@ class StreamingMarkdownParserTest {
         cache.flushPending(messages.mapTo(HashSet()) { it.id })
         advanceUntilIdle()
 
-        assertTrue("Background commits should bump commitVersion", cache.commitVersion > commitBefore)
+        assertTrue(
+            "Background commits should bump commitVersion",
+            cache.commitVersion > commitBefore,
+        )
         for (idx in messages.indices) {
             assertEquals(
                 MarkdownParser.parse(messages[idx].text),
-                cache.blocksFor("m${idx + 1}:text:0", messages[idx].text, isStreaming = false, maxSyncChars = 0),
+                cache.blocksFor(
+                    "m${idx + 1}:text:0",
+                    messages[idx].text,
+                    isStreaming = false,
+                    maxSyncChars = 0,
+                ),
             )
         }
     }
@@ -365,14 +414,17 @@ class StreamingMarkdownParserTest {
     @Test
     fun chatMarkdownCacheStoreRetainsLruTabsAndClearsEvictedOrClosedTabs() = runTest {
         val bgDispatcher = StandardTestDispatcher(testScheduler)
-        val store = ChatMarkdownCacheStore(
-            scope = this,
-            parseDispatcher = bgDispatcher,
-            syncThresholdChars = 0,
-            maxTabs = 3,
-        )
-        val inlineStyle = InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
-        val sampleInlines = (MarkdownParser.parse("Check `token`").single() as MdBlock.Paragraph).content
+        val store =
+            ChatMarkdownCacheStore(
+                scope = this,
+                parseDispatcher = bgDispatcher,
+                syncThresholdChars = 0,
+                maxTabs = 3,
+            )
+        val inlineStyle =
+            InlineTextStyle(codeColor = Color.Blue, linkColor = Color.Blue, linkHandler = null)
+        val sampleInlines =
+            (MarkdownParser.parse("Check `token`").single() as MdBlock.Paragraph).content
 
         val cache1 = store.cacheFor("t1")
         val cache2 = store.cacheFor("t2")
@@ -386,7 +438,10 @@ class StreamingMarkdownParserTest {
         // Adding t4 evicts t2 and clears its inline cache.
         val cache4 = store.cacheFor("t4")
         assertEquals(3, store.cachedTabCount)
-        assertNotSame(builtBeforeEvict, cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle))
+        assertNotSame(
+            builtBeforeEvict,
+            cache2.inlineTextCache.getOrBuild(sampleInlines, inlineStyle),
+        )
         assertSame(cache1, store.cacheFor("t1"))
         assertSame(cache3, store.cacheFor("t3"))
         assertSame(cache4, store.cacheFor("t4"))
@@ -422,15 +477,17 @@ class StreamingMarkdownParserTest {
     fun asyncSessionDedupsRecompositionWhilePoppedRequestIsInFlight() = runTest {
         val bgDispatcher = ManualDispatcher()
         val commits = mutableListOf<List<MdBlock>>()
-        val session = AsyncMarkdownSession(
-            scope = this,
-            parseDispatcher = bgDispatcher,
-            syncThresholdChars = 0,
-            onAsyncCommit = { commits.add(it) },
-        )
+        val session =
+            AsyncMarkdownSession(
+                scope = this,
+                parseDispatcher = bgDispatcher,
+                syncThresholdChars = 0,
+                onAsyncCommit = { commits.add(it) },
+            )
         val doc1 = (1..10).joinToString("\n\n") { "Paragraph $it with **bold** and `code_$it`." }
 
-        // Enqueue and advance owner scope so drainPendingRequests pops pendingRequest via getAndSet(null)
+        // Enqueue and advance owner scope so drainPendingRequests pops pendingRequest via
+        // getAndSet(null)
         // and dispatches onto bgDispatcher (workerActive == true, pendingRequest == null).
         session.requestBlocks(doc1, isStreaming = false)
         session.launchIfNeeded()

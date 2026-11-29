@@ -44,9 +44,8 @@ import kotlinx.coroutines.launch
  * Benchmark-only entry activity (excluded from `debug` and `release` builds).
  *
  * Seeds [MainViewModel] with a deterministic, zero-network workspace before composing
- * [AgentsTermApp] so Jetpack Macrobenchmark can measure Compose scrolling, Markdown
- * layout/drawing, tool-call runs, tab switching, and live 60 ms-batched streaming replies
- * without a live VM daemon.
+ * [AgentsTermApp] so Jetpack Macrobenchmark can measure Compose scrolling, Markdown layout/drawing,
+ * tool-call runs, tab switching, and live 60 ms-batched streaming replies without a live VM daemon.
  */
 class BenchmarkActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -79,11 +78,11 @@ class BenchmarkActivity : ComponentActivity() {
         setContent {
             val theme by viewModel.appTheme.collectAsStateWithLifecycle()
             AgentsTermTheme(theme = theme) {
-                CompositionLocalProvider(LocalAttachmentImages provides viewModel.attachmentImages) {
+                CompositionLocalProvider(
+                    LocalAttachmentImages provides viewModel.attachmentImages,
+                ) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .semantics { testTagsAsResourceId = true },
+                        modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },
                     ) {
                         AgentsTermApp(viewModel = viewModel)
                         if (isStreamingMode) {
@@ -93,10 +92,10 @@ class BenchmarkActivity : ComponentActivity() {
                                 streamDispatchedComplete = streamDispatchedComplete,
                                 autoStart = autoStart,
                                 onStart = ::startStreamingReplay,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .statusBarsPadding()
-                                    .padding(top = 4.dp),
+                                modifier =
+                                    Modifier.align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(top = 4.dp),
                             )
                         }
                     }
@@ -114,23 +113,24 @@ class BenchmarkActivity : ComponentActivity() {
     private fun startStreamingReplay() {
         val plan = streamingPlan ?: return
         if (!streamStarted.compareAndSet(false, true)) return
-        streamJob = lifecycleScope.launch(Dispatchers.Default) {
-            viewModel.applyOfflineBenchmarkEvent(plan.tabWorkingEvent)
-            viewModel.applyOfflineBenchmarkEvent(plan.messageCreatedEvent)
-            val startMs = SystemClock.elapsedRealtime()
-            plan.deltaEvents.forEachIndexed { idx, deltaEvent ->
-                val targetMs = startMs + (idx + 1) * plan.deltaIntervalMs
-                val waitMs = targetMs - SystemClock.elapsedRealtime()
-                if (waitMs > 0L) delay(waitMs)
-                viewModel.applyOfflineBenchmarkEvent(deltaEvent)
+        streamJob =
+            lifecycleScope.launch(Dispatchers.Default) {
+                viewModel.applyOfflineBenchmarkEvent(plan.tabWorkingEvent)
+                viewModel.applyOfflineBenchmarkEvent(plan.messageCreatedEvent)
+                val startMs = SystemClock.elapsedRealtime()
+                plan.deltaEvents.forEachIndexed { idx, deltaEvent ->
+                    val targetMs = startMs + (idx + 1) * plan.deltaIntervalMs
+                    val waitMs = targetMs - SystemClock.elapsedRealtime()
+                    if (waitMs > 0L) delay(waitMs)
+                    viewModel.applyOfflineBenchmarkEvent(deltaEvent)
+                }
+                val finalizeTargetMs = startMs + (plan.deltaEvents.size + 1) * plan.deltaIntervalMs
+                val finalizeWaitMs = finalizeTargetMs - SystemClock.elapsedRealtime()
+                if (finalizeWaitMs > 0L) delay(finalizeWaitMs)
+                viewModel.applyOfflineBenchmarkEvent(plan.messageUpdatedEvent)
+                viewModel.applyOfflineBenchmarkEvent(plan.tabIdleEvent)
+                streamDispatchedComplete.value = true
             }
-            val finalizeTargetMs = startMs + (plan.deltaEvents.size + 1) * plan.deltaIntervalMs
-            val finalizeWaitMs = finalizeTargetMs - SystemClock.elapsedRealtime()
-            if (finalizeWaitMs > 0L) delay(finalizeWaitMs)
-            viewModel.applyOfflineBenchmarkEvent(plan.messageUpdatedEvent)
-            viewModel.applyOfflineBenchmarkEvent(plan.tabIdleEvent)
-            streamDispatchedComplete.value = true
-        }
     }
 
     companion object {
@@ -160,12 +160,15 @@ private fun StreamingBenchmarkOverlayHost(
     if (autoStart) {
         LaunchedEffect(Unit) { onStart() }
     }
-    val renderedComplete = if (dispatchedComplete) {
-        val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
-        activeMessages.any { it.id == BenchmarkWorkloads.STREAMING_MESSAGE_ID && it.status == "complete" }
-    } else {
-        false
-    }
+    val renderedComplete =
+        if (dispatchedComplete) {
+            val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
+            activeMessages.any {
+                it.id == BenchmarkWorkloads.STREAMING_MESSAGE_ID && it.status == "complete"
+            }
+        } else {
+            false
+        }
     StreamingBenchmarkOverlay(
         started = started,
         completed = renderedComplete,
@@ -181,19 +184,18 @@ private fun StreamingBenchmarkOverlay(
     onStart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val (tag, label) = when {
-        completed -> "benchmark_stream_complete" to "Done"
-        started -> "benchmark_stream_running" to "Live"
-        else -> "benchmark_stream_start" to "Start"
-    }
+    val (tag, label) =
+        when {
+            completed -> "benchmark_stream_complete" to "Done"
+            started -> "benchmark_stream_running" to "Live"
+            else -> "benchmark_stream_start" to "Start"
+        }
     val clickModifier = if (!started) Modifier.clickable(onClick = onStart) else Modifier
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 2.dp,
-        modifier = modifier
-            .then(clickModifier)
-            .testTag(tag),
+        modifier = modifier.then(clickModifier).testTag(tag),
     ) {
         Text(
             text = label,

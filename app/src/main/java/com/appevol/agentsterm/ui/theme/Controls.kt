@@ -57,7 +57,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -88,8 +87,7 @@ private const val GLOW_ALPHA = 0.22f
 
 /** True when the current theme draws Windows XP controls. */
 val isLunaControls: Boolean
-    @Composable @ReadOnlyComposable
-    get() = AppTheme.chrome.controls == ControlStyle.LUNA
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.controls == ControlStyle.LUNA
 
 /** A filled button. Set [isDefault] on the one a screen expects you to press, as XP dialogs do. */
 @Composable
@@ -106,7 +104,15 @@ fun ThemedButton(
     if (isLunaControls) {
         LunaPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
     } else {
-        Button(onClick, modifier, enabled, shape, colors, contentPadding = contentPadding, content = content)
+        Button(
+            onClick,
+            modifier,
+            enabled,
+            shape,
+            colors,
+            contentPadding = contentPadding,
+            content = content,
+        )
     }
 }
 
@@ -122,7 +128,15 @@ fun ThemedOutlinedButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     if (isLunaControls) {
-        LunaPushButton(onClick, modifier, enabled, isDefault = false, 40.dp, contentPadding, content)
+        LunaPushButton(
+            onClick,
+            modifier,
+            enabled,
+            isDefault = false,
+            40.dp,
+            contentPadding,
+            content,
+        )
     } else {
         OutlinedButton(
             onClick,
@@ -175,20 +189,24 @@ fun ThemedFilterChip(
         return
     }
     Row(
-        modifier = modifier
-            .padding(vertical = 4.dp)
-            .defaultMinSize(minHeight = 34.dp)
-            .clip(LunaButtonShape)
-            .then(if (selected) Modifier.background(LunaSelectionSoft) else Modifier.background(LunaButtonFaceBands))
-            .border(1.dp, if (selected) LunaSelection else LunaButtonBorder, LunaButtonShape)
-            .selectable(
-                selected = selected,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Checkbox,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier =
+            modifier
+                .padding(vertical = 4.dp)
+                .defaultMinSize(minHeight = 34.dp)
+                .clip(LunaButtonShape)
+                .then(
+                    if (selected) Modifier.background(LunaSelectionSoft)
+                    else Modifier.background(LunaButtonFaceBands),
+                )
+                .border(1.dp, if (selected) LunaSelection else LunaButtonBorder, LunaButtonShape)
+                .selectable(
+                    selected = selected,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Checkbox,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -215,13 +233,15 @@ fun PrimaryActionButton(
         val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
         Button(
             onClick = onClick,
-            modifier = if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
+            modifier =
+                if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
             enabled = enabled,
             shape = RoundedCornerShape(corner),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppTheme.chrome.primaryAction,
-                contentColor = AppTheme.chrome.onPrimaryAction,
-            ),
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = AppTheme.chrome.primaryAction,
+                    contentColor = AppTheme.chrome.onPrimaryAction,
+                ),
             border = glow?.let { BorderStroke(1.5.dp, it) },
             content = content,
         )
@@ -230,21 +250,30 @@ fun PrimaryActionButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     // Square on the left, rounded on the right, like the button at the end of the taskbar.
-    val shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 12.dp, bottomEnd = 12.dp)
-    val style = MaterialTheme.typography.titleMedium.copy(
-        fontWeight = FontWeight.Bold,
-        fontStyle = FontStyle.Italic,
-        shadow = Shadow(color = LunaStartTextShadow, offset = Offset(2f, 2f), blurRadius = 2f),
-    )
+    val shape =
+        RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 12.dp, bottomEnd = 12.dp)
+    val style =
+        MaterialTheme.typography.titleMedium.copy(
+            fontWeight = FontWeight.Bold,
+            fontStyle = FontStyle.Italic,
+            shadow = Shadow(color = LunaStartTextShadow, offset = Offset(2f, 2f), blurRadius = 2f),
+        )
     Row(
-        modifier = modifier
-            .clip(shape)
-            .background(LunaStartBands)
-            .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.18f)) }
-            .border(1.dp, LunaStartBorder, shape)
-            .alpha(if (enabled) 1f else DISABLED_ALPHA)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp),
+        modifier =
+            modifier
+                .clip(shape)
+                .background(LunaStartBands)
+                .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.18f)) }
+                .border(1.dp, LunaStartBorder, shape)
+                .alpha(if (enabled) 1f else DISABLED_ALPHA)
+                .clickable(
+                    interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -282,25 +311,42 @@ private fun LunaPushButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
-        modifier = modifier
-            .defaultMinSize(minWidth = 64.dp, minHeight = minHeight)
-            .clip(LunaButtonShape)
-            .drawBehind {
-                when {
-                    !enabled -> drawRect(LunaButtonFaceDisabled)
-                    pressed -> LunaButtonPressedBands.draw(this)
-                    else -> LunaButtonFaceBands.draw(this)
+        modifier =
+            modifier
+                .defaultMinSize(minWidth = 64.dp, minHeight = minHeight)
+                .clip(LunaButtonShape)
+                .drawBehind {
+                    when {
+                        !enabled -> drawRect(LunaButtonFaceDisabled)
+                        pressed -> LunaButtonPressedBands.draw(this)
+                        else -> LunaButtonFaceBands.draw(this)
+                    }
+                    if (enabled && isDefault && !pressed) drawDefaultRing()
                 }
-                if (enabled && isDefault && !pressed) drawDefaultRing()
-            }
-            .border(1.dp, if (enabled) LunaButtonBorder else LunaButtonBorderDisabled, LunaButtonShape)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(contentPadding),
+                .border(
+                    1.dp,
+                    if (enabled) LunaButtonBorder else LunaButtonBorderDisabled,
+                    LunaButtonShape,
+                )
+                .clickable(
+                    interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(LocalContentColor provides if (enabled) LunaInk else LunaInkDisabled) {
-            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal)) { content() }
+        CompositionLocalProvider(
+            LocalContentColor provides if (enabled) LunaInk else LunaInkDisabled,
+        ) {
+            ProvideTextStyle(
+                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal),
+            ) {
+                content()
+            }
         }
     }
 }
@@ -330,18 +376,19 @@ fun ThemedSwitch(
         Switch(checked, onCheckedChange, modifier, enabled = enabled)
         return
     }
-    val toggle = if (onCheckedChange != null) {
-        Modifier.toggleable(
-            value = checked,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            enabled = enabled,
-            role = Role.Checkbox,
-            onValueChange = onCheckedChange,
-        )
-    } else {
-        Modifier
-    }
+    val toggle =
+        if (onCheckedChange != null) {
+            Modifier.toggleable(
+                value = checked,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = onCheckedChange,
+            )
+        } else {
+            Modifier
+        }
     Box(modifier = modifier.then(toggle).size(44.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(20.dp)) {
             val stroke = 1.dp.toPx()
@@ -357,15 +404,21 @@ fun ThemedSwitch(
                 style = Stroke(stroke),
             )
             if (checked) {
-                val mark = Path().apply {
-                    moveTo(size.width * 0.24f, size.height * 0.50f)
-                    lineTo(size.width * 0.43f, size.height * 0.70f)
-                    lineTo(size.width * 0.78f, size.height * 0.28f)
-                }
+                val mark =
+                    Path().apply {
+                        moveTo(size.width * 0.24f, size.height * 0.50f)
+                        lineTo(size.width * 0.43f, size.height * 0.70f)
+                        lineTo(size.width * 0.78f, size.height * 0.28f)
+                    }
                 drawPath(
                     path = mark,
                     color = if (enabled) LunaCheckMark else LunaCheckBorderDisabled,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Square, join = StrokeJoin.Miter),
+                    style =
+                        Stroke(
+                            width = 3.dp.toPx(),
+                            cap = StrokeCap.Square,
+                            join = StrokeJoin.Miter,
+                        ),
                 )
             }
         }
@@ -382,21 +435,28 @@ fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
     Canvas(modifier.size(20.dp)) {
         val stroke = 1.dp.toPx()
         drawCircle(Brush.linearGradient(LunaCheckFaceColors))
-        drawCircle(LunaCheckBorder, radius = (size.minDimension - stroke) / 2, style = Stroke(stroke))
+        drawCircle(
+            LunaCheckBorder,
+            radius = (size.minDimension - stroke) / 2,
+            style = Stroke(stroke),
+        )
         if (selected) {
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF7BE47D), LunaCheckMark),
-                    center = Offset(size.width * 0.42f, size.height * 0.42f),
-                    radius = size.minDimension * 0.3f,
-                ),
+                brush =
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF7BE47D), LunaCheckMark),
+                        center = Offset(size.width * 0.42f, size.height * 0.42f),
+                        radius = size.minDimension * 0.3f,
+                    ),
                 radius = size.minDimension * 0.24f,
             )
         }
     }
 }
 
-/** An icon button on a title bar. In the XP look it is a caption button, like minimize and maximize. */
+/**
+ * An icon button on a title bar. In the XP look it is a caption button, like minimize and maximize.
+ */
 @Composable
 fun TitleBarIconButton(
     onClick: () -> Unit,
@@ -412,19 +472,26 @@ fun TitleBarIconButton(
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(4.dp)
     Box(
-        modifier = modifier
-            .size(48.dp)
-            .alpha(if (enabled) 1f else DISABLED_ALPHA)
-            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier =
+            modifier
+                .size(48.dp)
+                .alpha(if (enabled) 1f else DISABLED_ALPHA)
+                .clickable(
+                    interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(shape)
-                .background(Brush.linearGradient(LunaCaptionButtonColors))
-                .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.25f)) }
-                .border(1.dp, Color.White.copy(alpha = 0.9f), shape),
+            modifier =
+                Modifier.size(34.dp)
+                    .clip(shape)
+                    .background(Brush.linearGradient(LunaCaptionButtonColors))
+                    .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.25f)) }
+                    .border(1.dp, Color.White.copy(alpha = 0.9f), shape),
             contentAlignment = Alignment.Center,
         ) {
             content()
@@ -436,13 +503,15 @@ fun TitleBarIconButton(
 @Composable
 @ReadOnlyComposable
 fun titleBarTitleStyle(base: TextStyle): TextStyle {
-    val shadow = AppTheme.chrome.titleBar.titleShadow ?: return base.copy(fontWeight = FontWeight.SemiBold)
+    val shadow =
+        AppTheme.chrome.titleBar.titleShadow ?: return base.copy(fontWeight = FontWeight.SemiBold)
     return base.copy(fontWeight = FontWeight.Bold, shadow = shadow)
 }
 
 /** The color of a section or group heading. XP writes the caption of a group box in blue. */
 val sectionTitleColor: Color
-    @Composable @ReadOnlyComposable
+    @Composable
+    @ReadOnlyComposable
     get() = if (isLunaControls) LunaGroupTitle else MaterialTheme.colorScheme.onSurface
 
 /**
@@ -497,12 +566,13 @@ fun ThemedTextField(
     }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val edge = when {
-        isError -> MaterialTheme.colorScheme.error
-        !enabled -> LunaButtonBorderDisabled
-        focused -> LunaBlue
-        else -> LunaInputBorder
-    }
+    val edge =
+        when {
+            isError -> MaterialTheme.colorScheme.error
+            !enabled -> LunaButtonBorderDisabled
+            focused -> LunaBlue
+            else -> LunaInputBorder
+        }
     TextField(
         value = value,
         onValueChange = onValueChange,
@@ -524,22 +594,25 @@ fun ThemedTextField(
         minLines = minLines,
         interactionSource = interaction,
         shape = LunaFieldShape,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
-            errorContainerColor = Color.White,
-            disabledContainerColor = LunaButtonFaceDisabled,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-            errorIndicatorColor = Color.Transparent,
-            unfocusedLabelColor = LunaInkMuted,
-            disabledTextColor = LunaInkDisabled,
-        ),
+        colors =
+            TextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                errorContainerColor = Color.White,
+                disabledContainerColor = LunaButtonFaceDisabled,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                errorIndicatorColor = Color.Transparent,
+                unfocusedLabelColor = LunaInkMuted,
+                disabledTextColor = LunaInkDisabled,
+            ),
     )
 }
 
-/** Overload of [ThemedTextField] supporting [TextFieldValue] for explicit cursor/selection control. */
+/**
+ * Overload of [ThemedTextField] supporting [TextFieldValue] for explicit cursor/selection control.
+ */
 @Composable
 fun ThemedTextField(
     value: TextFieldValue,
@@ -588,12 +661,13 @@ fun ThemedTextField(
     }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val edge = when {
-        isError -> MaterialTheme.colorScheme.error
-        !enabled -> LunaButtonBorderDisabled
-        focused -> LunaBlue
-        else -> LunaInputBorder
-    }
+    val edge =
+        when {
+            isError -> MaterialTheme.colorScheme.error
+            !enabled -> LunaButtonBorderDisabled
+            focused -> LunaBlue
+            else -> LunaInputBorder
+        }
     TextField(
         value = value,
         onValueChange = onValueChange,
@@ -615,45 +689,53 @@ fun ThemedTextField(
         minLines = minLines,
         interactionSource = interaction,
         shape = LunaFieldShape,
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
-            errorContainerColor = Color.White,
-            disabledContainerColor = LunaButtonFaceDisabled,
-            focusedIndicatorColor = Color.Transparent,
-            unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent,
-            errorIndicatorColor = Color.Transparent,
-            unfocusedLabelColor = LunaInkMuted,
-            disabledTextColor = LunaInkDisabled,
-        ),
+        colors =
+            TextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                errorContainerColor = Color.White,
+                disabledContainerColor = LunaButtonFaceDisabled,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+                errorIndicatorColor = Color.Transparent,
+                unfocusedLabelColor = LunaInkMuted,
+                disabledTextColor = LunaInkDisabled,
+            ),
     )
 }
 
 private val LunaTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
 
 /** Draws an XP tab behind the content. The selected tab is paler and wears an orange cap. */
-fun Modifier.lunaTab(selected: Boolean): Modifier = this
-    .clip(LunaTabShape)
-    .then(if (selected) Modifier.background(LunaTabPage) else Modifier.background(LunaTabFaceBands))
-    .border(1.dp, if (selected) LunaTabPageBorder else LunaTabBorder, LunaTabShape)
-    .drawWithContent {
-        drawContent()
-        if (selected) {
-            drawRect(LunaTabCap, size = Size(size.width, 3.dp.toPx()))
-            drawRect(LunaTabCapEdge, size = Size(size.width, 1.dp.toPx()))
+fun Modifier.lunaTab(selected: Boolean): Modifier =
+    this.clip(LunaTabShape)
+        .then(
+            if (selected) Modifier.background(LunaTabPage)
+            else Modifier.background(LunaTabFaceBands),
+        )
+        .border(1.dp, if (selected) LunaTabPageBorder else LunaTabBorder, LunaTabShape)
+        .drawWithContent {
+            drawContent()
+            if (selected) {
+                drawRect(LunaTabCap, size = Size(size.width, 3.dp.toPx()))
+                drawRect(LunaTabCapEdge, size = Size(size.width, 1.dp.toPx()))
+            }
         }
-    }
 
 /** The line a row of XP tabs stands on. */
 fun Modifier.lunaTabBaseline(): Modifier = drawBehind {
     val stroke = 1.dp.toPx()
-    drawRect(LunaTabPageBorder, topLeft = Offset(0f, size.height - stroke), size = Size(size.width, stroke))
+    drawRect(
+        LunaTabPageBorder,
+        topLeft = Offset(0f, size.height - stroke),
+        size = Size(size.width, stroke),
+    )
 }
 
 /**
- * XP's "busy" progress bar: a short train of green blocks crossing a white track.
- * [phase] runs from 0 to 1 for one crossing.
+ * XP's "busy" progress bar: a short train of green blocks crossing a white track. [phase] runs from
+ * 0 to 1 for one crossing.
  */
 @Composable
 fun LunaMarquee(phase: Float, modifier: Modifier = Modifier) {
@@ -677,7 +759,12 @@ fun LunaMarquee(phase: Float, modifier: Modifier = Modifier) {
             val left = start + i * (block + gap)
             val from = left.coerceAtLeast(inset)
             val to = (left + block).coerceAtMost(size.width - inset)
-            if (to > from) LunaProgressBands.draw(this, Offset(from, inset), Size(to - from, size.height - 2 * inset))
+            if (to > from)
+                LunaProgressBands.draw(
+                    this,
+                    Offset(from, inset),
+                    Size(to - from, size.height - 2 * inset),
+                )
         }
     }
 }
@@ -694,30 +781,34 @@ fun LunaHillBackdrop(modifier: Modifier = Modifier) {
         drawRect(Brush.verticalGradient(LunaSkyColors))
         for ((cx, cy, r) in LunaClouds) {
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0f)),
-                    center = Offset(w * cx, h * cy),
-                    radius = h * r,
-                ),
+                brush =
+                    Brush.radialGradient(
+                        colors =
+                            listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0f)),
+                        center = Offset(w * cx, h * cy),
+                        radius = h * r,
+                    ),
                 radius = h * r,
                 center = Offset(w * cx, h * cy),
             )
         }
-        val farHill = Path().apply {
-            moveTo(0f, h * 0.78f)
-            cubicTo(w * 0.25f, h * 0.60f, w * 0.55f, h * 0.66f, w, h * 0.86f)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
+        val farHill =
+            Path().apply {
+                moveTo(0f, h * 0.78f)
+                cubicTo(w * 0.25f, h * 0.60f, w * 0.55f, h * 0.66f, w, h * 0.86f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
         drawPath(farHill, Brush.verticalGradient(LunaFarHillColors, startY = h * 0.6f, endY = h))
-        val nearHill = Path().apply {
-            moveTo(0f, h * 0.96f)
-            cubicTo(w * 0.35f, h * 0.86f, w * 0.65f, h * 0.62f, w, h * 0.58f)
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
+        val nearHill =
+            Path().apply {
+                moveTo(0f, h * 0.96f)
+                cubicTo(w * 0.35f, h * 0.86f, w * 0.65f, h * 0.62f, w, h * 0.58f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
         drawPath(nearHill, Brush.verticalGradient(LunaNearHillColors, startY = h * 0.58f, endY = h))
     }
 }

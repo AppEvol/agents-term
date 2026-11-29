@@ -65,63 +65,86 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     val pendingAttachments by viewModel.attachments.pendingByTab.collectAsStateWithLifecycle()
     val activeSkillIdsByTab by viewModel.skills.activeIdsByTab.collectAsStateWithLifecycle()
     // Null hides Camera/Photos: on shell tabs, and on daemons that predate attachments.
-    val composerAttachments = remember(state.activeTab, state.serverInfo?.attachments, pendingAttachments) {
-        val tab = state.activeTab
-        attachmentLimitsForTab(state.serverInfo, tab)?.let { limits ->
-            ComposerAttachments(
-                limits = limits,
-                pending = pendingAttachments[tab?.id].orEmpty(),
-                onAttach = { uris -> tab?.let { viewModel.attachments.attach(it.id, uris, limits) } },
-                onRemove = { localId -> tab?.let { viewModel.attachments.remove(it.id, localId) } },
-            )
+    val composerAttachments =
+        remember(state.activeTab, state.serverInfo?.attachments, pendingAttachments) {
+            val tab = state.activeTab
+            attachmentLimitsForTab(state.serverInfo, tab)?.let { limits ->
+                ComposerAttachments(
+                    limits = limits,
+                    pending = pendingAttachments[tab?.id].orEmpty(),
+                    onAttach = { uris ->
+                        tab?.let { viewModel.attachments.attach(it.id, uris, limits) }
+                    },
+                    onRemove = { localId ->
+                        tab?.let { viewModel.attachments.remove(it.id, localId) }
+                    },
+                )
+            }
         }
-    }
     // Null hides Skills on shell tabs.
-    val composerSkills = remember(state.activeTab, state.serverInfo, activeSkillIdsByTab) {
-        val tab = state.activeTab
-        if (skillsEnabledForTab(tab)) {
-            val tabId = requireNotNull(tab).id
-            val maxSkills = state.serverInfo?.skills?.maxPerMessage ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE
-            val active = SkillRegistry.resolveAll(activeSkillIdsByTab[tabId].orEmpty())
-                .filter { it.isAvailable(state.serverInfo) }
-            ComposerSkills(
-                allSkills = SkillRegistry.all,
-                active = active,
-                serverInfo = state.serverInfo,
-                onToggle = { skillId -> viewModel.skills.toggle(tabId, skillId, maxPerMessage = maxSkills) },
-                onRemove = { skillId -> viewModel.skills.remove(tabId, skillId) },
-            )
-        } else {
-            null
+    val composerSkills =
+        remember(state.activeTab, state.serverInfo, activeSkillIdsByTab) {
+            val tab = state.activeTab
+            if (skillsEnabledForTab(tab)) {
+                val tabId = requireNotNull(tab).id
+                val maxSkills =
+                    state.serverInfo?.skills?.maxPerMessage
+                        ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE
+                val active =
+                    SkillRegistry.resolveAll(activeSkillIdsByTab[tabId].orEmpty()).filter {
+                        it.isAvailable(state.serverInfo)
+                    }
+                ComposerSkills(
+                    allSkills = SkillRegistry.all,
+                    active = active,
+                    serverInfo = state.serverInfo,
+                    onToggle = { skillId ->
+                        viewModel.skills.toggle(tabId, skillId, maxPerMessage = maxSkills)
+                    },
+                    onRemove = { skillId -> viewModel.skills.remove(tabId, skillId) },
+                )
+            } else {
+                null
+            }
         }
-    }
-    val daemonUpdateUiState by viewModel.daemonUpdateController.uiState.collectAsStateWithLifecycle()
+    val daemonUpdateUiState by
+        viewModel.daemonUpdateController.uiState.collectAsStateWithLifecycle()
     val appUpdateState by viewModel.appUpdateController.uiState.collectAsStateWithLifecycle()
-    val daemonUpdateActions = remember(viewModel) {
-        DaemonUpdateActions(
-            onStartSelfUpdate = { viewModel.daemonUpdateController.startUpdateForCurrentDaemon() },
-            onRestartNow = { viewModel.daemonUpdateController.forceRestartForCurrentDaemon() },
-            onCancelPendingUpdate = { viewModel.daemonUpdateController.cancelPendingUpdate() },
-            onRollbackDaemon = { viewModel.daemonUpdateController.rollbackDaemon() },
-            onDismissUpdateError = { viewModel.daemonUpdateController.dismissError() },
-            onDismissAutoRollbackError = { key -> viewModel.daemonUpdateController.dismissAutoRollbackNotice(key) },
-            onOpenSshSetup = { viewModel.openConnectionSettings(preferSsh = true) },
-            onStartSshBreakglassRollback = { cfg -> viewModel.daemonUpdateController.startSshBreakglassRollback(cfg) },
-            onClearSshRollbackState = { viewModel.daemonUpdateController.clearSshRollbackState() },
-        )
-    }
-    val connectActions = remember(viewModel) {
-        ConnectScreenActions(
-            onCancel = { viewModel.closeConnectionSettingsIfConfigured() },
-            onConnect = { viewModel.connectToVm(it) },
-            onStartSshBootstrap = { viewModel.startSshBootstrap(it) },
-            onCancelSshBootstrap = { viewModel.cancelSshBootstrap() },
-            onTrustNewHostKeyAndRetry = { viewModel.trustChangedHostKeyAndRetry(it) },
-            onConsumedPendingPairing = { viewModel.clearPendingPairingConfig() },
-            onConsumedPendingSshAutofill = { viewModel.clearPendingSshAutofill() },
-            onOpenAppSettings = { viewModel.openAppSettings() },
-        )
-    }
+    val daemonUpdateActions =
+        remember(viewModel) {
+            DaemonUpdateActions(
+                onStartSelfUpdate = {
+                    viewModel.daemonUpdateController.startUpdateForCurrentDaemon()
+                },
+                onRestartNow = { viewModel.daemonUpdateController.forceRestartForCurrentDaemon() },
+                onCancelPendingUpdate = { viewModel.daemonUpdateController.cancelPendingUpdate() },
+                onRollbackDaemon = { viewModel.daemonUpdateController.rollbackDaemon() },
+                onDismissUpdateError = { viewModel.daemonUpdateController.dismissError() },
+                onDismissAutoRollbackError = { key ->
+                    viewModel.daemonUpdateController.dismissAutoRollbackNotice(key)
+                },
+                onOpenSshSetup = { viewModel.openConnectionSettings(preferSsh = true) },
+                onStartSshBreakglassRollback = { cfg ->
+                    viewModel.daemonUpdateController.startSshBreakglassRollback(cfg)
+                },
+                onClearSshRollbackState = {
+                    viewModel.daemonUpdateController.clearSshRollbackState()
+                },
+            )
+        }
+    val connectActions =
+        remember(viewModel) {
+            ConnectScreenActions(
+                onCancel = { viewModel.closeConnectionSettingsIfConfigured() },
+                onConnect = { viewModel.connectToVm(it) },
+                onStartSshBootstrap = { viewModel.startSshBootstrap(it) },
+                onCancelSshBootstrap = { viewModel.cancelSshBootstrap() },
+                onTrustNewHostKeyAndRetry = { viewModel.trustChangedHostKeyAndRetry(it) },
+                onConsumedPendingPairing = { viewModel.clearPendingPairingConfig() },
+                onConsumedPendingSshAutofill = { viewModel.clearPendingSshAutofill() },
+                onOpenAppSettings = { viewModel.openAppSettings() },
+            )
+        }
 
     when (val currentRoute = route) {
         is AppRoute.Settings -> {
@@ -161,18 +184,21 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 
         is AppRoute.Connect -> {
             ConnectScreen(
-                state = ConnectScreenState(
-                    initialConfig = state.config,
-                    sshProfile = sshProfile,
-                    bootstrapState = bootstrapState,
-                    pendingPairing = pendingPairing,
-                    pendingSshAutofill = pendingSshAutofill,
-                    isTesting = isTesting,
-                    errorMessage = state.connectionError,
-                    canCancel = state.config.isValid,
-                    preferSshMode = currentRoute.preferSsh ||
-                        (state.connectionState == ConnectionState.AUTH_ERROR && sshProfile.username.isNotBlank()),
-                ),
+                state =
+                    ConnectScreenState(
+                        initialConfig = state.config,
+                        sshProfile = sshProfile,
+                        bootstrapState = bootstrapState,
+                        pendingPairing = pendingPairing,
+                        pendingSshAutofill = pendingSshAutofill,
+                        isTesting = isTesting,
+                        errorMessage = state.connectionError,
+                        canCancel = state.config.isValid,
+                        preferSshMode =
+                            currentRoute.preferSsh ||
+                                (state.connectionState == ConnectionState.AUTH_ERROR &&
+                                    sshProfile.username.isNotBlank()),
+                    ),
                 actions = connectActions,
             )
             return
@@ -191,16 +217,17 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     var showOverflowMenu by remember { mutableStateOf(false) }
     var taskSummaryTabId by remember { mutableStateOf<String?>(null) }
     var taskSummaryAllowEmpty by remember { mutableStateOf(false) }
-    val activeTabDefaultSystemPrompt = remember(
-        state.serverInfo?.defaultSystemPrompt,
-        state.serverInfo?.defaultSystemPromptFullAccess,
-        state.activeTab?.permissionMode,
-    ) {
-        resolveDefaultSystemPrompt(
-            state.serverInfo,
-            permissionMode = state.activeTab?.permissionMode ?: "full-access",
-        )
-    }
+    val activeTabDefaultSystemPrompt =
+        remember(
+            state.serverInfo?.defaultSystemPrompt,
+            state.serverInfo?.defaultSystemPromptFullAccess,
+            state.activeTab?.permissionMode,
+        ) {
+            resolveDefaultSystemPrompt(
+                state.serverInfo,
+                permissionMode = state.activeTab?.permissionMode ?: "full-access",
+            )
+        }
 
     LaunchedEffect(state.bannerMessage) {
         val msg = state.bannerMessage
@@ -210,232 +237,265 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         }
     }
 
-    val openModelPickerForActiveTab = remember(viewModel) {
-        {
-            val currentState = viewModel.chromeState.value
-            val current = currentState.activeTab
-            if (current != null && current.agent != "shell") {
-                activeModal = WorkspaceModal.ModelPicker
-                val serverAgent = currentState.serverInfo?.agents?.firstOrNull { it.type == current.agent }
-                if (serverAgent == null || serverAgent.models.isEmpty()) {
-                    viewModel.refreshModelsForAgent(current.agent, forceRefresh = false)
+    val openModelPickerForActiveTab =
+        remember(viewModel) {
+            {
+                val currentState = viewModel.chromeState.value
+                val current = currentState.activeTab
+                if (current != null && current.agent != "shell") {
+                    activeModal = WorkspaceModal.ModelPicker
+                    val serverAgent =
+                        currentState.serverInfo?.agents?.firstOrNull { it.type == current.agent }
+                    if (serverAgent == null || serverAgent.models.isEmpty()) {
+                        viewModel.refreshModelsForAgent(current.agent, forceRefresh = false)
+                    }
                 }
             }
         }
-    }
 
-    val workspaceActions = remember(viewModel, scope, snackbarHostState, drawerState, context, resources) {
-        fun openRecentlyClosedSheet() {
-            activeModal = WorkspaceModal.RecentlyClosed
-            viewModel.refreshClosedTabs()
-        }
+    val workspaceActions =
+        remember(viewModel, scope, snackbarHostState, drawerState, context, resources) {
+            fun openRecentlyClosedSheet() {
+                activeModal = WorkspaceModal.RecentlyClosed
+                viewModel.refreshClosedTabs()
+            }
 
-        fun isSummaryCurrentlyVisibleFor(tabId: String): Boolean {
-            if (taskSummaryTabId != tabId) return false
-            val fullState = viewModel.state.value
-            val tab = fullState.tabs.firstOrNull { it.id == tabId } ?: return false
-            val summary = resolveTabTaskSummary(tab, fullState.messagesByTab[tabId].orEmpty())
-            return summary != null || taskSummaryAllowEmpty
-        }
+            fun isSummaryCurrentlyVisibleFor(tabId: String): Boolean {
+                if (taskSummaryTabId != tabId) return false
+                val fullState = viewModel.state.value
+                val tab = fullState.tabs.firstOrNull { it.id == tabId } ?: return false
+                val summary = resolveTabTaskSummary(tab, fullState.messagesByTab[tabId].orEmpty())
+                return summary != null || taskSummaryAllowEmpty
+            }
 
-        WorkspaceActions(
-            onToggleOverflow = { open ->
-                showOverflowMenu = open
-                if (open) viewModel.appUpdateController.checkIfDue()
-            },
-            onOpenAppUpdate = { activeModal = WorkspaceModal.AppUpdate },
-            onOpenDrawer = { scope.launch { drawerState.open() } },
-            onNewTab = {
-                viewModel.newTabController.clearError()
-                activeModal = WorkspaceModal.NewTab
-            },
-            onQuickDebugDump = {
-                scope.launch {
-                    val screenshotBase64 = if (viewModel.debugSettings.value.includeScreenshot) {
-                        captureWindowScreenshotBase64(context.findActivityOrNull())
-                    } else {
-                        null
-                    }
-                    activeModal = WorkspaceModal.QuickDebugDump(screenshotBase64 = screenshotBase64)
-                }
-            },
-            onSelectTab = { tabId ->
-                val currentId = viewModel.chromeState.value.activeTab?.id
-                if (tabId == currentId) {
-                    if (isSummaryCurrentlyVisibleFor(tabId)) {
-                        taskSummaryTabId = null
-                        taskSummaryAllowEmpty = false
-                    } else {
-                        taskSummaryTabId = tabId
-                        taskSummaryAllowEmpty = true
-                    }
-                } else {
-                    viewModel.selectTab(tabId)
-                    taskSummaryTabId = tabId
-                    taskSummaryAllowEmpty = false
-                }
-            },
-            onToggleTaskSummary = {
-                val currentId = viewModel.chromeState.value.activeTab?.id
-                if (currentId != null) {
-                    if (isSummaryCurrentlyVisibleFor(currentId)) {
-                        taskSummaryTabId = null
-                        taskSummaryAllowEmpty = false
-                    } else {
-                        taskSummaryTabId = currentId
-                        taskSummaryAllowEmpty = true
-                    }
-                }
-            },
-            onDismissTaskSummary = {
-                taskSummaryTabId = null
-                taskSummaryAllowEmpty = false
-            },
-            onRenameTab = { activeModal = WorkspaceModal.RenameTab },
-            onChangePermission = { activeModal = WorkspaceModal.PermissionMode },
-            onChangeSystemPrompt = { activeModal = WorkspaceModal.SystemPrompt },
-            onChangeModel = openModelPickerForActiveTab,
-            onToggleTaskDone = { tab, markDone ->
-                val nextStatus = if (markDone) "done" else "idle"
-                viewModel.updateTabStatus(tab.id, nextStatus) {
+            WorkspaceActions(
+                onToggleOverflow = { open ->
+                    showOverflowMenu = open
+                    if (open) viewModel.appUpdateController.checkIfDue()
+                },
+                onOpenAppUpdate = { activeModal = WorkspaceModal.AppUpdate },
+                onOpenDrawer = { scope.launch { drawerState.open() } },
+                onNewTab = {
+                    viewModel.newTabController.clearError()
+                    activeModal = WorkspaceModal.NewTab
+                },
+                onQuickDebugDump = {
                     scope.launch {
-                        snackbarHostState.showSnackbar(
-                            if (markDone) "Tab marked as done" else "Tab marked as active",
-                        )
+                        val screenshotBase64 =
+                            if (viewModel.debugSettings.value.includeScreenshot) {
+                                captureWindowScreenshotBase64(context.findActivityOrNull())
+                            } else {
+                                null
+                            }
+                        activeModal =
+                            WorkspaceModal.QuickDebugDump(screenshotBase64 = screenshotBase64)
                     }
-                }
-            },
-            onDeleteTab = { tabId ->
-                viewModel.deleteTab(tabId) { archived ->
-                    if (archived != null) {
+                },
+                onSelectTab = { tabId ->
+                    val currentId = viewModel.chromeState.value.activeTab?.id
+                    if (tabId == currentId) {
+                        if (isSummaryCurrentlyVisibleFor(tabId)) {
+                            taskSummaryTabId = null
+                            taskSummaryAllowEmpty = false
+                        } else {
+                            taskSummaryTabId = tabId
+                            taskSummaryAllowEmpty = true
+                        }
+                    } else {
+                        viewModel.selectTab(tabId)
+                        taskSummaryTabId = tabId
+                        taskSummaryAllowEmpty = false
+                    }
+                },
+                onToggleTaskSummary = {
+                    val currentId = viewModel.chromeState.value.activeTab?.id
+                    if (currentId != null) {
+                        if (isSummaryCurrentlyVisibleFor(currentId)) {
+                            taskSummaryTabId = null
+                            taskSummaryAllowEmpty = false
+                        } else {
+                            taskSummaryTabId = currentId
+                            taskSummaryAllowEmpty = true
+                        }
+                    }
+                },
+                onDismissTaskSummary = {
+                    taskSummaryTabId = null
+                    taskSummaryAllowEmpty = false
+                },
+                onRenameTab = { activeModal = WorkspaceModal.RenameTab },
+                onChangePermission = { activeModal = WorkspaceModal.PermissionMode },
+                onChangeSystemPrompt = { activeModal = WorkspaceModal.SystemPrompt },
+                onChangeModel = openModelPickerForActiveTab,
+                onToggleTaskDone = { tab, markDone ->
+                    val nextStatus = if (markDone) "done" else "idle"
+                    viewModel.updateTabStatus(tab.id, nextStatus) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                if (markDone) "Tab marked as done" else "Tab marked as active",
+                            )
+                        }
+                    }
+                },
+                onDeleteTab = { tabId ->
+                    viewModel.deleteTab(tabId) { archived ->
+                        if (archived != null) {
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val result =
+                                    snackbarHostState.showSnackbar(
+                                        message =
+                                            resources.getString(
+                                                R.string.snackbar_tab_closed,
+                                                archived.title,
+                                            ),
+                                        actionLabel = resources.getString(R.string.action_undo),
+                                        withDismissAction = true,
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.reviveClosedTab(archived.id)
+                                }
+                            }
+                        }
+                    }
+                },
+                onCloseFinishedTabs = {
+                    viewModel.closeFinishedTabs { archived ->
                         scope.launch {
                             snackbarHostState.currentSnackbarData?.dismiss()
-                            val result = snackbarHostState.showSnackbar(
-                                message = resources.getString(R.string.snackbar_tab_closed, archived.title),
-                                actionLabel = resources.getString(R.string.action_undo),
-                                withDismissAction = true,
-                                duration = SnackbarDuration.Short,
-                            )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                viewModel.reviveClosedTab(archived.id)
+                            if (archived.size == 1) {
+                                val only = archived.first()
+                                val result =
+                                    snackbarHostState.showSnackbar(
+                                        message =
+                                            resources.getString(
+                                                R.string.snackbar_tab_closed,
+                                                only.title,
+                                            ),
+                                        actionLabel = resources.getString(R.string.action_undo),
+                                        withDismissAction = true,
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.reviveClosedTab(only.id)
+                                }
+                            } else {
+                                val result =
+                                    snackbarHostState.showSnackbar(
+                                        message =
+                                            resources.getQuantityString(
+                                                R.plurals.snackbar_tabs_closed_count,
+                                                archived.size,
+                                                archived.size,
+                                            ),
+                                        actionLabel =
+                                            resources.getString(
+                                                R.string.action_recently_closed_tabs,
+                                            ),
+                                        withDismissAction = true,
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    openRecentlyClosedSheet()
+                                }
                             }
                         }
                     }
-                }
-            },
-            onCloseFinishedTabs = {
-                viewModel.closeFinishedTabs { archived ->
-                    scope.launch {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        if (archived.size == 1) {
-                            val only = archived.first()
-                            val result = snackbarHostState.showSnackbar(
-                                message = resources.getString(R.string.snackbar_tab_closed, only.title),
-                                actionLabel = resources.getString(R.string.action_undo),
-                                withDismissAction = true,
-                                duration = SnackbarDuration.Short,
-                            )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                viewModel.reviveClosedTab(only.id)
-                            }
+                },
+                onOpenRecentlyClosed = ::openRecentlyClosedSheet,
+                onOpenSettings = { viewModel.openConnectionSettings() },
+                onUpdateDaemon = { viewModel.openDaemonUpdate() },
+                onOpenAppSettings = { viewModel.openAppSettings() },
+                onReconnect = { viewModel.reconnectNow() },
+                onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            )
+        }
+
+    val workspaceChatActions =
+        remember(viewModel, scope, snackbarHostState, openModelPickerForActiveTab) {
+            WorkspaceChatActions(
+                onSendMessage = { rawText ->
+                    val currentState = viewModel.chromeState.value
+                    val current = currentState.activeTab
+                    val modelCmd =
+                        if (current != null && current.agent != "shell") {
+                            parseModelSlashCommand(rawText)
                         } else {
-                            val result = snackbarHostState.showSnackbar(
-                                message = resources.getQuantityString(
-                                    R.plurals.snackbar_tabs_closed_count,
-                                    archived.size,
-                                    archived.size,
-                                ),
-                                actionLabel = resources.getString(R.string.action_recently_closed_tabs),
-                                withDismissAction = true,
-                                duration = SnackbarDuration.Short,
-                            )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                openRecentlyClosedSheet()
-                            }
+                            null
                         }
-                    }
-                }
-            },
-            onOpenRecentlyClosed = ::openRecentlyClosedSheet,
-            onOpenSettings = { viewModel.openConnectionSettings() },
-            onUpdateDaemon = { viewModel.openDaemonUpdate() },
-            onOpenAppSettings = { viewModel.openAppSettings() },
-            onReconnect = { viewModel.reconnectNow() },
-            onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-        )
-    }
+                    when (modelCmd) {
+                        is ModelSlashCommand.OpenPicker -> openModelPickerForActiveTab()
 
-    val workspaceChatActions = remember(viewModel, scope, snackbarHostState, openModelPickerForActiveTab) {
-        WorkspaceChatActions(
-            onSendMessage = { rawText ->
-                val currentState = viewModel.chromeState.value
-                val current = currentState.activeTab
-                val modelCmd = if (current != null && current.agent != "shell") {
-                    parseModelSlashCommand(rawText)
-                } else {
-                    null
-                }
-                when (modelCmd) {
-                    is ModelSlashCommand.OpenPicker -> openModelPickerForActiveTab()
-
-                    is ModelSlashCommand.ResetToDefault -> {
-                        if (current != null) {
-                            viewModel.updateTabModel(current.id, null) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Model reset to default")
+                        is ModelSlashCommand.ResetToDefault -> {
+                            if (current != null) {
+                                viewModel.updateTabModel(current.id, null) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Model reset to default")
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    is ModelSlashCommand.SetModel -> {
-                        if (current != null) {
-                            val (models, _) = resolveAgentModelCatalog(
-                                current.agent,
-                                currentState.serverInfo?.agents.orEmpty(),
-                            )
-                            val resolvedId = resolveModelIdFromQuery(modelCmd.modelQuery, models)
-                            val label = formatModelChipLabel(resolvedId, models)
-                            viewModel.updateTabModel(current.id, resolvedId) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Model switched to $label")
+                        is ModelSlashCommand.SetModel -> {
+                            if (current != null) {
+                                val (models, _) =
+                                    resolveAgentModelCatalog(
+                                        current.agent,
+                                        currentState.serverInfo?.agents.orEmpty(),
+                                    )
+                                val resolvedId =
+                                    resolveModelIdFromQuery(modelCmd.modelQuery, models)
+                                val label = formatModelChipLabel(resolvedId, models)
+                                viewModel.updateTabModel(current.id, resolvedId) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Model switched to $label")
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    null -> viewModel.sendMessage(rawText)
-                }
-            },
-            onSendStdin = { data, eof -> viewModel.sendShellStdin(data = data, eof = eof) },
-            onInterrupt = { viewModel.interruptActiveTab() },
-            onForceInterrupt = { draftText ->
-                viewModel.interruptActiveTab(processQueue = true, text = draftText)
-            },
-            onRemoveQueuedMessage = { queuedId -> viewModel.removeQueuedMessage(queuedId) },
-            onRetryFullAccess = { viewModel.retryLastUserPromptWithFullAccess() },
-            onOpenArtifact = { artifact -> activeModal = WorkspaceModal.ArtifactViewer(artifact) },
-            onShareArtifact = { artifact -> activeModal = WorkspaceModal.ArtifactShare(artifact) },
-            ptySessionProvider = { tabId, palette ->
-                viewModel.ptySessions.getOrCreate(tabId, viewModel.chromeState.value.config, palette)
-            },
-        )
-    }
+                        null -> viewModel.sendMessage(rawText)
+                    }
+                },
+                onSendStdin = { data, eof -> viewModel.sendShellStdin(data = data, eof = eof) },
+                onInterrupt = { viewModel.interruptActiveTab() },
+                onForceInterrupt = { draftText ->
+                    viewModel.interruptActiveTab(processQueue = true, text = draftText)
+                },
+                onRemoveQueuedMessage = { queuedId -> viewModel.removeQueuedMessage(queuedId) },
+                onRetryFullAccess = { viewModel.retryLastUserPromptWithFullAccess() },
+                onOpenArtifact = { artifact ->
+                    activeModal = WorkspaceModal.ArtifactViewer(artifact)
+                },
+                onShareArtifact = { artifact ->
+                    activeModal = WorkspaceModal.ArtifactShare(artifact)
+                },
+                ptySessionProvider = { tabId, palette ->
+                    viewModel.ptySessions.getOrCreate(
+                        tabId,
+                        viewModel.chromeState.value.config,
+                        palette,
+                    )
+                },
+            )
+        }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpanded = maxWidth >= 840.dp
         val showTaskSummary = state.activeTab != null && taskSummaryTabId == state.activeTab?.id
-        val scaffoldUiState = WorkspaceChromeUiState(
-            debugSharingEnabled = debugSettings.enabled,
-            showOverflowMenu = showOverflowMenu,
-            showTaskSummary = showTaskSummary,
-            showTaskSummaryWhenEmpty = taskSummaryAllowEmpty,
-            defaultSystemPrompt = activeTabDefaultSystemPrompt,
-            appUpdateState = appUpdateState,
-            sshProfile = sshProfile,
-            daemonUpdateUiState = daemonUpdateUiState,
-            ptyPalette = ptyPalette,
-        )
+        val scaffoldUiState =
+            WorkspaceChromeUiState(
+                debugSharingEnabled = debugSettings.enabled,
+                showOverflowMenu = showOverflowMenu,
+                showTaskSummary = showTaskSummary,
+                showTaskSummaryWhenEmpty = taskSummaryAllowEmpty,
+                defaultSystemPrompt = activeTabDefaultSystemPrompt,
+                appUpdateState = appUpdateState,
+                sshProfile = sshProfile,
+                daemonUpdateUiState = daemonUpdateUiState,
+                ptyPalette = ptyPalette,
+            )
 
         WorkspaceNavigationShell(
             isExpanded = isExpanded,

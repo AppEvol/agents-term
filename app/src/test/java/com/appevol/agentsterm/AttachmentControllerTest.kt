@@ -8,6 +8,7 @@ import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.PreparedImage
 import com.appevol.agentsterm.ui.AttachmentController
 import com.appevol.agentsterm.ui.PendingAttachmentState
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -22,7 +23,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -42,28 +42,33 @@ class AttachmentControllerTest {
 
     private fun thumbnail(): Bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
 
-    private fun TestScope.controller() = AttachmentController(
-        scope = backgroundScope,
-        open = { uri, _ ->
-            val name = uri.lastPathSegment.orEmpty()
-            opened += name
-            val source: () -> PreparedImage = {
-                if (name.startsWith("broken")) throw ImageAttachmentException("That file is not an image the app can read")
-                PreparedImage(name.toByteArray(), "image/png", thumbnail())
-            }
-            source
-        },
-        upload = { tabId, bytes, _ ->
-            val name = String(bytes)
-            uploads += "$tabId:$name"
-            uploadGates.getOrPut(name) { CompletableDeferred() }.await()
-        },
-        onError = { errors += it },
-        onUploaded = { attachment, _ -> remembered += attachment.id },
-        workDispatcher = StandardTestDispatcher(testScheduler),
-    )
+    private fun TestScope.controller() =
+        AttachmentController(
+            scope = backgroundScope,
+            open = { uri, _ ->
+                val name = uri.lastPathSegment.orEmpty()
+                opened += name
+                val source: () -> PreparedImage = {
+                    if (name.startsWith("broken"))
+                        throw ImageAttachmentException("That file is not an image the app can read")
+                    PreparedImage(name.toByteArray(), "image/png", thumbnail())
+                }
+                source
+            },
+            upload = { tabId, bytes, _ ->
+                val name = String(bytes)
+                uploads += "$tabId:$name"
+                uploadGates.getOrPut(name) { CompletableDeferred() }.await()
+            },
+            onError = { errors += it },
+            onUploaded = { attachment, _ -> remembered += attachment.id },
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
 
-    private fun finishUpload(name: String, result: Result<MessageAttachment> = Result.success(MessageAttachment(id = "att_$name"))) {
+    private fun finishUpload(
+        name: String,
+        result: Result<MessageAttachment> = Result.success(MessageAttachment(id = "att_$name")),
+    ) {
         uploadGates.getOrPut(name) { CompletableDeferred() }.complete(result)
     }
 
@@ -78,7 +83,11 @@ class AttachmentControllerTest {
 
         runCurrent()
         pending = controller.pendingByTab.value.getValue("tab_1").single()
-        assertEquals("Still uploading until the VM answers", PendingAttachmentState.Uploading, pending.state)
+        assertEquals(
+            "Still uploading until the VM answers",
+            PendingAttachmentState.Uploading,
+            pending.state,
+        )
         assertNotNull("The preview shows while the upload runs", pending.thumbnail)
         assertEquals(listOf("tab_1:a"), uploads)
 
@@ -101,7 +110,11 @@ class AttachmentControllerTest {
 
         val states = controller.pendingByTab.value.getValue("tab_1").map { it.state }
         assertEquals(
-            listOf(PendingAttachmentState.Ready, PendingAttachmentState.Failed, PendingAttachmentState.Failed),
+            listOf(
+                PendingAttachmentState.Ready,
+                PendingAttachmentState.Failed,
+                PendingAttachmentState.Failed,
+            ),
             states,
         )
         assertEquals(
@@ -143,7 +156,11 @@ class AttachmentControllerTest {
 
         val left = controller.pendingByTab.value.getValue("tab_1").single()
         assertEquals("att_b", left.uploaded?.id)
-        assertEquals("A cancelled upload must not be remembered as sent", listOf("att_b"), remembered)
+        assertEquals(
+            "A cancelled upload must not be remembered as sent",
+            listOf("att_b"),
+            remembered,
+        )
 
         controller.remove("tab_1", left.localId)
         assertNull(controller.pendingByTab.value["tab_1"])

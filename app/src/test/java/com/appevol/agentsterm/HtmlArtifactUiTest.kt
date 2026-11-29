@@ -26,6 +26,7 @@ import com.appevol.agentsterm.ui.HtmlArtifactViewerDialog
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import java.util.Random
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,7 +36,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.util.Random
 
 /** Robolectric Compose UI tests for HTML Artifact Cards and the Zero-Setup Share Sheet. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,10 +43,10 @@ import java.util.Random
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class HtmlArtifactUiTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val tab = TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+    private val tab =
+        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
 
     private fun randomIncompressibleHtml(seed: Long, bodyChars: Int): String {
         val rng = Random(seed)
@@ -62,23 +62,25 @@ class HtmlArtifactUiTest {
     fun chatWorkspaceDisplaysArtifactCardWithOpenAndShareActions() {
         val opened = mutableListOf<HtmlArtifact>()
         val shared = mutableListOf<HtmlArtifact>()
-        val artifact = HtmlArtifact(
-            id = "art_chart_1",
-            tabId = "tab_1",
-            messageId = "msg_1",
-            title = "Interactive Metrics Dashboard",
-            bytes = 4820,
-            createdAt = 1_732_800_000_000L,
-        )
-        val messages = listOf(
-            ChatMessage(
-                id = "msg_1",
+        val artifact =
+            HtmlArtifact(
+                id = "art_chart_1",
                 tabId = "tab_1",
-                role = "assistant",
-                text = "Here is your dashboard.",
-                artifacts = listOf(artifact),
-            ),
-        )
+                messageId = "msg_1",
+                title = "Interactive Metrics Dashboard",
+                bytes = 4820,
+                createdAt = 1_732_800_000_000L,
+            )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "msg_1",
+                    tabId = "tab_1",
+                    role = "assistant",
+                    text = "Here is your dashboard.",
+                    artifacts = listOf(artifact),
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -88,36 +90,44 @@ class HtmlArtifactUiTest {
                     artifacts = listOf(artifact),
                     isLoading = false,
                     isConnected = true,
-                    actions = ChatWorkspaceActions(
-                        onOpenArtifact = { opened += it },
-                        onShareArtifact = { shared += it },
-                    ),
+                    actions =
+                        ChatWorkspaceActions(
+                            onOpenArtifact = { opened += it },
+                            onShareArtifact = { shared += it },
+                        ),
                 )
             }
         }
 
         composeRule.onNodeWithTag("artifact_card_art_chart_1").assertIsDisplayed()
-        composeRule.onNodeWithTag("artifact_card_title_art_chart_1", useUnmergedTree = true)
+        composeRule
+            .onNodeWithTag("artifact_card_title_art_chart_1", useUnmergedTree = true)
             .assertTextContains("Interactive Metrics Dashboard")
-        composeRule.onNodeWithTag("artifact_card_size_art_chart_1", useUnmergedTree = true)
+        composeRule
+            .onNodeWithTag("artifact_card_size_art_chart_1", useUnmergedTree = true)
             .assertTextContains("4.7 KB", substring = true)
 
-        composeRule.onNodeWithTag("artifact_open_button_art_chart_1", useUnmergedTree = true).performClick()
+        composeRule
+            .onNodeWithTag("artifact_open_button_art_chart_1", useUnmergedTree = true)
+            .performClick()
         assertEquals(listOf(artifact), opened)
 
-        composeRule.onNodeWithTag("artifact_share_button_art_chart_1", useUnmergedTree = true).performClick()
+        composeRule
+            .onNodeWithTag("artifact_share_button_art_chart_1", useUnmergedTree = true)
+            .performClick()
         assertEquals(listOf(artifact), shared)
     }
 
     @Test
     fun shareSheetShowsLongUrlWarningAndHidesGistWhenUnavailable() {
         val bigBody = randomIncompressibleHtml(seed = 7L, bodyChars = 6_000)
-        val artifact = HtmlArtifact(
-            id = "art_long",
-            tabId = "tab_1",
-            title = "Large Report",
-            bytes = bigBody.length.toLong(),
-        )
+        val artifact =
+            HtmlArtifact(
+                id = "art_long",
+                tabId = "tab_1",
+                title = "Large Report",
+                bytes = bigBody.length.toLong(),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -135,19 +145,23 @@ class HtmlArtifactUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("artifact_share_link_long_warning").assertIsDisplayed()
         composeRule.onNodeWithTag("artifact_share_copy_link_button").assertIsEnabled()
-        composeRule.onNodeWithTag("artifact_share_file_button").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("artifact_share_file_button")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onAllNodesWithTag("artifact_share_gist_section").assertCountEquals(0)
     }
 
     @Test
     fun shareSheetDisablesUrlCopyAbove32KbLimitAndAllowsSecretGistPublish() {
         val hugeBody = randomIncompressibleHtml(seed = 99L, bodyChars = 48_000)
-        val artifact = HtmlArtifact(
-            id = "art_huge",
-            tabId = "tab_1",
-            title = "Massive Canvas",
-            bytes = hugeBody.length.toLong(),
-        )
+        val artifact =
+            HtmlArtifact(
+                id = "art_huge",
+                tabId = "tab_1",
+                title = "Massive Canvas",
+                bytes = hugeBody.length.toLong(),
+            )
         val messagesShown = mutableListOf<String>()
         var publishCalls = 0
 
@@ -159,10 +173,11 @@ class HtmlArtifactUiTest {
                     loadHtml = { Result.success(hugeBody) },
                     onPublishGist = {
                         publishCalls += 1
-                        val updated = artifact.copy(
-                            gistId = "0123456789abcdef0123",
-                            gistUrl = "https://gist.github.com/user/0123456789abcdef0123",
-                        )
+                        val updated =
+                            artifact.copy(
+                                gistId = "0123456789abcdef0123",
+                                gistUrl = "https://gist.github.com/user/0123456789abcdef0123",
+                            )
                         Result.success(
                             PublishArtifactGistResponse(
                                 artifact = updated,
@@ -185,14 +200,16 @@ class HtmlArtifactUiTest {
         composeRule.onNodeWithTag("artifact_share_file_button").performScrollTo().assertIsEnabled()
 
         // Publish Secret Gist transitions to showing the short #gist=<id> viewer link.
-        composeRule.onNodeWithTag("artifact_share_gist_publish_button")
+        composeRule
+            .onNodeWithTag("artifact_share_gist_publish_button")
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
 
         assertEquals(1, publishCalls)
-        composeRule.onNodeWithTag("artifact_share_gist_viewer_url")
+        composeRule
+            .onNodeWithTag("artifact_share_gist_viewer_url")
             .performScrollTo()
             .assertIsDisplayed()
             .assertTextContains("${ARTIFACT_VIEWER_BASE_URL}#gist=0123456789abcdef0123")
@@ -203,12 +220,13 @@ class HtmlArtifactUiTest {
     @Test
     fun copyLinkWritesEncodedViewerUrlAndFileExportWritesHtmlUnderCacheDir() {
         val html = "<h1>Hi</h1>"
-        val artifact = HtmlArtifact(
-            id = "art_small",
-            tabId = "tab_1",
-            title = "Quick Demo",
-            bytes = html.length.toLong(),
-        )
+        val artifact =
+            HtmlArtifact(
+                id = "art_small",
+                tabId = "tab_1",
+                title = "Quick Demo",
+                bytes = html.length.toLong(),
+            )
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         composeRule.setContent {
@@ -245,12 +263,13 @@ class HtmlArtifactUiTest {
     fun viewerDialogLoadsSandboxedWebViewAndInvokesShareAndClose() {
         var closed = false
         var shared = false
-        val artifact = HtmlArtifact(
-            id = "art_view_1",
-            tabId = "tab_1",
-            title = "Preview Artifact",
-            bytes = 256,
-        )
+        val artifact =
+            HtmlArtifact(
+                id = "art_view_1",
+                tabId = "tab_1",
+                title = "Preview Artifact",
+                bytes = 256,
+            )
 
         composeRule.setContent {
             AgentsTermTheme {

@@ -7,8 +7,8 @@ import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import kotlinx.coroutines.flow.update
 
 /**
- * Seeds a deterministic offline workspace strictly for the `benchmark` buildType harness.
- * Rejects calls in `debug` and `release` builds so no offline state injection is reachable there.
+ * Seeds a deterministic offline workspace strictly for the `benchmark` buildType harness. Rejects
+ * calls in `debug` and `release` builds so no offline state injection is reachable there.
  */
 internal fun MainViewModel.loadOfflineBenchmarkState(state: WorkspaceState) {
     check(BuildConfig.BENCHMARK_HARNESS_ENABLED) {
@@ -21,8 +21,8 @@ internal fun MainViewModel.loadOfflineBenchmarkState(state: WorkspaceState) {
 
 /**
  * Reduces a single synthetic WebSocket event through [reduceWorkspaceEvent] strictly for the
- * `benchmark` buildType harness so macrobenchmarks can drive offline streaming updates without
- * any network connection.
+ * `benchmark` buildType harness so macrobenchmarks can drive offline streaming updates without any
+ * network connection.
  */
 internal fun MainViewModel.applyOfflineBenchmarkEvent(event: WsServerEnvelope) {
     check(BuildConfig.BENCHMARK_HARNESS_ENABLED) {

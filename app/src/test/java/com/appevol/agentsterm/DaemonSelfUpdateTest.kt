@@ -56,6 +56,7 @@ import com.appevol.agentsterm.ui.SettingsScreen
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -78,26 +79,32 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class DaemonSelfUpdateTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     @Test
     fun buildConfigExpectedDaemonBuildHashMatchesPythonScript() {
         val hash = BuildConfig.EXPECTED_DAEMON_BUILD_HASH
-        assertTrue("Expected 40-char lowercase hex hash, got '$hash'", Regex("^[0-9a-f]{40}$").matches(hash))
+        assertTrue(
+            "Expected 40-char lowercase hex hash, got '$hash'",
+            Regex("^[0-9a-f]{40}$").matches(hash),
+        )
 
-        val script = listOf(File("scripts/daemon-build-hash.py"), File("../scripts/daemon-build-hash.py"))
-            .firstOrNull { it.isFile }
+        val script =
+            listOf(File("scripts/daemon-build-hash.py"), File("../scripts/daemon-build-hash.py"))
+                .firstOrNull { it.isFile }
         requireNotNull(script) { "Could not locate scripts/daemon-build-hash.py" }
         val proc = ProcessBuilder("python3", script.canonicalPath).redirectErrorStream(true).start()
         val scriptOutput = proc.inputStream.bufferedReader().readText().trim()
-        assertEquals("scripts/daemon-build-hash.py exited non-zero: $scriptOutput", 0, proc.waitFor())
+        assertEquals(
+            "scripts/daemon-build-hash.py exited non-zero: $scriptOutput",
+            0,
+            proc.waitFor(),
+        )
         assertEquals(scriptOutput, hash)
     }
 
@@ -106,38 +113,47 @@ class DaemonSelfUpdateTest {
         val expectedHash = "a".repeat(40)
         val otherHash = "b".repeat(40)
 
-        val pinnedMismatch = evaluateDaemonCompatibility(
-            serverInfo = ServerInfo(
-                version = "0.3.0",
-                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-                buildHash = otherHash,
-                selfUpdate = DaemonSelfUpdateInfo(
-                    supported = true,
-                    rollbackAvailable = true,
-                    previousBuildHash = "c".repeat(40),
-                    lastError = "watchdog timeout",
-                ),
-            ),
-            expectedBuildHash = expectedHash,
-            expectedReleaseTag = "v0.3.350-1234567",
-        )
+        val pinnedMismatch =
+            evaluateDaemonCompatibility(
+                serverInfo =
+                    ServerInfo(
+                        version = "0.3.0",
+                        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                        buildHash = otherHash,
+                        selfUpdate =
+                            DaemonSelfUpdateInfo(
+                                supported = true,
+                                rollbackAvailable = true,
+                                previousBuildHash = "c".repeat(40),
+                                lastError = "watchdog timeout",
+                            ),
+                    ),
+                expectedBuildHash = expectedHash,
+                expectedReleaseTag = "v0.3.350-1234567",
+            )
         assertEquals(DaemonCompatibilityStatus.BUILD_MISMATCH, pinnedMismatch.status)
-        assertTrue(pinnedMismatch.isOutdated && pinnedMismatch.isBuildMismatch && !pinnedMismatch.isProtocolOutdated)
+        assertTrue(
+            pinnedMismatch.isOutdated &&
+                pinnedMismatch.isBuildMismatch &&
+                !pinnedMismatch.isProtocolOutdated,
+        )
         assertTrue(pinnedMismatch.rollbackAvailable)
         assertEquals("ccccccc", pinnedMismatch.shortPreviousBuildHash)
         assertEquals("watchdog timeout", pinnedMismatch.lastAutoRollbackError)
         assertEquals("v0.3.350-1234567", pinnedMismatch.targetUpdateVersion)
         assertEquals(expectedHash, pinnedMismatch.targetExpectedHash)
 
-        val pinnedMatch = evaluateDaemonCompatibility(
-            serverInfo = ServerInfo(
-                version = "0.3.0",
-                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-                buildHash = expectedHash,
-            ),
-            expectedBuildHash = expectedHash,
-            expectedReleaseTag = "v0.3.350-1234567",
-        )
+        val pinnedMatch =
+            evaluateDaemonCompatibility(
+                serverInfo =
+                    ServerInfo(
+                        version = "0.3.0",
+                        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                        buildHash = expectedHash,
+                    ),
+                expectedBuildHash = expectedHash,
+                expectedReleaseTag = "v0.3.350-1234567",
+            )
         assertEquals(DaemonCompatibilityStatus.COMPATIBLE, pinnedMatch.status)
         assertFalse(pinnedMatch.isOutdated)
     }
@@ -147,33 +163,43 @@ class DaemonSelfUpdateTest {
         val expectedHash = "a".repeat(40)
         val otherHash = "b".repeat(40)
 
-        val unpinnedLocal = evaluateDaemonCompatibility(
-            serverInfo = ServerInfo(
-                version = "0.3.0",
-                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-                buildHash = otherHash,
-                selfUpdate = DaemonSelfUpdateInfo(supported = true),
-            ),
-            expectedBuildHash = expectedHash,
-            expectedReleaseTag = "",
-        )
+        val unpinnedLocal =
+            evaluateDaemonCompatibility(
+                serverInfo =
+                    ServerInfo(
+                        version = "0.3.0",
+                        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                        buildHash = otherHash,
+                        selfUpdate = DaemonSelfUpdateInfo(supported = true),
+                    ),
+                expectedBuildHash = expectedHash,
+                expectedReleaseTag = "",
+            )
         assertEquals(DaemonCompatibilityStatus.COMPATIBLE, unpinnedLocal.status)
         assertEquals("latest", unpinnedLocal.targetUpdateVersion)
         assertNull(unpinnedLocal.targetExpectedHash)
 
-        val newerDaemon = evaluateDaemonCompatibility(
-            serverInfo = ServerInfo(
-                version = "0.4.0",
-                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION + 1,
-                buildHash = otherHash,
-            ),
-            expectedBuildHash = expectedHash,
-            expectedReleaseTag = "v0.3.350-1234567",
-        )
+        val newerDaemon =
+            evaluateDaemonCompatibility(
+                serverInfo =
+                    ServerInfo(
+                        version = "0.4.0",
+                        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION + 1,
+                        buildHash = otherHash,
+                    ),
+                expectedBuildHash = expectedHash,
+                expectedReleaseTag = "v0.3.350-1234567",
+            )
         assertEquals(DaemonCompatibilityStatus.COMPATIBLE, newerDaemon.status)
         assertFalse(newerDaemon.isOutdated)
 
-        val infoA = ServerInfo(version = "0.3.0", protocolVersion = 1, commit = "same123", buildHash = expectedHash)
+        val infoA =
+            ServerInfo(
+                version = "0.3.0",
+                protocolVersion = 1,
+                commit = "same123",
+                buildHash = expectedHash,
+            )
         assertNotEquals(
             infoA.daemonIdentityKey("vm", 7501),
             infoA.copy(buildHash = otherHash).daemonIdentityKey("vm", 7501),
@@ -182,7 +208,8 @@ class DaemonSelfUpdateTest {
 
     @Test
     fun wsReducerTracksDaemonUpdateStatusAndClearsRestartingOnReconnectSnapshot() {
-        val wsJson = """
+        val wsJson =
+            """
             {
               "type": "daemon_update_status",
               "update": {
@@ -200,30 +227,38 @@ class DaemonSelfUpdateTest {
               },
               "ts": 1700000000000
             }
-        """.trimIndent()
+            """
+                .trimIndent()
         val env = decodeAgentsTermJson<WsServerEnvelope>(wsJson)
         val pending = reduceWorkspaceEvent(WorkspaceState(), env)
         assertTrue(pending.daemonUpdateStatus?.isPendingRestart == true)
         assertEquals(2, pending.daemonUpdateStatus?.effectiveActiveTurnCount)
 
-        val restarting = reduceWorkspaceEvent(
-            pending,
-            WsServerEnvelope(type = "daemon_update_status", update = DaemonUpdateStatus(state = "restarting")),
-        )
+        val restarting =
+            reduceWorkspaceEvent(
+                pending,
+                WsServerEnvelope(
+                    type = "daemon_update_status",
+                    update = DaemonUpdateStatus(state = "restarting"),
+                ),
+            )
         assertTrue(restarting.daemonUpdateStatus?.isRestarting == true)
 
-        val reconnected = reduceWorkspaceEvent(
-            restarting,
-            WsServerEnvelope(
-                type = "snapshot",
-                server = ServerInfo(
-                    version = "0.3.0",
-                    protocolVersion = 1,
-                    buildHash = "d".repeat(40),
-                    selfUpdate = DaemonSelfUpdateInfo(supported = true, rollbackAvailable = true),
+        val reconnected =
+            reduceWorkspaceEvent(
+                restarting,
+                WsServerEnvelope(
+                    type = "snapshot",
+                    server =
+                        ServerInfo(
+                            version = "0.3.0",
+                            protocolVersion = 1,
+                            buildHash = "d".repeat(40),
+                            selfUpdate =
+                                DaemonSelfUpdateInfo(supported = true, rollbackAvailable = true),
+                        ),
                 ),
-            ),
-        )
+            )
         assertNull(reconnected.daemonUpdateStatus)
         assertEquals("d".repeat(40), reconnected.serverInfo?.buildHash)
     }
@@ -238,12 +273,18 @@ class DaemonSelfUpdateTest {
         server.start()
         try {
             val api = AgentsTermApiClient()
-            val cfg = ConnectionConfig(host = server.hostName, port = server.port, token = "tok-123")
+            val cfg =
+                ConnectionConfig(host = server.hostName, port = server.port, token = "tok-123")
 
             assertEquals("idle", api.getDaemonUpdateStatus(cfg).state)
             assertEquals("Bearer tok-123", server.takeRequest().getHeader("Authorization"))
 
-            val reqBody = DaemonUpdateRequest(version = "v0.3.360-abcdef1", expectedHash = "2".repeat(40), whenBusy = "defer")
+            val reqBody =
+                DaemonUpdateRequest(
+                    version = "v0.3.360-abcdef1",
+                    expectedHash = "2".repeat(40),
+                    whenBusy = "defer",
+                )
             assertEquals("downloading", api.startDaemonUpdate(cfg, reqBody).state)
             val startReq = server.takeRequest()
             assertEquals("POST", startReq.method)
@@ -253,7 +294,10 @@ class DaemonSelfUpdateTest {
             assertEquals("idle", api.cancelDaemonUpdate(cfg).state)
             assertEquals("DELETE", server.takeRequest().method)
 
-            assertEquals("restarting", api.rollbackDaemon(cfg, DaemonRollbackRequest(whenBusy = "force")).state)
+            assertEquals(
+                "restarting",
+                api.rollbackDaemon(cfg, DaemonRollbackRequest(whenBusy = "force")).state,
+            )
             val rbReq = server.takeRequest()
             assertEquals("POST", rbReq.method)
             assertEquals("/api/daemon/rollback", rbReq.path)
@@ -265,7 +309,9 @@ class DaemonSelfUpdateTest {
     @Test
     fun apiClientPreservesNonAuthConflictErrorsFromUpdateEndpoint() = runBlocking {
         val server = MockWebServer()
-        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"Self-update is disabled"}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody("""{"error":"Self-update is disabled"}"""),
+        )
         server.start()
         try {
             val api = AgentsTermApiClient()
@@ -287,7 +333,10 @@ class DaemonSelfUpdateTest {
     @Test
     fun sshRollbackCommandBuildersFormatAndValidatePort() {
         assertEquals(DAEMON_BREAKGLASS_ROLLBACK_COMMAND, displayBreakglassRollbackCommand(7501))
-        assertEquals("$DAEMON_BREAKGLASS_ROLLBACK_COMMAND --port 7599", displayBreakglassRollbackCommand(7599))
+        assertEquals(
+            "$DAEMON_BREAKGLASS_ROLLBACK_COMMAND --port 7599",
+            displayBreakglassRollbackCommand(7599),
+        )
         val remote = buildDaemonRollbackCommand(7599)
         assertTrue(remote.contains("agentsterm-daemon.prev"))
         assertTrue(remote.contains("rollback --port 7599"))
@@ -298,18 +347,26 @@ class DaemonSelfUpdateTest {
     fun controllerHandlesDeferCancelForceRestartTimeoutAndSshRollback() = runTest {
         val fakeApi = FakeUpdateApiClient()
         val settings = SettingsStore(ApplicationProvider.getApplicationContext())
-        settings.saveConnection(ConnectionConfig(host = "127.0.0.1", port = 7501, token = "saved-token"))
-        val repo = AgentsTermRepository(api = fakeApi, settings = settings, ioDispatcher = Dispatchers.Unconfined)
+        settings.saveConnection(
+            ConnectionConfig(host = "127.0.0.1", port = 7501, token = "saved-token"),
+        )
+        val repo =
+            AgentsTermRepository(
+                api = fakeApi,
+                settings = settings,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
         val fakeSsh = FakeRollbackSshClient(settings)
         val controllerScope = CoroutineScope(coroutineContext + SupervisorJob())
         try {
-            val controller = DaemonUpdateController(
-                api = fakeApi,
-                repo = repo,
-                sshClient = fakeSsh,
-                scope = controllerScope,
-                reconnectGraceTimeoutMs = 1_000L,
-            )
+            val controller =
+                DaemonUpdateController(
+                    api = fakeApi,
+                    repo = repo,
+                    sshClient = fakeSsh,
+                    scope = controllerScope,
+                    reconnectGraceTimeoutMs = 1_000L,
+                )
             val compat = sampleMismatchCompat()
 
             controller.startUpdate(compat)
@@ -322,7 +379,10 @@ class DaemonSelfUpdateTest {
             assertEquals(1, fakeApi.cancelCalls)
             assertNull(repo.state.value.daemonUpdateStatus)
 
-            controller.restartNow(DaemonUpdateStatus(state = "pending_restart", targetVersion = "v0.3.360-abcdef1"), compat)
+            controller.restartNow(
+                DaemonUpdateStatus(state = "pending_restart", targetVersion = "v0.3.360-abcdef1"),
+                compat,
+            )
             advanceUntilIdle()
             assertEquals("force", fakeApi.startedRequests.last().whenBusy)
             assertTrue(controller.uiState.value.awaitingReconnectAfterRestart)
@@ -336,11 +396,19 @@ class DaemonSelfUpdateTest {
             assertEquals(1, fakeApi.rollbackCalls)
 
             controller.startSshBreakglassRollback(
-                SshBootstrapConfig(host = "127.0.0.1", username = "ned", authMethod = SshAuthMethod.TAILSCALE_SSH),
+                SshBootstrapConfig(
+                    host = "127.0.0.1",
+                    username = "ned",
+                    authMethod = SshAuthMethod.TAILSCALE_SSH,
+                ),
             )
             advanceUntilIdle()
             assertTrue(fakeSsh.rollbackRan)
-            assertTrue(controller.uiState.value.sshRollback.logs.any { it.contains("Restored previous daemon") })
+            assertTrue(
+                controller.uiState.value.sshRollback.logs.any {
+                    it.contains("Restored previous daemon")
+                },
+            )
         } finally {
             controllerScope.cancel()
             repo.disconnect()
@@ -355,14 +423,20 @@ class DaemonSelfUpdateTest {
         var sshRollbackConfig: SshBootstrapConfig? = null
 
         val compat = sampleMismatchCompat(lastError = "New binary crashed during startup")
-        var wsState by mutableStateOf(
-            WorkspaceChromeState(
-                config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
-                connectionState = ConnectionState.CONNECTED,
-                serverInfo = sampleMismatchServer(lastError = "New binary crashed during startup"),
-                daemonUpdateStatus = DaemonUpdateStatus(state = "pending_restart", activeTabIds = listOf("t1", "t2")),
-            ),
-        )
+        var wsState by
+            mutableStateOf(
+                WorkspaceChromeState(
+                    config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
+                    connectionState = ConnectionState.CONNECTED,
+                    serverInfo =
+                        sampleMismatchServer(lastError = "New binary crashed during startup"),
+                    daemonUpdateStatus =
+                        DaemonUpdateStatus(
+                            state = "pending_restart",
+                            activeTabIds = listOf("t1", "t2"),
+                        ),
+                ),
+            )
         var updateUi by mutableStateOf(DaemonUpdateUiState())
 
         composeRule.setContent {
@@ -371,12 +445,13 @@ class DaemonSelfUpdateTest {
                     state = wsState,
                     compat = compat,
                     updateUi = updateUi,
-                    actions = DaemonUpdateActions(
-                        onRestartNow = { forceRestartCalls++ },
-                        onCancelPendingUpdate = { cancelCalls++ },
-                        onDismissAutoRollbackError = { dismissAutoRollbackKey = it },
-                        onStartSshBreakglassRollback = { sshRollbackConfig = it },
-                    ),
+                    actions =
+                        DaemonUpdateActions(
+                            onRestartNow = { forceRestartCalls++ },
+                            onCancelPendingUpdate = { cancelCalls++ },
+                            onDismissAutoRollbackError = { dismissAutoRollbackKey = it },
+                            onStartSshBreakglassRollback = { sshRollbackConfig = it },
+                        ),
                 )
             }
         }
@@ -396,12 +471,14 @@ class DaemonSelfUpdateTest {
         composeRule.onNodeWithTag("banner_dismiss_auto_rollback_button").performClick()
         assertTrue(dismissAutoRollbackKey?.contains("New binary crashed during startup") == true)
 
-        wsState = wsState.copy(
-            connectionState = ConnectionState.ERROR,
-            connectionError = "Connection refused",
-            daemonUpdateStatus = DaemonUpdateStatus(state = "restarting"),
-        )
-        updateUi = updateUi.copy(awaitingReconnectAfterRestart = true, reconnectTimedOutAfterUpdate = true)
+        wsState =
+            wsState.copy(
+                connectionState = ConnectionState.ERROR,
+                connectionError = "Connection refused",
+                daemonUpdateStatus = DaemonUpdateStatus(state = "restarting"),
+            )
+        updateUi =
+            updateUi.copy(awaitingReconnectAfterRestart = true, reconnectTimedOutAfterUpdate = true)
         composeRule.onNodeWithTag("daemon_breakglass_recovery_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("daemon_update_status_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("breakglass_revert_ssh_button").performClick()
@@ -415,16 +492,18 @@ class DaemonSelfUpdateTest {
     @Config(sdk = [36], qualifiers = "w600dp-h915dp")
     fun breakglassDialogKeepsUsernameFieldVisibleWhileTypingWhenProfileHasNoUsername() {
         var submittedConfig: SshBootstrapConfig? = null
-        val wsState = WorkspaceChromeState(
-            config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
-            connectionState = ConnectionState.ERROR,
-            connectionError = "Connection refused",
-            daemonUpdateStatus = DaemonUpdateStatus(state = "restarting"),
-        )
-        val updateUi = DaemonUpdateUiState(
-            awaitingReconnectAfterRestart = true,
-            reconnectTimedOutAfterUpdate = true,
-        )
+        val wsState =
+            WorkspaceChromeState(
+                config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
+                connectionState = ConnectionState.ERROR,
+                connectionError = "Connection refused",
+                daemonUpdateStatus = DaemonUpdateStatus(state = "restarting"),
+            )
+        val updateUi =
+            DaemonUpdateUiState(
+                awaitingReconnectAfterRestart = true,
+                reconnectTimedOutAfterUpdate = true,
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -432,18 +511,30 @@ class DaemonSelfUpdateTest {
                     state = wsState,
                     compat = sampleMismatchCompat(),
                     updateUi = updateUi,
-                    actions = DaemonUpdateActions(
-                        onStartSshBreakglassRollback = { submittedConfig = it },
-                    ),
-                    sshProfile = SshProfile(host = "dev-vm", username = "", authMethod = SshAuthMethod.TAILSCALE_SSH),
+                    actions =
+                        DaemonUpdateActions(
+                            onStartSshBreakglassRollback = { submittedConfig = it },
+                        ),
+                    sshProfile =
+                        SshProfile(
+                            host = "dev-vm",
+                            username = "",
+                            authMethod = SshAuthMethod.TAILSCALE_SSH,
+                        ),
                 )
             }
         }
 
         composeRule.onNodeWithTag("daemon_update_status_banner").assertDoesNotExist()
         composeRule.onNodeWithTag("breakglass_revert_ssh_button").performClick()
-        composeRule.onNodeWithTag("breakglass_ssh_username_input").assertIsDisplayed().performTextReplacement("a")
-        composeRule.onNodeWithTag("breakglass_ssh_username_input").assertIsDisplayed().performTextReplacement("alice")
+        composeRule
+            .onNodeWithTag("breakglass_ssh_username_input")
+            .assertIsDisplayed()
+            .performTextReplacement("a")
+        composeRule
+            .onNodeWithTag("breakglass_ssh_username_input")
+            .assertIsDisplayed()
+            .performTextReplacement("alice")
         composeRule.onNodeWithTag("breakglass_ssh_username_input").assertIsDisplayed()
         composeRule.onNodeWithTag("breakglass_run_ssh_rollback_button").performClick()
         assertEquals("alice", submittedConfig?.username)
@@ -453,24 +544,36 @@ class DaemonSelfUpdateTest {
     fun settingsScreenExposesManualUpdateAndConfirmedRollbackWithActiveTabWarning() {
         var manualUpdateClicks = 0
         var rollbackCalls = 0
-        val server = ServerInfo(
-            version = "0.3.0",
-            protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-            buildHash = BuildConfig.EXPECTED_DAEMON_BUILD_HASH,
-            hostname = "dev-vm",
-            selfUpdate = DaemonSelfUpdateInfo(
-                supported = true,
-                rollbackAvailable = true,
-                previousBuildHash = "9".repeat(40),
-                lastError = "Auto-rolled back after failed health check",
-            ),
-        )
-        val workspaceState = WorkspaceChromeState(
-            config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
-            connectionState = ConnectionState.CONNECTED,
-            serverInfo = server,
-            tabs = listOf(TabRecord(id = "tab_1", title = "Working", agent = "claude", cwd = "/tmp", status = "working")),
-        )
+        val server =
+            ServerInfo(
+                version = "0.3.0",
+                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                buildHash = BuildConfig.EXPECTED_DAEMON_BUILD_HASH,
+                hostname = "dev-vm",
+                selfUpdate =
+                    DaemonSelfUpdateInfo(
+                        supported = true,
+                        rollbackAvailable = true,
+                        previousBuildHash = "9".repeat(40),
+                        lastError = "Auto-rolled back after failed health check",
+                    ),
+            )
+        val workspaceState =
+            WorkspaceChromeState(
+                config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
+                connectionState = ConnectionState.CONNECTED,
+                serverInfo = server,
+                tabs =
+                    listOf(
+                        TabRecord(
+                            id = "tab_1",
+                            title = "Working",
+                            agent = "claude",
+                            cwd = "/tmp",
+                            status = "working",
+                        ),
+                    ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -483,49 +586,65 @@ class DaemonSelfUpdateTest {
                     recentEventsProvider = { emptyList() },
                     onBack = {},
                     onOpenVmConnection = {},
-                    daemonUpdateActions = DaemonUpdateActions(
-                        onStartSelfUpdate = { manualUpdateClicks++ },
-                        onRollbackDaemon = { rollbackCalls++ },
-                    ),
+                    daemonUpdateActions =
+                        DaemonUpdateActions(
+                            onStartSelfUpdate = { manualUpdateClicks++ },
+                            onRollbackDaemon = { rollbackCalls++ },
+                        ),
                     onUpdateDebugSettings = {},
                     onUploadDumpToVm = { _, _ -> },
-                    onExportOfflineZip = { _, _ -> Result.failure(IllegalStateException("unused")) },
+                    onExportOfflineZip = { _, _ ->
+                        Result.failure(IllegalStateException("unused"))
+                    },
                     onClearDebugBuffer = {},
                 )
             }
         }
 
-        composeRule.onNodeWithTag("settings_auto_rollback_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_manual_update_daemon_button").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag("settings_auto_rollback_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("settings_manual_update_daemon_button")
+            .performScrollTo()
+            .performClick()
         assertEquals(1, manualUpdateClicks)
 
         composeRule.onNodeWithTag("settings_revert_daemon_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("confirm_rollback_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("Restore the previously saved daemon binary (9999999)", substring = true)
+        composeRule
+            .onNodeWithText(
+                "Restore the previously saved daemon binary (9999999)",
+                substring = true,
+            )
             .assertIsDisplayed()
         composeRule.onNodeWithText("1 active tab", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("confirm_rollback_button").performClick()
         assertEquals(1, rollbackCalls)
     }
 
-    private fun sampleMismatchServer(lastError: String? = null): ServerInfo = ServerInfo(
-        version = "0.3.0",
-        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-        buildHash = "1".repeat(40),
-        hostname = "dev-vm",
-        selfUpdate = DaemonSelfUpdateInfo(
-            supported = true,
-            rollbackAvailable = true,
-            previousBuildHash = "0".repeat(40),
-            lastError = lastError,
-        ),
-    )
+    private fun sampleMismatchServer(lastError: String? = null): ServerInfo =
+        ServerInfo(
+            version = "0.3.0",
+            protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+            buildHash = "1".repeat(40),
+            hostname = "dev-vm",
+            selfUpdate =
+                DaemonSelfUpdateInfo(
+                    supported = true,
+                    rollbackAvailable = true,
+                    previousBuildHash = "0".repeat(40),
+                    lastError = lastError,
+                ),
+        )
 
-    private fun sampleMismatchCompat(lastError: String? = null): DaemonCompatibilityInfo = evaluateDaemonCompatibility(
-        serverInfo = sampleMismatchServer(lastError),
-        expectedBuildHash = "2".repeat(40),
-        expectedReleaseTag = "v0.3.360-abcdef1",
-    )
+    private fun sampleMismatchCompat(lastError: String? = null): DaemonCompatibilityInfo =
+        evaluateDaemonCompatibility(
+            serverInfo = sampleMismatchServer(lastError),
+            expectedBuildHash = "2".repeat(40),
+            expectedReleaseTag = "v0.3.360-abcdef1",
+        )
 
     private class FakeUpdateApiClient : AgentsTermApiClient() {
         val startedRequests = mutableListOf<DaemonUpdateRequest>()
@@ -575,7 +694,8 @@ class DaemonSelfUpdateTest {
             rollbackRan = true
             onLog("Restored previous daemon")
             return SshBootstrapResult(
-                connectionConfig = ConnectionConfig(host = config.host, port = config.daemonPort, token = ""),
+                connectionConfig =
+                    ConnectionConfig(host = config.host, port = config.daemonPort, token = ""),
                 rawPairingUri = "herdr://connect?host=${config.host}&port=${config.daemonPort}",
                 hostFingerprint = "SHA256:test",
             )
@@ -588,22 +708,24 @@ class DaemonSelfUpdateTest {
         compat: DaemonCompatibilityInfo,
         updateUi: DaemonUpdateUiState,
         actions: DaemonUpdateActions,
-        sshProfile: SshProfile = SshProfile(
-            host = "dev-vm",
-            username = "ned",
-            authMethod = SshAuthMethod.TAILSCALE_SSH,
-            daemonPort = 7501,
-        ),
+        sshProfile: SshProfile =
+            SshProfile(
+                host = "dev-vm",
+                username = "ned",
+                authMethod = SshAuthMethod.TAILSCALE_SSH,
+                daemonPort = 7501,
+            ),
     ) {
         WorkspaceScaffold(
             state = state,
             isExpanded = false,
             snackbarHostState = remember { SnackbarHostState() },
-            uiState = WorkspaceChromeUiState(
-                sshProfile = sshProfile,
-                daemonUpdateUiState = updateUi,
-                daemonCompatibilityOverride = compat,
-            ),
+            uiState =
+                WorkspaceChromeUiState(
+                    sshProfile = sshProfile,
+                    daemonUpdateUiState = updateUi,
+                    daemonCompatibilityOverride = compat,
+                ),
             daemonUpdateActions = actions,
         )
     }

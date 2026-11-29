@@ -38,21 +38,21 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w360dp-h800dp")
 class NewTabSheetTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val defaultAgents = listOf(
-        AvailableAgentInfo("agy", "Antigravity", "Antigravity CLI", "agy", true),
-        AvailableAgentInfo("claude", "Claude Code", "Claude CLI", "claude", true),
-        AvailableAgentInfo("codex", "Codex", "Codex CLI", "codex", true),
-        AvailableAgentInfo(
-            "shell",
-            "Shell",
-            "Persistent bash (keeps directory, env vars, and stdin)",
-            "bash",
-            true,
-        ),
-    )
+    private val defaultAgents =
+        listOf(
+            AvailableAgentInfo("agy", "Antigravity", "Antigravity CLI", "agy", true),
+            AvailableAgentInfo("claude", "Claude Code", "Claude CLI", "claude", true),
+            AvailableAgentInfo("codex", "Codex", "Codex CLI", "codex", true),
+            AvailableAgentInfo(
+                "shell",
+                "Shell",
+                "Persistent bash (keeps directory, env vars, and stdin)",
+                "bash",
+                true,
+            ),
+        )
 
     @Test
     fun portraitPhoneShowsAllFourTabOptionsWithoutHorizontalScrolling() {
@@ -118,7 +118,9 @@ class NewTabSheetTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_tab_sheet_title").assertTextEquals("New Persistent Agent Tab")
+        composeRule
+            .onNodeWithTag("new_tab_sheet_title")
+            .assertTextEquals("New Persistent Agent Tab")
         assertEquals(
             0,
             composeRule.onAllNodesWithTag("new_tab_shell_description").fetchSemanticsNodes().size,
@@ -127,10 +129,16 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("agent_option_shell").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("new_tab_sheet_title").assertTextEquals("New Persistent Shell Tab")
-        composeRule.onNodeWithTag("new_tab_shell_description")
+        composeRule
+            .onNodeWithTag("new_tab_sheet_title")
+            .assertTextEquals("New Persistent Shell Tab")
+        composeRule
+            .onNodeWithTag("new_tab_shell_description")
             .assertIsDisplayed()
-            .assertTextContains("Persistent bash (keeps directory, env vars, and stdin)", substring = true)
+            .assertTextContains(
+                "Persistent bash (keeps directory, env vars, and stdin)",
+                substring = true,
+            )
             .assertTextContains("Stdin mode", substring = true)
     }
 
@@ -146,23 +154,30 @@ class NewTabSheetTest {
                     canCreateTab = true,
                     onLoadDirectories = { requested ->
                         when (requested) {
-                            parentPath -> Result.success(
-                                FsListResponse(
-                                    path = parentPath,
-                                    parent = "/home/nednguyen_google_com",
-                                    directories = listOf(FsDirectoryEntry("agents-term", longPath)),
-                                ),
-                            )
-
-                            else -> Result.success(
-                                FsListResponse(
-                                    path = longPath,
-                                    parent = parentPath,
-                                    directories = listOf(
-                                        FsDirectoryEntry("daemon-rs", "$longPath/daemon-rs"),
+                            parentPath ->
+                                Result.success(
+                                    FsListResponse(
+                                        path = parentPath,
+                                        parent = "/home/nednguyen_google_com",
+                                        directories =
+                                            listOf(FsDirectoryEntry("agents-term", longPath)),
                                     ),
-                                ),
-                            )
+                                )
+
+                            else ->
+                                Result.success(
+                                    FsListResponse(
+                                        path = longPath,
+                                        parent = parentPath,
+                                        directories =
+                                            listOf(
+                                                FsDirectoryEntry(
+                                                    "daemon-rs",
+                                                    "$longPath/daemon-rs",
+                                                ),
+                                            ),
+                                    ),
+                                )
                         }
                     },
                     onCreate = { _, _, _, _, _, _, _ -> },
@@ -171,32 +186,38 @@ class NewTabSheetTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_tab_cwd_basename")
+        composeRule
+            .onNodeWithTag("new_tab_cwd_basename")
             .assertIsDisplayed()
             .assertTextEquals("agents-term")
 
-        val initialSelection = composeRule.onNodeWithTag("new_tab_cwd_input")
-            .fetchSemanticsNode()
-            .config[SemanticsProperties.TextSelectionRange]
+        val initialSelection =
+            composeRule
+                .onNodeWithTag("new_tab_cwd_input")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.TextSelectionRange]
         assertEquals(TextRange(longPath.length), initialSelection)
 
         // Tapping parent folder updates both the basename pill and end-of-path selection
         composeRule.onNodeWithTag("parent_folder_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("new_tab_cwd_basename")
+        composeRule
+            .onNodeWithTag("new_tab_cwd_basename")
             .assertIsDisplayed()
             .assertTextEquals("projects")
-        val parentSelection = composeRule.onNodeWithTag("new_tab_cwd_input")
-            .fetchSemanticsNode()
-            .config[SemanticsProperties.TextSelectionRange]
+        val parentSelection =
+            composeRule
+                .onNodeWithTag("new_tab_cwd_input")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.TextSelectionRange]
         assertEquals(TextRange(parentPath.length), parentSelection)
 
         // Manually editing the path updates the basename pill live
-        composeRule.onNodeWithTag("new_tab_cwd_input")
-            .performTextReplacement("/var/log/custom-app")
+        composeRule.onNodeWithTag("new_tab_cwd_input").performTextReplacement("/var/log/custom-app")
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_tab_cwd_basename")
+        composeRule
+            .onNodeWithTag("new_tab_cwd_basename")
             .assertIsDisplayed()
             .assertTextEquals("custom-app")
     }
@@ -210,7 +231,9 @@ class NewTabSheetTest {
                         agents = defaultAgents.take(3),
                         defaultCwd = "/home/ned/work/repo",
                         canCreateTab = true,
-                        onLoadDirectories = { Result.success(FsListResponse(path = "/home/ned/work/repo")) },
+                        onLoadDirectories = {
+                            Result.success(FsListResponse(path = "/home/ned/work/repo"))
+                        },
                         onCreate = { _, _, _, _, _, _, _ -> },
                     )
                 }
@@ -225,7 +248,10 @@ class NewTabSheetTest {
             (codexBounds.right - codexBounds.left).value,
             1f,
         )
-        composeRule.onNodeWithTag("new_tab_cwd_basename").assertIsDisplayed().assertTextEquals("repo")
+        composeRule
+            .onNodeWithTag("new_tab_cwd_basename")
+            .assertIsDisplayed()
+            .assertTextEquals("repo")
     }
 
     @Test
@@ -246,12 +272,14 @@ class NewTabSheetTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_tab_create_error")
+        composeRule
+            .onNodeWithTag("new_tab_create_error")
             .performScrollTo()
             .assertIsDisplayed()
             .assertTextContains(errorMsg, substring = true)
 
-        composeRule.onNodeWithTag("create_tab_button")
+        composeRule
+            .onNodeWithTag("create_tab_button")
             .performScrollTo()
             .assertIsNotEnabled()
             .assertTextEquals("Creating…")
@@ -296,7 +324,8 @@ class NewTabSheetTest {
 
         composeRule.onNodeWithTag("new_tab_shell_mode_command").assertIsDisplayed()
         composeRule.onNodeWithTag("new_tab_shell_mode_pty").assertIsDisplayed()
-        composeRule.onNodeWithTag("new_tab_shell_description")
+        composeRule
+            .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Stdin mode", substring = true)
 
         // Default selection is Command mode.
@@ -308,7 +337,8 @@ class NewTabSheetTest {
         // Opting into Interactive terminal (PTY) updates description and passes shellMode="pty".
         composeRule.onNodeWithTag("new_tab_shell_mode_pty").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("new_tab_shell_description")
+        composeRule
+            .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Interactive Bash terminal (PTY)", substring = true)
         composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -338,7 +368,10 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("agent_option_shell").performClick()
         composeRule.waitForIdle()
 
-        assertEquals(0, composeRule.onAllNodesWithTag("new_tab_shell_mode_pty").fetchSemanticsNodes().size)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("new_tab_shell_mode_pty").fetchSemanticsNodes().size,
+        )
         composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertNull(createdShellMode)
@@ -346,8 +379,14 @@ class NewTabSheetTest {
 
     @Test
     fun resolveCwdBasenameHandlesEdgeCases() {
-        assertEquals("agents-term", resolveCwdBasename("/home/nednguyen_google_com/projects/agents-term"))
-        assertEquals("agents-term", resolveCwdBasename("/home/nednguyen_google_com/projects/agents-term/"))
+        assertEquals(
+            "agents-term",
+            resolveCwdBasename("/home/nednguyen_google_com/projects/agents-term"),
+        )
+        assertEquals(
+            "agents-term",
+            resolveCwdBasename("/home/nednguyen_google_com/projects/agents-term/"),
+        )
         assertEquals("/", resolveCwdBasename("/"))
         assertEquals("/", resolveCwdBasename("///"))
         assertEquals("~", resolveCwdBasename("~"))

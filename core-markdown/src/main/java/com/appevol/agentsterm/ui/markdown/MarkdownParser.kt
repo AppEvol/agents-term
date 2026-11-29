@@ -34,7 +34,9 @@ import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 
-/** Metadata for a trailing unclosed top-level [FencedCodeBlock] used by the O(1) append fast path. */
+/**
+ * Metadata for a trailing unclosed top-level [FencedCodeBlock] used by the O(1) append fast path.
+ */
 data class OpenFenceInfo(
     val fenceChar: Char,
     val openingLength: Int,
@@ -42,14 +44,22 @@ data class OpenFenceInfo(
     val language: String,
     /** Line-start offset within the parsed input string where the opening fence begins. */
     val blockStartOffset: Int,
-    /** Offset immediately after the opening fence line's `\n`, or `null` if the line is still incomplete. */
+    /**
+     * Offset immediately after the opening fence line's `\n`, or `null` if the line is still
+     * incomplete.
+     */
     val bodyStartOffset: Int?,
 )
 
-/** A top-level parsed [MdBlock] paired with its parser-provided line-start offset in the input string. */
+/**
+ * A top-level parsed [MdBlock] paired with its parser-provided line-start offset in the input
+ * string.
+ */
 data class TopLevelBlock(
     val block: MdBlock,
-    /** Line-start char offset in the parsed input string, or `-1` if no source span was attached. */
+    /**
+     * Line-start char offset in the parsed input string, or `-1` if no source span was attached.
+     */
     val startOffset: Int,
 )
 
@@ -62,8 +72,8 @@ data class ParsedDocument(
 
 /**
  * Parses chat Markdown into [MdBlock]s with commonmark-java, the JVM reference implementation of
- * the CommonMark spec, plus the GitHub extensions agents use: tables, strikethrough, task lists
- * and bare URLs.
+ * the CommonMark spec, plus the GitHub extensions agents use: tables, strikethrough, task lists and
+ * bare URLs.
  *
  * Deliberate differences from the spec, because this renders chat messages and not documents:
  * - A single newline is a line break (as in GitHub comments), not a space.
@@ -74,26 +84,27 @@ data class ParsedDocument(
  */
 object MarkdownParser {
     // Thread-safe and reusable, per the commonmark-java docs.
-    private val parser: Parser = Parser.builder()
-        .includeSourceSpans(IncludeSourceSpans.BLOCKS)
-        .extensions(
-            listOf(
-                TablesExtension.create(),
-                StrikethroughExtension.create(),
-                TaskListItemsExtension.create(),
-                AutolinkExtension.create(),
-            ),
-        )
-        .enabledBlockTypes(
-            setOf(
-                Heading::class.java,
-                FencedCodeBlock::class.java,
-                ThematicBreak::class.java,
-                ListBlock::class.java,
-                BlockQuote::class.java,
-            ),
-        )
-        .build()
+    private val parser: Parser =
+        Parser.builder()
+            .includeSourceSpans(IncludeSourceSpans.BLOCKS)
+            .extensions(
+                listOf(
+                    TablesExtension.create(),
+                    StrikethroughExtension.create(),
+                    TaskListItemsExtension.create(),
+                    AutolinkExtension.create(),
+                ),
+            )
+            .enabledBlockTypes(
+                setOf(
+                    Heading::class.java,
+                    FencedCodeBlock::class.java,
+                    ThematicBreak::class.java,
+                    ListBlock::class.java,
+                    BlockQuote::class.java,
+                ),
+            )
+            .build()
 
     fun parse(markdown: String): List<MdBlock> = parseDocument(markdown).blocks.map { it.block }
 
@@ -122,9 +133,10 @@ object MarkdownParser {
             )
         }
 
-        val openFence = (lastAstNode as? FencedCodeBlock)?.let { fence ->
-            extractOpenFenceInfo(normalized, fence)
-        }
+        val openFence =
+            (lastAstNode as? FencedCodeBlock)?.let { fence ->
+                extractOpenFenceInfo(normalized, fence)
+            }
 
         return ParsedDocument(
             blocks = topLevel,
@@ -192,7 +204,8 @@ object MarkdownParser {
         return out?.toString() ?: markdown
     }
 
-    private fun trimTrailingCr(text: String, start: Int, end: Int): Int = if (end > start && text[end - 1] == '\r') end - 1 else end
+    private fun trimTrailingCr(text: String, start: Int, end: Int): Int =
+        if (end > start && text[end - 1] == '\r') end - 1 else end
 
     private fun skipLeadingIndent(text: String, start: Int, end: Int): Int {
         var i = start
@@ -200,7 +213,8 @@ object MarkdownParser {
         return i
     }
 
-    private fun isDotBullet(text: String, start: Int, end: Int): Boolean = start + 1 < end && text[start] == '•' && text[start + 1] == ' '
+    private fun isDotBullet(text: String, start: Int, end: Int): Boolean =
+        start + 1 < end && text[start] == '•' && text[start + 1] == ' '
 
     private fun isFenceToggleLine(text: String, start: Int, end: Int): Boolean {
         if (end - start < MIN_FENCE_LEN) return false
@@ -210,40 +224,45 @@ object MarkdownParser {
 
     private fun Node.children(): Sequence<Node> = generateSequence(firstChild) { it.next }
 
-    private fun blocks(parent: Node, state: ConversionState): List<MdBlock> = parent.children().mapNotNull { block(it, state) }.toList()
+    private fun blocks(parent: Node, state: ConversionState): List<MdBlock> =
+        parent.children().mapNotNull { block(it, state) }.toList()
 
-    private fun block(node: Node, state: ConversionState): MdBlock? = when (node) {
-        is Paragraph -> MdBlock.Paragraph(inlines(node))
+    private fun block(node: Node, state: ConversionState): MdBlock? =
+        when (node) {
+            is Paragraph -> MdBlock.Paragraph(inlines(node))
 
-        is Heading -> MdBlock.Heading(node.level, inlines(node))
+            is Heading -> MdBlock.Heading(node.level, inlines(node))
 
-        is FencedCodeBlock -> MdBlock.CodeBlock(
-            language = node.info.orEmpty().trim().substringBefore(' '),
-            code = node.literal.orEmpty().trimEnd('\n'),
-        )
+            is FencedCodeBlock ->
+                MdBlock.CodeBlock(
+                    language = node.info.orEmpty().trim().substringBefore(' '),
+                    code = node.literal.orEmpty().trimEnd('\n'),
+                )
 
-        is IndentedCodeBlock -> MdBlock.CodeBlock("", node.literal.orEmpty().trimEnd('\n'))
+            is IndentedCodeBlock -> MdBlock.CodeBlock("", node.literal.orEmpty().trimEnd('\n'))
 
-        is BlockQuote -> MdBlock.Quote(blocks(node, state))
+            is BlockQuote -> MdBlock.Quote(blocks(node, state))
 
-        is BulletList -> itemList(node, ordered = false, start = 1, state = state)
+            is BulletList -> itemList(node, ordered = false, start = 1, state = state)
 
-        is OrderedList -> itemList(node, ordered = true, start = node.markerStartNumber ?: 1, state = state)
+            is OrderedList ->
+                itemList(node, ordered = true, start = node.markerStartNumber ?: 1, state = state)
 
-        is ThematicBreak -> MdBlock.Rule
+            is ThematicBreak -> MdBlock.Rule
 
-        is TableBlock -> table(node)
+            is TableBlock -> table(node)
 
-        is HtmlBlock -> MdBlock.Paragraph(listOf(MdInline.Text(node.literal.orEmpty().trimEnd('\n'))))
+            is HtmlBlock ->
+                MdBlock.Paragraph(listOf(MdInline.Text(node.literal.orEmpty().trimEnd('\n'))))
 
-        is LinkReferenceDefinition -> {
-            state.hasLinkReferenceDefinition = true
-            null
+            is LinkReferenceDefinition -> {
+                state.hasLinkReferenceDefinition = true
+                null
+            }
+
+            // An extension block this renderer does not know: keep its text rather than drop it.
+            else -> MdBlock.Paragraph(inlines(node)).takeIf { it.content.isNotEmpty() }
         }
-
-        // An extension block this renderer does not know: keep its text rather than drop it.
-        else -> MdBlock.Paragraph(inlines(node)).takeIf { it.content.isNotEmpty() }
-    }
 
     private fun itemList(
         list: ListBlock,
@@ -251,10 +270,11 @@ object MarkdownParser {
         start: Int,
         state: ConversionState,
     ): MdBlock.ItemList {
-        val items = list.children().filterIsInstance<ListItem>().map { item ->
-            val marker = item.firstChild as? TaskListItemMarker
-            MdListItem(task = marker?.isChecked, blocks = blocks(item, state))
-        }
+        val items =
+            list.children().filterIsInstance<ListItem>().map { item ->
+                val marker = item.firstChild as? TaskListItemMarker
+                MdListItem(task = marker?.isChecked, blocks = blocks(item, state))
+            }
         return MdBlock.ItemList(ordered, start, list.isTight, items.toList())
     }
 
@@ -304,7 +324,8 @@ object MarkdownParser {
                 out.add(MdInline.Link(node.destination.orEmpty(), listOf(MdInline.Text(alt))))
             }
 
-            is SoftLineBreak, is HardLineBreak -> out.add(MdInline.LineBreak)
+            is SoftLineBreak,
+            is HardLineBreak -> out.add(MdInline.LineBreak)
 
             is HtmlInline -> {
                 val html = node.literal.orEmpty()
@@ -324,16 +345,18 @@ object MarkdownParser {
     private fun MutableList<MdInline>.addText(text: String) {
         if (text.isEmpty()) return
         val last = lastOrNull()
-        if (last is MdInline.Text) set(lastIndex, MdInline.Text(last.text + text)) else add(MdInline.Text(text))
+        if (last is MdInline.Text) set(lastIndex, MdInline.Text(last.text + text))
+        else add(MdInline.Text(text))
     }
 
-    private fun plainText(inlines: List<MdInline>): String = inlines.joinToString("") {
-        when (it) {
-            is MdInline.Text -> it.text
-            is MdInline.Code -> it.code
-            is MdInline.Styled -> plainText(it.children)
-            is MdInline.Link -> plainText(it.children)
-            MdInline.LineBreak -> " "
+    private fun plainText(inlines: List<MdInline>): String =
+        inlines.joinToString("") {
+            when (it) {
+                is MdInline.Text -> it.text
+                is MdInline.Code -> it.code
+                is MdInline.Styled -> plainText(it.children)
+                is MdInline.Link -> plainText(it.children)
+                MdInline.LineBreak -> " "
+            }
         }
-    }
 }

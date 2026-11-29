@@ -36,32 +36,34 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ComposerInputSessionTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val tabA = TabRecord(
-        id = "tab_a",
-        title = "Claude · repo",
-        agent = "claude",
-        cwd = "/home/ned",
-        status = "idle",
-    )
+    private val tabA =
+        TabRecord(
+            id = "tab_a",
+            title = "Claude · repo",
+            agent = "claude",
+            cwd = "/home/ned",
+            status = "idle",
+        )
 
-    private val tabB = TabRecord(
-        id = "tab_b",
-        title = "Antigravity · repo",
-        agent = "agy",
-        cwd = "/home/ned",
-        status = "idle",
-    )
+    private val tabB =
+        TabRecord(
+            id = "tab_b",
+            title = "Antigravity · repo",
+            agent = "agy",
+            cwd = "/home/ned",
+            status = "idle",
+        )
 
-    private val tabC = TabRecord(
-        id = "tab_c",
-        title = "Claude · repo",
-        agent = "claude",
-        cwd = "/home/ned",
-        status = "idle",
-    )
+    private val tabC =
+        TabRecord(
+            id = "tab_c",
+            title = "Claude · repo",
+            agent = "claude",
+            cwd = "/home/ned",
+            status = "idle",
+        )
 
     @Composable
     private fun TestComposerWorkspace(
@@ -72,12 +74,13 @@ class ComposerInputSessionTest {
         attachments: ComposerAttachments? = null,
     ) {
         onHostView(LocalView.current)
-        val state = WorkspaceChromeState(
-            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
-            connectionState = ConnectionState.CONNECTED,
-            tabs = tabs,
-            selectedTabId = selectedId,
-        )
+        val state =
+            WorkspaceChromeState(
+                config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+                connectionState = ConnectionState.CONNECTED,
+                tabs = tabs,
+                selectedTabId = selectedId,
+            )
         AgentsTermTheme {
             WorkspaceScaffold(
                 state = state,
@@ -215,12 +218,13 @@ class ComposerInputSessionTest {
         composeRule.runOnIdle {
             requireNotNull(ic1).closeConnection()
             view.dispatchWindowFocusChanged(false)
-            attachmentsState = ComposerAttachments(
-                limits = AttachmentLimits(maxBytes = 10_000_000, maxPerMessage = 5),
-                pending = emptyList(),
-                onAttach = { _: List<Uri> -> },
-                onRemove = {},
-            )
+            attachmentsState =
+                ComposerAttachments(
+                    limits = AttachmentLimits(maxBytes = 10_000_000, maxPerMessage = 5),
+                    pending = emptyList(),
+                    onAttach = { _: List<Uri> -> },
+                    onRemove = {},
+                )
         }
         composeRule.waitForIdle()
         composeRule.runOnIdle { view.dispatchWindowFocusChanged(true) }

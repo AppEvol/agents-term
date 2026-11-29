@@ -61,8 +61,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class DaemonCompatibilityTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
     @Test
     fun serverInfoDeserializesNewAndLegacyPayloads() {
@@ -77,9 +76,10 @@ class DaemonCompatibilityTest {
         assertEquals("rust", current.runtime)
         assertEquals("v0.3.0 (ed7da85) · proto 1", current.displayVersionLabel())
 
-        val legacy = decodeAgentsTermJson<ServerInfo>(
-            """{"version":"0.3.0","commit":"9988776655","hostname":"old-vm"}""",
-        )
+        val legacy =
+            decodeAgentsTermJson<ServerInfo>(
+                """{"version":"0.3.0","commit":"9988776655","hostname":"old-vm"}""",
+            )
         assertNull(legacy.protocolVersion)
         assertEquals("v0.3.0 (9988776)", legacy.displayVersionLabel())
     }
@@ -90,33 +90,37 @@ class DaemonCompatibilityTest {
         assertEquals(DaemonCompatibilityStatus.UNKNOWN, unknown.status)
         assertFalse(unknown.isOutdated)
 
-        val legacy = evaluateDaemonCompatibility(
-            ServerInfo(version = "0.3.0", commit = "1122334455"),
-            appVersionName = "0.3.262-abcdef1",
-            expectedProtocolVersion = 1,
-        )
+        val legacy =
+            evaluateDaemonCompatibility(
+                ServerInfo(version = "0.3.0", commit = "1122334455"),
+                appVersionName = "0.3.262-abcdef1",
+                expectedProtocolVersion = 1,
+            )
         assertEquals(DaemonCompatibilityStatus.OUTDATED, legacy.status)
         assertTrue(legacy.isOutdated)
         assertEquals("v0.3.262-abcdef1", legacy.appVersionLabel)
         assertEquals("v0.3.0 (1122334)", legacy.daemonVersionLabel)
 
-        val olderProto = evaluateDaemonCompatibility(
-            ServerInfo(version = "0.3.0", protocolVersion = 1, commit = "1122334"),
-            expectedProtocolVersion = 2,
-        )
+        val olderProto =
+            evaluateDaemonCompatibility(
+                ServerInfo(version = "0.3.0", protocolVersion = 1, commit = "1122334"),
+                expectedProtocolVersion = 2,
+            )
         assertTrue(olderProto.isOutdated)
 
-        val matching = evaluateDaemonCompatibility(
-            ServerInfo(version = "0.3.0", protocolVersion = 1, commit = "abcdef1"),
-            expectedProtocolVersion = 1,
-        )
+        val matching =
+            evaluateDaemonCompatibility(
+                ServerInfo(version = "0.3.0", protocolVersion = 1, commit = "abcdef1"),
+                expectedProtocolVersion = 1,
+            )
         assertEquals(DaemonCompatibilityStatus.COMPATIBLE, matching.status)
         assertFalse(matching.isOutdated)
 
-        val newer = evaluateDaemonCompatibility(
-            ServerInfo(version = "0.4.0", protocolVersion = 3, commit = "fedcba9"),
-            expectedProtocolVersion = 1,
-        )
+        val newer =
+            evaluateDaemonCompatibility(
+                ServerInfo(version = "0.4.0", protocolVersion = 3, commit = "fedcba9"),
+                expectedProtocolVersion = 1,
+            )
         assertEquals(DaemonCompatibilityStatus.COMPATIBLE, newer.status)
         assertFalse(newer.isOutdated)
     }
@@ -124,7 +128,9 @@ class DaemonCompatibilityTest {
     @Test
     fun unknownEndpointDetectionDistinguishesMissingRoutesFromResourceNotFound() {
         assertTrue(isUnknownEndpointResponse(HTTP_NOT_FOUND, "Unknown endpoint"))
-        assertTrue(isUnknownEndpointResponse(HTTP_NOT_FOUND, "Unknown endpoint GET /api/agents/agy/usage"))
+        assertTrue(
+            isUnknownEndpointResponse(HTTP_NOT_FOUND, "Unknown endpoint GET /api/agents/agy/usage"),
+        )
         assertTrue(isUnknownEndpointResponse(HTTP_NOT_FOUND, "HTTP 404: Not Found"))
         assertFalse(isUnknownEndpointResponse(HTTP_NOT_FOUND, "Tab not found"))
         assertFalse(isUnknownEndpointResponse(HTTP_NOT_FOUND, "Closed tab not found or expired"))
@@ -151,9 +157,7 @@ class DaemonCompatibilityTest {
                 .setBody("""{"error":"Unknown endpoint"}"""),
         )
         server.enqueue(
-            MockResponse()
-                .setResponseCode(HTTP_NOT_FOUND)
-                .setBody("""{"error":"Tab not found"}"""),
+            MockResponse().setResponseCode(HTTP_NOT_FOUND).setBody("""{"error":"Tab not found"}"""),
         )
         server.start()
         try {
@@ -185,16 +189,18 @@ class DaemonCompatibilityTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun agentUsageControllerFlagsNeedsDaemonUpdateOn404UnknownEndpoint() = runTest {
-        val fakeApi = object : AgentsTermApiClient() {
-            override suspend fun getAgentUsage(
-                config: ConnectionConfig,
-                agent: String,
-            ) = throw HttpStatusException(
-                statusCode = HTTP_NOT_FOUND,
-                message = OUTDATED_DAEMON_ENDPOINT_ERROR,
-                isUnknownEndpoint = true,
-            )
-        }
+        val fakeApi =
+            object : AgentsTermApiClient() {
+                override suspend fun getAgentUsage(
+                    config: ConnectionConfig,
+                    agent: String,
+                ) =
+                    throw HttpStatusException(
+                        statusCode = HTTP_NOT_FOUND,
+                        message = OUTDATED_DAEMON_ENDPOINT_ERROR,
+                        isUnknownEndpoint = true,
+                    )
+            }
         val settings = SettingsStore(ApplicationProvider.getApplicationContext())
         settings.saveConnection(ConnectionConfig(host = "127.0.0.1", port = 7501, token = "tok"))
         val repo = AgentsTermRepository(api = fakeApi, settings = settings)
@@ -213,18 +219,20 @@ class DaemonCompatibilityTest {
     @Test
     fun workspaceScaffoldShowsDismissibleOutdatedDaemonBannerWithUpdateAction() {
         var updateClicks = 0
-        var workspaceState by mutableStateOf(
-            WorkspaceChromeState(
-                config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
-                connectionState = ConnectionState.CONNECTED,
-                serverInfo = ServerInfo(
-                    version = "0.3.0",
-                    protocolVersion = null,
-                    commit = "1234567abcdef",
-                    hostname = "dev-vm",
+        var workspaceState by
+            mutableStateOf(
+                WorkspaceChromeState(
+                    config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
+                    connectionState = ConnectionState.CONNECTED,
+                    serverInfo =
+                        ServerInfo(
+                            version = "0.3.0",
+                            protocolVersion = null,
+                            commit = "1234567abcdef",
+                            hostname = "dev-vm",
+                        ),
                 ),
-            ),
-        )
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -245,32 +253,36 @@ class DaemonCompatibilityTest {
         composeRule.onNodeWithTag("outdated_daemon_banner").assertDoesNotExist()
 
         // Connecting to a compatible daemon keeps the banner hidden.
-        workspaceState = workspaceState.copy(
-            serverInfo = ServerInfo(
-                version = "0.3.0",
-                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-                commit = "abcdef1234567",
-                hostname = "dev-vm",
-            ),
-        )
+        workspaceState =
+            workspaceState.copy(
+                serverInfo =
+                    ServerInfo(
+                        version = "0.3.0",
+                        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                        commit = "abcdef1234567",
+                        hostname = "dev-vm",
+                    ),
+            )
         composeRule.onNodeWithTag("outdated_daemon_banner").assertDoesNotExist()
     }
 
     @Test
     fun settingsScreenShowsVersionSummaryAndUpdatePromptWhenOutdated() {
         var updateClicks = 0
-        var workspaceState by mutableStateOf(
-            WorkspaceChromeState(
-                config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
-                connectionState = ConnectionState.CONNECTED,
-                serverInfo = ServerInfo(
-                    version = "0.3.0",
-                    protocolVersion = null,
-                    commit = "old1234567",
-                    hostname = "dev-vm",
+        var workspaceState by
+            mutableStateOf(
+                WorkspaceChromeState(
+                    config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
+                    connectionState = ConnectionState.CONNECTED,
+                    serverInfo =
+                        ServerInfo(
+                            version = "0.3.0",
+                            protocolVersion = null,
+                            commit = "old1234567",
+                            hostname = "dev-vm",
+                        ),
                 ),
-            ),
-        )
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -286,7 +298,9 @@ class DaemonCompatibilityTest {
                     onUpdateDaemon = { updateClicks++ },
                     onUpdateDebugSettings = {},
                     onUploadDumpToVm = { _, _ -> },
-                    onExportOfflineZip = { _, _ -> Result.failure(IllegalStateException("unused")) },
+                    onExportOfflineZip = { _, _ ->
+                        Result.failure(IllegalStateException("unused"))
+                    },
                     onClearDebugBuffer = {},
                 )
             }
@@ -294,17 +308,22 @@ class DaemonCompatibilityTest {
 
         composeRule.onNodeWithTag("settings_version_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_outdated_daemon_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_update_daemon_button").assertIsDisplayed().performClick()
+        composeRule
+            .onNodeWithTag("settings_update_daemon_button")
+            .assertIsDisplayed()
+            .performClick()
         assertEquals(1, updateClicks)
 
-        workspaceState = workspaceState.copy(
-            serverInfo = ServerInfo(
-                version = "0.3.0",
-                protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
-                commit = "new9876543",
-                hostname = "dev-vm",
-            ),
-        )
+        workspaceState =
+            workspaceState.copy(
+                serverInfo =
+                    ServerInfo(
+                        version = "0.3.0",
+                        protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                        commit = "new9876543",
+                        hostname = "dev-vm",
+                    ),
+            )
         composeRule.onNodeWithTag("settings_version_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_outdated_daemon_card").assertDoesNotExist()
     }
@@ -320,10 +339,11 @@ class DaemonCompatibilityTest {
                     defaultModel = "opus",
                     models = listOf(AgentModelOption("opus", "Opus")),
                     isRefreshing = false,
-                    usageState = AgentUsageUiState(
-                        error = OUTDATED_DAEMON_ENDPOINT_ERROR,
-                        needsDaemonUpdate = true,
-                    ),
+                    usageState =
+                        AgentUsageUiState(
+                            error = OUTDATED_DAEMON_ENDPOINT_ERROR,
+                            needsDaemonUpdate = true,
+                        ),
                     onCheckUsage = {},
                     onUpdateDaemon = { updateClicks++ },
                     onRefresh = {},
@@ -333,7 +353,8 @@ class DaemonCompatibilityTest {
         }
 
         composeRule.onNodeWithTag("model_picker_usage_error").assertIsDisplayed()
-        composeRule.onNodeWithTag("model_picker_usage_update_daemon_button")
+        composeRule
+            .onNodeWithTag("model_picker_usage_update_daemon_button")
             .assertIsDisplayed()
             .performClick()
         assertEquals(1, updateClicks)

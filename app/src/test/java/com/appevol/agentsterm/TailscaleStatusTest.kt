@@ -1,13 +1,15 @@
 package com.appevol.agentsterm
 
 import com.appevol.agentsterm.data.findTailscaleAddress
+import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.net.InetAddress
 
 class TailscaleStatusTest {
-    private fun addresses(vararg literals: String): List<InetAddress> = literals.map { InetAddress.getByName(it) }
+    private fun addresses(vararg literals: String): List<InetAddress> = literals.map {
+        InetAddress.getByName(it)
+    }
 
     @Test
     fun findsIpv4InTailscaleRange() {
@@ -32,7 +34,11 @@ class TailscaleStatusTest {
     fun ignoresAddressesOutsideTailscaleRanges() {
         assertNull(findTailscaleAddress(emptyList()))
         // Just outside 100.64.0.0/10 on both sides, plus ordinary private and other-VPN addresses.
-        assertNull(findTailscaleAddress(addresses("100.63.255.255", "100.128.0.1", "10.8.0.2", "192.168.1.5")))
+        assertNull(
+            findTailscaleAddress(
+                addresses("100.63.255.255", "100.128.0.1", "10.8.0.2", "192.168.1.5"),
+            ),
+        )
         assertNull(findTailscaleAddress(addresses("fd7a:115c:a1e1::1", "fe80::1", "2001:db8::1")))
     }
 }

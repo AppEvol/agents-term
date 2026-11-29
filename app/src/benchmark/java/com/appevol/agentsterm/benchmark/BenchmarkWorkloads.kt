@@ -13,8 +13,8 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 
 /**
- * Deterministic sequence of synthetic WebSocket envelopes replayed on the repository's 60 ms
- * delta flush cadence for the offline streaming-reply macrobenchmark.
+ * Deterministic sequence of synthetic WebSocket envelopes replayed on the repository's 60 ms delta
+ * flush cadence for the offline streaming-reply macrobenchmark.
  */
 internal data class StreamingReplyPlan(
     val tabId: String,
@@ -30,9 +30,9 @@ internal data class StreamingReplyPlan(
 /**
  * Deterministic, zero-network chat workspace fixtures for Jetpack Macrobenchmark.
  *
- * Covers the primary UI scrolling hotspots: dense inline code chips, long bullet/task lists,
- * GFM tables, fenced code blocks, thinking accordions, collapsed/expanded tool call runs with
- * large JSON inputs, and multi-tab switching across distinct heavy transcripts.
+ * Covers the primary UI scrolling hotspots: dense inline code chips, long bullet/task lists, GFM
+ * tables, fenced code blocks, thinking accordions, collapsed/expanded tool call runs with large
+ * JSON inputs, and multi-tab switching across distinct heavy transcripts.
  */
 internal object BenchmarkWorkloads {
     const val MODE_HEAVY_SCROLL = "heavy_scroll"
@@ -48,65 +48,74 @@ internal object BenchmarkWorkloads {
     private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
     private const val STREAM_TIMESTAMP_MS = BASE_TIMESTAMP_MS + 120_000L
 
-    private fun scrollAuditTab(): TabRecord = TabRecord(
-        id = TAB_SCROLL_AUDIT_ID,
-        title = "Scroll Audit",
-        agent = "agy",
-        cwd = "/workspace/agents-term",
-        model = "gemini-4-neon-high",
-        status = "idle",
-        createdAt = BASE_TIMESTAMP_MS,
-        updatedAt = BASE_TIMESTAMP_MS + 60_000L,
-    )
+    private fun scrollAuditTab(): TabRecord =
+        TabRecord(
+            id = TAB_SCROLL_AUDIT_ID,
+            title = "Scroll Audit",
+            agent = "agy",
+            cwd = "/workspace/agents-term",
+            model = "gemini-4-neon-high",
+            status = "idle",
+            createdAt = BASE_TIMESTAMP_MS,
+            updatedAt = BASE_TIMESTAMP_MS + 60_000L,
+        )
 
     fun heavyWorkspace(): WorkspaceState {
-        val tabs = listOf(
-            scrollAuditTab(),
-            TabRecord(
-                id = TAB_DAEMON_REFACTOR_ID,
-                title = "Daemon Refactor",
-                agent = "claude",
-                cwd = "/workspace/agents-term/daemon-rs",
-                model = "opus",
-                status = "idle",
-                createdAt = BASE_TIMESTAMP_MS + 1_000L,
-                updatedAt = BASE_TIMESTAMP_MS + 55_000L,
-            ),
-            TabRecord(
-                id = TAB_CI_PIPELINE_ID,
-                title = "CI Pipeline",
-                agent = "codex",
-                cwd = "/workspace/agents-term/infra",
-                model = "gpt-6.2-sol",
-                status = "idle",
-                createdAt = BASE_TIMESTAMP_MS + 2_000L,
-                updatedAt = BASE_TIMESTAMP_MS + 50_000L,
-            ),
-        )
+        val tabs =
+            listOf(
+                scrollAuditTab(),
+                TabRecord(
+                    id = TAB_DAEMON_REFACTOR_ID,
+                    title = "Daemon Refactor",
+                    agent = "claude",
+                    cwd = "/workspace/agents-term/daemon-rs",
+                    model = "opus",
+                    status = "idle",
+                    createdAt = BASE_TIMESTAMP_MS + 1_000L,
+                    updatedAt = BASE_TIMESTAMP_MS + 55_000L,
+                ),
+                TabRecord(
+                    id = TAB_CI_PIPELINE_ID,
+                    title = "CI Pipeline",
+                    agent = "codex",
+                    cwd = "/workspace/agents-term/infra",
+                    model = "gpt-6.2-sol",
+                    status = "idle",
+                    createdAt = BASE_TIMESTAMP_MS + 2_000L,
+                    updatedAt = BASE_TIMESTAMP_MS + 50_000L,
+                ),
+            )
 
         return WorkspaceState(
             // Intentionally invalid config so repository network helpers remain complete no-ops.
             config = ConnectionConfig(),
             connectionState = ConnectionState.CONNECTED,
-            serverInfo = ServerInfo(
-                version = "0.3.0-benchmark",
-                protocolVersion = 1,
-                hostname = "benchmark-offline",
-                defaultCwd = "/workspace/agents-term",
-                agents = listOf(
-                    AvailableAgentInfo(type = "agy", name = "Antigravity", available = true),
-                    AvailableAgentInfo(type = "claude", name = "Claude", available = true),
-                    AvailableAgentInfo(type = "codex", name = "Codex", available = true),
+            serverInfo =
+                ServerInfo(
+                    version = "0.3.0-benchmark",
+                    protocolVersion = 1,
+                    hostname = "benchmark-offline",
+                    defaultCwd = "/workspace/agents-term",
+                    agents =
+                        listOf(
+                            AvailableAgentInfo(
+                                type = "agy",
+                                name = "Antigravity",
+                                available = true,
+                            ),
+                            AvailableAgentInfo(type = "claude", name = "Claude", available = true),
+                            AvailableAgentInfo(type = "codex", name = "Codex", available = true),
+                        ),
                 ),
-            ),
             tabs = tabs,
             selectedTabId = TAB_SCROLL_AUDIT_ID,
             lastCwd = "/workspace/agents-term",
-            messagesByTab = mapOf(
-                TAB_SCROLL_AUDIT_ID to buildScrollAuditTranscript(TAB_SCROLL_AUDIT_ID),
-                TAB_DAEMON_REFACTOR_ID to buildDaemonRefactorTranscript(TAB_DAEMON_REFACTOR_ID),
-                TAB_CI_PIPELINE_ID to buildCiPipelineTranscript(TAB_CI_PIPELINE_ID),
-            ),
+            messagesByTab =
+                mapOf(
+                    TAB_SCROLL_AUDIT_ID to buildScrollAuditTranscript(TAB_SCROLL_AUDIT_ID),
+                    TAB_DAEMON_REFACTOR_ID to buildDaemonRefactorTranscript(TAB_DAEMON_REFACTOR_ID),
+                    TAB_CI_PIPELINE_ID to buildCiPipelineTranscript(TAB_CI_PIPELINE_ID),
+                ),
         )
     }
 
@@ -117,15 +126,17 @@ internal object BenchmarkWorkloads {
     fun streamingWorkspace(): WorkspaceState {
         val base = heavyWorkspace()
         val existing = base.messagesByTab[TAB_SCROLL_AUDIT_ID].orEmpty()
-        val prompt = ChatMessage(
-            id = "$TAB_SCROLL_AUDIT_ID-u-stream",
-            tabId = TAB_SCROLL_AUDIT_ID,
-            role = "user",
-            text = "Stream a live frame-timing audit covering `buildChatFeedItems`, `ChatMarkdownCache`, " +
-                "`StreamingMarkdownState`, and a reference Kotlin streaming patch.",
-            createdAt = STREAM_TIMESTAMP_MS - 1_000L,
-            updatedAt = STREAM_TIMESTAMP_MS - 1_000L,
-        )
+        val prompt =
+            ChatMessage(
+                id = "$TAB_SCROLL_AUDIT_ID-u-stream",
+                tabId = TAB_SCROLL_AUDIT_ID,
+                role = "user",
+                text =
+                    "Stream a live frame-timing audit covering `buildChatFeedItems`, `ChatMarkdownCache`, " +
+                        "`StreamingMarkdownState`, and a reference Kotlin streaming patch.",
+                createdAt = STREAM_TIMESTAMP_MS - 1_000L,
+                updatedAt = STREAM_TIMESTAMP_MS - 1_000L,
+            )
         return base.copy(
             messagesByTab = base.messagesByTab + (TAB_SCROLL_AUDIT_ID to (existing + prompt)),
         )
@@ -139,55 +150,86 @@ internal object BenchmarkWorkloads {
      */
     fun streamingReplyPlan(): StreamingReplyPlan {
         val baseTab = scrollAuditTab()
-        val thinkingChunks = listOf(
-            "Collecting frame timeline across seeded history (`buildChatFeedItems`, `ChatMarkdownCache`, `LazyColumn`). ",
-            "Tracing 60 ms delta flushes through `AsyncMarkdownSession` and `ChatAutoScrollState`.",
-        )
+        val thinkingChunks =
+            listOf(
+                "Collecting frame timeline across seeded history (`buildChatFeedItems`, `ChatMarkdownCache`, `LazyColumn`). ",
+                "Tracing 60 ms delta flushes through `AsyncMarkdownSession` and `ChatAutoScrollState`.",
+            )
         val textChunks = buildStreamingTextChunks()
         val deltaEvents = buildStreamingDeltaEvents(thinkingChunks, textChunks)
         val durationMs = deltaEvents.size * STREAMING_DELTA_INTERVAL_MS
         val initialMessage = streamingInitialMessage()
         val fullText = textChunks.joinToString("")
-        val completedMessage = initialMessage.copy(
-            text = fullText,
-            thinking = thinkingChunks.joinToString(""),
-            segments = listOf(MessageSegment(type = "text", text = fullText)),
-            status = "complete",
-            usage = UsageStats(inputTokens = 18_420L, outputTokens = 1_640L, durationMs = durationMs),
-            updatedAt = STREAM_TIMESTAMP_MS + durationMs,
-        )
+        val completedMessage =
+            initialMessage.copy(
+                text = fullText,
+                thinking = thinkingChunks.joinToString(""),
+                segments = listOf(MessageSegment(type = "text", text = fullText)),
+                status = "complete",
+                usage =
+                    UsageStats(
+                        inputTokens = 18_420L,
+                        outputTokens = 1_640L,
+                        durationMs = durationMs,
+                    ),
+                updatedAt = STREAM_TIMESTAMP_MS + durationMs,
+            )
         return StreamingReplyPlan(
             tabId = TAB_SCROLL_AUDIT_ID,
             messageId = STREAMING_MESSAGE_ID,
             deltaIntervalMs = STREAMING_DELTA_INTERVAL_MS,
-            tabWorkingEvent = tabStatusEvent(baseTab, status = "working", detail = "Streaming frame audit…", atMs = STREAM_TIMESTAMP_MS),
-            messageCreatedEvent = WsServerEnvelope(type = "message_created", tabId = TAB_SCROLL_AUDIT_ID, message = initialMessage),
+            tabWorkingEvent =
+                tabStatusEvent(
+                    baseTab,
+                    status = "working",
+                    detail = "Streaming frame audit…",
+                    atMs = STREAM_TIMESTAMP_MS,
+                ),
+            messageCreatedEvent =
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = TAB_SCROLL_AUDIT_ID,
+                    message = initialMessage,
+                ),
             deltaEvents = deltaEvents,
-            messageUpdatedEvent = WsServerEnvelope(type = "message_updated", tabId = TAB_SCROLL_AUDIT_ID, message = completedMessage),
-            tabIdleEvent = tabStatusEvent(baseTab, status = "idle", detail = null, atMs = STREAM_TIMESTAMP_MS + durationMs),
+            messageUpdatedEvent =
+                WsServerEnvelope(
+                    type = "message_updated",
+                    tabId = TAB_SCROLL_AUDIT_ID,
+                    message = completedMessage,
+                ),
+            tabIdleEvent =
+                tabStatusEvent(
+                    baseTab,
+                    status = "idle",
+                    detail = null,
+                    atMs = STREAM_TIMESTAMP_MS + durationMs,
+                ),
         )
     }
 
-    private fun streamingInitialMessage(): ChatMessage = ChatMessage(
-        id = STREAMING_MESSAGE_ID,
-        tabId = TAB_SCROLL_AUDIT_ID,
-        role = "assistant",
-        text = "",
-        status = "streaming",
-        model = "gemini-4-neon-high",
-        createdAt = STREAM_TIMESTAMP_MS,
-        updatedAt = STREAM_TIMESTAMP_MS,
-    )
+    private fun streamingInitialMessage(): ChatMessage =
+        ChatMessage(
+            id = STREAMING_MESSAGE_ID,
+            tabId = TAB_SCROLL_AUDIT_ID,
+            role = "assistant",
+            text = "",
+            status = "streaming",
+            model = "gemini-4-neon-high",
+            createdAt = STREAM_TIMESTAMP_MS,
+            updatedAt = STREAM_TIMESTAMP_MS,
+        )
 
     private fun tabStatusEvent(
         baseTab: TabRecord,
         status: String,
         detail: String?,
         atMs: Long,
-    ): WsServerEnvelope = WsServerEnvelope(
-        type = "tab_updated",
-        tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
-    )
+    ): WsServerEnvelope =
+        WsServerEnvelope(
+            type = "tab_updated",
+            tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
+        )
 
     private fun buildStreamingDeltaEvents(
         thinkingChunks: List<String>,
@@ -219,15 +261,25 @@ internal object BenchmarkWorkloads {
         // Completed heading + dense inline-code paragraphs crossing multiple block boundaries.
         add("## Live Streaming Frame Audit\n\n")
         add("Inspecting `ChatScreen.kt`, `ChatAutoScrollState.kt`, and `AsyncMarkdownParser.kt` ")
-        add("while deltas arrive on the repository's **60 ms** `PendingDeltaBuffer` flush cadence. ")
+        add(
+            "while deltas arrive on the repository's **60 ms** `PendingDeltaBuffer` flush cadence. ",
+        )
         add("Every flush emits a fresh `activeMessages` list to `ChatWorkspace`.\n\n")
-        add("During active streaming, `buildChatFeedItems` iterates over the full seeded transcript ")
+        add(
+            "During active streaming, `buildChatFeedItems` iterates over the full seeded transcript ",
+        )
         add("(`12` historical messages plus the live reply) and resolves cached blocks through ")
         add("`ChatMarkdownCache.displayBlocksFor` and `StreamingMarkdownState`. ")
-        add("Completed paragraphs freeze once a trailing newline lands, keeping *incremental parses* bounded.\n\n")
+        add(
+            "Completed paragraphs freeze once a trailing newline lands, keeping *incremental parses* bounded.\n\n",
+        )
         add("Inline rendering hits `buildInlineText`, `InlineTextCache`, `CodeChipCache`, and ")
-        add("`VirtualizedMarkdownBlock` while `LazyColumn` pins the viewport via `ChatAutoScrollState`. ")
-        add("See [Jetpack Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) ")
+        add(
+            "`VirtualizedMarkdownBlock` while `LazyColumn` pins the viewport via `ChatAutoScrollState`. ",
+        )
+        add(
+            "See [Jetpack Macrobenchmark](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) ",
+        )
         add("for `FrameTimingMetric` P50/P90/P95/P99 interpretation.\n\n")
 
         // Incremental bullet & task list items with inline code spans.
@@ -241,7 +293,8 @@ internal object BenchmarkWorkloads {
         }
         add("\n")
 
-        // Transition prose + growing open fenced Kotlin code block (exercises O(1) open-fence fast path).
+        // Transition prose + growing open fenced Kotlin code block (exercises O(1) open-fence fast
+        // path).
         add("### Streaming Boundary Prototype\n\n")
         add("Below is a candidate streaming feed helper that keeps `frozenPrefix` items untouched ")
         add("while appending live tail blocks for `StreamingMarkdownState`:\n\n")
@@ -261,7 +314,9 @@ internal object BenchmarkWorkloads {
         add("```\n\n")
 
         // Concluding summary paragraph with deterministic completion text.
-        add("All 60 ms-batched paragraphs, bullet lists, inline code spans, and open fenced code lines ")
+        add(
+            "All 60 ms-batched paragraphs, bullet lists, inline code spans, and open fenced code lines ",
+        )
         add("finished streaming cleanly across the seeded multi-message chat history. ")
         add("Streaming frame audit complete.")
     }
@@ -276,8 +331,9 @@ internal object BenchmarkWorkloads {
                     id = "$tabId-u-$round",
                     tabId = tabId,
                     role = "user",
-                    text = "Audit round #$round: inspect `ChatScreen.kt`, `MarkdownInline.kt`, `CodeChip.kt`, " +
-                        "`MarkdownTable.kt`, and `ChatToolCalls.kt` for frame drops during fast flings.",
+                    text =
+                        "Audit round #$round: inspect `ChatScreen.kt`, `MarkdownInline.kt`, `CodeChip.kt`, " +
+                            "`MarkdownTable.kt`, and `ChatToolCalls.kt` for frame drops during fast flings.",
                     createdAt = nextTs(),
                     updatedAt = nextTs(),
                 ),
@@ -296,8 +352,9 @@ internal object BenchmarkWorkloads {
                     id = "$tabId-u-$round",
                     tabId = tabId,
                     role = "user",
-                    text = "Review Rust daemon module batch #$round across `daemon-rs/src/ws.rs`, " +
-                        "`daemon-rs/src/pty.rs`, and `daemon-rs/src/state.rs`.",
+                    text =
+                        "Review Rust daemon module batch #$round across `daemon-rs/src/ws.rs`, " +
+                            "`daemon-rs/src/pty.rs`, and `daemon-rs/src/state.rs`.",
                     createdAt = nextTs(),
                     updatedAt = nextTs(),
                 ),
@@ -316,8 +373,9 @@ internal object BenchmarkWorkloads {
                     id = "$tabId-u-$round",
                     tabId = tabId,
                     role = "user",
-                    text = "Summarize CI workflow shard #$round in `.github/workflows/ci.yml`, " +
-                        "`infra/ci/benchmarks.py`, and `scripts/ci/stage_pages_site.sh`.",
+                    text =
+                        "Summarize CI workflow shard #$round in `.github/workflows/ci.yml`, " +
+                            "`infra/ci/benchmarks.py`, and `scripts/ci/stage_pages_site.sh`.",
                     createdAt = nextTs(),
                     updatedAt = nextTs(),
                 ),
@@ -350,16 +408,18 @@ internal object BenchmarkWorkloads {
             tabId = tabId,
             role = "assistant",
             text = "$introText\n\n$bodyText",
-            thinking = "Tracing frame timeline for round $index: inspecting LazyColumn item measure counts, " +
-                "TextLayoutResult invalidations, inline code chip path allocations, and table cell measurements.",
+            thinking =
+                "Tracing frame timeline for round $index: inspecting LazyColumn item measure counts, " +
+                    "TextLayoutResult invalidations, inline code chip path allocations, and table cell measurements.",
             toolCalls = toolCalls,
             segments = segments,
             model = "gemini-4-neon-high",
-            usage = UsageStats(
-                inputTokens = 14_200L + index * 512L,
-                outputTokens = 2_480L + index * 140L,
-                durationMs = 3_420L + index * 190L,
-            ),
+            usage =
+                UsageStats(
+                    inputTokens = 14_200L + index * 512L,
+                    outputTokens = 2_480L + index * 140L,
+                    durationMs = 3_420L + index * 190L,
+                ),
             createdAt = timestampMs,
             updatedAt = timestampMs,
         )
@@ -435,7 +495,9 @@ internal object BenchmarkWorkloads {
             appendLine()
             appendLine("```bash")
             for (line in 1..20) {
-                appendLine("echo \"shard=$index step=$line status=verified artifact=macrobenchmarks.json\"")
+                appendLine(
+                    "echo \"shard=$index step=$line status=verified artifact=macrobenchmarks.json\"",
+                )
             }
             appendLine("```")
         }
@@ -515,20 +577,24 @@ internal object BenchmarkWorkloads {
     }
 
     private fun buildToolCallRun(prefix: String, count: Int): List<ToolCallItem> {
-        val largePayload = "line of generated diff payload for benchmark stress testing; ".repeat(64)
+        val largePayload =
+            "line of generated diff payload for benchmark stress testing; ".repeat(64)
         return (1..count).map { idx ->
-            val toolName = when (idx % 4) {
-                1 -> "read_file"
-                2 -> "edit_file"
-                3 -> "run_command"
-                else -> "write_file"
-            }
+            val toolName =
+                when (idx % 4) {
+                    1 -> "read_file"
+                    2 -> "edit_file"
+                    3 -> "run_command"
+                    else -> "write_file"
+                }
             val filePath = "app/src/main/java/com/appevol/agentsterm/ui/markdown/Module$idx.kt"
-            val inputJson = when (toolName) {
-                "run_command" -> """{"CommandLine":"gradle :app:testDebugUnitTest --tests '*Pass$idx*'"}"""
-                "write_file" -> """{"Path":"$filePath","Content":"$largePayload"}"""
-                else -> """{"Path":"$filePath","StartLine":1,"EndLine":200}"""
-            }
+            val inputJson =
+                when (toolName) {
+                    "run_command" ->
+                        """{"CommandLine":"gradle :app:testDebugUnitTest --tests '*Pass$idx*'"}"""
+                    "write_file" -> """{"Path":"$filePath","Content":"$largePayload"}"""
+                    else -> """{"Path":"$filePath","StartLine":1,"EndLine":200}"""
+                }
             ToolCallItem(
                 id = "$prefix-tc-$idx",
                 name = toolName,

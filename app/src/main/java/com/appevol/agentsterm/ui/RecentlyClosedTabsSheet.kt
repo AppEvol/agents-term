@@ -95,27 +95,28 @@ internal fun RecentlyClosedTabsContent(
 ) {
     var filterQuery by remember { mutableStateOf("") }
 
-    val filteredTabs = remember(closedTabs, filterQuery) {
-        val q = filterQuery.trim()
-        if (q.isEmpty()) {
-            closedTabs
-        } else {
-            closedTabs.filter { tab ->
-                tab.title.contains(q, ignoreCase = true) ||
-                    tab.agentLabel.contains(q, ignoreCase = true) ||
-                    tab.folderName.contains(q, ignoreCase = true) ||
-                    tab.taskSummary?.contains(q, ignoreCase = true) == true ||
-                    tab.lastMessagePreview?.contains(q, ignoreCase = true) == true
+    val filteredTabs =
+        remember(closedTabs, filterQuery) {
+            val q = filterQuery.trim()
+            if (q.isEmpty()) {
+                closedTabs
+            } else {
+                closedTabs.filter { tab ->
+                    tab.title.contains(q, ignoreCase = true) ||
+                        tab.agentLabel.contains(q, ignoreCase = true) ||
+                        tab.folderName.contains(q, ignoreCase = true) ||
+                        tab.taskSummary?.contains(q, ignoreCase = true) == true ||
+                        tab.lastMessagePreview?.contains(q, ignoreCase = true) == true
+                }
             }
         }
-    }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp),
+        modifier =
+            Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -159,9 +160,7 @@ internal fun RecentlyClosedTabsContent(
                 shape = themedCorner(12.dp),
                 color = AppTheme.colors.warning.copy(alpha = 0.16f),
                 border = BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("recently_closed_limit_banner"),
+                modifier = Modifier.fillMaxWidth().testTag("recently_closed_limit_banner"),
             ) {
                 Text(
                     text = stringResource(R.string.recently_closed_limit_reached, MAX_OPEN_TABS),
@@ -187,19 +186,17 @@ internal fun RecentlyClosedTabsContent(
                 },
                 singleLine = true,
                 shape = themedCorner(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("recently_closed_search_input"),
+                modifier = Modifier.fillMaxWidth().testTag("recently_closed_search_input"),
             )
         }
 
         when {
             closedTabs.isEmpty() -> {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 28.dp)
-                        .testTag("recently_closed_empty"),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(vertical = 28.dp)
+                            .testTag("recently_closed_empty"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
@@ -227,17 +224,14 @@ internal fun RecentlyClosedTabsContent(
                     text = stringResource(R.string.recently_closed_no_matches, filterQuery.trim()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .padding(vertical = 12.dp)
-                        .testTag("recently_closed_no_matches"),
+                    modifier =
+                        Modifier.padding(vertical = 12.dp).testTag("recently_closed_no_matches"),
                 )
             }
 
             else -> {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 460.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(filteredTabs, key = { it.id }) { tab ->
@@ -245,10 +239,11 @@ internal fun RecentlyClosedTabsContent(
                         val actionEnabled = canReviveTab && revivingTabId == null
                         ClosedTabCard(
                             tab = tab,
-                            closedAgoLabel = stringResource(
-                                R.string.recently_closed_time_ago,
-                                formatRelativeClosedTime(tab.closedAt, nowMs),
-                            ),
+                            closedAgoLabel =
+                                stringResource(
+                                    R.string.recently_closed_time_ago,
+                                    formatRelativeClosedTime(tab.closedAt, nowMs),
+                                ),
                             isReviving = isReviving,
                             enabled = actionEnabled,
                             onRevive = { onRevive(tab.id) },
@@ -272,16 +267,14 @@ private fun ClosedTabCard(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(themedCorner(14.dp))
-            .clickable(enabled = enabled, onClick = onRevive)
-            .testTag("closed_tab_${tab.id}"),
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(themedCorner(14.dp))
+                .clickable(enabled = enabled, onClick = onRevive)
+                .testTag("closed_tab_${tab.id}"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -314,8 +307,9 @@ private fun ClosedTabCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val summaryText = tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: tab.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }
+                val summaryText =
+                    tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: tab.lastMessagePreview?.trim()?.takeIf { it.isNotEmpty() }
                 if (summaryText != null) {
                     Text(
                         text = summaryText,

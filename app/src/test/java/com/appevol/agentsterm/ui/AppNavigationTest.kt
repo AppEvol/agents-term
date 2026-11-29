@@ -51,13 +51,14 @@ class AppNavigationTest {
     @Test
     fun buildAutoBreakglassRollbackConfigMatchesTailscaleSshProfilesOnly() {
         val conn = ConnectionConfig(host = "100.71.219.26", port = 7501)
-        val tailscaleProfile = SshProfile(
-            host = "  ",
-            sshPort = 2222,
-            username = " ned ",
-            authMethod = SshAuthMethod.TAILSCALE_SSH,
-            daemonPort = 7599,
-        )
+        val tailscaleProfile =
+            SshProfile(
+                host = "  ",
+                sshPort = 2222,
+                username = " ned ",
+                authMethod = SshAuthMethod.TAILSCALE_SSH,
+                daemonPort = 7599,
+            )
         val built = buildAutoBreakglassRollbackConfig(tailscaleProfile, conn)
         assertEquals("100.71.219.26", built?.host)
         assertEquals(2222, built?.sshPort)
@@ -66,10 +67,11 @@ class AppNavigationTest {
         assertEquals(7501, built?.daemonPort)
 
         // Falls back to sshProfile.daemonPort when connection port is out of range.
-        val fallbackPort = buildAutoBreakglassRollbackConfig(
-            tailscaleProfile.copy(host = "dev-vm"),
-            ConnectionConfig(host = "", port = 0),
-        )
+        val fallbackPort =
+            buildAutoBreakglassRollbackConfig(
+                tailscaleProfile.copy(host = "dev-vm"),
+                ConnectionConfig(host = "", port = 0),
+            )
         assertEquals("dev-vm", fallbackPort?.host)
         assertEquals(7599, fallbackPort?.daemonPort)
 

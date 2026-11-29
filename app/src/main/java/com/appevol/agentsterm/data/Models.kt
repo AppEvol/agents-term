@@ -3,12 +3,10 @@ package com.appevol.agentsterm.data
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLDecoder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-val AgentsTermMoshi: Moshi = Moshi.Builder()
-    .addLast(KotlinJsonAdapterFactory())
-    .build()
+val AgentsTermMoshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
 
 inline fun <reified T> decodeAgentsTermJson(raw: String): T {
     val adapter = AgentsTermMoshi.adapter(T::class.java)
@@ -27,7 +25,8 @@ data class ConnectionConfig(
     val port: Int = 7501,
     val token: String = "",
 ) {
-    val isValid: Boolean get() = host.isNotBlank() && port in 1..65535
+    val isValid: Boolean
+        get() = host.isNotBlank() && port in 1..65535
 
     fun httpBaseUrl(): String {
         val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
@@ -46,34 +45,39 @@ data class ConnectionConfig(
         cols: Int = 80,
         rows: Int = 24,
     ): String {
-        val base = httpBaseUrl().toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("Invalid host URL: ${httpBaseUrl()}")
-        val httpUrl = base.newBuilder()
-            .addPathSegment("api")
-            .addPathSegment("tabs")
-            .addPathSegment(tabId)
-            .addPathSegment("pty")
-            .addQueryParameter("afterSeq", afterSeq.coerceAtLeast(0L).toString())
-            .addQueryParameter("cols", cols.toString())
-            .addQueryParameter("rows", rows.toString())
-            .apply {
-                val cleanSession = sessionId?.trim().orEmpty()
-                if (cleanSession.isNotEmpty()) {
-                    addQueryParameter("sessionId", cleanSession)
+        val base =
+            httpBaseUrl().toHttpUrlOrNull()
+                ?: throw IllegalArgumentException("Invalid host URL: ${httpBaseUrl()}")
+        val httpUrl =
+            base
+                .newBuilder()
+                .addPathSegment("api")
+                .addPathSegment("tabs")
+                .addPathSegment(tabId)
+                .addPathSegment("pty")
+                .addQueryParameter("afterSeq", afterSeq.coerceAtLeast(0L).toString())
+                .addQueryParameter("cols", cols.toString())
+                .addQueryParameter("rows", rows.toString())
+                .apply {
+                    val cleanSession = sessionId?.trim().orEmpty()
+                    if (cleanSession.isNotEmpty()) {
+                        addQueryParameter("sessionId", cleanSession)
+                    }
                 }
-            }
-            .build()
+                .build()
         return httpUrl.toString().replaceFirst("http://", "ws://")
     }
 
     companion object {
         /**
-         * Parses `agentsterm://connect?...` or `herdr://connect?host=100.x.y.z&port=7501&token=...` pairing URIs.
+         * Parses `agentsterm://connect?...` or `herdr://connect?host=100.x.y.z&port=7501&token=...`
+         * pairing URIs.
          */
         fun parsePairingUri(raw: String): ConnectionConfig? {
             val trimmed = raw.trim()
-            val validPrefix = trimmed.startsWith("herdr://connect?", ignoreCase = true) ||
-                trimmed.startsWith("agentsterm://connect?", ignoreCase = true)
+            val validPrefix =
+                trimmed.startsWith("herdr://connect?", ignoreCase = true) ||
+                    trimmed.startsWith("agentsterm://connect?", ignoreCase = true)
             if (!validPrefix) return null
             val queryIdx = trimmed.indexOf('?')
             if (queryIdx < 0) return null
@@ -185,9 +189,13 @@ fun findUsageForModel(
 ): AgentUsageItem? {
     val trimmed = modelId.trim()
     if (trimmed.isEmpty() || items.isEmpty()) return null
-    items.firstOrNull { item ->
-        item.modelIds.any { it.equals(trimmed, ignoreCase = true) }
-    }?.let { return it }
+    items
+        .firstOrNull { item ->
+            item.modelIds.any { it.equals(trimmed, ignoreCase = true) }
+        }
+        ?.let {
+            return it
+        }
     return items.firstOrNull { item ->
         item.modelPrefixes.any { prefix ->
             prefix.isNotBlank() && trimmed.startsWith(prefix, ignoreCase = true)
@@ -197,7 +205,9 @@ fun findUsageForModel(
 
 sealed class ModelSlashCommand {
     data object OpenPicker : ModelSlashCommand()
+
     data object ResetToDefault : ModelSlashCommand()
+
     data class SetModel(val modelQuery: String) : ModelSlashCommand()
 }
 
@@ -208,9 +218,10 @@ fun parseModelSlashCommand(rawText: String): ModelSlashCommand? {
     if (rest.isNotEmpty() && !rest[0].isWhitespace()) return null
     val arg = rest.trim()
     if (arg.isEmpty()) return ModelSlashCommand.OpenPicker
-    if (arg.equals("default", ignoreCase = true) ||
-        arg.equals("reset", ignoreCase = true) ||
-        arg.equals("auto", ignoreCase = true)
+    if (
+        arg.equals("default", ignoreCase = true) ||
+            arg.equals("reset", ignoreCase = true) ||
+            arg.equals("auto", ignoreCase = true)
     ) {
         return ModelSlashCommand.ResetToDefault
     }
@@ -219,36 +230,48 @@ fun parseModelSlashCommand(rawText: String): ModelSlashCommand? {
 
 fun resolveModelIdFromQuery(query: String, availableModels: List<AgentModelOption>): String {
     val trimmed = query.trim()
-    availableModels.firstOrNull { it.id.equals(trimmed, ignoreCase = true) }?.let { return it.id }
-    availableModels.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it.id }
+    availableModels
+        .firstOrNull { it.id.equals(trimmed, ignoreCase = true) }
+        ?.let {
+            return it.id
+        }
+    availableModels
+        .firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        ?.let {
+            return it.id
+        }
     return trimmed
 }
 
-fun fallbackModelsForAgent(agentType: String): List<AgentModelOption> = when (agentType) {
-    "agy" -> listOf(
-        AgentModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
-        AgentModelOption("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
-        AgentModelOption("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
-        AgentModelOption("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-        AgentModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
-        AgentModelOption("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
-    )
+fun fallbackModelsForAgent(agentType: String): List<AgentModelOption> =
+    when (agentType) {
+        "agy" ->
+            listOf(
+                AgentModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+                AgentModelOption("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+                AgentModelOption("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+                AgentModelOption("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
+                AgentModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+                AgentModelOption("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"),
+            )
 
-    "claude" -> listOf(
-        AgentModelOption("opus", "Opus", "Most capable Claude model alias"),
-        AgentModelOption("sonnet", "Sonnet", "Balanced Claude model alias"),
-        AgentModelOption("haiku", "Haiku", "Fastest Claude model alias"),
-    )
+        "claude" ->
+            listOf(
+                AgentModelOption("opus", "Opus", "Most capable Claude model alias"),
+                AgentModelOption("sonnet", "Sonnet", "Balanced Claude model alias"),
+                AgentModelOption("haiku", "Haiku", "Fastest Claude model alias"),
+            )
 
-    "codex" -> listOf(
-        AgentModelOption("gpt-6.2-sol", "GPT-6.2-Sol"),
-        AgentModelOption("gpt-6.2-astra", "GPT-6.2-Astra"),
-        AgentModelOption("gpt-6.1-terra", "GPT-6.1 Terra"),
-        AgentModelOption("gpt-6-astra", "GPT-6-Astra"),
-    )
+        "codex" ->
+            listOf(
+                AgentModelOption("gpt-6.2-sol", "GPT-6.2-Sol"),
+                AgentModelOption("gpt-6.2-astra", "GPT-6.2-Astra"),
+                AgentModelOption("gpt-6.1-terra", "GPT-6.1 Terra"),
+                AgentModelOption("gpt-6-astra", "GPT-6-Astra"),
+            )
 
-    else -> emptyList()
-}
+        else -> emptyList()
+    }
 
 fun resolveAgentModelCatalog(
     agentType: String,
@@ -275,8 +298,7 @@ fun formatModelChipLabel(
     return availableModels.firstOrNull { it.id == trimmed }?.name ?: trimmed
 }
 
-const val DEFAULT_LIVE_DEBUGGING_DOC_PATH =
-    "~/.agents-term/live-debugging.md"
+const val DEFAULT_LIVE_DEBUGGING_DOC_PATH = "~/.agents-term/live-debugging.md"
 
 const val FULL_ACCESS_SYSTEM_PROMPT_ADDENDUM =
     "When the user asks you to accomplish a task in this tab, once the task is complete " +
@@ -300,9 +322,16 @@ fun resolveDefaultSystemPrompt(
     permissionMode: String = "default",
 ): String {
     if (permissionMode == "full-access") {
-        serverInfo?.defaultSystemPromptFullAccess?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val base = serverInfo?.defaultSystemPrompt?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
+        serverInfo
+            ?.defaultSystemPromptFullAccess
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                return it
+            }
+        val base =
+            serverInfo?.defaultSystemPrompt?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
         return if (base.contains(FULL_ACCESS_SYSTEM_PROMPT_ADDENDUM)) {
             base
         } else {
@@ -409,11 +438,20 @@ data class ServerInfo(
     /** In-place daemon self-update & rollback capabilities; null on older daemons. */
     val selfUpdate: DaemonSelfUpdateInfo? = null,
 ) {
-    val supportsPtyShell: Boolean get() = pty != null
-    val supportsSelfUpdate: Boolean get() = selfUpdate?.supported == true
-    val supportsArtifacts: Boolean get() = artifacts != null
-    val supportsSkills: Boolean get() = skills != null
-    val supportsGistPublish: Boolean get() = artifacts?.gistPublishAvailable == true
+    val supportsPtyShell: Boolean
+        get() = pty != null
+
+    val supportsSelfUpdate: Boolean
+        get() = selfUpdate?.supported == true
+
+    val supportsArtifacts: Boolean
+        get() = artifacts != null
+
+    val supportsSkills: Boolean
+        get() = skills != null
+
+    val supportsGistPublish: Boolean
+        get() = artifacts?.gistPublishAvailable == true
 }
 
 @JsonClass(generateAdapter = true)
@@ -427,7 +465,9 @@ data class SkillCapabilities(
     }
 }
 
-/** Outgoing skill payload sent on `POST /api/tabs/:id/messages` and `POST /api/tabs/:id/interrupt`. */
+/**
+ * Outgoing skill payload sent on `POST /api/tabs/:id/messages` and `POST /api/tabs/:id/interrupt`.
+ */
 @JsonClass(generateAdapter = true)
 data class MessageSkillPayload(
     val id: String,
@@ -567,7 +607,10 @@ data class TabRecord(
     val permissionMode: String = "full-access",
     val model: String? = null,
     val systemPrompt: String? = null,
-    /** Shell tab mode (`"command"` or `"pty"`). Null/absent means `"command"` for backward compatibility. */
+    /**
+     * Shell tab mode (`"command"` or `"pty"`). Null/absent means `"command"` for backward
+     * compatibility.
+     */
     val shellMode: String? = null,
     val status: String = "idle",
     val statusDetail: String? = null,
@@ -590,14 +633,15 @@ data class TabRecord(
         get() = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
 
     val agentLabel: String
-        get() = when {
-            isPtyShell -> "Terminal"
-            agent == "agy" -> "Antigravity"
-            agent == "claude" -> "Claude"
-            agent == "codex" -> "Codex"
-            agent == "shell" -> "Shell"
-            else -> agent
-        }
+        get() =
+            when {
+                isPtyShell -> "Terminal"
+                agent == "agy" -> "Antigravity"
+                agent == "claude" -> "Claude"
+                agent == "codex" -> "Codex"
+                agent == "shell" -> "Shell"
+                else -> agent
+            }
 }
 
 @JsonClass(generateAdapter = true)
@@ -744,10 +788,11 @@ fun resolvePreferredNewTabCwd(
     lastCwd: String?,
     activeTabCwd: String?,
     homeCwd: String?,
-): String = lastCwd?.trim()?.takeIf { it.isNotEmpty() }
-    ?: activeTabCwd?.trim()?.takeIf { it.isNotEmpty() }
-    ?: homeCwd?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "/home"
+): String =
+    lastCwd?.trim()?.takeIf { it.isNotEmpty() }
+        ?: activeTabCwd?.trim()?.takeIf { it.isNotEmpty() }
+        ?: homeCwd?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "/home"
 
 @JsonClass(generateAdapter = true)
 data class CreateTabRequest(
@@ -921,8 +966,15 @@ private class WorkDoneTokenScanner(private val text: String) {
     }
 
     private fun tryConsumeDoneToken(): Boolean {
-        if (text[pos] != '<' ||
-            !text.regionMatches(pos, WORK_DONE_TOKEN, 0, WORK_DONE_TOKEN.length, ignoreCase = true)
+        if (
+            text[pos] != '<' ||
+                !text.regionMatches(
+                    pos,
+                    WORK_DONE_TOKEN,
+                    0,
+                    WORK_DONE_TOKEN.length,
+                    ignoreCase = true,
+                )
         ) {
             return false
         }

@@ -88,8 +88,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Inline Artifact Card rendered inside chat messages for HTML artifacts created in a tab.
- * Shows title, size, optional Gist badge, and Open & Share actions.
+ * Inline Artifact Card rendered inside chat messages for HTML artifacts created in a tab. Shows
+ * title, size, optional Gist badge, and Open & Share actions.
  */
 @Composable
 internal fun HtmlArtifactCard(
@@ -105,16 +105,15 @@ internal fun HtmlArtifactCard(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(themedCorner(14.dp))
-            .clickable(onClick = onOpen)
-            .testTag("artifact_card_${artifact.id}"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(themedCorner(14.dp))
+                .clickable(onClick = onOpen)
+                .testTag("artifact_card_${artifact.id}"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -141,7 +140,8 @@ internal fun HtmlArtifactCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = artifact.title.ifBlank { stringResource(R.string.artifact_type_html) },
+                        text =
+                            artifact.title.ifBlank { stringResource(R.string.artifact_type_html) },
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -164,7 +164,8 @@ internal fun HtmlArtifactCard(
                             Surface(
                                 shape = themedCorner(6.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.testTag("artifact_card_gist_badge_${artifact.id}"),
+                                modifier =
+                                    Modifier.testTag("artifact_card_gist_badge_${artifact.id}"),
                             ) {
                                 Text(
                                     text = stringResource(R.string.artifact_badge_gist),
@@ -185,9 +186,7 @@ internal fun HtmlArtifactCard(
                 ThemedButton(
                     onClick = onOpen,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("artifact_open_button_${artifact.id}"),
+                    modifier = Modifier.weight(1f).testTag("artifact_open_button_${artifact.id}"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
@@ -200,9 +199,7 @@ internal fun HtmlArtifactCard(
                 ThemedOutlinedButton(
                     onClick = onShare,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("artifact_share_button_${artifact.id}"),
+                    modifier = Modifier.weight(1f).testTag("artifact_share_button_${artifact.id}"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
@@ -219,14 +216,16 @@ internal fun HtmlArtifactCard(
 
 private sealed interface ArtifactContentLoadState {
     data object Loading : ArtifactContentLoadState
+
     data class Loaded(val html: String) : ArtifactContentLoadState
+
     data class Error(val message: String) : ArtifactContentLoadState
 }
 
 /**
- * Fullscreen sandboxed WebView preview for an HTML artifact.
- * HTML is downloaded through the authenticated OkHttp client and injected into an isolated
- * opaque-origin WebView with zero JS bridges and strict request/navigation filtering.
+ * Fullscreen sandboxed WebView preview for an HTML artifact. HTML is downloaded through the
+ * authenticated OkHttp client and injected into an isolated opaque-origin WebView with zero JS
+ * bridges and strict request/navigation filtering.
  */
 @Composable
 internal fun HtmlArtifactViewerDialog(
@@ -242,32 +241,37 @@ internal fun HtmlArtifactViewerDialog(
     val defaultLoadError = stringResource(R.string.artifact_load_error)
     var loadAttempt by remember(artifact.id) { mutableIntStateOf(0) }
     var reloadGeneration by remember(artifact.id) { mutableIntStateOf(0) }
-    var contentState by remember(artifact.id) { mutableStateOf<ArtifactContentLoadState>(ArtifactContentLoadState.Loading) }
+    var contentState by
+        remember(artifact.id) {
+            mutableStateOf<ArtifactContentLoadState>(ArtifactContentLoadState.Loading)
+        }
 
     // The hash is a key so an open viewer reloads when the agent replaces the artifact's HTML.
     LaunchedEffect(artifact.id, artifact.sha256, loadAttempt) {
         contentState = ArtifactContentLoadState.Loading
         val result = loadHtml()
-        contentState = result.fold(
-            onSuccess = { ArtifactContentLoadState.Loaded(it) },
-            onFailure = { ArtifactContentLoadState.Error(it.message ?: defaultLoadError) },
-        )
+        contentState =
+            result.fold(
+                onSuccess = { ArtifactContentLoadState.Loaded(it) },
+                onFailure = { ArtifactContentLoadState.Error(it.message ?: defaultLoadError) },
+            )
     }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .testTag("artifact_viewer_dialog"),
+            modifier =
+                Modifier.fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .testTag("artifact_viewer_dialog"),
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -275,9 +279,7 @@ internal fun HtmlArtifactViewerDialog(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(
@@ -290,12 +292,13 @@ internal fun HtmlArtifactViewerDialog(
                         )
                     }
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                     ) {
                         Text(
-                            text = artifact.title.ifBlank { stringResource(R.string.artifact_type_html) },
+                            text =
+                                artifact.title.ifBlank {
+                                    stringResource(R.string.artifact_type_html)
+                                },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -338,9 +341,7 @@ internal fun HtmlArtifactViewerDialog(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 when (val current = contentState) {
@@ -363,9 +364,7 @@ internal fun HtmlArtifactViewerDialog(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .padding(24.dp)
-                                .testTag("artifact_viewer_error"),
+                            modifier = Modifier.padding(24.dp).testTag("artifact_viewer_error"),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
@@ -431,10 +430,11 @@ private fun SandboxedArtifactWebView(
                 // Without explicit MATCH_PARENT params AndroidView adds the WebView as
                 // wrap-content. WebView then lays the page out for auto-sizing, where percentage
                 // heights resolve to zero and a `height: 100%` page renders blank.
-                view.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
+                view.layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
                 ArtifactWebViewPolicy.configureSandboxedWebView(
                     webView = view,
                     daemonHost = daemonHost,
@@ -503,7 +503,8 @@ internal fun HtmlArtifactShareSheetContent(
     val scope = rememberCoroutineScope()
 
     fun copyToClipboard(label: String, text: String) {
-        context.getSystemService(ClipboardManager::class.java)
+        context
+            .getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
@@ -516,7 +517,10 @@ internal fun HtmlArtifactShareSheetContent(
     val gistPublishedMsg = stringResource(R.string.artifact_gist_published_snackbar)
 
     var loadAttempt by remember(artifact.id) { mutableIntStateOf(0) }
-    var contentState by remember(artifact.id) { mutableStateOf<ArtifactContentLoadState>(ArtifactContentLoadState.Loading) }
+    var contentState by
+        remember(artifact.id) {
+            mutableStateOf<ArtifactContentLoadState>(ArtifactContentLoadState.Loading)
+        }
     var encodedLink by remember(artifact.id) { mutableStateOf<EncodedArtifactLink?>(null) }
     var currentArtifact by remember(artifact.id) { mutableStateOf(artifact) }
     var isPublishingGist by remember(artifact.id) { mutableStateOf(false) }
@@ -534,9 +538,10 @@ internal fun HtmlArtifactShareSheetContent(
         val result = loadHtml()
         result.fold(
             onSuccess = { html ->
-                val encoded = withContext(encodeDispatcher) {
-                    HtmlArtifactCodec.encodeUrlHashLink(html)
-                }
+                val encoded =
+                    withContext(encodeDispatcher) {
+                        HtmlArtifactCodec.encodeUrlHashLink(html)
+                    }
                 encodedLink = encoded
                 contentState = ArtifactContentLoadState.Loaded(html)
             },
@@ -546,20 +551,23 @@ internal fun HtmlArtifactShareSheetContent(
         )
     }
 
-    val artifactTitle = currentArtifact.title.ifBlank { stringResource(R.string.artifact_type_html) }
-    val sizeLabel = remember(currentArtifact.bytes) { HtmlArtifactCodec.formatByteSize(currentArtifact.bytes) }
-    val gistViewerUrl = remember(currentArtifact.gistId) {
-        currentArtifact.gistId?.let { HtmlArtifactCodec.buildGistViewerUrl(it) }
-    }
+    val artifactTitle =
+        currentArtifact.title.ifBlank { stringResource(R.string.artifact_type_html) }
+    val sizeLabel =
+        remember(currentArtifact.bytes) { HtmlArtifactCodec.formatByteSize(currentArtifact.bytes) }
+    val gistViewerUrl =
+        remember(currentArtifact.gistId) {
+            currentArtifact.gistId?.let { HtmlArtifactCodec.buildGistViewerUrl(it) }
+        }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp)
-            .testTag("artifact_share_sheet"),
+        modifier =
+            Modifier.fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .testTag("artifact_share_sheet"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -580,10 +588,10 @@ internal fun HtmlArtifactShareSheetContent(
         when (val state = contentState) {
             ArtifactContentLoadState.Loading -> {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp)
-                        .testTag("artifact_share_loading"),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(vertical = 24.dp)
+                            .testTag("artifact_share_loading"),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator()
@@ -595,9 +603,7 @@ internal fun HtmlArtifactShareSheetContent(
                     shape = themedCorner(14.dp),
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                     border = BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("artifact_share_error"),
+                    modifier = Modifier.fillMaxWidth().testTag("artifact_share_error"),
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -626,10 +632,16 @@ internal fun HtmlArtifactShareSheetContent(
                         },
                         onShareLink = {
                             runCatching {
-                                shareArtifactLink(context, link.url, artifactTitle, shareLinkChooserTitle)
-                            }.onFailure {
-                                onShowMessage(openUrlErrorMsg)
+                                shareArtifactLink(
+                                    context,
+                                    link.url,
+                                    artifactTitle,
+                                    shareLinkChooserTitle,
+                                )
                             }
+                                .onFailure {
+                                    onShowMessage(openUrlErrorMsg)
+                                }
                         },
                     )
                 }
@@ -637,11 +649,12 @@ internal fun HtmlArtifactShareSheetContent(
                 HtmlFileShareSection(
                     onShareFile = {
                         scope.launch {
-                            val exportResult = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    exportHtmlArtifactFile(context, currentArtifact, state.html)
+                            val exportResult =
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        exportHtmlArtifactFile(context, currentArtifact, state.html)
+                                    }
                                 }
-                            }
                             exportResult.fold(
                                 onSuccess = { file ->
                                     try {
@@ -697,12 +710,16 @@ internal fun HtmlArtifactShareSheetContent(
                 onShareViewerLink = { url ->
                     runCatching {
                         shareArtifactLink(context, url, artifactTitle, shareLinkChooserTitle)
-                    }.onFailure {
-                        onShowMessage(openUrlErrorMsg)
                     }
+                        .onFailure {
+                            onShowMessage(openUrlErrorMsg)
+                        }
                 },
                 onOpenGitHubGist = { url ->
-                    if (!ArtifactWebViewPolicy.isSafeGitHubGistUrl(url) || !openExternalUrl(context, url)) {
+                    if (
+                        !ArtifactWebViewPolicy.isSafeGitHubGistUrl(url) ||
+                            !openExternalUrl(context, url)
+                    ) {
                         onShowMessage(openUrlErrorMsg)
                     }
                 },
@@ -717,21 +734,18 @@ private fun UrlHashShareSection(
     onCopyLink: () -> Unit,
     onShareLink: () -> Unit,
 ) {
-    val urlSizeLabel = remember(link.urlChars) {
-        HtmlArtifactCodec.formatByteSize(link.urlChars.toLong())
-    }
+    val urlSizeLabel =
+        remember(link.urlChars) {
+            HtmlArtifactCodec.formatByteSize(link.urlChars.toLong())
+        }
     Surface(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("artifact_share_link_section"),
+        modifier = Modifier.fillMaxWidth().testTag("artifact_share_link_section"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -768,9 +782,8 @@ private fun UrlHashShareSection(
                     shape = themedCorner(10.dp),
                     color = AppTheme.colors.danger.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("artifact_share_link_too_large_warning"),
+                    modifier =
+                        Modifier.fillMaxWidth().testTag("artifact_share_link_too_large_warning"),
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
@@ -784,7 +797,11 @@ private fun UrlHashShareSection(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = stringResource(R.string.artifact_share_link_too_large_warning, urlSizeLabel),
+                            text =
+                                stringResource(
+                                    R.string.artifact_share_link_too_large_warning,
+                                    urlSizeLabel,
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -795,9 +812,7 @@ private fun UrlHashShareSection(
                     shape = themedCorner(10.dp),
                     color = AppTheme.colors.warning.copy(alpha = 0.16f),
                     border = BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("artifact_share_link_long_warning"),
+                    modifier = Modifier.fillMaxWidth().testTag("artifact_share_link_long_warning"),
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
@@ -811,7 +826,11 @@ private fun UrlHashShareSection(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = stringResource(R.string.artifact_share_link_long_warning, urlSizeLabel),
+                            text =
+                                stringResource(
+                                    R.string.artifact_share_link_long_warning,
+                                    urlSizeLabel,
+                                ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -826,9 +845,7 @@ private fun UrlHashShareSection(
                 ThemedButton(
                     onClick = onCopyLink,
                     enabled = !link.exceedsRecommendedLimit,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("artifact_share_copy_link_button"),
+                    modifier = Modifier.weight(1f).testTag("artifact_share_copy_link_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
@@ -841,9 +858,7 @@ private fun UrlHashShareSection(
                 ThemedOutlinedButton(
                     onClick = onShareLink,
                     enabled = !link.exceedsRecommendedLimit,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("artifact_share_send_link_button"),
+                    modifier = Modifier.weight(1f).testTag("artifact_share_send_link_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
@@ -866,14 +881,10 @@ private fun HtmlFileShareSection(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("artifact_share_file_section"),
+        modifier = Modifier.fillMaxWidth().testTag("artifact_share_file_section"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -899,9 +910,7 @@ private fun HtmlFileShareSection(
             )
             ThemedOutlinedButton(
                 onClick = onShareFile,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("artifact_share_file_button"),
+                modifier = Modifier.fillMaxWidth().testTag("artifact_share_file_button"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Share,
@@ -930,14 +939,10 @@ private fun SecretGistShareSection(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("artifact_share_gist_section"),
+        modifier = Modifier.fillMaxWidth().testTag("artifact_share_gist_section"),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -974,9 +979,9 @@ private fun SecretGistShareSection(
                         fontFamily = MonoFontFamily,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .testTag("artifact_share_gist_viewer_url"),
+                        modifier =
+                            Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("artifact_share_gist_viewer_url"),
                     )
                 }
                 Row(
@@ -985,9 +990,7 @@ private fun SecretGistShareSection(
                 ) {
                     ThemedButton(
                         onClick = { onCopyViewerLink(gistViewerUrl) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("artifact_share_gist_copy_button"),
+                        modifier = Modifier.weight(1f).testTag("artifact_share_gist_copy_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
@@ -999,9 +1002,7 @@ private fun SecretGistShareSection(
                     }
                     ThemedOutlinedButton(
                         onClick = { onShareViewerLink(gistViewerUrl) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("artifact_share_gist_share_button"),
+                        modifier = Modifier.weight(1f).testTag("artifact_share_gist_share_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Share,
@@ -1012,7 +1013,10 @@ private fun SecretGistShareSection(
                         Text(stringResource(R.string.artifact_action_share_link))
                     }
                 }
-                if (ArtifactWebViewPolicy.isSafeGitHubGistUrl(gistGitHubUrl) && gistGitHubUrl != null) {
+                if (
+                    ArtifactWebViewPolicy.isSafeGitHubGistUrl(gistGitHubUrl) &&
+                        gistGitHubUrl != null
+                ) {
                     ThemedTextButton(
                         onClick = { onOpenGitHubGist(gistGitHubUrl) },
                         modifier = Modifier.testTag("artifact_share_gist_github_button"),
@@ -1043,9 +1047,8 @@ private fun SecretGistShareSection(
                 ThemedButton(
                     onClick = onPublish,
                     enabled = !isPublishing,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("artifact_share_gist_publish_button"),
+                    modifier =
+                        Modifier.fillMaxWidth().testTag("artifact_share_gist_publish_button"),
                 ) {
                     if (isPublishing) {
                         CircularProgressIndicator(

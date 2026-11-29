@@ -11,6 +11,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -25,7 +26,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.io.IOException
 
 /** The wire format of image attachments, in both directions and against older daemons. */
 class AttachmentApiTest {
@@ -37,7 +37,8 @@ class AttachmentApiTest {
     @Before
     fun setUp() {
         server.start()
-        config = ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
+        config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "secret-token")
     }
 
     @After
@@ -48,9 +49,10 @@ class AttachmentApiTest {
     @Test
     fun uploadPostsTheRawImageAndReturnsItsId() = runBlocking {
         server.enqueue(
-            MockResponse().setBody(
-                """{"attachment":{"id":"att_1f","name":"att_1f.png","mimeType":"image/png","bytes":4,"path":"/vm/att_1f.png"}}""",
-            ),
+            MockResponse()
+                .setBody(
+                    """{"attachment":{"id":"att_1f","name":"att_1f.png","mimeType":"image/png","bytes":4,"path":"/vm/att_1f.png"}}""",
+                ),
         )
         val bytes = byteArrayOf(1, 2, 3, 4)
 
@@ -68,11 +70,16 @@ class AttachmentApiTest {
 
     @Test
     fun uploadSurfacesTheDaemonsReasonWhenAnImageIsRefused() {
-        server.enqueue(MockResponse().setResponseCode(413).setBody("""{"error":"Images can be at most 8 MB"}"""))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(413)
+                .setBody("""{"error":"Images can be at most 8 MB"}"""),
+        )
 
-        val err = assertThrows(IOException::class.java) {
-            runBlocking { api.uploadAttachment(config, "tab_9", ByteArray(8), "image/jpeg") }
-        }
+        val err =
+            assertThrows(IOException::class.java) {
+                runBlocking { api.uploadAttachment(config, "tab_9", ByteArray(8), "image/jpeg") }
+            }
         assertEquals("Images can be at most 8 MB", err.message)
     }
 
@@ -91,14 +98,23 @@ class AttachmentApiTest {
             decodeAgentsTermJson<SendMessageRequest>(withImages.body.readUtf8()),
         )
         val textOnly = server.takeRequest().body.readUtf8()
-        assertFalse("A plain message looks exactly as it did before attachments: $textOnly", "attachments" in textOnly)
+        assertFalse(
+            "A plain message looks exactly as it did before attachments: $textOnly",
+            "attachments" in textOnly,
+        )
     }
 
     @Test
     fun interruptCarriesTheImagesOfTheMessageBeingSentNow() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
 
-        api.interruptTab(config, "tab_9", processQueue = true, text = null, attachmentIds = listOf("att_7"))
+        api.interruptTab(
+            config,
+            "tab_9",
+            processQueue = true,
+            text = null,
+            attachmentIds = listOf("att_7"),
+        )
 
         val body = server.takeRequest().body.readUtf8()
         assertTrue(body, """"attachments":["att_7"]""" in body)
@@ -108,8 +124,12 @@ class AttachmentApiTest {
     @Test
     fun downloadReturnsTheImageBytesAndFailsOnAMissingImage() {
         val bytes = ByteArray(2048) { (it % 251).toByte() }
-        server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes)))
-        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"Attachment not found"}"""))
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes)),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(404).setBody("""{"error":"Attachment not found"}"""),
+        )
 
         val downloaded = runBlocking { api.downloadAttachment(config, "tab_9", "att_1") }
         assertArrayEquals(bytes, downloaded)
@@ -128,7 +148,9 @@ class AttachmentApiTest {
         val bytes = ByteArray(1024) { (it % 199).toByte() }
         val fastTimeoutApi = AgentsTermApiClient(attachmentReadTimeoutMs = 200L)
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes)))
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(bytes)),
+        )
 
         val downloaded = fastTimeoutApi.downloadAttachment(config, "tab_9", "att_retry")
 
@@ -143,17 +165,24 @@ class AttachmentApiTest {
 
     @Test
     fun messagesAndQueuedMessagesCarryTheirImages() {
-        val message = decodeAgentsTermJson<ChatMessage>(
-            """{"id":"m1","tabId":"t1","role":"user","text":"","attachments":[{"id":"att_1","mimeType":"image/jpeg","bytes":12}]}""",
-        )
+        val message =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m1","tabId":"t1","role":"user","text":"","attachments":[{"id":"att_1","mimeType":"image/jpeg","bytes":12}]}""",
+            )
         assertEquals(listOf("att_1"), message.attachments.map { it.id })
         assertEquals("image/jpeg", message.attachments.single().mimeType)
 
-        val queued = decodeAgentsTermJson<QueuedMessage>("""{"id":"q1","text":"","attachments":[{"id":"att_2"}]}""")
+        val queued =
+            decodeAgentsTermJson<QueuedMessage>(
+                """{"id":"q1","text":"","attachments":[{"id":"att_2"}]}""",
+            )
         assertEquals("att_2", queued.attachments.single().id)
 
         // History written before attachments existed still loads.
-        val old = decodeAgentsTermJson<ChatMessage>("""{"id":"m0","tabId":"t1","role":"user","text":"hi"}""")
+        val old =
+            decodeAgentsTermJson<ChatMessage>(
+                """{"id":"m0","tabId":"t1","role":"user","text":"hi"}""",
+            )
         assertTrue(old.attachments.isEmpty())
         assertEquals(old, decodeAgentsTermJson<ChatMessage>(encodeAgentsTermJson(old)))
     }
@@ -162,17 +191,28 @@ class AttachmentApiTest {
     fun attachingIsOfferedOnlyWhenTheDaemonSupportsItAndTheTabRunsAnAgent() {
         val agentTab = TabRecord(id = "t1", title = "Claude", agent = "claude", cwd = "/home")
         val shellTab = agentTab.copy(id = "t2", agent = "shell")
-        val newDaemon = decodeAgentsTermJson<ServerInfo>(
-            """{"version":"0.3.0","attachments":{"maxBytes":8388608,"maxPerMessage":8,"mimeTypes":["image/png"]}}""",
-        )
+        val newDaemon =
+            decodeAgentsTermJson<ServerInfo>(
+                """{"version":"0.3.0","attachments":{"maxBytes":8388608,"maxPerMessage":8,"mimeTypes":["image/png"]}}""",
+            )
         val oldDaemon = decodeAgentsTermJson<ServerInfo>("""{"version":"0.3.0"}""")
 
         assertEquals(
-            AttachmentLimits(maxBytes = 8_388_608, maxPerMessage = 8, mimeTypes = listOf("image/png")),
+            AttachmentLimits(
+                maxBytes = 8_388_608,
+                maxPerMessage = 8,
+                mimeTypes = listOf("image/png"),
+            ),
             attachmentLimitsForTab(newDaemon, agentTab),
         )
-        assertNull("Shell tabs run commands and take no images", attachmentLimitsForTab(newDaemon, shellTab))
-        assertNull("An older daemon cannot store images", attachmentLimitsForTab(oldDaemon, agentTab))
+        assertNull(
+            "Shell tabs run commands and take no images",
+            attachmentLimitsForTab(newDaemon, shellTab),
+        )
+        assertNull(
+            "An older daemon cannot store images",
+            attachmentLimitsForTab(oldDaemon, agentTab),
+        )
         assertNull(attachmentLimitsForTab(null, agentTab))
         assertNull(attachmentLimitsForTab(newDaemon, null))
     }

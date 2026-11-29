@@ -1,15 +1,15 @@
 package com.appevol.agentsterm.data
 
 import com.appevol.agentsterm.BuildConfig
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 
 const val APP_RELEASES_BASE_URL = "https://github.com/AppEvol/agents-term/releases"
 const val APP_LATEST_RELEASE_URL = "$APP_RELEASES_BASE_URL/latest"
@@ -77,8 +77,8 @@ fun parseAppVersion(raw: String): AppVersion? {
 }
 
 /**
- * True for unversioned local builds (`versionName="0.3"`, `versionCode=1`), which should not
- * nag developers with automatic update reminders.
+ * True for unversioned local builds (`versionName="0.3"`, `versionCode=1`), which should not nag
+ * developers with automatic update reminders.
  */
 fun isLocalDevAppVersion(
     versionName: String = BuildConfig.VERSION_NAME,
@@ -94,8 +94,8 @@ fun formatInstalledAppVersionLabel(versionName: String = BuildConfig.VERSION_NAM
 }
 
 /**
- * Returns true when [latestRelease] is strictly newer than the installed app version.
- * Unversioned local dev builds return false.
+ * Returns true when [latestRelease] is strictly newer than the installed app version. Unversioned
+ * local dev builds return false.
  */
 fun isNewerReleaseAvailable(
     latestRelease: AppReleaseInfo,
@@ -104,11 +104,12 @@ fun isNewerReleaseAvailable(
 ): Boolean {
     if (isLocalDevAppVersion(currentVersionName, currentVersionCode)) return false
     val parsed = parseAppVersion(currentVersionName) ?: return false
-    val effectiveCurrent = if (parsed.hasReleaseBuildNumber) {
-        parsed
-    } else {
-        parsed.copy(patch = currentVersionCode)
-    }
+    val effectiveCurrent =
+        if (parsed.hasReleaseBuildNumber) {
+            parsed
+        } else {
+            parsed.copy(patch = currentVersionCode)
+        }
     return latestRelease.version > effectiveCurrent
 }
 
@@ -116,12 +117,18 @@ fun parseReleaseTagFromLocation(location: String): String? {
     val trimmed = location.trim()
     val idx = trimmed.indexOf(RELEASES_TAG_SEGMENT)
     if (idx < 0) return null
-    val afterSegment = trimmed.substring(idx + RELEASES_TAG_SEGMENT.length)
-        .substringBefore('?')
-        .substringBefore('#')
-        .trimEnd('/')
-        .trim()
-    if (afterSegment.isEmpty() || afterSegment.contains('/') || afterSegment.equals("latest", ignoreCase = true)) {
+    val afterSegment =
+        trimmed
+            .substring(idx + RELEASES_TAG_SEGMENT.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trimEnd('/')
+            .trim()
+    if (
+        afterSegment.isEmpty() ||
+            afterSegment.contains('/') ||
+            afterSegment.equals("latest", ignoreCase = true)
+    ) {
         return null
     }
     return afterSegment
@@ -139,7 +146,8 @@ fun appReleaseInfoFromTag(
     return AppReleaseInfo(
         tagName = cleanTag,
         version = parsed,
-        releasePageUrl = releasePageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: "$base/tag/$cleanTag",
+        releasePageUrl =
+            releasePageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: "$base/tag/$cleanTag",
         apkDownloadUrl = "$base/download/$cleanTag/$APP_APK_FILENAME",
     )
 }
@@ -159,43 +167,45 @@ class GitHubAppReleaseFetcher(
     private val debugRecorder: DebugRecorder? = null,
     private val userAgent: String = "AgentsTerm/${BuildConfig.VERSION_NAME}",
 ) : AppReleaseFetcher {
-    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> = suspendCancellableCoroutine { cont ->
-        val request = Request.Builder()
-            .url(latestReleaseUrl)
-            .head()
-            .header("User-Agent", userAgent)
-            .build()
-        val call = client.newCall(request)
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(
-            object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (call.isCanceled() || !cont.isActive) return
-                    debugRecorder?.record(
-                        category = "update",
-                        event = "app_release_check_failed",
-                        detail = e.message ?: "I/O error checking latest app release",
-                    )
-                    if (cont.isActive) cont.resume(Result.failure(e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        val result = response.use { parseReleaseResponse(it) }
-                        if (cont.isActive) cont.resume(result)
-                    } catch (err: IOException) {
+    override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> =
+        suspendCancellableCoroutine { cont ->
+            val request =
+                Request.Builder()
+                    .url(latestReleaseUrl)
+                    .head()
+                    .header("User-Agent", userAgent)
+                    .build()
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
                         if (call.isCanceled() || !cont.isActive) return
                         debugRecorder?.record(
                             category = "update",
                             event = "app_release_check_failed",
-                            detail = err.message ?: "I/O error checking latest app release",
+                            detail = e.message ?: "I/O error checking latest app release",
                         )
-                        if (cont.isActive) cont.resume(Result.failure(err))
+                        if (cont.isActive) cont.resume(Result.failure(e))
                     }
-                }
-            },
-        )
-    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val result = response.use { parseReleaseResponse(it) }
+                            if (cont.isActive) cont.resume(result)
+                        } catch (err: IOException) {
+                            if (call.isCanceled() || !cont.isActive) return
+                            debugRecorder?.record(
+                                category = "update",
+                                event = "app_release_check_failed",
+                                detail = err.message ?: "I/O error checking latest app release",
+                            )
+                            if (cont.isActive) cont.resume(Result.failure(err))
+                        }
+                    }
+                },
+            )
+        }
 
     private fun parseReleaseResponse(response: Response): Result<AppReleaseInfo> {
         val location = response.header("Location")?.trim().orEmpty()
@@ -204,18 +214,21 @@ class GitHubAppReleaseFetcher(
                 IOException("Unexpected release lookup status HTTP ${response.code}"),
             )
         }
-        val tag = parseReleaseTagFromLocation(location)
-            ?: return Result.failure(
-                IOException("Release redirect did not contain a valid tag: $location"),
-            )
+        val tag =
+            parseReleaseTagFromLocation(location)
+                ?: return Result.failure(
+                    IOException("Release redirect did not contain a valid tag: $location"),
+                )
         val resolvedPageUrl = response.request.url.resolve(location)?.toString()
-        val info = appReleaseInfoFromTag(
-            tagName = tag,
-            releasesBaseUrl = releasesBaseUrl,
-            releasePageUrl = resolvedPageUrl,
-        ) ?: return Result.failure(
-            IOException("Unrecognized release tag format: $tag"),
-        )
+        val info =
+            appReleaseInfoFromTag(
+                tagName = tag,
+                releasesBaseUrl = releasesBaseUrl,
+                releasePageUrl = resolvedPageUrl,
+            )
+                ?: return Result.failure(
+                    IOException("Unrecognized release tag format: $tag"),
+                )
         debugRecorder?.record(
             category = "update",
             event = "app_release_checked",
@@ -225,12 +238,13 @@ class GitHubAppReleaseFetcher(
     }
 
     companion object {
-        fun defaultClient(baseClient: OkHttpClient? = null): OkHttpClient = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
-            .connectTimeout(RELEASE_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(RELEASE_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .pingInterval(0, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        fun defaultClient(baseClient: OkHttpClient? = null): OkHttpClient =
+            (baseClient?.newBuilder() ?: OkHttpClient.Builder())
+                .connectTimeout(RELEASE_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(RELEASE_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .pingInterval(0, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
     }
 }

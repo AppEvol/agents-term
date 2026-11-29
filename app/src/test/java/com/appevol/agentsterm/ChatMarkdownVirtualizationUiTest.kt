@@ -54,7 +54,11 @@ import org.robolectric.annotation.Implements
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w411dp-h915dp", shadows = [ChatMarkdownVirtualizationUiTest.NoMagnifier::class])
+@Config(
+    sdk = [36],
+    qualifiers = "w411dp-h915dp",
+    shadows = [ChatMarkdownVirtualizationUiTest.NoMagnifier::class],
+)
 class ChatMarkdownVirtualizationUiTest {
 
     @Implements(Magnifier::class)
@@ -64,16 +68,15 @@ class ChatMarkdownVirtualizationUiTest {
         @Implementation
         fun show(sourceX: Float, sourceY: Float, magnifierX: Float, magnifierY: Float) = Unit
 
-        @Implementation
-        fun dismiss() = Unit
+        @Implementation fun dismiss() = Unit
 
-        @Implementation
-        fun update() = Unit
+        @Implementation fun update() = Unit
     }
 
     private class FakeClipboard(private val real: Clipboard) : Clipboard {
         var copied: String? = null
-        override val nativeClipboard get() = real.nativeClipboard
+        override val nativeClipboard
+            get() = real.nativeClipboard
 
         override suspend fun getClipEntry(): ClipEntry? = null
 
@@ -88,20 +91,23 @@ class ChatMarkdownVirtualizationUiTest {
 
         fun action(key: Any): (() -> Unit)? {
             val activeSession = session ?: return null
-            val item = dataProvider?.data()?.components
-                ?.filterIsInstance<TextContextMenuItem>()
-                ?.firstOrNull { it.key == key }
-                ?: return null
+            val item =
+                dataProvider
+                    ?.data()
+                    ?.components
+                    ?.filterIsInstance<TextContextMenuItem>()
+                    ?.firstOrNull { it.key == key } ?: return null
             return { item.onClick.invoke(activeSession) }
         }
 
         override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
             val closed = CompletableDeferred<Unit>()
-            val activeSession = object : TextContextMenuSession {
-                override fun close() {
-                    closed.complete(Unit)
+            val activeSession =
+                object : TextContextMenuSession {
+                    override fun close() {
+                        closed.complete(Unit)
+                    }
                 }
-            }
             this.dataProvider = dataProvider
             this.session = activeSession
             try {
@@ -115,27 +121,40 @@ class ChatMarkdownVirtualizationUiTest {
         }
     }
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val testTab = TabRecord(
-        id = "tab_virt",
-        title = "Antigravity · agents-term",
-        agent = "agy",
-        cwd = "/home/ned/projects/agents-term",
-        status = "idle",
-    )
+    private val testTab =
+        TabRecord(
+            id = "tab_virt",
+            title = "Antigravity · agents-term",
+            agent = "agy",
+            cwd = "/home/ned/projects/agents-term",
+            status = "idle",
+        )
 
     @Test
     fun singleLongAssistantReplyVirtualizesOffscreenMarkdownBlocks() {
-        val longReply = (1..40).joinToString("\n\n") { idx ->
-            val tag = "BLOCK_${idx.toString().padStart(2, '0')}"
-            "$tag: Paragraph spanning multiple lines on mobile."
-        }
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "Explain every step"),
-            ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = longReply, status = "complete"),
-        )
+        val longReply =
+            (1..40).joinToString("\n\n") { idx ->
+                val tag = "BLOCK_${idx.toString().padStart(2, '0')}"
+                "$tag: Paragraph spanning multiple lines on mobile."
+            }
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "u1",
+                    tabId = testTab.id,
+                    role = "user",
+                    text = "Explain every step",
+                ),
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text = longReply,
+                    status = "complete",
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -149,11 +168,15 @@ class ChatMarkdownVirtualizationUiTest {
         }
         composeRule.waitForIdle()
 
-        // Viewport is pinned to the bottom: last block is visible, first block is virtualized offscreen.
+        // Viewport is pinned to the bottom: last block is visible, first block is virtualized
+        // offscreen.
         composeRule.onNodeWithText("BLOCK_40", substring = true).assertIsDisplayed()
         assertTrue(
             "Expected top block of a 40-block single message to stay uncomposed while scrolled to bottom",
-            composeRule.onAllNodesWithText("BLOCK_01", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("BLOCK_01", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
 
         // Scroll all the way up to the top of the same single message.
@@ -168,20 +191,36 @@ class ChatMarkdownVirtualizationUiTest {
         composeRule.onNodeWithText("BLOCK_01", substring = true).assertIsDisplayed()
         assertTrue(
             "Expected bottom block to be recycled offscreen after scrolling to the top",
-            composeRule.onAllNodesWithText("BLOCK_40", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("BLOCK_40", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
     }
 
     @Test
     fun largeMessageParsesOffUiThreadAndAutoScrollsToBottomWhenCommitted() {
         val bgDispatcher = StandardTestDispatcher()
-        val largeReply = (1..30).joinToString("\n\n") { idx ->
-            "ASYNC_PARA_$idx: " + "lorem ipsum dolor sit amet ".repeat(8)
-        } + "\n\nASYNC_FINAL_SENTINEL"
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "Generate large doc"),
-            ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = largeReply, status = "complete"),
-        )
+        val largeReply =
+            (1..30).joinToString("\n\n") { idx ->
+                "ASYNC_PARA_$idx: " + "lorem ipsum dolor sit amet ".repeat(8)
+            } + "\n\nASYNC_FINAL_SENTINEL"
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "u1",
+                    tabId = testTab.id,
+                    role = "user",
+                    text = "Generate large doc",
+                ),
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text = largeReply,
+                    status = "complete",
+                ),
+            )
 
         composeRule.setContent {
             CompositionLocalProvider(
@@ -202,7 +241,10 @@ class ChatMarkdownVirtualizationUiTest {
 
         // Before background dispatcher runs, the >256-char reply has not blocked the UI thread.
         assertTrue(
-            composeRule.onAllNodesWithText("ASYNC_FINAL_SENTINEL", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("ASYNC_FINAL_SENTINEL", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
 
         // Run the background parse dispatcher and let Compose commit + auto-scroll.
@@ -216,15 +258,16 @@ class ChatMarkdownVirtualizationUiTest {
     fun virtualizedMarkdownBlockPreservesSelectionAndCleanCopy() {
         lateinit var clipboard: FakeClipboard
         val toolbar = FakeTextContextMenuProvider()
-        val messages = listOf(
-            ChatMessage(
-                id = "a1",
-                tabId = testTab.id,
-                role = "assistant",
-                text = "Run `gradle :app:testDebugUnitTest` now",
-                status = "complete",
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text = "Run `gradle :app:testDebugUnitTest` now",
+                    status = "complete",
+                ),
+            )
 
         composeRule.setContent {
             val real = LocalClipboard.current
@@ -247,25 +290,37 @@ class ChatMarkdownVirtualizationUiTest {
 
         composeRule.onNodeWithText("Run", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
-        val selectAll = composeRule.runOnUiThread { toolbar.action(TextContextMenuKeys.SelectAllKey) }
+        val selectAll = composeRule.runOnUiThread {
+            toolbar.action(TextContextMenuKeys.SelectAllKey)
+        }
         assertNotNull("long press selects text inside virtualized block", selectAll)
         composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
         composeRule.waitForIdle()
-        composeRule.runOnUiThread { checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke() }
+        composeRule.runOnUiThread {
+            checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke()
+        }
         composeRule.waitForIdle()
         assertEquals("Run gradle :app:testDebugUnitTest now", clipboard.copied)
     }
 
     @Test
     fun longTopLevelBulletListVirtualizesOffscreenItems() {
-        val longBulletList = (1..50).joinToString("\n") { idx ->
-            val tag = "LIST_ITEM_${idx.toString().padStart(2, '0')}"
-            "- $tag: Detailed checklist item with `code_$idx` spanning lines on mobile."
-        }
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "List all items"),
-            ChatMessage(id = "a1", tabId = testTab.id, role = "assistant", text = longBulletList, status = "complete"),
-        )
+        val longBulletList =
+            (1..50).joinToString("\n") { idx ->
+                val tag = "LIST_ITEM_${idx.toString().padStart(2, '0')}"
+                "- $tag: Detailed checklist item with `code_$idx` spanning lines on mobile."
+            }
+        val messages =
+            listOf(
+                ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "List all items"),
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text = longBulletList,
+                    status = "complete",
+                ),
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -283,7 +338,10 @@ class ChatMarkdownVirtualizationUiTest {
         composeRule.onNodeWithText("LIST_ITEM_50", substring = true).assertIsDisplayed()
         assertTrue(
             "Expected first item of a 50-item top-level list to stay uncomposed while scrolled to bottom",
-            composeRule.onAllNodesWithText("LIST_ITEM_01", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("LIST_ITEM_01", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
 
         repeat(16) {
@@ -296,7 +354,10 @@ class ChatMarkdownVirtualizationUiTest {
         composeRule.onNodeWithText("LIST_ITEM_01", substring = true).assertIsDisplayed()
         assertTrue(
             "Expected last list item to be recycled offscreen after scrolling to top",
-            composeRule.onAllNodesWithText("LIST_ITEM_50", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule
+                .onAllNodesWithText("LIST_ITEM_50", substring = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
         )
     }
 
@@ -304,17 +365,23 @@ class ChatMarkdownVirtualizationUiTest {
     fun hoistedSelectionCopiesAcrossMarkdownBlocksAndExcludesNonMarkdownChrome() {
         lateinit var clipboard: FakeClipboard
         val toolbar = FakeTextContextMenuProvider()
-        val messages = listOf(
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "USER_PROMPT_EXCLUDED"),
-            ChatMessage(
-                id = "a1",
-                tabId = testTab.id,
-                role = "assistant",
-                text = "First `alpha_code` paragraph\n\n- Second `beta_code` item",
-                status = "complete",
-                usage = UsageStats(inputTokens = 123L, outputTokens = 456L),
-            ),
-        )
+        val messages =
+            listOf(
+                ChatMessage(
+                    id = "u1",
+                    tabId = testTab.id,
+                    role = "user",
+                    text = "USER_PROMPT_EXCLUDED",
+                ),
+                ChatMessage(
+                    id = "a1",
+                    tabId = testTab.id,
+                    role = "assistant",
+                    text = "First `alpha_code` paragraph\n\n- Second `beta_code` item",
+                    status = "complete",
+                    usage = UsageStats(inputTokens = 123L, outputTokens = 456L),
+                ),
+            )
 
         composeRule.setContent {
             val real = LocalClipboard.current
@@ -337,33 +404,70 @@ class ChatMarkdownVirtualizationUiTest {
 
         composeRule.onNodeWithText("First", substring = true).performTouchInput { longClick() }
         composeRule.waitForIdle()
-        val selectAll = composeRule.runOnUiThread { toolbar.action(TextContextMenuKeys.SelectAllKey) }
-        assertNotNull("Expected SelectAll action inside hoisted MarkdownSelectionContainer", selectAll)
+        val selectAll = composeRule.runOnUiThread {
+            toolbar.action(TextContextMenuKeys.SelectAllKey)
+        }
+        assertNotNull(
+            "Expected SelectAll action inside hoisted MarkdownSelectionContainer",
+            selectAll,
+        )
         composeRule.runOnUiThread { checkNotNull(selectAll).invoke() }
         composeRule.waitForIdle()
-        composeRule.runOnUiThread { checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke() }
+        composeRule.runOnUiThread {
+            checkNotNull(toolbar.action(TextContextMenuKeys.CopyKey)).invoke()
+        }
         composeRule.waitForIdle()
 
         val copied = checkNotNull(clipboard.copied)
-        assertTrue("Expected first paragraph without layout-only chars: $copied", copied.contains("First alpha_code paragraph"))
-        assertTrue("Expected flattened list item without layout-only chars: $copied", copied.contains("Second beta_code item"))
-        assertFalse("User message should be wrapped in DisableSelection: $copied", copied.contains("USER_PROMPT_EXCLUDED"))
-        assertFalse("Assistant header should be wrapped in DisableSelection: $copied", copied.contains("Antigravity"))
-        assertFalse("Assistant footer should be wrapped in DisableSelection: $copied", copied.contains("123 in"))
+        assertTrue(
+            "Expected first paragraph without layout-only chars: $copied",
+            copied.contains("First alpha_code paragraph"),
+        )
+        assertTrue(
+            "Expected flattened list item without layout-only chars: $copied",
+            copied.contains("Second beta_code item"),
+        )
+        assertFalse(
+            "User message should be wrapped in DisableSelection: $copied",
+            copied.contains("USER_PROMPT_EXCLUDED"),
+        )
+        assertFalse(
+            "Assistant header should be wrapped in DisableSelection: $copied",
+            copied.contains("Antigravity"),
+        )
+        assertFalse(
+            "Assistant footer should be wrapped in DisableSelection: $copied",
+            copied.contains("123 in"),
+        )
     }
 
     @Test
     fun switchingTabsWithSharedCacheStorePreservesInlineTextCache() {
         val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        val store = ChatMarkdownCacheStore(scope = storeScope, parseDispatcher = Dispatchers.Default)
+        val store =
+            ChatMarkdownCacheStore(scope = storeScope, parseDispatcher = Dispatchers.Default)
         val tabA = testTab.copy(id = "tab_a", title = "Tab A")
         val tabB = testTab.copy(id = "tab_b", title = "Tab B")
-        val msgsA = listOf(
-            ChatMessage(id = "ma1", tabId = tabA.id, role = "assistant", text = "Tab A `alpha_token`", status = "complete"),
-        )
-        val msgsB = listOf(
-            ChatMessage(id = "mb1", tabId = tabB.id, role = "assistant", text = "Tab B `beta_token`", status = "complete"),
-        )
+        val msgsA =
+            listOf(
+                ChatMessage(
+                    id = "ma1",
+                    tabId = tabA.id,
+                    role = "assistant",
+                    text = "Tab A `alpha_token`",
+                    status = "complete",
+                ),
+            )
+        val msgsB =
+            listOf(
+                ChatMessage(
+                    id = "mb1",
+                    tabId = tabB.id,
+                    role = "assistant",
+                    text = "Tab B `beta_token`",
+                    status = "complete",
+                ),
+            )
         var activeTab by mutableStateOf(tabA)
         var activeMsgs by mutableStateOf(msgsA)
 

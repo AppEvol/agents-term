@@ -23,25 +23,29 @@ class MarkdownParserTest {
 
     @Test
     fun blocksOfEveryKind() {
-        val blocks = parse(
-            """
-            # Title
+        val blocks =
+            parse(
+                """
+                # Title
 
-            Intro **bold** text.
+                Intro **bold** text.
 
-            ---
+                ---
 
-            > quoted
+                > quoted
 
-            ```kotlin
-            val x = 1
-            ```
-            """.trimIndent(),
-        )
+                ```kotlin
+                val x = 1
+                ```
+                """
+                    .trimIndent(),
+            )
         assertEquals(
             listOf(
                 Heading(1, text("Title")),
-                Paragraph(listOf(Text("Intro "), Styled(MdEmphasis.Bold, text("bold")), Text(" text."))),
+                Paragraph(
+                    listOf(Text("Intro "), Styled(MdEmphasis.Bold, text("bold")), Text(" text.")),
+                ),
                 Rule,
                 Quote(listOf(Paragraph(text("quoted")))),
                 CodeBlock("kotlin", "val x = 1"),
@@ -53,14 +57,17 @@ class MarkdownParserTest {
     /** #39: `---` and tables used to show as raw text. */
     @Test
     fun tableWithAlignmentAndInlineContent() {
-        val table = parse(
-            """
-            | Exit | Meaning | Count |
-            | :--- | :---: | ---: |
-            | `0` | Success | 1 |
-            | `3` | short row |
-            """.trimIndent(),
-        ).single() as Table
+        val table =
+            parse(
+                    """
+                    | Exit | Meaning | Count |
+                    | :--- | :---: | ---: |
+                    | `0` | Success | 1 |
+                    | `3` | short row |
+                    """
+                        .trimIndent(),
+                )
+                .single() as Table
         assertEquals(listOf(MdAlign.Start, MdAlign.Center, MdAlign.End), table.alignments)
         assertEquals(MdTableRow(listOf(text("Exit"), text("Meaning"), text("Count"))), table.header)
         assertEquals(listOf(Code("0")), table.rows[0].cells[0])
@@ -69,16 +76,18 @@ class MarkdownParserTest {
 
     @Test
     fun nestedOrderedAndTaskLists() {
-        val blocks = parse(
-            """
-            8. eight
-            9. nine
-               - nested
-            
-            - [x] done
-            - [ ] open
-            """.trimIndent(),
-        )
+        val blocks =
+            parse(
+                """
+                8. eight
+                9. nine
+                   - nested
+
+                - [x] done
+                - [ ] open
+                """
+                    .trimIndent(),
+            )
         val ordered = blocks[0] as ItemList
         assertTrue(ordered.ordered)
         assertEquals(8, ordered.start)
@@ -107,7 +116,9 @@ class MarkdownParserTest {
     @Test
     fun singleNewlineIsALineBreak() {
         assertEquals(
-            listOf(Paragraph(listOf(Text("one"), LineBreak, Text("two"), LineBreak, Text("three")))),
+            listOf(
+                Paragraph(listOf(Text("one"), LineBreak, Text("two"), LineBreak, Text("three"))),
+            ),
             parse("one\ntwo<br>three"),
         )
     }
@@ -130,7 +141,10 @@ class MarkdownParserTest {
 
     @Test
     fun strikethroughAutolinkAndImage() {
-        val inlines = (parse("~~old~~ https://example.com/a. ![alt text](https://e.com/i.png)").single() as Paragraph).content
+        val inlines =
+            (parse("~~old~~ https://example.com/a. ![alt text](https://e.com/i.png)").single()
+                    as Paragraph)
+                .content
         assertEquals(
             listOf(
                 Styled(MdEmphasis.Strikethrough, text("old")),
@@ -146,7 +160,14 @@ class MarkdownParserTest {
     /** Text that only looks like Markdown must come through unchanged. */
     @Test
     fun literalCharactersSurvive() {
-        for (literal in listOf("2 * 3 * 4", "snake_case_name", "array[0] (x)", "a < b && c > d", "50% of \$5")) {
+        for (literal in
+            listOf(
+                "2 * 3 * 4",
+                "snake_case_name",
+                "array[0] (x)",
+                "a < b && c > d",
+                "50% of \$5",
+            )) {
             assertEquals(literal, listOf(Paragraph(text(literal))), parse(literal))
         }
     }

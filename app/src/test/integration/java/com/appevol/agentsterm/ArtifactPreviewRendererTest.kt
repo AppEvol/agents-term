@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.appevol.agentsterm.data.AndroidArtifactPreviewRenderer
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -13,24 +14,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.math.abs
 
 /**
- * Renders a page with the hidden artifact preview and checks the pixels it returns. The page
- * uses what real artifacts rely on and what a detached or hidden WebView easily gets wrong:
- * percentage heights, and a canvas painted from `requestAnimationFrame`.
+ * Renders a page with the hidden artifact preview and checks the pixels it returns. The page uses
+ * what real artifacts rely on and what a detached or hidden WebView easily gets wrong: percentage
+ * heights, and a canvas painted from `requestAnimationFrame`.
  */
 @RunWith(AndroidJUnit4::class)
 class ArtifactPreviewRendererTest {
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun rendersFullHeightLayoutAnimatedCanvasAndConsoleOutput() {
-        val renderer = AndroidArtifactPreviewRenderer(
-            activity = { composeRule.activity },
-            daemonHost = { null },
-        )
+        val renderer =
+            AndroidArtifactPreviewRenderer(
+                activity = { composeRule.activity },
+                daemonHost = { null },
+            )
         composeRule.waitForIdle()
 
         val capture = runBlocking { renderer.render(PAGE, waitMs = 1_000) }
@@ -39,11 +39,18 @@ class ArtifactPreviewRendererTest {
         val bitmap = BitmapFactory.decodeByteArray(capture.image.png, 0, capture.image.png.size)
         assertEquals(capture.image.widthPx, bitmap.width)
         assertEquals(capture.image.heightPx, bitmap.height)
-        assertTrue("preview should be phone sized: ${bitmap.width}x${bitmap.height}", bitmap.height > bitmap.width)
+        assertTrue(
+            "preview should be phone sized: ${bitmap.width}x${bitmap.height}",
+            bitmap.height > bitmap.width,
+        )
 
         // Top half: a `height: 50%` block. Bottom half: a canvas filled from requestAnimationFrame.
         assertColor("top half", Color.RED, bitmap.getPixel(bitmap.width / 2, bitmap.height / 4))
-        assertColor("bottom half", Color.BLUE, bitmap.getPixel(bitmap.width / 2, bitmap.height * 3 / 4))
+        assertColor(
+            "bottom half",
+            Color.BLUE,
+            bitmap.getPixel(bitmap.width / 2, bitmap.height * 3 / 4),
+        )
 
         val viewport = capture.viewport
         assertNotNull("viewport", viewport)
@@ -54,19 +61,27 @@ class ArtifactPreviewRendererTest {
         )
         assertEquals("the page does not scroll", viewport.height, viewport.scrollHeight)
 
-        assertTrue("console: ${capture.console}", capture.console.any { "error: preview-console-check" in it })
+        assertTrue(
+            "console: ${capture.console}",
+            capture.console.any { "error: preview-console-check" in it },
+        )
         assertTrue("console: ${capture.console}", capture.console.any { "preview-uncaught" in it })
     }
 
     private fun assertColor(label: String, expected: Int, actual: Int) {
-        val close = abs(Color.red(expected) - Color.red(actual)) < 16 &&
-            abs(Color.green(expected) - Color.green(actual)) < 16 &&
-            abs(Color.blue(expected) - Color.blue(actual)) < 16
-        assertTrue("$label: expected #${Integer.toHexString(expected)}, got #${Integer.toHexString(actual)}", close)
+        val close =
+            abs(Color.red(expected) - Color.red(actual)) < 16 &&
+                abs(Color.green(expected) - Color.green(actual)) < 16 &&
+                abs(Color.blue(expected) - Color.blue(actual)) < 16
+        assertTrue(
+            "$label: expected #${Integer.toHexString(expected)}, got #${Integer.toHexString(actual)}",
+            close,
+        )
     }
 
     private companion object {
-        const val PAGE = """<!DOCTYPE html>
+        const val PAGE =
+            """<!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }

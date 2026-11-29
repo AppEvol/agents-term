@@ -43,24 +43,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ComposerKeyboardTest {
 
-    @get:Rule
-    val composeRule = createComposeRule()
+    @get:Rule val composeRule = createComposeRule()
 
-    private val agentTab = TabRecord(
-        id = "tab_agent",
-        title = "Claude · repo",
-        agent = "claude",
-        cwd = "/home/ned/projects/agents-term",
-        status = "idle",
-    )
+    private val agentTab =
+        TabRecord(
+            id = "tab_agent",
+            title = "Claude · repo",
+            agent = "claude",
+            cwd = "/home/ned/projects/agents-term",
+            status = "idle",
+        )
 
-    private val shellTab = TabRecord(
-        id = "tab_shell",
-        title = "Shell · repo",
-        agent = "shell",
-        cwd = "/home/ned/projects/agents-term",
-        status = "idle",
-    )
+    private val shellTab =
+        TabRecord(
+            id = "tab_shell",
+            title = "Shell · repo",
+            agent = "shell",
+            cwd = "/home/ned/projects/agents-term",
+            status = "idle",
+        )
 
     @Test
     fun forAgentSelectsShellOrAgentKeyboard() {
@@ -73,7 +74,8 @@ class ComposerKeyboardTest {
 
     @Test
     fun agentAndShellKeyboardOptionsAndTextStylesMatchExpectations() {
-        val baseStyle = TextStyle(fontFamily = BodyFontFamily, fontSize = 15.sp, color = Color.White)
+        val baseStyle =
+            TextStyle(fontFamily = BodyFontFamily, fontSize = 15.sp, color = Color.White)
 
         assertEquals(KeyboardCapitalization.Sentences, AgentKeyboard.keyboardOptions.capitalization)
         assertEquals(true, AgentKeyboard.keyboardOptions.autoCorrectEnabled)
@@ -197,13 +199,15 @@ class ComposerKeyboardTest {
     @Test
     fun customComposerKeyboardImplementationOverridesTabDefault() {
         var hostView: View? = null
-        val customKeyboard = object : ComposerKeyboard {
-            override val keyboardOptions: KeyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                autoCorrectEnabled = false,
-            )
-            override val fontFamily: FontFamily = MonoFontFamily
-        }
+        val customKeyboard =
+            object : ComposerKeyboard {
+                override val keyboardOptions: KeyboardOptions =
+                    KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
+                    )
+                override val fontFamily: FontFamily = MonoFontFamily
+            }
 
         composeRule.setContent {
             hostView = LocalView.current

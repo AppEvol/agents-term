@@ -82,8 +82,11 @@ class ComposerAttachments(
     val onAttach: (List<Uri>) -> Unit,
     val onRemove: (String) -> Unit,
 ) {
-    val isUploading: Boolean get() = pending.any { it.state == PendingAttachmentState.Uploading }
-    val hasReady: Boolean get() = pending.any { it.state == PendingAttachmentState.Ready }
+    val isUploading: Boolean
+        get() = pending.any { it.state == PendingAttachmentState.Uploading }
+
+    val hasReady: Boolean
+        get() = pending.any { it.state == PendingAttachmentState.Ready }
 }
 
 private const val CAMERA_CAPTURE_FOLDER = "camera_captures"
@@ -92,7 +95,10 @@ private const val FILE_PROVIDER_SUFFIX = ".debugfileprovider"
 private const val MAX_ZOOM = 5f
 
 /** A new file for the camera app to write a photo into, shared through the app's file provider. */
-internal fun createCameraCaptureUri(context: Context, nowMs: Long = System.currentTimeMillis()): Uri {
+internal fun createCameraCaptureUri(
+    context: Context,
+    nowMs: Long = System.currentTimeMillis(),
+): Uri {
     val dir = File(context.cacheDir, CAMERA_CAPTURE_FOLDER).apply { mkdirs() }
     // Photos are uploaded right after they are taken, so older ones are leftovers.
     dir.listFiles()?.forEach { old ->
@@ -103,21 +109,22 @@ internal fun createCameraCaptureUri(context: Context, nowMs: Long = System.curre
 }
 
 /**
- * Makes a text field accept images that are pasted from the clipboard or inserted by the
- * keyboard (GIF and sticker pickers, screenshot suggestions). Text still pastes as usual.
+ * Makes a text field accept images that are pasted from the clipboard or inserted by the keyboard
+ * (GIF and sticker pickers, screenshot suggestions). Text still pastes as usual.
  */
 @OptIn(ExperimentalFoundationApi::class)
-internal fun Modifier.receiveImages(onImages: (List<Uri>) -> Unit): Modifier = contentReceiver { content ->
-    if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
-    val uris = mutableListOf<Uri>()
-    val remaining = content.consume { item ->
-        val uri = item.uri
-        if (uri != null) uris += uri
-        uri != null
+internal fun Modifier.receiveImages(onImages: (List<Uri>) -> Unit): Modifier =
+    contentReceiver { content ->
+        if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
+        val uris = mutableListOf<Uri>()
+        val remaining = content.consume { item ->
+            val uri = item.uri
+            if (uri != null) uris += uri
+            uri != null
+        }
+        if (uris.isNotEmpty()) onImages(uris)
+        remaining
     }
-    if (uris.isNotEmpty()) onImages(uris)
-    remaining
-}
 
 /** Thumbnails of the images attached to the message being written, each removable. */
 @Composable
@@ -128,10 +135,11 @@ internal fun PendingAttachmentsRow(
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .testTag("pending_attachments_row"),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("pending_attachments_row"),
     ) {
         pending.forEach { item ->
             PendingAttachmentThumbnail(item = item, onRemove = { onRemove(item.localId) })
@@ -142,54 +150,53 @@ internal fun PendingAttachmentsRow(
 @Composable
 private fun PendingAttachmentThumbnail(item: PendingAttachment, onRemove: () -> Unit) {
     val failed = item.state == PendingAttachmentState.Failed
-    val description = item.error ?: stringResource(
-        when (item.state) {
-            PendingAttachmentState.Uploading -> R.string.attachment_uploading
-            PendingAttachmentState.Ready -> R.string.attachment_ready
-            PendingAttachmentState.Failed -> R.string.attachment_failed
-        },
-    )
+    val description =
+        item.error
+            ?: stringResource(
+                when (item.state) {
+                    PendingAttachmentState.Uploading -> R.string.attachment_uploading
+                    PendingAttachmentState.Ready -> R.string.attachment_ready
+                    PendingAttachmentState.Failed -> R.string.attachment_failed
+                },
+            )
     Box(
-        modifier = Modifier
-            .size(72.dp)
-            .testTag("pending_attachment_${item.localId}")
-            .semantics { contentDescription = description },
+        modifier =
+            Modifier.size(72.dp).testTag("pending_attachment_${item.localId}").semantics {
+                contentDescription = description
+            },
     ) {
         Surface(
             shape = themedCorner(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            border = BorderStroke(
-                1.dp,
-                if (failed) AppTheme.colors.danger else MaterialTheme.colorScheme.outlineVariant,
-            ),
-            modifier = Modifier
-                .padding(top = 6.dp, end = 6.dp)
-                .fillMaxSize(),
+            border =
+                BorderStroke(
+                    1.dp,
+                    if (failed) AppTheme.colors.danger
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            modifier = Modifier.padding(top = 6.dp, end = 6.dp).fillMaxSize(),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 item.thumbnail?.let { ThumbnailImage(it) }
                 when (item.state) {
                     PendingAttachmentState.Uploading -> {
                         Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.35f)),
+                            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
                         )
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
                             color = Color.White,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .testTag("pending_attachment_progress"),
+                            modifier = Modifier.size(22.dp).testTag("pending_attachment_progress"),
                         )
                     }
 
-                    PendingAttachmentState.Failed -> Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = AppTheme.colors.danger,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    PendingAttachmentState.Failed ->
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = AppTheme.colors.danger,
+                            modifier = Modifier.size(24.dp),
+                        )
 
                     PendingAttachmentState.Ready -> Unit
                 }
@@ -197,13 +204,13 @@ private fun PendingAttachmentThumbnail(item: PendingAttachment, onRemove: () -> 
         }
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.inverseSurface)
-                .clickable(onClick = onRemove)
-                .testTag("remove_attachment_${item.localId}"),
+            modifier =
+                Modifier.align(Alignment.TopEnd)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.inverseSurface)
+                    .clickable(onClick = onRemove)
+                    .testTag("remove_attachment_${item.localId}"),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
@@ -225,7 +232,9 @@ private fun ThumbnailImage(bitmap: Bitmap) {
     )
 }
 
-/** The images of a sent message. Every thumbnail has a fixed size, so loading never moves the chat. */
+/**
+ * The images of a sent message. Every thumbnail has a fixed size, so loading never moves the chat.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MessageAttachmentsRow(
@@ -243,13 +252,18 @@ internal fun MessageAttachmentsRow(
             MessageAttachmentThumbnail(
                 tabId = tabId,
                 attachment = attachment,
-                description = stringResource(R.string.attachment_sent_image, index + 1, attachments.size),
+                description =
+                    stringResource(R.string.attachment_sent_image, index + 1, attachments.size),
                 onOpen = { viewing = attachment },
             )
         }
     }
     viewing?.let { attachment ->
-        AttachmentViewerDialog(tabId = tabId, attachment = attachment, onDismiss = { viewing = null })
+        AttachmentViewerDialog(
+            tabId = tabId,
+            attachment = attachment,
+            onDismiss = { viewing = null },
+        )
     }
 }
 
@@ -261,18 +275,19 @@ private fun MessageAttachmentThumbnail(
     onOpen: () -> Unit,
 ) {
     val images = LocalAttachmentImages.current
-    val thumbnail by produceState(images?.cachedThumbnail(attachment.id), images, tabId, attachment.id) {
-        if (value == null && images != null) value = images.thumbnail(tabId, attachment.id)
-    }
+    val thumbnail by
+        produceState(images?.cachedThumbnail(attachment.id), images, tabId, attachment.id) {
+            if (value == null && images != null) value = images.thumbnail(tabId, attachment.id)
+        }
     Surface(
         shape = themedCorner(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = Modifier
-            .size(96.dp)
-            .clip(themedCorner(12.dp))
-            .clickable(onClick = onOpen)
-            .testTag("message_attachment_${attachment.id}")
-            .semantics { contentDescription = description },
+        modifier =
+            Modifier.size(96.dp)
+                .clip(themedCorner(12.dp))
+                .clickable(onClick = onOpen)
+                .testTag("message_attachment_${attachment.id}")
+                .semantics { contentDescription = description },
     ) {
         Box(contentAlignment = Alignment.Center) {
             val loaded = thumbnail
@@ -292,7 +307,9 @@ private fun MessageAttachmentThumbnail(
 
 private sealed interface ViewerImage {
     data object Loading : ViewerImage
+
     data object Unavailable : ViewerImage
+
     class Loaded(val bitmap: Bitmap) : ViewerImage
 }
 
@@ -304,41 +321,43 @@ private fun AttachmentViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val images = LocalAttachmentImages.current
-    val image by produceState<ViewerImage>(ViewerImage.Loading, images, tabId, attachment.id) {
-        val bitmap = images?.fullImage(tabId, attachment.id)
-        value = if (bitmap != null) ViewerImage.Loaded(bitmap) else ViewerImage.Unavailable
-    }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val image by
+        produceState<ViewerImage>(ViewerImage.Loading, images, tabId, attachment.id) {
+            val bitmap = images?.fullImage(tabId, attachment.id)
+            value = if (bitmap != null) ViewerImage.Loaded(bitmap) else ViewerImage.Unavailable
+        }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .testTag("attachment_viewer"),
+            modifier = Modifier.fillMaxSize().background(Color.Black).testTag("attachment_viewer"),
         ) {
             when (val current = image) {
                 ViewerImage.Loading -> CircularProgressIndicator(color = Color.White)
 
-                ViewerImage.Unavailable -> Icon(
-                    imageVector = Icons.Rounded.BrokenImage,
-                    contentDescription = stringResource(R.string.attachment_image_unavailable),
-                    tint = Color.White,
-                    modifier = Modifier.size(48.dp),
-                )
+                ViewerImage.Unavailable ->
+                    Icon(
+                        imageVector = Icons.Rounded.BrokenImage,
+                        contentDescription = stringResource(R.string.attachment_image_unavailable),
+                        tint = Color.White,
+                        modifier = Modifier.size(48.dp),
+                    )
 
                 is ViewerImage.Loaded -> ZoomableImage(current.bitmap)
             }
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .systemBarsPadding()
-                    .padding(12.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.18f))
-                    .clickable(onClick = onDismiss)
-                    .testTag("attachment_viewer_close"),
+                modifier =
+                    Modifier.align(Alignment.TopEnd)
+                        .systemBarsPadding()
+                        .padding(12.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable(onClick = onDismiss)
+                        .testTag("attachment_viewer_close"),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -358,21 +377,21 @@ private fun ZoomableImage(bitmap: Bitmap) {
         bitmap = remember(bitmap) { bitmap.asImageBitmap() },
         contentDescription = stringResource(R.string.attachment_ready),
         contentScale = ContentScale.Fit,
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
-                    // Panning only makes sense once zoomed in; at rest the image stays centred.
-                    offset = if (scale == 1f) Offset.Zero else offset + pan
+        modifier =
+            Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+                        // Panning only makes sense once zoomed in; at rest the image stays centred.
+                        offset = if (scale == 1f) Offset.Zero else offset + pan
+                    }
                 }
-            }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            }
-            .testTag("attachment_viewer_image"),
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+                .testTag("attachment_viewer_image"),
     )
 }
