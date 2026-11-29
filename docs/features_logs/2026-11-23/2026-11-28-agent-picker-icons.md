@@ -1,0 +1,1 @@
+- The new-tab picker shows the Antigravity, Claude Code, and Codex product icons in the current theme. [PR #245](https://github.com/AppEvol/agents-term/pull/245)
