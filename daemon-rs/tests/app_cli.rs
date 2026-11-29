@@ -15,6 +15,7 @@ use std::sync::{
 use std::thread;
 use std::time::Duration;
 
+const STORED_ARTIFACT_HTML: &str = "<main>Stored deck</main>";
 const TOKEN: &str = "tok_test";
 const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nfake";
 /// The stub's finished recording; `record_read` serves it at most `MP4_CHUNK` bytes at a time.
@@ -53,6 +54,8 @@ struct StubState {
     ui_calls: usize,
     appears_after: usize,
     requests: Vec<Value>,
+    /// Commands the connected app announced; `None` leaves `activeClient` out of the status.
+    app_commands: Option<Vec<&'static str>>,
 }
 
 struct StubServer {
@@ -203,9 +206,15 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
             "controlReady": st.ready && st.control,
             "reason": if st.ready { Value::Null } else { json!("inspection_disabled") },
             "target": Value::Null,
+            "activeClient": st.app_commands.as_ref().map(|commands| json!({ "commands": commands })),
             "clients": []
         });
         write_http(stream, 200, resp.to_string().as_bytes());
+        return;
+    }
+
+    if method == "GET" && path == "/api/tabs/tab_1/artifacts/art_0123456789abcdef/content" {
+        write_http(stream, 200, STORED_ARTIFACT_HTML.as_bytes());
         return;
     }
 
@@ -243,6 +252,19 @@ fn handle_conn(stream: &mut std::net::TcpStream, state: &Arc<Mutex<StubState>>) 
         "screenshot" => {
             let b64 = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
             json!({ "capturedAt": 1, "pngBase64": b64 })
+        }
+        "artifact_preview" => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
+            json!({
+                "capturedAt": 1,
+                "pngBase64": b64,
+                "widthPx": 1080,
+                "heightPx": 2040,
+                "pageLoaded": true,
+                "viewport": { "width": 412, "height": 777, "devicePixelRatio": 2.625, "scrollHeight": 777 },
+                "console": ["error: boom (line 3)"],
+                "webViewVersion": "131.0"
+            })
         }
         "ui" => {
             st.ui_calls += 1;
@@ -561,6 +583,130 @@ fn screenshot_writes_png_and_omits_base64() {
         )
     );
     assert_eq!(result["bytes"], json!(PNG_BYTES.len()));
+}
+
+#[test]
+fn artifact_preview_sends_the_html_and_saves_the_png() {
+    let h = CliHarness::new();
+    h.server.state.lock().unwrap().app_commands = Some(vec!["ping", "artifact_preview"]);
+    let page = h.tmp.join("deck.html");
+    fs::write(&page, "<h1>Deck</h1>").unwrap();
+    let page_str = page.to_string_lossy().to_string();
+    let target = h.tmp.join("previews").join("deck.png");
+    let target_str = target.to_string_lossy().to_string();
+
+    let out = h.run(&[
+        "artifact-preview",
+        "--file",
+        &page_str,
+        "--wait-ms",
+        "2500",
+        "-o",
+        &target_str,
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(&target).unwrap(), PNG_BYTES);
+    let result = &parse_json(&out.stdout)["result"];
+    assert!(result.get("pngBase64").is_none());
+    assert_eq!(result["bytes"], json!(PNG_BYTES.len()));
+    assert_eq!(result["viewport"]["height"], json!(777));
+    assert_eq!(result["console"], json!(["error: boom (line 3)"]));
+
+    let requests = h.server.state.lock().unwrap().requests.clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["command"], json!("artifact_preview"));
+    assert_eq!(
+        requests[0]["args"],
+        json!({ "html": "<h1>Deck</h1>", "waitMs": 2500 })
+    );
+    // The daemon-side timeout covers the page load plus the requested wait.
+    assert!(requests[0]["timeoutMs"].as_u64().unwrap() >= 17_500);
+}
+
+#[test]
+fn artifact_preview_is_reachable_from_the_artifact_cli_and_reads_registered_artifacts() {
+    let h = CliHarness::new();
+    h.server.state.lock().unwrap().app_commands = Some(vec!["artifact_preview"]);
+    let target = h.tmp.join("stored.png");
+
+    let out = Command::new(bin_path())
+        .args([
+            "artifact",
+            "preview",
+            "art_0123456789abcdef",
+            "--tab",
+            "tab_1",
+        ])
+        .arg("--config")
+        .arg(&h.config_path)
+        .arg("-o")
+        .arg(&target)
+        .env("HOME", &h.tmp)
+        .env_remove("AGENTSTERM_TAB_ID")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(&target).unwrap(), PNG_BYTES);
+    let requests = h.server.state.lock().unwrap().requests.clone();
+    assert_eq!(requests[0]["args"]["html"], json!(STORED_ARTIFACT_HTML));
+    assert!(requests[0]["args"].get("waitMs").is_none());
+}
+
+#[test]
+fn artifact_preview_reports_when_no_phone_can_render_it() {
+    let h = CliHarness::new();
+    let page = h.tmp.join("deck.html");
+    fs::write(&page, "<h1>Deck</h1>").unwrap();
+    let page_str = page.to_string_lossy().to_string();
+
+    // An app build from before the command existed: fail before sending the HTML.
+    h.server.state.lock().unwrap().app_commands = Some(vec!["ping", "screenshot"]);
+    let out = h.run(&["artifact-preview", "--file", &page_str]);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(parse_json(&out.stderr)["code"], json!("unsupported_app"));
+    assert!(h.server.state.lock().unwrap().requests.is_empty());
+
+    // Inspection switched off in the app.
+    {
+        let mut st = h.server.state.lock().unwrap();
+        st.app_commands = None;
+        st.ready = false;
+    }
+    let out = h.run(&["artifact-preview", "--file", &page_str]);
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(
+        parse_json(&out.stderr)["code"],
+        json!("inspection_disabled")
+    );
+
+    // Usage errors: no source, two sources, an empty page.
+    let empty = h.tmp.join("empty.html");
+    fs::write(&empty, "  \n").unwrap();
+    let empty_str = empty.to_string_lossy().to_string();
+    for argv in [
+        vec!["artifact-preview"],
+        vec![
+            "artifact-preview",
+            "--file",
+            &page_str,
+            "art_0123456789abcdef",
+        ],
+        vec!["artifact-preview", "--file", &empty_str],
+        vec!["artifact-preview", "--file", &page_str, "--wait-ms", "soon"],
+    ] {
+        let out = h.run(&argv);
+        assert_eq!(out.status.code(), Some(1), "{argv:?}");
+    }
 }
 
 #[test]

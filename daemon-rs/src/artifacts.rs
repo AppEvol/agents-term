@@ -797,7 +797,7 @@ fn emit_err(msg: &str) {
 
 fn artifact_cli_usage(prog: &str) -> String {
     format!(
-        "usage: {prog} <create|update|list|get> [options]\n\
+        "usage: {prog} <create|update|preview|list|get> [options]\n\
 \n\
 Commands:\n\
   create  register an HTML artifact on the current (or --tab) tab\n\
@@ -808,6 +808,12 @@ Commands:\n\
   update  replace the HTML of an existing artifact, keeping its ID and card:\n\
           {prog} update <artifactId> (--file <path> | --stdin) [--title <title>]\n\
             Use this to fix or revise an artifact instead of creating another one.\n\
+  preview render HTML in the phone's own WebView, off screen, and save a PNG of it:\n\
+          {prog} preview (--file <path> | --stdin | <artifactId>) [-o <png>] [--wait-ms <n>]\n\
+            Look at the PNG before `create` or `update`: it shows what the user will see.\n\
+            Prints the PNG path, the viewport the page saw and its console errors.\n\
+            Exit code 3 means no phone can render it right now (app not connected, too old,\n\
+            or Settings > Debug sharing > Allow VM agents to inspect the app is off).\n\
   list    list HTML artifacts for a tab\n\
             --tab <tabId>             tab ID (defaults to $AGENTSTERM_TAB_ID)\n\
   get     fetch metadata for one artifact: {prog} get <artifactId> [--tab <tabId>]\n\
@@ -853,6 +859,12 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
     }
 
     let subcmd = args[0].as_str();
+    if subcmd == "preview" {
+        // Previews are rendered by the phone app, so they go through the app command channel.
+        let mut forwarded = vec!["artifact-preview".to_string()];
+        forwarded.extend_from_slice(&args[1..]);
+        return crate::app_cli::run_app_cli(prog, &forwarded);
+    }
     let mut host: Option<String> = None;
     let mut port: Option<u16> = None;
     let mut token: Option<String> = None;
@@ -1073,7 +1085,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
         }
         other => {
             emit_err(&format!(
-                "Unknown artifact subcommand: {other}. Expected create, update, list, or get."
+                "Unknown artifact subcommand: {other}. Expected create, update, preview, list, or get."
             ));
             EXIT_USAGE
         }

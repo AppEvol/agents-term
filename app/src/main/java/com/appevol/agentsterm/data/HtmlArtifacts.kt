@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -459,6 +460,8 @@ fun shareArtifactLink(
  */
 object ArtifactWebViewPolicy {
 
+    private const val MAX_CONSOLE_MESSAGE_CHARS = 300
+
     /** Base URL passed to `WebView.loadDataWithBaseURL` — `null` gives an opaque `about:blank` origin. */
     val OPAQUE_BASE_URL: String? = null
 
@@ -646,6 +649,9 @@ object ArtifactWebViewPolicy {
         webView: WebView,
         daemonHost: String?,
         onExternalUrl: (String) -> Unit,
+        /** Receives each console line and uncaught script error as `level: message (line N)`. */
+        onConsoleMessage: ((String) -> Unit)? = null,
+        onPageFinished: (() -> Unit)? = null,
     ) {
         with(webView.settings) {
             // Interactive HTML artifacts require JavaScript; isolation is enforced by opaque origin,
@@ -684,8 +690,21 @@ object ArtifactWebViewPolicy {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 request?.deny()
             }
+
+            override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                if (message != null && onConsoleMessage != null) {
+                    val level = message.messageLevel().name.lowercase(Locale.US)
+                    val text = message.message().take(MAX_CONSOLE_MESSAGE_CHARS)
+                    onConsoleMessage("$level: $text (line ${message.lineNumber()})")
+                }
+                return super.onConsoleMessage(message)
+            }
         }
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                onPageFinished?.invoke()
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?,

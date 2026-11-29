@@ -63,11 +63,14 @@ class AppStateReporter(
     /** Records the screen; null leaves the recording commands out. */
     private val recording: ScreenRecordingCommands? = null,
     private val isRecordingEnabled: () -> Boolean = { false },
+    /** Renders an agent's HTML artifact off screen; null leaves the preview command out. */
+    private val artifactPreview: ArtifactPreviewCommands? = null,
 ) : AppStateRequestHandler {
 
     private val commands: List<String> = COMMANDS +
         (if (ui == null) emptyList() else AppUiController.READ_COMMANDS + AppUiController.CONTROL_COMMANDS) +
-        (if (recording == null) emptyList() else ScreenRecordingCommands.COMMANDS)
+        (if (recording == null) emptyList() else ScreenRecordingCommands.COMMANDS) +
+        listOfNotNull(ArtifactPreviewCommands.COMMAND.takeIf { artifactPreview != null })
 
     override fun helloJson(): String = toJsonText(
         mapOf(
@@ -187,7 +190,9 @@ class AppStateReporter(
             includeScreenshot = args["includeScreenshot"] as? Boolean ?: true,
         )
 
-        else -> if (recording != null && command in ScreenRecordingCommands.COMMANDS) {
+        else -> if (artifactPreview != null && command == ArtifactPreviewCommands.COMMAND) {
+            artifactPreview.handle(args)
+        } else if (recording != null && command in ScreenRecordingCommands.COMMANDS) {
             recording.handle(command, args)
         } else if (ui != null && command in commands) {
             ui.handle(command, args)

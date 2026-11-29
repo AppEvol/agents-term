@@ -2001,7 +2001,11 @@ fn build_router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_DEBUG_DUMP_BODY)),
         )
         .route("/api/app/status", get(get_app_status))
-        .route("/api/app/command", post(post_app_command))
+        .route(
+            "/api/app/command",
+            // `artifact_preview` carries a whole HTML artifact in its arguments.
+            post(post_app_command).layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
+        )
         .route("/api/tabs", get(get_tabs).post(post_tabs))
         .route("/api/tabs/closed", get(get_closed_tabs))
         .route("/api/tabs/closed/{id}/revive", post(post_revive_closed_tab))

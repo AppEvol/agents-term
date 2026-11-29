@@ -9,6 +9,7 @@ import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.AgentsTermApiClient
 import com.appevol.agentsterm.data.AgentsTermRepository
+import com.appevol.agentsterm.data.AndroidArtifactPreviewRenderer
 import com.appevol.agentsterm.data.AndroidScreenRecorder
 import com.appevol.agentsterm.data.AndroidUiDriver
 import com.appevol.agentsterm.data.AppStateCommandException
@@ -16,6 +17,7 @@ import com.appevol.agentsterm.data.AppStateReporter
 import com.appevol.agentsterm.data.AppStateSources
 import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.data.AppUiController
+import com.appevol.agentsterm.data.ArtifactPreviewCommands
 import com.appevol.agentsterm.data.AttachmentImageStore
 import com.appevol.agentsterm.data.BootstrapPhase
 import com.appevol.agentsterm.data.BootstrapUiState
@@ -242,6 +244,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             encodeBase64 = { Base64.encodeToString(it, Base64.NO_WRAP) },
         ),
         isRecordingEnabled = { _debugSettings.value.remoteRecordingActive },
+        artifactPreview = ArtifactPreviewCommands(
+            renderer = AndroidArtifactPreviewRenderer(
+                activity = { ForegroundActivityTracker.current() },
+                daemonHost = { repo.state.value.config.host },
+            ),
+            encodeBase64 = { Base64.encodeToString(it, Base64.NO_WRAP) },
+        ),
     )
 
     init {

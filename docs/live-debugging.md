@@ -32,6 +32,7 @@ agents_term_app_cli logs -f                      # Follow live events (one JSON 
 agents_term_app_cli logcat --lines 800 --raw     # Android logcat for the app process
 agents_term_app_cli crash --raw                  # Last uncaught exception stack trace, if any
 agents_term_app_cli screenshot -o /tmp/app.png   # Capture PNG of the current app window
+agents_term_app_cli artifact-preview --file page.html -o /tmp/page.png  # Render an HTML artifact in the phone's WebView, off screen
 agents_term_app_cli ui --brief                   # List visible Compose UI nodes and centers
 agents_term_app_cli dump --note "repro context"  # Upload full bundle to ~/.agents-term/debug-dumps/latest/
 agents_term_app_cli record start                 # Ask the user to approve, then record the screen
@@ -113,6 +114,22 @@ agents_term_app_cli record status                       # idle | recording | fin
 - The video is downloaded in chunks over the app's WebSocket, at up to about 20 MB per minute of video. Keep recordings short.
 - To look at a recording yourself, extract frames from it (for example `ffmpeg -i flow.mp4 -vf fps=2 frame-%03d.png`) and read those.
 
+## Previewing an HTML Artifact
+
+`artifact-preview` (also `agentsterm-daemon artifact preview`) shows an agent what its HTML artifact looks like on the user's phone before it registers it. A desktop browser is not a substitute: the phone's WebView can lay a page out differently.
+
+```bash
+agentsterm-daemon artifact preview --file deck.html -o /tmp/deck.png   # a file that is not registered yet
+agentsterm-daemon artifact preview art_0123456789abcdef                # an artifact already on this tab
+agentsterm-daemon artifact preview --file deck.html --wait-ms 4000     # let animations run longer first
+```
+
+- The app loads the HTML into a WebView with the artifact viewer's sandbox policy and size, in a window that is fully transparent and ignores touches. Nothing appears on the phone, and the user's screen is not captured: the PNG contains only the page.
+- The JSON output has the PNG `path`, `widthPx`/`heightPx`, `pageLoaded`, the `viewport` the page saw in CSS pixels (`scrollHeight` larger than `height` means the page scrolls) and `console`, the page's console output and uncaught script errors.
+- It needs **Allow VM agents to inspect the app** and the app in the foreground, like `screenshot`. Exit code `3` means no phone can render it right now, including an app build from before this command existed.
+- The page is captured `--wait-ms` after it finishes loading (default 1500, at most 10000). The capture is one frame: there is no tapping or scrolling inside the preview.
+- On the Android emulator with software graphics (`-gpu swiftshader_indirect`), reading pixels back while a very heavy page is drawing can freeze the emulator. Simple and moderately animated pages are fine.
+
 ## Uploaded Debug Dumps
 
 When the user taps **Upload Debug Dump to VM** (or the top-bar bug icon, or `agents_term_app_cli dump`), the daemon writes a sanitized bundle to `~/.agents-term/debug-dumps/` and updates the symlink:
@@ -135,6 +152,8 @@ When the user taps **Upload Debug Dump to VM** (or the top-bar bug icon, or `age
 | app → daemon (on connect, on toggle) | `{"type":"app_hello","reporter":{"enabled":true,"appVersion":"…","device":"…","commands":[…],"controlEnabled":false,"controlCommands":["tap",…],"recordingEnabled":false}}` |
 | daemon → app | `{"type":"app_state_request","requestId":"…","command":"logs","args":{…}}` |
 | app → daemon | `{"type":"app_state_response","requestId":"…","ok":true,"result":{…}}` or `"ok":false,"error":"…"` (plus `"code":"recording_disabled"` when that is the reason) |
+
+Artifact preview: `artifact_preview` (`html`, optional `waitMs`) returns `pngBase64`, `widthPx`, `heightPx`, `pageLoaded`, `viewport` (`width`, `height`, `devicePixelRatio`, `scrollHeight`), `console` and `webViewVersion`.
 
 Recording commands: `record_start` (`maxDurationSec`), `record_stop`, `record_status`, and `record_read` (`recordingId`, `offset`, `length`), which returns one chunk of the finished video as `dataBase64` with `totalBytes` and `eof`.
 

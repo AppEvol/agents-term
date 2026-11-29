@@ -1,0 +1,4 @@
+- **Preview an HTML artifact in the phone's WebView** ([PR #251](https://github.com/AppEvol/agents-term/pull/251)):
+  - Added `agentsterm-daemon artifact preview` (also `agents_term_app_cli artifact-preview`): the app renders the agent's HTML in a hidden WebView with the artifact viewer's sandbox and size, and returns a PNG, the viewport the page saw, and its console errors.
+  - Nothing appears on the phone and the user's screen is not captured. It needs **Allow VM agents to inspect the app** and the app in the foreground; exit code 3 tells the agent no phone can render it.
+  - The HTML Artifacts skill now tells the agent to preview on the phone before registering, with a headless browser as the fallback.

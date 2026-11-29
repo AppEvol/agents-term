@@ -2818,6 +2818,69 @@ fn read_ws_event_of_type(ws: &mut TestWsClient, wanted: &str) -> Value {
 }
 
 #[test]
+fn artifact_preview_relays_a_large_page_to_the_app_and_saves_its_screenshot() {
+    let home = make_temp_dir("agentsterm-rs-artifact-preview");
+    let daemon = TestDaemon::start(&home, None);
+
+    // Stand in for the phone app: announce the preview command, then answer one request.
+    let mut app = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let _snapshot = read_ws_event_of_type(&mut app, "snapshot");
+    app.send_text(
+        r#"{"type":"app_hello","reporter":{"enabled":true,"commands":["ping","artifact_preview"]}}"#,
+    );
+
+    // Larger than the default 2 MB request body limit once JSON-escaped and wrapped.
+    let filler = "<p>\"quoted\" line</p>\n".repeat(95_000);
+    let html = format!("<html><body>{filler}</body></html>");
+    assert!(html.len() > 1_900_000 && html.len() < 2 * 1024 * 1024);
+    let page = home.join("big.html");
+    fs::write(&page, &html).unwrap();
+    let shot = home.join("preview.png");
+
+    let cli = Command::new(bin_path())
+        .args(["artifact", "preview", "--file"])
+        .arg(&page)
+        .arg("-o")
+        .arg(&shot)
+        .env("HOME", &home)
+        .env_remove("AGENTSTERM_HOME")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let request = read_ws_event_of_type(&mut app, "app_state_request");
+    assert_eq!(request["command"].as_str(), Some("artifact_preview"));
+    assert_eq!(request["args"]["html"].as_str(), Some(html.as_str()));
+    let response = json!({
+        "type": "app_state_response",
+        "requestId": request["requestId"],
+        "ok": true,
+        "result": {
+            "pngBase64": "iVBORw0KGgo=",
+            "viewport": { "width": 412, "height": 777, "devicePixelRatio": 2.625, "scrollHeight": 777 },
+            "console": [],
+        },
+    });
+    app.send_text(&response.to_string());
+
+    let out = cli.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "artifact preview failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(printed["result"]["viewport"]["height"], json!(777));
+    assert!(printed["result"].get("pngBase64").is_none());
+    assert_eq!(fs::read(&shot).unwrap(), b"\x89PNG\r\n\x1a\n");
+
+    drop(app);
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
 fn html_artifacts_rest_security_headers_and_ws_events() {
     let home = make_temp_dir("agentsterm-rs-artifacts-rest");
     let daemon = TestDaemon::start(&home, None);
