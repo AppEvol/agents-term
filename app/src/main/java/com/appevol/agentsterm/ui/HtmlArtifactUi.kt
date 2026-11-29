@@ -3,6 +3,7 @@ package com.appevol.agentsterm.ui
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -427,6 +428,13 @@ private fun SandboxedArtifactWebView(
     AndroidView(
         factory = { ctx ->
             WebView(ctx).also { view ->
+                // Without explicit MATCH_PARENT params AndroidView adds the WebView as
+                // wrap-content. WebView then lays the page out for auto-sizing, where percentage
+                // heights resolve to zero and a `height: 100%` page renders blank.
+                view.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
                 ArtifactWebViewPolicy.configureSandboxedWebView(
                     webView = view,
                     daemonHost = daemonHost,
