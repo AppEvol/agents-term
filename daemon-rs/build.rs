@@ -18,16 +18,44 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn read_repo_major_minor(manifest_dir: &Path) -> String {
+    let version_path = manifest_dir.join("../VERSION");
+    let raw = fs::read_to_string(&version_path)
+        .unwrap_or_else(|e| panic!("Failed to read {}: {e}", version_path.display()));
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split('.');
+    let valid = match (parts.next(), parts.next(), parts.next()) {
+        (Some(major), Some(minor), None) => {
+            !major.is_empty()
+                && major.bytes().all(|b| b.is_ascii_digit())
+                && !minor.is_empty()
+                && minor.bytes().all(|b| b.is_ascii_digit())
+        }
+        _ => false,
+    };
+    assert!(
+        valid,
+        "Invalid VERSION '{trimmed}' in {} (expected <major>.<minor>)",
+        version_path.display()
+    );
+    trimmed.to_string()
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=AGENTSTERM_DAEMON_BUILD_HASH");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=Cargo.lock");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=../VERSION");
     println!("cargo:rerun-if-changed=../rust-toolchain.toml");
     println!("cargo:rerun-if-changed=../scripts/ci/build_rust_daemon.sh");
     println!("cargo:rerun-if-changed=../docs/live-debugging.md");
     println!("cargo:rerun-if-changed=../docs/agents_debugging_tips.md");
+
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
+    let major_minor = read_repo_major_minor(&manifest_dir);
+    println!("cargo:rustc-env=AGENTSTERM_VERSION={major_minor}.0");
 
     if let Ok(override_hash) = env::var("AGENTSTERM_DAEMON_BUILD_HASH") {
         let trimmed = override_hash.trim();
@@ -37,12 +65,12 @@ fn main() {
         }
     }
 
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
     let mut files = Vec::new();
     for rel in [
         "Cargo.toml",
         "Cargo.lock",
         "build.rs",
+        "../VERSION",
         "../rust-toolchain.toml",
         "../scripts/ci/build_rust_daemon.sh",
         "../docs/live-debugging.md",

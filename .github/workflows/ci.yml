@@ -25,9 +25,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  APP_MAJOR_MINOR: "0.3"
-
 jobs:
   static-checks:
     name: Static Checks (lint, formatting, import order, dead code)

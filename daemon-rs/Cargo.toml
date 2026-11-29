@@ -1,6 +1,8 @@
 [package]
 name = "agentsterm-daemon"
-version = "0.3.0"
+# Runtime/CLI/API version is read from repo-root ../VERSION by build.rs (AGENTSTERM_VERSION).
+# Keep this Cargo manifest placeholder fixed so bumping VERSION is a single-line change.
+version = "0.0.0"
 edition = "2021"
 description = "Single-binary VM daemon and live app-debugging CLI for AgentsTerm"
 

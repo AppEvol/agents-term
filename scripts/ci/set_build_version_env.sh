@@ -3,7 +3,7 @@
 # steps in the Android E2E job.
 set -euo pipefail
 
-: "${APP_MAJOR_MINOR:?APP_MAJOR_MINOR is required}"
+APP_MAJOR_MINOR="$("$(dirname "$0")/read_app_major_minor.sh")"
 : "${GITHUB_SHA:?GITHUB_SHA is required}"
 : "${GITHUB_RUN_NUMBER:?GITHUB_RUN_NUMBER is required}"
 : "${GITHUB_ENV:?GITHUB_ENV is required}"

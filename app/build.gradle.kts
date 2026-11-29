@@ -56,6 +56,7 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
                 listOf("Cargo.toml"),
                 listOf("Cargo.lock"),
                 listOf("build.rs"),
+                listOf("..", "VERSION"),
                 listOf("..", "rust-toolchain.toml"),
                 listOf("..", "scripts", "ci", "build_rust_daemon.sh"),
                 listOf("..", "docs", "live-debugging.md"),
@@ -118,10 +119,22 @@ val ciVersionCode =
     providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
         ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
         ?: 1
+val repoMajorMinorVersion =
+    providers
+        .fileContents(rootProject.layout.projectDirectory.file("VERSION"))
+        .asText
+        .map { raw ->
+            val trimmed = raw.trim()
+            require(Regex("^[0-9]+\\.[0-9]+$").matches(trimmed)) {
+                "Invalid VERSION '$trimmed' (expected <major>.<minor>)"
+            }
+            trimmed
+        }
+        .get()
 val ciVersionName =
     providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() }
         ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
-        ?: "0.3"
+        ?: repoMajorMinorVersion
 val daemonReleaseBaseUrl =
     providers.gradleProperty("daemonReleaseBaseUrl").orNull?.takeIf { it.isNotBlank() }
         ?: providers.environmentVariable("AGENTSTERM_DAEMON_RELEASE_BASE_URL").orNull?.takeIf {

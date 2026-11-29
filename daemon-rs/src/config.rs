@@ -23,7 +23,7 @@ use crate::models::get_cached_agent_models;
 use crate::pty::{PTY_BUFFER_BYTES, PTY_MAX_COLS, PTY_MAX_ROWS, PTY_PROTOCOL_VERSION};
 use crate::skills::{MAX_SKILLS_PER_MESSAGE, MAX_SKILL_INSTRUCTION_BYTES};
 
-pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const SERVER_VERSION: &str = env!("AGENTSTERM_VERSION");
 /// Monotonically increasing API protocol version advertised in `/api/info` and WS `snapshot`.
 /// Bump whenever new daemon endpoints or required protocol capabilities are introduced so the
 /// Android app can detect older daemons and prompt the user to update.

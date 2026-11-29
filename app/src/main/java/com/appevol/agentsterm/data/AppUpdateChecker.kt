@@ -77,8 +77,8 @@ fun parseAppVersion(raw: String): AppVersion? {
 }
 
 /**
- * True for unversioned local builds (`versionName="0.3"`, `versionCode=1`), which should not nag
- * developers with automatic update reminders.
+ * True for unversioned local builds (`versionName="<major>.<minor>"` from `VERSION`,
+ * `versionCode=1`), which should not nag developers with automatic update reminders.
  */
 fun isLocalDevAppVersion(
     versionName: String = BuildConfig.VERSION_NAME,

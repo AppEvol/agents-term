@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use crate::config::{enriched_path, resolve_binary};
+use crate::config::{enriched_path, resolve_binary, SERVER_VERSION};
 use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 use crate::usage::{
     clamp_percent, epoch_secs_to_iso, error_response, format_window_label, https_request,
@@ -250,7 +250,7 @@ async fn fetch_usage_via_rpc() -> Result<(Option<String>, Vec<AgentUsageItem>), 
             "id": 1,
             "method": "initialize",
             "params": {
-                "clientInfo": { "name": "agentsterm", "version": "0.3.0" },
+                "clientInfo": { "name": "agentsterm", "version": SERVER_VERSION },
                 "capabilities": {}
             }
         });

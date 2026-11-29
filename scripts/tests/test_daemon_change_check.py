@@ -354,6 +354,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         (fixture_root / "scripts" / "ci").mkdir(parents=True)
 
         files = {
+            "VERSION": "0.4\n",
             "daemon-rs/Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
             "daemon-rs/Cargo.lock": "# lock\n",
             "daemon-rs/build.rs": "fn main() {}\n",
@@ -378,7 +379,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         baseline = compute()
         self.assertEqual(len(baseline), 40)
 
-        for rel in ("daemon-rs/build.rs", "rust-toolchain.toml", "scripts/ci/build_rust_daemon.sh"):
+        for rel in ("VERSION", "daemon-rs/build.rs", "rust-toolchain.toml", "scripts/ci/build_rust_daemon.sh"):
             with self.subTest(changed=rel):
                 target = fixture_root / rel
                 original = target.read_text(encoding="utf-8")

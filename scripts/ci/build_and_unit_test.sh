@@ -3,7 +3,7 @@
 # runs Android Lint, JVM unit tests, and debug + androidTest APK builds.
 set -euo pipefail
 
-: "${APP_MAJOR_MINOR:?APP_MAJOR_MINOR is required}"
+APP_MAJOR_MINOR="$("$(dirname "$0")/read_app_major_minor.sh")"
 : "${APP_VERSION_CODE:?APP_VERSION_CODE is required}"
 : "${GITHUB_SHA_FULL:?GITHUB_SHA_FULL is required}"
 
