@@ -223,13 +223,18 @@ fun TabSidebarBody(
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = stringResource(R.string.drawer_persistent_tabs, state.tabs.size),
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = MonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // The title gives way first: wide (monospace) themes leave too little room, and
+                // the count badge and the button must stay on one line.
+                modifier = Modifier.weight(1f),
             )
             if (finishedTabIds.isNotEmpty()) {
                 Row(
@@ -263,6 +268,8 @@ fun TabSidebarBody(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AppTheme.colors.success,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
@@ -280,6 +287,8 @@ fun TabSidebarBody(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = AppTheme.colors.success,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
