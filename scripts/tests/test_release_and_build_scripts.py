@@ -421,6 +421,111 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertTrue(os.access(fake_binary, os.X_OK))
         self.assertEqual(github_output.read_text(encoding="utf-8").strip(), "SNAPSHOT_DIR=/tmp/fake-snap")
 
+    def test_wait_for_run_artifact_exponential_backoff_and_matching_id(self) -> None:
+        responses_file = self.tmp / "artifact_responses.json"
+        call_count_file = self.tmp / "gh_calls.txt"
+        sleep_log = self.tmp / "sleeps.txt"
+
+        _write_executable(
+            self.fake_bin / "sleep",
+            f'#!/usr/bin/env bash\necho "$1" >> "{sleep_log}"\n',
+        )
+        _write_executable(
+            self.fake_bin / "gh",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env python3
+                import json, sys
+                from pathlib import Path
+                count_path = Path({str(call_count_file)!r})
+                idx = int(count_path.read_text()) if count_path.exists() else 0
+                count_path.write_text(str(idx + 1))
+                responses = json.loads(Path({str(responses_file)!r}).read_text())
+                item = responses[min(idx, len(responses) - 1)]
+                if item is None:
+                    sys.exit(1)
+                print(json.dumps(item))
+                """
+            ),
+        )
+
+        # Case 1: visible immediately on attempt 1 -> zero sleeps.
+        responses_file.write_text(
+            json.dumps([{"artifacts": [{"id": 999, "name": "github-pages", "expired": False}]}]),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "wait_for_run_artifact.sh")],
+            cwd=self.work,
+            env=self._base_env(
+                GITHUB_REPOSITORY="AppEvol/agents-term",
+                GITHUB_RUN_ID="12345",
+                ARTIFACT_NAME="github-pages",
+                EXPECTED_ARTIFACT_ID="999",
+            ),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertFalse(sleep_log.exists())
+        self.assertEqual(call_count_file.read_text(encoding="utf-8"), "1")
+
+        # Case 2: transient API failure, empty list, wrong/expired IDs -> exponential backoff until match.
+        call_count_file.unlink()
+        responses_file.write_text(
+            json.dumps(
+                [
+                    None,
+                    {"artifacts": []},
+                    {"artifacts": [{"id": 111, "name": "github-pages", "expired": False}]},
+                    {"artifacts": [{"id": 999, "name": "github-pages", "expired": True}]},
+                    {"artifacts": [{"id": 999, "name": "github-pages", "expired": False}]},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "wait_for_run_artifact.sh")],
+            cwd=self.work,
+            env=self._base_env(
+                GITHUB_REPOSITORY="AppEvol/agents-term",
+                GITHUB_RUN_ID="12345",
+                ARTIFACT_NAME="github-pages",
+                EXPECTED_ARTIFACT_ID="999",
+                MAX_ATTEMPTS="6",
+                INITIAL_DELAY_SECONDS="1",
+                MAX_DELAY_SECONDS="4",
+            ),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines(), ["1", "2", "4", "4"])
+        self.assertEqual(call_count_file.read_text(encoding="utf-8"), "5")
+
+        # Case 3: never appears -> fails clearly after MAX_ATTEMPTS.
+        call_count_file.unlink()
+        sleep_log.unlink()
+        responses_file.write_text(json.dumps([{"artifacts": []}]), encoding="utf-8")
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "wait_for_run_artifact.sh")],
+            cwd=self.work,
+            env=self._base_env(
+                GITHUB_REPOSITORY="AppEvol/agents-term",
+                GITHUB_RUN_ID="12345",
+                ARTIFACT_NAME="github-pages",
+                EXPECTED_ARTIFACT_ID="999",
+                MAX_ATTEMPTS="3",
+                INITIAL_DELAY_SECONDS="1",
+                MAX_DELAY_SECONDS="16",
+            ),
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("after 3 attempts", proc.stderr)
+        self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines(), ["1", "2"])
+
 
 if __name__ == "__main__":
     unittest.main()
