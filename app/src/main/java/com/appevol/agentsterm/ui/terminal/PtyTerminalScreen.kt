@@ -1,0 +1,715 @@
+package com.appevol.agentsterm.ui.terminal
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.PtyTheme
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.terminal.GhosttyKey
+import com.appevol.agentsterm.terminal.GhosttyMods
+import com.appevol.agentsterm.terminal.PtyConnectionState
+import com.appevol.agentsterm.terminal.PtyPasteOutcome
+import com.appevol.agentsterm.terminal.PtyTabSession
+import com.appevol.agentsterm.terminal.PtyTabUiState
+import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
+import com.appevol.agentsterm.ui.theme.ThemedTextButton
+import com.appevol.agentsterm.ui.theme.themedCorner
+
+private const val DEFAULT_TERMINAL_FONT_SP = 13f
+private const val MIN_TERMINAL_FONT_SP = 9f
+private const val MAX_TERMINAL_FONT_SP = 22f
+
+@Immutable
+internal data class PtyTerminalDisplayState(
+    val palette: TerminalThemePalette = TerminalThemePalette.Dark,
+    val fontSizeSp: Float = DEFAULT_TERMINAL_FONT_SP,
+    val ctrlLatched: Boolean = false,
+    val altLatched: Boolean = false,
+    val sessionKey: Any = Unit,
+)
+
+@Immutable
+internal data class PtyTerminalActions(
+    val onToggleCtrl: () -> Unit = {},
+    val onToggleAlt: () -> Unit = {},
+    val onCommitText: (String) -> Unit = {},
+    val onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit = { _, _, _, _ -> },
+    val onToolbarKey: (key: Int, mods: Int, unshiftedCodepoint: Int) -> Unit = { _, _, _ -> },
+    val onAltScreenScrollKey: ((isUp: Boolean) -> Unit)? = null,
+    val onResize: (cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit = { _, _, _, _ -> },
+    val onScrollLines: (Int) -> Unit = {},
+    val onScrollToBottom: () -> Unit = {},
+    val onReconnect: () -> Unit = {},
+    val onRestart: () -> Unit = {},
+    val onPaste: () -> Unit = {},
+    val onCopyScreen: () -> Unit = {},
+    val onZoomIn: () -> Unit = {},
+    val onZoomOut: () -> Unit = {},
+    val onToggleKeyboard: () -> Unit = {},
+    val onRequestKeyboard: () -> Unit = {},
+    val onInputViewBound: (TerminalImeInputView?) -> Unit = {},
+)
+
+@Composable
+internal fun terminalThemePalette(theme: PtyTheme = PtyTheme.FOLLOW_APP): TerminalThemePalette {
+    val isDark = when (theme) {
+        PtyTheme.FOLLOW_APP -> MaterialTheme.colorScheme.background.luminance() < 0.5f
+        PtyTheme.LIGHT -> false
+        PtyTheme.DARK -> true
+    }
+    return if (isDark) TerminalThemePalette.Dark else TerminalThemePalette.Light
+}
+
+@Composable
+fun PtyTerminalWorkspace(
+    tab: TabRecord,
+    session: PtyTabSession,
+    palette: TerminalThemePalette,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by session.uiState.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
+
+    var fontSizeSp by rememberSaveable(tab.id) { mutableFloatStateOf(DEFAULT_TERMINAL_FONT_SP) }
+    var ctrlLatched by remember(tab.id) { mutableStateOf(false) }
+    var altLatched by remember(tab.id) { mutableStateOf(false) }
+    var pendingUnsafePaste by remember(tab.id) { mutableStateOf<String?>(null) }
+    var inputViewRef by remember(tab.id) { mutableStateOf<TerminalImeInputView?>(null) }
+
+    LaunchedEffect(session) {
+        session.ensureConnected()
+    }
+
+    val actions = remember(tab.id, session, clipboard, onShowMessage) {
+        fun consumeLatchedMods(): Int {
+            var mods = GhosttyMods.NONE
+            if (ctrlLatched) mods = mods or GhosttyMods.CTRL
+            if (altLatched) mods = mods or GhosttyMods.ALT
+            if (mods != GhosttyMods.NONE) {
+                ctrlLatched = false
+                altLatched = false
+            }
+            return mods
+        }
+
+        PtyTerminalActions(
+            onToggleCtrl = { ctrlLatched = !ctrlLatched },
+            onToggleAlt = { altLatched = !altLatched },
+            onCommitText = { committed ->
+                val mods = consumeLatchedMods()
+                session.sendText(committed, latchedMods = mods)
+            },
+            onSpecialKey = { key, mods, codepoint, utf8 ->
+                val combinedMods = mods or consumeLatchedMods()
+                session.sendKey(
+                    key = key,
+                    mods = combinedMods,
+                    utf8 = utf8,
+                    unshiftedCodepoint = codepoint,
+                )
+            },
+            onToolbarKey = { key, mods, codepoint ->
+                val combinedMods = mods or consumeLatchedMods()
+                session.sendKey(key = key, mods = combinedMods, unshiftedCodepoint = codepoint)
+            },
+            onAltScreenScrollKey = { isUp ->
+                session.sendKey(
+                    key = if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
+                    mods = GhosttyMods.NONE,
+                    unshiftedCodepoint = 0,
+                )
+            },
+            onResize = { cols, rows, cw, ch ->
+                session.resize(cols = cols, rows = rows, cellWidthPx = cw, cellHeightPx = ch)
+            },
+            onScrollLines = { delta -> session.scrollLines(delta) },
+            onScrollToBottom = { session.scrollToBottom() },
+            onReconnect = { session.connect() },
+            onRestart = { session.restart() },
+            onPaste = {
+                val clipText = clipboard.getText()?.text.orEmpty()
+                if (clipText.isNotEmpty()) {
+                    when (val outcome = session.pasteText(clipText, allowUnsafe = false)) {
+                        PtyPasteOutcome.Sent -> Unit
+                        PtyPasteOutcome.Empty -> Unit
+                        is PtyPasteOutcome.NeedsConfirmation -> pendingUnsafePaste = outcome.text
+                    }
+                }
+            },
+            onCopyScreen = {
+                val text = session.uiState.value.frame?.toPlainText().orEmpty()
+                if (text.isNotEmpty()) {
+                    clipboard.setText(AnnotatedString(text))
+                    onShowMessage("Copied terminal screen")
+                }
+            },
+            onZoomIn = { fontSizeSp = (fontSizeSp + 1.5f).coerceAtMost(MAX_TERMINAL_FONT_SP) },
+            onZoomOut = { fontSizeSp = (fontSizeSp - 1.5f).coerceAtLeast(MIN_TERMINAL_FONT_SP) },
+            onToggleKeyboard = { inputViewRef?.toggleKeyboard() },
+            onRequestKeyboard = { inputViewRef?.focusAndShowKeyboard() },
+            onInputViewBound = { inputViewRef = it },
+        )
+    }
+
+    PtyTerminalContent(
+        uiState = uiState,
+        display = PtyTerminalDisplayState(
+            palette = palette,
+            fontSizeSp = fontSizeSp,
+            ctrlLatched = ctrlLatched,
+            altLatched = altLatched,
+            sessionKey = tab.id,
+        ),
+        modifier = modifier,
+        actions = actions,
+    )
+
+    val unsafeText = pendingUnsafePaste
+    if (unsafeText != null) {
+        ThemedAlertDialog(
+            onDismissRequest = { pendingUnsafePaste = null },
+            title = { Text(stringResource(R.string.pty_unsafe_paste_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.pty_unsafe_paste_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = themedCorner(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = unsafeText.take(240),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = MonoFontFamily,
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                ThemedTextButton(
+                    onClick = {
+                        pendingUnsafePaste = null
+                        session.pasteText(unsafeText, allowUnsafe = true)
+                    },
+                    modifier = Modifier.testTag("pty_confirm_unsafe_paste"),
+                ) {
+                    Text(stringResource(R.string.pty_unsafe_paste_confirm))
+                }
+            },
+            dismissButton = {
+                ThemedTextButton(onClick = { pendingUnsafePaste = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun PtyTerminalContent(
+    uiState: PtyTabUiState,
+    display: PtyTerminalDisplayState,
+    modifier: Modifier = Modifier,
+    actions: PtyTerminalActions = PtyTerminalActions(),
+) {
+    val bgColor = remember(uiState.frame?.defaultBgArgb, display.palette) {
+        Color(uiState.frame?.defaultBgArgb ?: (0xFF000000.toInt() or display.palette.backgroundRgb))
+    }
+    val altScreenScrollKey = actions.onAltScreenScrollKey ?: { isUp ->
+        actions.onToolbarKey(
+            if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
+            GhosttyMods.NONE,
+            0,
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .navigationBarsPadding()
+            .imePadding()
+            .testTag("pty_terminal_workspace"),
+    ) {
+        PtyStatusBanner(
+            uiState = uiState,
+            onReconnect = actions.onReconnect,
+            onRestart = actions.onRestart,
+        )
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            // Hidden Android IME anchor view for direct soft-keyboard + hardware-key input.
+            TerminalImeInputAnchor(
+                onCommitText = actions.onCommitText,
+                onSpecialKey = actions.onSpecialKey,
+                onBound = actions.onInputViewBound,
+                modifier = Modifier
+                    .size(1.dp)
+                    .align(Alignment.TopStart),
+            )
+
+            TerminalGridCanvas(
+                frame = uiState.frame,
+                fallbackBgColor = bgColor,
+                fontSizeSp = display.fontSizeSp,
+                resizeKey = display.sessionKey,
+                onResize = actions.onResize,
+                onTapTerminal = actions.onRequestKeyboard,
+                onScrollLines = actions.onScrollLines,
+                onAltScreenScrollKey = altScreenScrollKey,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            val frame = uiState.frame
+            if (frame != null && !frame.isAlternateScreen && !frame.scrollbar.isAtBottom) {
+                SmallFloatingActionButton(
+                    onClick = actions.onScrollToBottom,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .testTag("pty_scroll_bottom_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = stringResource(R.string.scroll_to_bottom),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            if (frame?.cursor?.passwordInput == true) {
+                Surface(
+                    shape = themedCorner(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .testTag("pty_password_indicator"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.pty_password_input_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        PtyControlToolbar(
+            ctrlLatched = display.ctrlLatched,
+            altLatched = display.altLatched,
+            actions = actions,
+        )
+    }
+}
+
+@Composable
+private fun PtyStatusBanner(
+    uiState: PtyTabUiState,
+    onReconnect: () -> Unit,
+    onRestart: () -> Unit,
+) {
+    when (uiState.connectionState) {
+        PtyConnectionState.CONNECTING, PtyConnectionState.RECONNECTING -> {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pty_status_connecting"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = if (uiState.connectionState == PtyConnectionState.RECONNECTING) {
+                            stringResource(R.string.pty_status_reconnecting)
+                        } else {
+                            stringResource(R.string.pty_status_connecting)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemedTextButton(
+                        onClick = onReconnect,
+                        modifier = Modifier.testTag("pty_reconnect_button"),
+                    ) {
+                        Text(stringResource(R.string.action_retry))
+                    }
+                }
+            }
+        }
+
+        PtyConnectionState.EXITED -> {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pty_status_exited"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val codeLabel = uiState.exitCode?.let { " (exit $it)" }
+                        ?: uiState.exitSignal?.let { " (signal $it)" }
+                        ?: ""
+                    Text(
+                        text = stringResource(R.string.pty_status_exited, codeLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemedTextButton(
+                        onClick = onRestart,
+                        modifier = Modifier.testTag("pty_restart_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.pty_action_restart))
+                    }
+                }
+            }
+        }
+
+        PtyConnectionState.ERROR -> {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pty_status_error"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = uiState.errorMessage ?: stringResource(R.string.pty_status_error_default),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemedTextButton(
+                        onClick = onReconnect,
+                        modifier = Modifier.testTag("pty_retry_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.action_retry))
+                    }
+                }
+            }
+        }
+
+        PtyConnectionState.IDLE, PtyConnectionState.CONNECTED -> Unit
+    }
+}
+
+@Composable
+private fun PtyControlToolbar(
+    ctrlLatched: Boolean,
+    altLatched: Boolean,
+    actions: PtyTerminalActions,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pty_control_toolbar"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PtyKeyCap(
+                label = "Tab",
+                tag = "pty_key_tab",
+                onClick = { actions.onToolbarKey(GhosttyKey.TAB, GhosttyMods.NONE, 0) },
+            )
+            PtyKeyCap(
+                label = "Ctrl",
+                tag = "pty_key_ctrl",
+                active = ctrlLatched,
+                onClick = actions.onToggleCtrl,
+            )
+            PtyKeyCap(
+                label = "^C",
+                tag = "pty_key_ctrl_c",
+                onClick = { actions.onToolbarKey(GhosttyKey.C, GhosttyMods.CTRL, 'c'.code) },
+            )
+            PtyKeyCap(
+                label = "Esc",
+                tag = "pty_key_esc",
+                onClick = { actions.onToolbarKey(GhosttyKey.ESCAPE, GhosttyMods.NONE, 0) },
+            )
+            PtyIconKeyCap(
+                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                description = "Left arrow",
+                tag = "pty_key_left",
+                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_LEFT, GhosttyMods.NONE, 0) },
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.KeyboardArrowDown,
+                description = "Down arrow",
+                tag = "pty_key_down",
+                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_DOWN, GhosttyMods.NONE, 0) },
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.KeyboardArrowUp,
+                description = "Up arrow",
+                tag = "pty_key_up",
+                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_UP, GhosttyMods.NONE, 0) },
+            )
+            PtyIconKeyCap(
+                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                description = "Right arrow",
+                tag = "pty_key_right",
+                onClick = { actions.onToolbarKey(GhosttyKey.ARROW_RIGHT, GhosttyMods.NONE, 0) },
+            )
+            PtyKeyCap(
+                label = "Alt",
+                tag = "pty_key_alt",
+                active = altLatched,
+                onClick = actions.onToggleAlt,
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.ContentPaste,
+                description = stringResource(R.string.pty_action_paste),
+                tag = "pty_key_paste",
+                onClick = actions.onPaste,
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.ContentCopy,
+                description = stringResource(R.string.pty_action_copy_screen),
+                tag = "pty_key_copy",
+                onClick = actions.onCopyScreen,
+            )
+            PtyKeyCap(
+                label = "Home",
+                tag = "pty_key_home",
+                onClick = { actions.onToolbarKey(GhosttyKey.HOME, GhosttyMods.NONE, 0) },
+            )
+            PtyKeyCap(
+                label = "End",
+                tag = "pty_key_end",
+                onClick = { actions.onToolbarKey(GhosttyKey.END, GhosttyMods.NONE, 0) },
+            )
+            PtyKeyCap(
+                label = "PgUp",
+                tag = "pty_key_pgup",
+                onClick = { actions.onToolbarKey(GhosttyKey.PAGE_UP, GhosttyMods.NONE, 0) },
+            )
+            PtyKeyCap(
+                label = "PgDn",
+                tag = "pty_key_pgdn",
+                onClick = { actions.onToolbarKey(GhosttyKey.PAGE_DOWN, GhosttyMods.NONE, 0) },
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.ZoomOut,
+                description = stringResource(R.string.pty_action_zoom_out),
+                tag = "pty_key_zoom_out",
+                onClick = actions.onZoomOut,
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.ZoomIn,
+                description = stringResource(R.string.pty_action_zoom_in),
+                tag = "pty_key_zoom_in",
+                onClick = actions.onZoomIn,
+            )
+            PtyIconKeyCap(
+                icon = Icons.Rounded.Keyboard,
+                description = stringResource(R.string.pty_action_keyboard),
+                tag = "pty_key_keyboard",
+                onClick = actions.onToggleKeyboard,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PtyKeyCap(
+    label: String,
+    tag: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = themedCorner(8.dp),
+        color = if (active) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = if (active) 1.5.dp else 1.dp,
+            color = if (active) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
+            .clip(themedCorner(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = MonoFontFamily,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (active) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PtyIconKeyCap(
+    icon: ImageVector,
+    description: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = themedCorner(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 38.dp, minHeight = 36.dp)
+            .clip(themedCorner(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}

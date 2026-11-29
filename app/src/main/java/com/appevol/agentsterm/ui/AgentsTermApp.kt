@@ -32,6 +32,7 @@ import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
 import com.appevol.agentsterm.data.resolveModelIdFromQuery
 import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.workspace.WorkspaceActions
 import com.appevol.agentsterm.ui.workspace.WorkspaceChatActions
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState

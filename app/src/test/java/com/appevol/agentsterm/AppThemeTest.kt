@@ -34,7 +34,7 @@ import com.appevol.agentsterm.data.SettingsStore
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.PtyThemePickerCard
 import com.appevol.agentsterm.ui.ThemePickerCard
-import com.appevol.agentsterm.ui.terminalThemePalette
+import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.DaylightTheme
