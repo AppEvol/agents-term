@@ -217,6 +217,28 @@ class HtmlArtifactApiAndStateTest {
         assertEquals("0123456789abcdef", afterUpdate.activeArtifacts.single().gistId)
         assertEquals("0123456789abcdef", afterUpdate.activeMessages.single().artifacts.single().gistId)
 
+        // A later reply that replaced the HTML shows the artifact too. Both copies follow updates.
+        val fixReply = ChatMessage(
+            id = "msg_2",
+            tabId = "tab_1",
+            role = "assistant",
+            text = "Fixed.",
+            artifacts = listOf(art1Published),
+        )
+        val withFixReply = afterUpdate.copy(
+            messagesByTab = mapOf("tab_1" to afterUpdate.activeMessages + fixReply),
+        )
+        val art1Replaced = art1.copy(sha256 = "bb", bytes = 4096, updatedAt = 2000L)
+        val afterReplace = reduceWorkspaceEvent(
+            withFixReply,
+            WsServerEnvelope(type = "artifact_updated", tabId = "tab_1", artifact = art1Replaced),
+        )
+        assertEquals(listOf(art1Replaced), afterReplace.activeArtifacts)
+        assertEquals(
+            listOf(listOf(art1Replaced), listOf(art1Replaced)),
+            afterReplace.activeMessages.map { it.artifacts },
+        )
+
         // Deleting tab removes its artifacts too.
         val afterDelete = reduceWorkspaceEvent(
             afterUpdate,
@@ -279,5 +301,40 @@ class HtmlArtifactApiAndStateTest {
         val fromDisk = store2.loadContent("tab_1", "art_cache_1")
         assertEquals("<h1>Cached HTML</h1>", fromDisk.getOrThrow())
         assertEquals(1, downloads)
+    }
+
+    @Test
+    fun contentStoreDownloadsAgainWhenTheArtifactHashChanges() = runBlocking {
+        fun sha256(text: String): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+        val versionOne = "<h1>Version one</h1>"
+        val versionTwo = "<h1>Version two</h1>"
+        var current = versionOne
+        var downloads = 0
+        val cacheDir = tempFolder.newFolder("cache-versions")
+        val download: suspend (String, String) -> Result<String> = { _, _ ->
+            downloads += 1
+            Result.success(current)
+        }
+        val store = ArtifactContentStore(cacheDir, Dispatchers.Unconfined, download)
+
+        assertEquals(versionOne, store.loadContent("tab_1", "art_v", sha256(versionOne)).getOrThrow())
+        assertEquals(versionOne, store.loadContent("tab_1", "art_v", sha256(versionOne)).getOrThrow())
+        assertEquals(1, downloads)
+
+        // The agent replaced the HTML: neither the memory nor the disk copy may be reused.
+        current = versionTwo
+        assertEquals(versionTwo, store.loadContent("tab_1", "art_v", sha256(versionTwo)).getOrThrow())
+        assertEquals(2, downloads)
+
+        // A fresh store reuses the disk copy only for the hash it was saved under.
+        val restarted = ArtifactContentStore(cacheDir, Dispatchers.Unconfined, download)
+        assertEquals(versionTwo, restarted.loadContent("tab_1", "art_v", sha256(versionTwo)).getOrThrow())
+        assertEquals(2, downloads)
+        current = versionOne
+        assertEquals(versionOne, restarted.loadContent("tab_1", "art_v", sha256(versionOne)).getOrThrow())
+        assertEquals(3, downloads)
     }
 }

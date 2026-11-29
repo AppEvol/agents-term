@@ -217,6 +217,7 @@ class WireContractTest {
             readFixture("single_artifact_response.json"),
         )
         assertEquals("Build Metrics Dashboard", singleArtifact.artifact.title)
+        assertEquals(1_700_000_009_000L, singleArtifact.artifact.updatedAt)
 
         val published = decodeAgentsTermJson<PublishArtifactGistResponse>(
             readFixture("publish_artifact_gist_response.json"),

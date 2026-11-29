@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, Notify};
 use crate::app_state::{AppStateBroker, DEFAULT_COMMAND_TIMEOUT_MS};
 use crate::artifacts::{
     artifact_filename, create_artifact, get_artifact, list_artifacts, publish_artifact_to_gist,
-    read_artifact_content, ArtifactError, PublishGistError, MAX_ARTIFACTS_PER_TAB,
+    read_artifact_content, update_artifact, ArtifactError, PublishGistError, MAX_ARTIFACTS_PER_TAB,
     MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REQUEST_BODY,
 };
 use crate::attachments::{
@@ -47,8 +47,8 @@ use crate::protocol::{
     MessageAttachment, MessageSkillInput, OkResponse, PatchOption, PtyClientCommand,
     PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
     ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
-    SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord, UpdateTabRequest,
-    UploadAttachmentResponse, WsClientMessage, WsServerEvent,
+    SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord, UpdateArtifactRequest,
+    UpdateTabRequest, UploadAttachmentResponse, WsClientMessage, WsServerEvent,
 };
 use crate::pty::{
     encode_output_frame, PtyManager, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS,
@@ -1235,6 +1235,82 @@ async fn get_tab_artifact(
     }
 }
 
+async fn put_tab_artifact(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    }
+    let req: UpdateArtifactRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(err) => {
+            return error_status(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {err}"));
+        }
+    };
+    let Some(html) = req.html else {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Field 'html' is required and must be a string",
+        );
+    };
+    let title = req.title;
+    let explicit_message_id = req.message_id.and_then(|s| {
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    });
+    // The reply being written now also shows the updated artifact, so the user sees the new
+    // version next to the message that announces it instead of only on the original message.
+    let reply_message_id = explicit_message_id.or_else(|| st.runner.active_message_id(&tab_id));
+
+    let tid_for_update = tab_id.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        update_artifact(&tid_for_update, &artifact_id, &html, title.as_deref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(ArtifactError::Io(e.to_string())));
+
+    match updated {
+        Ok(artifact) => {
+            st.runner.refresh_artifact_in_messages(&tab_id, &artifact);
+            if let Some(ref mid) = reply_message_id {
+                st.runner
+                    .attach_artifact_to_message(&tab_id, mid, artifact.clone());
+            }
+            st.broadcast_event(&WsServerEvent::ArtifactUpdated {
+                tab_id,
+                artifact: artifact.clone(),
+            });
+            json_status(StatusCode::OK, SingleArtifactResponse { artifact })
+        }
+        Err(ArtifactError::Empty) => {
+            error_status(StatusCode::BAD_REQUEST, "Artifact HTML cannot be empty")
+        }
+        Err(ArtifactError::TooLarge) => error_status(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "Artifact HTML exceeds the {} MB limit",
+                MAX_ARTIFACT_BYTES / (1024 * 1024)
+            ),
+        ),
+        Err(ArtifactError::NotFound | ArtifactError::InvalidTab | ArtifactError::LimitReached) => {
+            error_status(StatusCode::NOT_FOUND, "Artifact not found")
+        }
+        Err(ArtifactError::Io(reason)) => {
+            log_warn(&format!("Failed to update HTML artifact: {reason}"));
+            error_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The VM could not store the HTML artifact",
+            )
+        }
+    }
+}
+
 async fn get_tab_artifact_content(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1280,7 +1356,8 @@ async fn get_tab_artifact_content(
                     ),
                     (
                         axum::http::header::CACHE_CONTROL,
-                        "private, max-age=31536000, immutable".to_string(),
+                        // `artifact update` can replace the HTML, so clients must revalidate.
+                        "private, no-cache".to_string(),
                     ),
                 ],
                 bytes,
@@ -1316,6 +1393,7 @@ async fn post_tab_artifact_publish_gist(
                     st.runner
                         .attach_artifact_to_message(&tab_id, mid, artifact.clone());
                 }
+                st.runner.refresh_artifact_in_messages(&tab_id, &artifact);
                 st.broadcast_event(&WsServerEvent::ArtifactUpdated {
                     tab_id,
                     artifact: artifact.clone(),
@@ -1947,7 +2025,12 @@ fn build_router(state: Arc<AppState>) -> Router {
                 .post(post_tab_artifact)
                 .layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
         )
-        .route("/api/tabs/{id}/artifacts/{artifact}", get(get_tab_artifact))
+        .route(
+            "/api/tabs/{id}/artifacts/{artifact}",
+            get(get_tab_artifact)
+                .put(put_tab_artifact)
+                .layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
+        )
         .route(
             "/api/tabs/{id}/artifacts/{artifact}/content",
             get(get_tab_artifact_content),

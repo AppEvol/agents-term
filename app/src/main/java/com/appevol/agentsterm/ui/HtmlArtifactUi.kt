@@ -243,7 +243,8 @@ internal fun HtmlArtifactViewerDialog(
     var reloadGeneration by remember(artifact.id) { mutableIntStateOf(0) }
     var contentState by remember(artifact.id) { mutableStateOf<ArtifactContentLoadState>(ArtifactContentLoadState.Loading) }
 
-    LaunchedEffect(artifact.id, loadAttempt) {
+    // The hash is a key so an open viewer reloads when the agent replaces the artifact's HTML.
+    LaunchedEffect(artifact.id, artifact.sha256, loadAttempt) {
         contentState = ArtifactContentLoadState.Loading
         val result = loadHtml()
         contentState = result.fold(

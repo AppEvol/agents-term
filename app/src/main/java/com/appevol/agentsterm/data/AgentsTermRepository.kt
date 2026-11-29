@@ -360,19 +360,21 @@ internal fun upsertArtifactInWorkspace(
     val artifact = if (rawArtifact.tabId.isBlank()) rawArtifact.copy(tabId = tabId) else rawArtifact
     val nextTabArtifacts = mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), listOf(artifact))
     val msgId = artifact.messageId?.takeIf { it.isNotBlank() }
-    val existingMessages = state.messagesByTab[tabId]
-    val nextMessagesByTab = if (msgId != null && existingMessages != null && existingMessages.any { it.id == msgId }) {
-        val updatedMessages = existingMessages.map { msg ->
-            if (msg.id == msgId) {
-                msg.copy(artifacts = mergeArtifactLists(msg.artifacts, listOf(artifact)))
-            } else {
-                msg
+    // The owning message gains the artifact. Any other message already showing it (a later reply
+    // that updated it) gets the new metadata too.
+    val nextMessagesByTab = state.messagesByTab[tabId]
+        ?.takeIf { msgs -> msgs.any { it.id == msgId || it.artifacts.any { shown -> shown.id == artifact.id } } }
+        ?.let { msgs ->
+            val updatedMessages = msgs.map { msg ->
+                if (msg.id == msgId || msg.artifacts.any { it.id == artifact.id }) {
+                    msg.copy(artifacts = mergeArtifactLists(msg.artifacts, listOf(artifact)))
+                } else {
+                    msg
+                }
             }
+            state.messagesByTab + (tabId to updatedMessages)
         }
-        state.messagesByTab + (tabId to updatedMessages)
-    } else {
-        state.messagesByTab
-    }
+        ?: state.messagesByTab
     return state.copy(
         messagesByTab = nextMessagesByTab,
         artifactsByTab = state.artifactsByTab + (tabId to nextTabArtifacts),

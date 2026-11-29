@@ -1,0 +1,5 @@
+- **Update an HTML artifact in place** ([PR #247](https://github.com/AppEvol/agents-term/pull/247)):
+  - Added `agentsterm-daemon artifact update <artifactId>` and `PUT /api/tabs/:id/artifacts/:artifactId`, so an agent can fix an artifact it already registered instead of creating another card. The ID stays, `updatedAt` is set, and the stale Gist link is cleared.
+  - The updated card also appears on the reply that fixed it, and every message showing the artifact is refreshed.
+  - The app checks its cached copy against the artifact's `sha256`, downloads a new version when it changed, and reloads an open viewer.
+  - The HTML Artifacts skill now tells the agent to build a small version first, look at a phone-sized screenshot before registering, and update instead of re-creating.

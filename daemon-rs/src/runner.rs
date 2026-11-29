@@ -237,6 +237,38 @@ impl AgentRunner {
         Some(updated)
     }
 
+    /// Refreshes every copy of `artifact` already shown on a message in `tab_id` (including the
+    /// active streaming turn) after its metadata changed, and broadcasts each changed message.
+    pub fn refresh_artifact_in_messages(
+        &self,
+        tab_id: &str,
+        artifact: &crate::protocol::HtmlArtifact,
+    ) {
+        let active_msg_arc = {
+            let active = self.active.lock_recovered();
+            active
+                .get(tab_id)
+                .map(|turn_arc| Arc::clone(&turn_arc.lock_recovered().msg_arc))
+        };
+        if let Some(msg_arc) = active_msg_arc {
+            let mut m = msg_arc.lock_recovered();
+            let mut touched = false;
+            for existing in m.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
+                *existing = artifact.clone();
+                touched = true;
+            }
+            if touched {
+                m.updated_at = now_ms();
+            }
+        }
+        for message in self.store.refresh_message_artifact(tab_id, artifact) {
+            (self.broadcast)(WsServerEvent::MessageUpdated {
+                tab_id: tab_id.to_string(),
+                message,
+            });
+        }
+    }
+
     pub fn mark_system_prompt_updated(&self, tab_id: &str) {
         self.system_prompt_dirty
             .lock_recovered()

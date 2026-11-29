@@ -466,6 +466,8 @@ data class HtmlArtifact(
     val bytes: Long = 0L,
     val sha256: String? = null,
     val createdAt: Long = 0L,
+    /** Set when the agent replaced the HTML after creating the artifact. */
+    val updatedAt: Long? = null,
     val gistId: String? = null,
     val gistUrl: String? = null,
 )

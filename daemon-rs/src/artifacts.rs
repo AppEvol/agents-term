@@ -216,6 +216,7 @@ pub fn create_artifact_in(
         bytes: bytes.len() as u64,
         sha256: Some(sha256_hex(bytes)),
         created_at: now_ms(),
+        updated_at: None,
         gist_id: None,
         gist_url: None,
     };
@@ -311,6 +312,53 @@ pub fn read_artifact_content_in(dir: &Path, artifact_id: &str) -> Option<(HtmlAr
 pub fn read_artifact_content(tab_id: &str, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
     let dir = tab_artifacts_dir(tab_id)?;
     read_artifact_content_in(&dir, artifact_id)
+}
+
+/// Replaces the HTML of an existing artifact in `dir`, keeping its ID, owning message and
+/// creation time. A blank `title` keeps the current title. The published Gist link is cleared
+/// because it would otherwise keep pointing at the previous content.
+pub fn update_artifact_in(
+    dir: &Path,
+    artifact_id: &str,
+    html: &str,
+    title: Option<&str>,
+) -> Result<HtmlArtifact, ArtifactError> {
+    if html.trim().is_empty() {
+        return Err(ArtifactError::Empty);
+    }
+    if html.len() > MAX_ARTIFACT_BYTES {
+        return Err(ArtifactError::TooLarge);
+    }
+    let mut meta = get_artifact_in(dir, artifact_id).ok_or(ArtifactError::NotFound)?;
+    let bytes = html.as_bytes();
+    if let Some(explicit) = title.and_then(normalize_title) {
+        meta.title = explicit;
+    }
+    meta.bytes = bytes.len() as u64;
+    meta.sha256 = Some(sha256_hex(bytes));
+    meta.updated_at = Some(now_ms());
+    meta.gist_id = None;
+    meta.gist_url = None;
+
+    let (html_path, meta_path) = artifact_paths(dir, artifact_id);
+    let mut meta_bytes =
+        serde_json::to_vec_pretty(&meta).map_err(|e| ArtifactError::Io(e.to_string()))?;
+    meta_bytes.push(b'\n');
+    write_atomic_file(&html_path, bytes, 0o600).map_err(|e| ArtifactError::Io(e.to_string()))?;
+    write_atomic_file(&meta_path, &meta_bytes, 0o600)
+        .map_err(|e| ArtifactError::Io(e.to_string()))?;
+    Ok(meta)
+}
+
+/// Replaces the HTML of an artifact under `$AGENTSTERM_HOME/agents_tabs/<tabId>/artifacts/`.
+pub fn update_artifact(
+    tab_id: &str,
+    artifact_id: &str,
+    html: &str,
+    title: Option<&str>,
+) -> Result<HtmlArtifact, ArtifactError> {
+    let dir = tab_artifacts_dir(tab_id).ok_or(ArtifactError::InvalidTab)?;
+    update_artifact_in(&dir, artifact_id, html, title)
 }
 
 /// Atomically updates an artifact's persisted `gistId` and `gistUrl`.
@@ -749,7 +797,7 @@ fn emit_err(msg: &str) {
 
 fn artifact_cli_usage(prog: &str) -> String {
     format!(
-        "usage: {prog} <create|list|get> [options]\n\
+        "usage: {prog} <create|update|list|get> [options]\n\
 \n\
 Commands:\n\
   create  register an HTML artifact on the current (or --tab) tab\n\
@@ -757,6 +805,9 @@ Commands:\n\
             --title <title>           optional display title (defaults to <title>)\n\
             --tab <tabId>             tab ID (defaults to $AGENTSTERM_TAB_ID)\n\
             --message <msgId>         message ID (defaults to $AGENTSTERM_MESSAGE_ID)\n\
+  update  replace the HTML of an existing artifact, keeping its ID and card:\n\
+          {prog} update <artifactId> (--file <path> | --stdin) [--title <title>]\n\
+            Use this to fix or revise an artifact instead of creating another one.\n\
   list    list HTML artifacts for a tab\n\
             --tab <tabId>             tab ID (defaults to $AGENTSTERM_TAB_ID)\n\
   get     fetch metadata for one artifact: {prog} get <artifactId> [--tab <tabId>]\n\
@@ -776,6 +827,23 @@ fn next_flag_val(args: &[String], i: &mut usize, flag: &str) -> Result<String, (
     }
     *i += 1;
     Ok(args[*i].clone())
+}
+
+/// Reads the HTML source for `create` / `update` from `--file <path>` or `--stdin`.
+fn read_cli_html(file_path: Option<&str>, read_stdin: bool) -> Result<String, String> {
+    match (file_path, read_stdin) {
+        (Some(_), true) => Err("Specify either --file <path> or --stdin, not both".to_string()),
+        (Some(path), false) => fs::read_to_string(expand_tilde(path))
+            .map_err(|e| format!("Failed to read {path}: {e}")),
+        (None, true) => {
+            let mut buf = String::new();
+            io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("Failed to read HTML from stdin: {e}"))?;
+            Ok(buf)
+        }
+        (None, false) => Err("Provide HTML input via --file <path> or --stdin".to_string()),
+    }
 }
 
 pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
@@ -881,28 +949,12 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
     let encoded_tab = urlencoding::encode(&tab_id);
     match subcmd {
         "create" => {
-            if file_path.is_some() && read_stdin {
-                emit_err("Specify either --file <path> or --stdin, not both");
-                return EXIT_USAGE;
-            }
-            let html = if let Some(path) = file_path {
-                match fs::read_to_string(expand_tilde(&path)) {
-                    Ok(content) => content,
-                    Err(e) => {
-                        emit_err(&format!("Failed to read {path}: {e}"));
-                        return EXIT_USAGE;
-                    }
-                }
-            } else if read_stdin {
-                let mut buf = String::new();
-                if let Err(e) = io::stdin().read_to_string(&mut buf) {
-                    emit_err(&format!("Failed to read HTML from stdin: {e}"));
+            let html = match read_cli_html(file_path.as_deref(), read_stdin) {
+                Ok(html) => html,
+                Err(msg) => {
+                    emit_err(&msg);
                     return EXIT_USAGE;
                 }
-                buf
-            } else {
-                emit_err("Provide HTML input via --file <path> or --stdin");
-                return EXIT_USAGE;
             };
 
             let resolved_msg = message_id
@@ -920,6 +972,51 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
 
             let path = format!("/api/tabs/{encoded_tab}/artifacts");
             match conn.request("POST", &path, Some(&body)) {
+                Ok(mut resp) => {
+                    if let Some(obj) = resp.as_object_mut() {
+                        obj.insert("ok".into(), json!(true));
+                    }
+                    emit_json(&resp, pretty);
+                    0
+                }
+                Err((code, msg)) => {
+                    emit_err(&msg);
+                    code
+                }
+            }
+        }
+        "update" => {
+            let Some(artifact_id) = positionals
+                .first()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            else {
+                emit_err("Usage: update <artifactId> (--file <path> | --stdin) [--title <title>]");
+                return EXIT_USAGE;
+            };
+            let html = match read_cli_html(file_path.as_deref(), read_stdin) {
+                Ok(html) => html,
+                Err(msg) => {
+                    emit_err(&msg);
+                    return EXIT_USAGE;
+                }
+            };
+            let resolved_msg = message_id
+                .or_else(|| env::var("AGENTSTERM_MESSAGE_ID").ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            let mut body = json!({ "html": html });
+            if let Some(t) = title.filter(|s| !s.trim().is_empty()) {
+                body["title"] = json!(t);
+            }
+            if let Some(m) = resolved_msg {
+                body["messageId"] = json!(m);
+            }
+
+            let encoded_id = urlencoding::encode(artifact_id);
+            let path = format!("/api/tabs/{encoded_tab}/artifacts/{encoded_id}");
+            match conn.request("PUT", &path, Some(&body)) {
                 Ok(mut resp) => {
                     if let Some(obj) = resp.as_object_mut() {
                         obj.insert("ok".into(), json!(true));
@@ -976,7 +1073,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
         }
         other => {
             emit_err(&format!(
-                "Unknown artifact subcommand: {other}. Expected create, list, or get."
+                "Unknown artifact subcommand: {other}. Expected create, update, list, or get."
             ));
             EXIT_USAGE
         }
@@ -991,6 +1088,58 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agentsterm-art-{tag}-{}", rand_hex(6)));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn update_replaces_html_and_clears_gist_but_keeps_identity() {
+        let dir = temp_dir("update");
+        let created =
+            create_artifact_in(&dir, "tab_1", "<h1>one</h1>", Some("Deck"), Some("msg_1")).unwrap();
+        update_artifact_gist_in(
+            &dir,
+            &created.id,
+            "abc123",
+            "https://gist.github.com/u/abc123",
+        )
+        .unwrap();
+
+        let updated = update_artifact_in(&dir, &created.id, "<h1>two!</h1>", Some("  ")).unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.title, "Deck");
+        assert_eq!(updated.message_id.as_deref(), Some("msg_1"));
+        assert_eq!(updated.created_at, created.created_at);
+        assert_eq!(updated.bytes, "<h1>two!</h1>".len() as u64);
+        assert_eq!(updated.sha256, Some(sha256_hex(b"<h1>two!</h1>")));
+        assert!(updated.updated_at.is_some());
+        assert_eq!(updated.gist_id, None);
+        assert_eq!(updated.gist_url, None);
+
+        let (meta, bytes) = read_artifact_content_in(&dir, &created.id).unwrap();
+        assert_eq!(meta, updated);
+        assert_eq!(bytes, b"<h1>two!</h1>");
+        assert_eq!(list_artifacts_in(&dir).len(), 1);
+
+        let retitled = update_artifact_in(&dir, &created.id, "<p>3</p>", Some("New")).unwrap();
+        assert_eq!(retitled.title, "New");
+
+        assert_eq!(
+            update_artifact_in(&dir, &created.id, "  ", None),
+            Err(ArtifactError::Empty)
+        );
+        assert_eq!(
+            update_artifact_in(&dir, &created.id, &"x".repeat(MAX_ARTIFACT_BYTES + 1), None),
+            Err(ArtifactError::TooLarge)
+        );
+        assert_eq!(
+            update_artifact_in(&dir, "art_ffffffffffffffff", "<p>x</p>", None),
+            Err(ArtifactError::NotFound)
+        );
+        // Rejected updates leave the stored version alone.
+        assert_eq!(
+            read_artifact_content_in(&dir, &created.id).unwrap().1,
+            b"<p>3</p>"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
