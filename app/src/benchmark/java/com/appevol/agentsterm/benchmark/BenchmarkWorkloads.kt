@@ -354,7 +354,7 @@ internal object BenchmarkWorkloads {
                 inputSummary = filePath,
                 inputJson = inputJson,
                 output = "Completed $toolName #$idx cleanly in ${42 + idx * 17} ms",
-                status = "completed",
+                status = "done",
                 durationMs = 42L + idx * 17L,
             )
         }
