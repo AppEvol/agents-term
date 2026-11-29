@@ -659,6 +659,7 @@ class AgentsTermRepository(
             )
         },
     )
+    internal val mutableState: MutableStateFlow<WorkspaceState> get() = _state
     val state: StateFlow<WorkspaceState> = _state.asStateFlow()
 
     private val socketLock = Any()

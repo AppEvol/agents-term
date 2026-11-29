@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thin CI entrypoint for parsing Jetpack Microbenchmark JSON and writing CI reports."""
+"""Thin CI entrypoint for parsing Jetpack Microbenchmark & Macrobenchmark JSON and writing CI reports."""
 
 from __future__ import annotations
 

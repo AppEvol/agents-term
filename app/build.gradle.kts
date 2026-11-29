@@ -197,6 +197,7 @@ android {
             "DAEMON_RELEASE_SIGNING_PUBKEY_SPKI_B64",
             "\"$daemonReleaseSigningPubkeySpkiB64\"",
         )
+        buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -237,6 +238,17 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+        create("benchmark") {
+            initWith(buildTypes.getByName("release"))
+            isDebuggable = false
+            signingConfig = if (resolvedDebugKeystore != null) {
+                signingConfigs.getByName("debugConfig")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "true")
         }
     }
     compileOptions {

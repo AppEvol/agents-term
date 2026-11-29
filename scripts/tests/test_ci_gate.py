@@ -21,6 +21,7 @@ ALL_GREEN_ENV: Dict[str, str] = {
     "DOCKER_VM_E2E": "success",
     "E2E_TESTS": "success",
     "ANDROID_MICROBENCHMARK": "success",
+    "ANDROID_MACROBENCHMARK": "success",
     "ALLURE_REPORT": "success",
     "RUN_ANDROID_BUILD": "true",
 }
@@ -49,6 +50,7 @@ class CiGateTest(unittest.TestCase):
             BUILD_AND_UNIT_TEST="skipped",
             E2E_TESTS="skipped",
             ANDROID_MICROBENCHMARK="skipped",
+            ANDROID_MACROBENCHMARK="skipped",
             RUST_DAEMON="skipped",
             INSTALLER_TESTS="skipped",
             DOCKER_VM_E2E="skipped",
@@ -60,6 +62,7 @@ class CiGateTest(unittest.TestCase):
             ("BUILD_AND_UNIT_TEST", "build-and-unit-test"),
             ("E2E_TESTS", "e2e-tests"),
             ("ANDROID_MICROBENCHMARK", "android-microbenchmark"),
+            ("ANDROID_MACROBENCHMARK", "android-macrobenchmark"),
         ):
             with self.subTest(job=job):
                 proc = self._run_gate(RUN_ANDROID_BUILD="true", **{var: "skipped"})

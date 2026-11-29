@@ -13,7 +13,7 @@ from unittest import mock
 from infra import REPO_ROOT
 from infra.ci import benchmarks
 from infra.reporters import benchmarks_page
-from infra.runners import android_microbenchmark
+from infra.runners import android_macrobenchmark, android_microbenchmark
 
 SAMPLE_JETPACK_JSON = {
     "context": {
@@ -408,7 +408,11 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
             self.assertEqual(rc, 1)
 
     def test_cli_wrappers_accept_help(self) -> None:
-        for rel in ("scripts/ci/run_android_microbenchmark.py", "scripts/ci/process_benchmarks.py"):
+        for rel in (
+            "scripts/ci/run_android_microbenchmark.py",
+            "scripts/ci/run_android_macrobenchmark.py",
+            "scripts/ci/process_benchmarks.py",
+        ):
             proc = subprocess.run(
                 [sys.executable, str(REPO_ROOT / rel), "--help"],
                 capture_output=True,
@@ -416,3 +420,321 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, msg=f"{rel} failed: {proc.stderr}")
+
+
+SAMPLE_MACRO_JSON = {
+    "context": {
+        "build": {
+            "brand": "google",
+            "device": "emu64xa",
+            "model": "sdk_gphone64_x86_64",
+            "type": "userdebug",
+            "version": {"sdk": 35},
+        },
+        "cpuCoreCount": 4,
+        "cpuLocked": False,
+    },
+    "benchmarks": [
+        {
+            "name": "coldStartup",
+            "className": "com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark",
+            "totalRunTimeNs": 4_200_000_000,
+            "repeatIterations": 3,
+            "metrics": {
+                "timeToInitialDisplayMs": {
+                    "minimum": 310.0,
+                    "median": 350.0,
+                    "maximum": 410.0,
+                    "runs": [310.0, 350.0, 410.0],
+                }
+            },
+            "sampledMetrics": {},
+        },
+        {
+            "name": "heavyChatScroll",
+            "className": "com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark",
+            "totalRunTimeNs": 9_800_000_000,
+            "repeatIterations": 3,
+            "metrics": {
+                "frameCount": {
+                    "minimum": 845.0,
+                    "median": 885.0,
+                    "maximum": 917.0,
+                    "runs": [845.0, 885.0, 917.0],
+                }
+            },
+            "sampledMetrics": {
+                "frameDurationCpuMs": {
+                    "P50": 6.4,
+                    "P90": 12.2,
+                    "P95": 15.0,
+                    "P99": 22.8,
+                    "runs": [[6.4, 15.0]],
+                },
+                "frameOverrunMs": {
+                    "P50": -8.2,
+                    "P90": -2.1,
+                    "P95": 1.4,
+                    "P99": 9.3,
+                    "runs": [[-8.2, 1.4]],
+                },
+            },
+        },
+    ],
+}
+
+SAMPLE_MACRO_JUNIT_XML = """<?xml version='1.0' encoding='UTF-8' ?>
+<testsuite name="com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark" tests="1" failures="0" errors="0" skipped="0" time="12.0">
+  <testcase name="heavyChatScroll" classname="com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark" time="12.0" />
+</testsuite>
+"""
+
+
+class MacrobenchmarkParsingTests(unittest.TestCase):
+    def test_collect_macrobenchmarks_parses_startup_and_frame_timings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "benchmark/connected/Pixel_9a"
+            nested.mkdir(parents=True)
+            json_path = nested / "com.appevol.agentsterm.macrobenchmark-benchmarkData.json"
+            json_path.write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
+
+            report, files = benchmarks.collect_macrobenchmarks(
+                root,
+                commit_sha="feedbeef",
+                ref_name="main",
+                run_url="https://github.com/AppEvol/agents-term/actions/runs/123",
+                updated_at="2026-11-29T07:00:00Z",
+            )
+
+        self.assertEqual(files, [json_path])
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["kind"], "macro")
+        self.assertEqual(report["benchmark_count"], 2)
+        scroll = report["benchmarks"][0]
+        startup = report["benchmarks"][1]
+        self.assertEqual(scroll["name"], "heavyChatScroll")
+        self.assertEqual(scroll["sampled_metrics"]["frameDurationCpuMs"]["p95"], 15.0)
+        self.assertEqual(scroll["sampled_metrics"]["frameOverrunMs"]["p50"], -8.2)
+        self.assertEqual(startup["name"], "coldStartup")
+        self.assertEqual(startup["metrics"]["timeToInitialDisplayMs"]["median"], 350.0)
+
+    def test_collect_macrobenchmarks_rejects_empty_or_missing_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                benchmarks.collect_macrobenchmarks(root)
+
+            bad = root / "bad-benchmarkData.json"
+            bad.write_text(
+                json.dumps({"benchmarks": [{"name": "x", "className": "A", "metrics": {}, "sampledMetrics": {}}]}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                benchmarks.collect_macrobenchmarks(root)
+
+    def test_macrobenchmark_markdown_and_html_render_deltas_and_escape_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "m-benchmarkData.json").write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
+            report, _ = benchmarks.collect_macrobenchmarks(
+                root,
+                commit_sha="abc1234567",
+                ref_name="main",
+                run_url="https://github.com/AppEvol/agents-term/actions/runs/88",
+                updated_at="2026-11-29T07:00:00Z",
+            )
+
+        baseline = {
+            "benchmarks": [
+                {
+                    "id": "com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark.coldStartup",
+                    "metrics": {"timeToInitialDisplayMs": {"median": 300.0}},
+                },
+                {
+                    "id": "com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark.heavyChatScroll",
+                    "sampled_metrics": {
+                        "frameDurationCpuMs": {"p95": 12.0},
+                        "frameOverrunMs": {"p95": 0.4},
+                    },
+                },
+            ]
+        }
+        md = benchmarks.build_macrobenchmark_markdown(
+            report,
+            baseline=baseline,
+            dashboard_url="https://appevol.github.io/agents-term/macrobenchmarks.html",
+        )
+        self.assertIn("### Android Macrobenchmarks", md)
+        self.assertIn(
+            "`ChatScrollMacrobenchmark.heavyChatScroll` | `frameDurationCpuMs` | 6.4 ms | 12.2 ms | 15.0 ms | 22.8 ms | +25.0%",
+            md,
+        )
+        self.assertIn(
+            "`ChatScrollMacrobenchmark.heavyChatScroll` | `frameOverrunMs` | -8.2 ms | -2.1 ms | 1.4 ms | 9.3 ms | +1.0 ms",
+            md,
+        )
+        self.assertIn(
+            "`StartupMacrobenchmark.coldStartup` | `timeToInitialDisplayMs` | 350.0 ms | 310.0 ms | 410.0 ms | +16.7%",
+            md,
+        )
+        self.assertIn(
+            "`ChatScrollMacrobenchmark.heavyChatScroll` | `frameCount` | 885 | 845 | 917 | —",
+            md,
+        )
+        self.assertIn("https://appevol.github.io/agents-term/macrobenchmarks.html", md)
+
+        report["device"]["model"] = "emu<script>"
+        prev_history = {
+            "commit": "1111111",
+            "updated_at": "2026-11-28T07:00:00Z",
+            "benchmarks": {
+                "com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark.coldStartup": {
+                    "metrics": {"timeToInitialDisplayMs": {"min": 280.0, "median": 300.0, "max": 330.0}}
+                },
+                "com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark.heavyChatScroll": {
+                    "sampled_metrics": {
+                        "frameDurationCpuMs": {"p50": 5.0, "p90": 9.5, "p95": 12.0, "p99": 18.0},
+                        "frameOverrunMs": {"p50": -9.0, "p90": -3.0, "p95": 0.4, "p99": 6.0},
+                    }
+                },
+            },
+        }
+        page = benchmarks_page.render_macrobenchmarks_html(
+            report,
+            [prev_history, benchmarks.build_macro_history_entry(report)],
+        )
+        self.assertIn("<title>Android Macrobenchmark Performance</title>", page)
+        self.assertIn("<a href='./benchmarks.html'>Microbenchmarks</a>", page)
+        self.assertIn('class="line-secondary"', page)
+        self.assertIn("+25.0%", page)
+        self.assertIn("+1.0 ms", page)
+        self.assertNotIn("<script>", page)
+        self.assertIn("emu&lt;script&gt;", page)
+
+    def test_process_ci_benchmarks_macro_writes_outputs_and_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            in_dir = root / "in"
+            in_dir.mkdir()
+            (in_dir / "macro-benchmarkData.json").write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
+            out_dir = root / "out"
+            summary = root / "summary.md"
+
+            env = {
+                "BENCHMARK_INPUT_DIR": str(in_dir),
+                "BENCHMARK_OUTPUT_DIR": str(out_dir),
+                "BENCHMARK_PAGES_URL": "https://appevol.github.io/agents-term",
+                "GITHUB_SERVER_URL": "https://github.com",
+                "GITHUB_REPOSITORY": "AppEvol/agents-term",
+                "GITHUB_RUN_ID": "99",
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_REF_NAME": "main",
+                "GITHUB_SHA": "cafebabe",
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_STEP_SUMMARY": str(summary),
+            }
+            patch_base = mock.patch.object(benchmarks, "fetch_remote_baseline", return_value=None)
+            patch_hist = mock.patch.object(
+                benchmarks,
+                "fetch_remote_history_lines",
+                return_value=[json.dumps({"commit": "prev"})],
+            )
+            with patch_base as base_mock, patch_hist as hist_mock:
+                rc = benchmarks.process_ci_benchmarks(env, repo_root=root, kind="macro")
+
+            self.assertEqual(rc, 0)
+            base_mock.assert_called_once_with("https://appevol.github.io/agents-term", filename="macrobenchmarks.json")
+            hist_mock.assert_called_once_with(
+                "https://appevol.github.io/agents-term",
+                max_entries=30,
+                filename="macrobenchmark-history.jsonl",
+            )
+            self.assertTrue((out_dir / "macrobenchmarks.json").is_file())
+            self.assertTrue((out_dir / "macrobenchmark-history.jsonl").is_file())
+            self.assertTrue((out_dir / "macrobenchmarks.html").is_file())
+            self.assertTrue((out_dir / "macrobenchmarks.svg").is_file())
+            self.assertIn("2 tracked", (out_dir / "macrobenchmarks.svg").read_text(encoding="utf-8"))
+            self.assertIn("ChatScrollMacrobenchmark.heavyChatScroll", summary.read_text(encoding="utf-8"))
+
+
+class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
+    def test_build_gradle_command_flags(self) -> None:
+        default_cmd = android_macrobenchmark.build_gradle_command()
+        self.assertIn(":macrobenchmark:connectedBenchmarkAndroidTest", default_cmd)
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
+            default_cmd,
+        )
+
+        device_cmd = android_macrobenchmark.build_gradle_command(
+            suppress_errors="",
+            extra_gradle_args=("--info",),
+        )
+        self.assertFalse(any("suppressErrors" in arg for arg in device_cmd))
+        self.assertEqual(device_cmd[-1], "--info")
+
+    def test_retries_once_on_transient_adb_sync_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls = {"count": 0}
+
+            def flaky_stream(cmd: object, *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cmd, cwd
+                calls["count"] += 1
+                self.assertTrue(log_path.parent.is_dir())
+                if calls["count"] == 1:
+                    return 1, "AdbCommandRejectedException: device offline"
+                out_dir = root / android_macrobenchmark.MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "macrobenchmark-benchmarkData.json").write_text(
+                    json.dumps(SAMPLE_MACRO_JSON),
+                    encoding="utf-8",
+                )
+                return 0, "ok\n"
+
+            patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_wait = mock.patch.object(android_macrobenchmark, "wait_for_device")
+            patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=flaky_stream)
+            with patch_prep, patch_wait as wait_mock, patch_stream:
+                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls["count"], 2)
+            wait_mock.assert_called_once()
+
+    def test_run_android_macrobenchmark_publishes_allure_and_checks_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fake_stream(cmd: object, *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cmd, cwd
+                log_path.write_text("ok\n", encoding="utf-8")
+                junit_dir = root / android_macrobenchmark.MACROBENCHMARK_JUNIT_DIR / "benchmark"
+                junit_dir.mkdir(parents=True, exist_ok=True)
+                (junit_dir / "TEST-ChatScrollMacrobenchmark.xml").write_text(SAMPLE_MACRO_JUNIT_XML, encoding="utf-8")
+                out_dir = root / android_macrobenchmark.MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "macrobenchmark-benchmarkData.json").write_text(
+                    json.dumps(SAMPLE_MACRO_JSON),
+                    encoding="utf-8",
+                )
+                return 0, "ok\n"
+
+            patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
+            with patch_prep, patch_stream:
+                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+
+            self.assertEqual(rc, 0)
+            allure_files = list((root / android_macrobenchmark.MACROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
+            self.assertEqual(len(allure_files), 1)
+
+    def test_run_android_macrobenchmark_fails_if_no_json_produced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", return_value=(0, "ok\n"))
+            with patch_prep, patch_stream:
+                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+            self.assertEqual(rc, 1)

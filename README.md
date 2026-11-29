@@ -7,6 +7,7 @@
 [![Suites](https://appevol.github.io/agents-term/badges/suites.svg)](https://appevol.github.io/agents-term/)
 [![Test Duration](https://appevol.github.io/agents-term/badges/duration.svg)](https://appevol.github.io/agents-term/)
 [![Benchmarks](https://appevol.github.io/agents-term/badges/benchmarks.svg)](https://appevol.github.io/agents-term/benchmarks.html)
+[![Macrobenchmarks](https://appevol.github.io/agents-term/badges/macrobenchmarks.svg)](https://appevol.github.io/agents-term/macrobenchmarks.html)
 [![Allure 3 Dashboard](https://img.shields.io/badge/Allure%203-Test%20Dashboard-6f42c1)](https://appevol.github.io/agents-term/)
 
 Android app for running persistent coding agents (**Antigravity (`agy`)**, **Claude Code (`claude`)**, **Codex (`codex`)**, and **Shell**) on your Linux VM over [Tailscale](https://tailscale.com/).
@@ -78,3 +79,4 @@ For token rotation, manual daemon setup, and other VM issues, see [VM Daemon Set
 - [Live Debugging](docs/live-debugging.md) — Inspecting and driving the app from VM agents (`agents_term_app_cli`)
 - [Test Dashboard (Allure 3)](https://appevol.github.io/agents-term/) — Live test results, per-suite metrics, and multi-run trend history from `main`
 - [Performance Dashboard (Microbenchmarks)](https://appevol.github.io/agents-term/benchmarks.html) — Android Jetpack Microbenchmark median/min/max latency, allocation counts, and 30-run trends from `main`
+- [Performance Dashboard (Macrobenchmarks)](https://appevol.github.io/agents-term/macrobenchmarks.html) — Android Jetpack Macrobenchmark cold startup and UI scrolling/tab-switching frame timing (P50/P90/P95/P99) trends from `main`

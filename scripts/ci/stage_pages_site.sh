@@ -7,6 +7,7 @@ set -euo pipefail
 ALLURE_REPORT_DIR="${ALLURE_REPORT_DIR:-allure-report}"
 VIEWER_DIR="${VIEWER_DIR:-viewer}"
 BENCHMARK_RESULTS_DIR="${BENCHMARK_RESULTS_DIR:-}"
+MACROBENCHMARK_RESULTS_DIR="${MACROBENCHMARK_RESULTS_DIR:-}"
 PAGES_OUT_DIR="${PAGES_OUT_DIR:-pages-site}"
 
 if [ ! -f "${ALLURE_REPORT_DIR}/index.html" ]; then
@@ -39,6 +40,20 @@ if [ -n "${BENCHMARK_RESULTS_DIR}" ] && [ -f "${BENCHMARK_RESULTS_DIR}/benchmark
   if [ -f "${BENCHMARK_RESULTS_DIR}/benchmarks.svg" ]; then
     mkdir -p "${PAGES_OUT_DIR}/badges"
     cp "${BENCHMARK_RESULTS_DIR}/benchmarks.svg" "${PAGES_OUT_DIR}/badges/benchmarks.svg"
+  fi
+fi
+
+if [ -n "${MACROBENCHMARK_RESULTS_DIR}" ] && [ -f "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.json" ]; then
+  cp "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.json" "${PAGES_OUT_DIR}/macrobenchmarks.json"
+  if [ -f "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmark-history.jsonl" ]; then
+    cp "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmark-history.jsonl" "${PAGES_OUT_DIR}/macrobenchmark-history.jsonl"
+  fi
+  if [ -f "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.html" ]; then
+    cp "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.html" "${PAGES_OUT_DIR}/macrobenchmarks.html"
+  fi
+  if [ -f "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.svg" ]; then
+    mkdir -p "${PAGES_OUT_DIR}/badges"
+    cp "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.svg" "${PAGES_OUT_DIR}/badges/macrobenchmarks.svg"
   fi
 fi
 

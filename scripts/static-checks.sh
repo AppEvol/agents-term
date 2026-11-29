@@ -124,6 +124,7 @@ kotlin_sources=(
   'app/*.kts'
   'core-markdown/*.kts'
   'microbenchmark/*.kts'
+  'macrobenchmark/*.kts'
 )
 mapfile -t shell_scripts < <(git ls-files '*.sh')
 
