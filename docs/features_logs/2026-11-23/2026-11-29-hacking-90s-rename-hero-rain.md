@@ -1,4 +1,4 @@
-- **The 90s Hacking theme** (PR link pending):
+- **The 90s Hacking theme** ([PR #268](https://github.com/AppEvol/agents-term/pull/268)):
   - Renamed the green-screen theme to "The 90s Hacking" and dropped the old film-branded name from the app and code. Its saved setting key changed, so people who had picked it get the default theme until they pick it again.
   - On the Connect screen, this theme replaces the circuit-cube photo with live falling code. The rain holds still when system animations are off.
   - The falling code in both the hero and the screen backdrops uses plain ASCII (hex digits and code symbols) instead of katakana.
