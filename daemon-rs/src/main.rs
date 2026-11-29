@@ -1,5 +1,6 @@
 mod app_cli;
 mod app_state;
+mod artifacts;
 mod attachments;
 mod config;
 mod harnesses;
@@ -26,7 +27,7 @@ use crate::config::{
     BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
 
-const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app] [options]\n\
+const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact] [options]\n\
 \n\
   serve           run the daemon (default); binds the Tailscale IPv4 unless --host is given\n\
   install         install/update systemd --user or detached+@reboot service and verify health\n\
@@ -37,6 +38,7 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
   rotate-token    generate a new bearer token (restart the daemon to apply)\n\
   version         print the daemon version and build hash (--hash-only for hash only)\n\
   app             inspect or drive the connected Android app (also via agents_term_app_cli symlink)\n\
+  artifact        create, list, or inspect HTML artifacts for the current tab\n\
 \n\
 Options:\n\
   --host HOST       bind/advertise address\n\
@@ -100,6 +102,15 @@ fn main() -> ExitCode {
                 libc::signal(libc::SIGPIPE, libc::SIG_DFL);
             }
             return ExitCode::from(app_cli::run_app_cli("agentsterm-daemon app", &argv[1..]) as u8);
+        }
+        if first == "artifact" {
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+            }
+            return ExitCode::from(artifacts::run_artifact_cli(
+                "agentsterm-daemon artifact",
+                &argv[1..],
+            ) as u8);
         }
         if first == "update" {
             let dp = match resolve_default_port_or_exit() {

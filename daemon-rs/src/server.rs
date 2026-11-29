@@ -21,6 +21,11 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use crate::app_state::{AppStateBroker, DEFAULT_COMMAND_TIMEOUT_MS};
+use crate::artifacts::{
+    artifact_filename, create_artifact, get_artifact, list_artifacts, publish_artifact_to_gist,
+    read_artifact_content, ArtifactError, PublishGistError, MAX_ARTIFACTS_PER_TAB,
+    MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REQUEST_BODY,
+};
 use crate::attachments::{
     find_attachment, referenced_attachment_ids, resolve_attachments, stage_attachment,
     sweep_stale_uploads, StageError, MAX_ATTACHMENT_BYTES,
@@ -873,6 +878,10 @@ async fn post_revive_closed_tab(
         Ok(tab) => {
             let messages = st.store.get_messages(&tab_id);
             let closed_tabs = st.store.list_closed_tabs();
+            let tid_for_art = tab_id.clone();
+            let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tid_for_art))
+                .await
+                .unwrap_or_default();
             st.broadcast_raw(
                 json!({
                     "type": "tab_created",
@@ -886,6 +895,7 @@ async fn post_revive_closed_tab(
                 json!({
                     "tab": tab,
                     "messages": messages,
+                    "artifacts": artifacts,
                     "closedTabs": closed_tabs,
                 }),
             )
@@ -912,9 +922,13 @@ async fn get_tab_messages(
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
     };
+    let messages = st.store.get_messages(&tab_id);
+    let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tab_id))
+        .await
+        .unwrap_or_default();
     json_status(
         StatusCode::OK,
-        json!({ "tab": tab, "messages": st.store.get_messages(&tab_id) }),
+        json!({ "tab": tab, "messages": messages, "artifacts": artifacts }),
     )
 }
 
@@ -1063,6 +1077,298 @@ async fn get_tab_attachment(
         None => json_status(
             StatusCode::NOT_FOUND,
             json!({ "error": "Attachment not found" }),
+        ),
+    }
+}
+
+async fn get_tab_artifacts(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+    }
+    let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tab_id))
+        .await
+        .unwrap_or_default();
+    json_status(StatusCode::OK, json!({ "artifacts": artifacts }))
+}
+
+async fn post_tab_artifact(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+    }
+    let Ok(Value::Object(parsed)) = serde_json::from_slice::<Value>(&body) else {
+        return json_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Request body must be a JSON object" }),
+        );
+    };
+    let Some(html) = parsed
+        .get("html")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return json_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Field 'html' is required and must be a string" }),
+        );
+    };
+    let title = match parsed.get("title") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => {
+            return json_status(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Field 'title' must be a string" }),
+            );
+        }
+    };
+    let explicit_message_id = match parsed.get("messageId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Some(_) => {
+            return json_status(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "Field 'messageId' must be a string" }),
+            );
+        }
+    };
+    let resolved_message_id = explicit_message_id.or_else(|| st.runner.active_message_id(&tab_id));
+
+    let tid_for_create = tab_id.clone();
+    let msg_id_for_create = resolved_message_id.clone();
+    let created = tokio::task::spawn_blocking(move || {
+        create_artifact(
+            &tid_for_create,
+            &html,
+            title.as_deref(),
+            msg_id_for_create.as_deref(),
+        )
+    })
+    .await
+    .unwrap_or_else(|e| Err(ArtifactError::Io(e.to_string())));
+
+    match created {
+        Ok(artifact) => {
+            if let Some(ref mid) = resolved_message_id {
+                st.runner
+                    .attach_artifact_to_message(&tab_id, mid, artifact.clone());
+            }
+            st.broadcast_raw(
+                json!({
+                    "type": "artifact_created",
+                    "tabId": tab_id,
+                    "artifact": artifact,
+                })
+                .to_string(),
+            );
+            json_status(StatusCode::OK, json!({ "artifact": artifact }))
+        }
+        Err(ArtifactError::Empty) => json_status(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Artifact HTML cannot be empty" }),
+        ),
+        Err(ArtifactError::TooLarge) => json_status(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            json!({
+                "error": format!(
+                    "Artifact HTML exceeds the {} MB limit",
+                    MAX_ARTIFACT_BYTES / (1024 * 1024)
+                )
+            }),
+        ),
+        Err(ArtifactError::LimitReached) => json_status(
+            StatusCode::CONFLICT,
+            json!({
+                "error": format!("A tab can store at most {MAX_ARTIFACTS_PER_TAB} HTML artifacts")
+            }),
+        ),
+        Err(ArtifactError::InvalidTab | ArtifactError::NotFound) => {
+            json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }))
+        }
+        Err(ArtifactError::Io(reason)) => {
+            log_warn(&format!("Failed to store HTML artifact: {reason}"));
+            json_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "The VM could not store the HTML artifact" }),
+            )
+        }
+    }
+}
+
+async fn get_tab_artifact(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+    }
+    let found = tokio::task::spawn_blocking(move || get_artifact(&tab_id, &artifact_id))
+        .await
+        .ok()
+        .flatten();
+    match found {
+        Some(artifact) => json_status(StatusCode::OK, json!({ "artifact": artifact })),
+        None => json_status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Artifact not found" }),
+        ),
+    }
+}
+
+async fn get_tab_artifact_content(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+    }
+    let aid_for_slug = artifact_id.clone();
+    let loaded = tokio::task::spawn_blocking(move || read_artifact_content(&tab_id, &artifact_id))
+        .await
+        .ok()
+        .flatten();
+    match loaded {
+        Some((meta, bytes)) => {
+            let title = meta
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("HTML Artifact");
+            let filename = artifact_filename(title, &aid_for_slug);
+            (
+                StatusCode::OK,
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        "text/html; charset=utf-8".to_string(),
+                    ),
+                    (
+                        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+                        "nosniff".to_string(),
+                    ),
+                    (
+                        axum::http::header::CONTENT_SECURITY_POLICY,
+                        "sandbox; default-src 'none'".to_string(),
+                    ),
+                    (
+                        axum::http::header::CONTENT_DISPOSITION,
+                        format!("attachment; filename=\"{filename}\""),
+                    ),
+                    (
+                        axum::http::header::CACHE_CONTROL,
+                        "private, max-age=31536000, immutable".to_string(),
+                    ),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        None => json_status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Artifact not found" }),
+        ),
+    }
+}
+
+async fn post_tab_artifact_publish_gist(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return json_status(StatusCode::NOT_FOUND, json!({ "error": "Tab not found" }));
+    }
+    let force = serde_json::from_slice::<Value>(&body)
+        .ok()
+        .and_then(|v| v.get("force").and_then(Value::as_bool))
+        .unwrap_or(false);
+
+    match publish_artifact_to_gist(&tab_id, &artifact_id, force).await {
+        Ok((artifact, already_published)) => {
+            if !already_published {
+                if let Some(mid) = artifact
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    st.runner
+                        .attach_artifact_to_message(&tab_id, mid, artifact.clone());
+                }
+                st.broadcast_raw(
+                    json!({
+                        "type": "artifact_updated",
+                        "tabId": tab_id,
+                        "artifact": artifact,
+                    })
+                    .to_string(),
+                );
+            }
+            json_status(
+                StatusCode::OK,
+                json!({
+                    "artifact": artifact,
+                    "gistId": artifact["gistId"],
+                    "gistUrl": artifact["gistUrl"],
+                    "alreadyPublished": already_published,
+                }),
+            )
+        }
+        Err(PublishGistError::NotFound) => json_status(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Artifact not found" }),
+        ),
+        Err(PublishGistError::GhNotInstalled) => json_status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "GitHub CLI (gh) is not installed on the VM",
+                "code": "gh_not_installed",
+            }),
+        ),
+        Err(PublishGistError::GhNotAuthenticated) => json_status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "GitHub CLI (gh) is not authenticated on the VM. Run `gh auth login` first.",
+                "code": "gh_not_authenticated",
+            }),
+        ),
+        Err(PublishGistError::Failed(msg)) => json_status(
+            StatusCode::BAD_GATEWAY,
+            json!({
+                "error": msg,
+                "code": "gist_publish_failed",
+            }),
         ),
     }
 }
@@ -1620,6 +1926,69 @@ async fn not_found() -> Response {
     )
 }
 
+fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/ws", get(ws_handler))
+        .route("/api/info", get(get_info))
+        .route(
+            "/api/daemon/update",
+            get(get_daemon_update)
+                .post(post_daemon_update)
+                .delete(delete_daemon_update),
+        )
+        .route("/api/daemon/rollback", post(post_daemon_rollback))
+        .route("/api/agents/{agent}/models", get(get_models))
+        .route("/api/agents/{agent}/usage", get(get_usage))
+        .route("/api/fs", get(get_fs))
+        .route(
+            "/api/debug/dumps",
+            get(get_dumps)
+                .post(post_dumps)
+                .layer(DefaultBodyLimit::max(MAX_DEBUG_DUMP_BODY)),
+        )
+        .route("/api/app/status", get(get_app_status))
+        .route("/api/app/command", post(post_app_command))
+        .route("/api/tabs", get(get_tabs).post(post_tabs))
+        .route("/api/tabs/closed", get(get_closed_tabs))
+        .route("/api/tabs/closed/{id}/revive", post(post_revive_closed_tab))
+        .route("/api/tabs/{id}", patch(patch_tab).delete(delete_tab))
+        .route(
+            "/api/tabs/{id}/messages",
+            get(get_tab_messages).post(post_tab_messages),
+        )
+        .route(
+            "/api/tabs/{id}/attachments",
+            // The limit sits just above the cap so an oversized image gets the JSON error.
+            post(post_tab_attachment).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES + 1)),
+        )
+        .route(
+            "/api/tabs/{id}/attachments/{attachment}",
+            get(get_tab_attachment),
+        )
+        .route(
+            "/api/tabs/{id}/artifacts",
+            get(get_tab_artifacts)
+                .post(post_tab_artifact)
+                .layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
+        )
+        .route("/api/tabs/{id}/artifacts/{artifact}", get(get_tab_artifact))
+        .route(
+            "/api/tabs/{id}/artifacts/{artifact}/content",
+            get(get_tab_artifact_content),
+        )
+        .route(
+            "/api/tabs/{id}/artifacts/{artifact}/publish-gist",
+            post(post_tab_artifact_publish_gist),
+        )
+        .route("/api/tabs/{id}/queue/{item}", delete(delete_tab_queue_item))
+        .route("/api/tabs/{id}/interrupt", post(post_tab_interrupt))
+        .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
+        .route("/api/tabs/{id}/pty", get(pty_ws_handler))
+        .route("/api/tabs/{id}/read", post(post_tab_read))
+        .fallback(not_found)
+        .with_state(state)
+}
+
 pub async fn run_daemon(
     host: String,
     port: u16,
@@ -1669,51 +2038,7 @@ pub async fn run_daemon(
         update_mgr_idle.on_runner_idle();
     }));
 
-    let app = Router::new()
-        .route("/ws", get(ws_handler))
-        .route("/api/info", get(get_info))
-        .route(
-            "/api/daemon/update",
-            get(get_daemon_update)
-                .post(post_daemon_update)
-                .delete(delete_daemon_update),
-        )
-        .route("/api/daemon/rollback", post(post_daemon_rollback))
-        .route("/api/agents/{agent}/models", get(get_models))
-        .route("/api/agents/{agent}/usage", get(get_usage))
-        .route("/api/fs", get(get_fs))
-        .route(
-            "/api/debug/dumps",
-            get(get_dumps)
-                .post(post_dumps)
-                .layer(DefaultBodyLimit::max(MAX_DEBUG_DUMP_BODY)),
-        )
-        .route("/api/app/status", get(get_app_status))
-        .route("/api/app/command", post(post_app_command))
-        .route("/api/tabs", get(get_tabs).post(post_tabs))
-        .route("/api/tabs/closed", get(get_closed_tabs))
-        .route("/api/tabs/closed/{id}/revive", post(post_revive_closed_tab))
-        .route("/api/tabs/{id}", patch(patch_tab).delete(delete_tab))
-        .route(
-            "/api/tabs/{id}/messages",
-            get(get_tab_messages).post(post_tab_messages),
-        )
-        .route(
-            "/api/tabs/{id}/attachments",
-            // The limit sits just above the cap so an oversized image gets the JSON error.
-            post(post_tab_attachment).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES + 1)),
-        )
-        .route(
-            "/api/tabs/{id}/attachments/{attachment}",
-            get(get_tab_attachment),
-        )
-        .route("/api/tabs/{id}/queue/{item}", delete(delete_tab_queue_item))
-        .route("/api/tabs/{id}/interrupt", post(post_tab_interrupt))
-        .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
-        .route("/api/tabs/{id}/pty", get(pty_ws_handler))
-        .route("/api/tabs/{id}/read", post(post_tab_read))
-        .fallback(not_found)
-        .with_state(state.clone());
+    let app = build_router(state.clone());
 
     let bind_addr = format!("{host}:{port}");
     let addr: SocketAddr = bind_addr

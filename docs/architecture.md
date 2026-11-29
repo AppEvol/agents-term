@@ -50,6 +50,7 @@ $HOME/.agents-term/                # mode 0700 (owner-only)
     └── <tab_id>/                  # per-tab folder; removed when closed tab expires
         ├── messages.json          # normalized AgentsTerm chat history for this tab
         ├── attachments/           # mode 0700 — images sent from the app (att_<id>.<ext>, 0600)
+        ├── artifacts/             # mode 0700 — HTML artifacts (art_<id>.html + art_<id>.json, 0600)
         └── raw.jsonl              # optional raw CLI stdout/stderr stream & trajectory metadata
 ```
 
@@ -89,7 +90,7 @@ Under a single UID, POSIX mode bits (such as `chmod 0500`) cannot enforce a hard
 
 Instead, single-writer integrity is enforced through concrete engineering invariants:
 
-1. **Daemon-only writes in code:** No CLI subcommand or helper may write to `$HOME/.agents-term/`. In particular, `agents_term_app_cli` must use read-only config loading and never create or rewrite `config.json`.
+1. **Daemon-only writes in code:** No CLI subcommand or helper may write to `$HOME/.agents-term/`. In particular, `agents_term_app_cli` and `agentsterm-daemon artifact` must use read-only config loading and never create or rewrite `config.json`.
 2. **Exclusive daemon lock (`daemon.lock`):** The daemon acquires an exclusive `flock` on `$HOME/.agents-term/daemon.lock` on startup so two daemon processes cannot write concurrently to the same state directory.
 3. **Collision-free atomic writes:** All file updates write to a uniquely named temporary file in the same directory (including a per-write counter/nonce, not just PID), `fsync`, and atomically `rename` into place.
 4. **Owner-only permissions:** `$HOME/.agents-term/` and sensitive subdirectories use `0700`, and `config.json` / state files use `0600`, isolating data from other OS users on the VM.

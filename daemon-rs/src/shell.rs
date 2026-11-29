@@ -234,14 +234,14 @@ impl PersistentShell {
         ensure_dir_0700(&session_dir)
             .map_err(|e| format!("Failed to create shell session dir: {e}"))?;
 
-        let result = Self::spawn_in_dir(cwd, session_dir.clone());
+        let result = Self::spawn_in_dir(tab_id, cwd, session_dir.clone());
         if result.is_err() {
             let _ = fs::remove_dir_all(&session_dir);
         }
         result
     }
 
-    fn spawn_in_dir(cwd: &str, session_dir: PathBuf) -> Result<Self, String> {
+    fn spawn_in_dir(tab_id: &str, cwd: &str, session_dir: PathBuf) -> Result<Self, String> {
         let (ctrl_read, ctrl_write) =
             make_pipe_cloexec().map_err(|e| format!("Failed to create shell control pipe: {e}"))?;
         let (status_read, status_write) =
@@ -260,6 +260,7 @@ impl PersistentShell {
             .env("FORCE_COLOR", "0")
             .env("NO_COLOR", "1")
             .env("TERM", "dumb")
+            .env("AGENTSTERM_TAB_ID", tab_id)
             .env("__AGENTSTERM_SHELL_DIR", &session_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
