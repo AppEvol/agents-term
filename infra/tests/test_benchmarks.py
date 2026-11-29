@@ -306,16 +306,69 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR",
             default_cmd,
         )
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.profiling.mode=None",
+            default_cmd,
+        )
 
         device_cmd = android_microbenchmark.build_gradle_command(
             suppress_emulator_error=False,
+            disable_profiling=False,
             extra_gradle_args=("--info",),
         )
         self.assertNotIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR",
             device_cmd,
         )
+        self.assertNotIn(
+            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.profiling.mode=None",
+            device_cmd,
+        )
         self.assertEqual(device_cmd[-1], "--info")
+
+    def test_retries_once_on_transient_adb_sync_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls = {"count": 0}
+
+            def flaky_stream(cmd: object, *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cmd, cwd
+                calls["count"] += 1
+                self.assertTrue(log_path.parent.is_dir())
+                if calls["count"] == 1:
+                    return 1, "E/Device: Error during Sync: Writing local file failed!"
+                out_dir = root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "release"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "microbenchmark-benchmarkData.json").write_text(
+                    json.dumps(SAMPLE_JETPACK_JSON),
+                    encoding="utf-8",
+                )
+                return 0, "ok\n"
+
+            patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_wait = mock.patch.object(android_microbenchmark, "wait_for_device")
+            patch_stream = mock.patch.object(android_microbenchmark, "stream_command", side_effect=flaky_stream)
+            with patch_prep, patch_wait as wait_mock, patch_stream:
+                rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls["count"], 2)
+            wait_mock.assert_called_once()
+
+    def test_does_not_retry_regular_test_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_wait = mock.patch.object(android_microbenchmark, "wait_for_device")
+            patch_stream = mock.patch.object(
+                android_microbenchmark, "stream_command", return_value=(1, "AssertionError: boom")
+            )
+            with patch_prep, patch_wait as wait_mock, patch_stream as stream_mock:
+                rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(stream_mock.call_count, 1)
+            wait_mock.assert_not_called()
 
     def test_run_android_microbenchmark_publishes_allure_and_checks_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
