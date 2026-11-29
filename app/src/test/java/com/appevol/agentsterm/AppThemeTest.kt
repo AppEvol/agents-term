@@ -154,7 +154,7 @@ class AppThemeTest {
         composeRule.runOnIdle {
             assertEquals(TerminalThemePalette.Matrix, palette)
             assertEquals(MonoTextFontFamily, bodyFont)
-            assertEquals(RoundedCornerShape(2.dp), corner)
+            assertEquals(RoundedCornerShape(6.dp), corner)
         }
         // Text has to stay readable on every surface it can sit on.
         val scheme = MatrixTheme.colorScheme
@@ -163,6 +163,8 @@ class AppThemeTest {
             assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        val chrome = MatrixTheme.chrome
+        assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
 
         // An explicit terminal choice still wins over the app theme.
         ptyTheme = PtyTheme.LIGHT

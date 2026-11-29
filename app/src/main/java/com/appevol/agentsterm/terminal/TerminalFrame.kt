@@ -145,14 +145,14 @@ data class TerminalThemePalette(
          * so diffs, errors and prompts that rely on color still read.
          */
         val Matrix = TerminalThemePalette(
-            foregroundRgb = 0x3CE86E,
-            backgroundRgb = 0x030A05,
-            cursorRgb = 0xD7FFE0,
+            foregroundRgb = 0x3FE06C,
+            backgroundRgb = 0x050B07,
+            cursorRgb = 0xEAFFEF,
             ansi16Rgb = intArrayOf(
-                0x0A3D18, 0xFF4D4D, 0x00D936, 0xE6C229,
-                0x4AA3F0, 0xC792EA, 0x2EE6C8, 0x9DEFB2,
-                0x1F7A3A, 0xFF8080, 0x00FF41, 0xFFE566,
-                0x7CC4FF, 0xE0B8FF, 0x7DFFE6, 0xD7FFE0,
+                0x1C3A26, 0xFF4D4D, 0x2FC95C, 0xE6C229,
+                0x4AA3F0, 0xC792EA, 0x2EE6C8, 0xB5E8C1,
+                0x5C7A66, 0xFF8080, 0x3FE06C, 0xFFE566,
+                0x7CC4FF, 0xE0B8FF, 0x7DFFE6, 0xEAFFEF,
             ),
         )
     }
