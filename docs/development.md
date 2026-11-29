@@ -89,6 +89,17 @@ python3 -m unittest discover -s daemon-rs/tests
 
 See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for running headless multi-distro VM daemon E2E suites and Android Emulator ↔ Docker VM instrumented tests.
 
+## CI Pipeline Layout and Timing
+
+- Setup shared by several jobs lives in composite actions under `.github/actions/`: `setup-python` (the one Python pin), `setup-android` (JDK 21, Android SDK, Gradle, and optional keystore, Robolectric and libghostty-vt caches), `cache-cargo` and `run-android-emulator` (KVM plus the CI emulator profile). Change versions and cache keys there, not in each job.
+- The last job of every run, `CI Timing Report`, writes a Gantt chart of the jobs, the likely critical path, and the slowest and most repeated steps to the run summary. It uploads every job and step with timestamps, queue time and durations as the `ci-timing` artifact (`timing.json`, kept 90 days). It is not part of `ci-gate` and never blocks a merge.
+- To see where a run spent its time:
+
+  ```sh
+  gh run download <run-id> -n ci-timing -D /tmp/ci-timing   # runs that had the job
+  python3 scripts/ci/ci_timing_report.py --run-id <run-id> --output-dir /tmp/ci-timing   # any run, computed now
+  ```
+
 ## Building & Installing the Android APK
 
 ### Debug APK

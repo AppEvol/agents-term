@@ -1,0 +1,16 @@
+name: Set up Python
+description: Install the Python version CI scripts run on (one pin for every job).
+
+inputs:
+  python-version:
+    description: Python version to install.
+    required: false
+    default: '3.13'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python ${{ inputs.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
