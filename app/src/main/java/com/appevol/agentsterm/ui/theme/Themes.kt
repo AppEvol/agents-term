@@ -300,10 +300,11 @@ val XpLunaTheme =
             ChromeStyle(
                 titleBar = LunaBar,
                 controls = ControlStyle.LUNA,
-                // The solid blue bar XP puts behind the selected item of a list or menu.
+                // XP's blue selection bar, with the gloss of its title bars.
                 selectedRow =
                     BarStyle(
                         background = SolidColor(LunaSelection),
+                        bands = LunaSelectedRowBands,
                         content = Color.White,
                         mutedContent = LunaOnTitleBarMuted,
                         semantic = LunaTitleBarSemantic,

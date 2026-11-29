@@ -191,6 +191,20 @@ val LunaProgressBands =
         1.00f to Color.White,
     )
 
+// The tab drawer: white cards with a warm edge on the beige pane, pale green once finished, and a
+// glossy blue bar under the selected one.
+val LunaCardBorder = Color(0xFFC3BEA6)
+val LunaCardFinished = Color(0xFFE5F1DA)
+val LunaCardFinishedBorder = Color(0xFFA6C996)
+val LunaWorkingChip = Color(0xFFD3E2FA)
+val LunaSelectedRowBands =
+    BandedGradient(
+        0.00f to Color(0xFF5A9BF5),
+        0.06f to Color(0xFF2E73EA),
+        0.50f to Color(0xFF1A5EDD),
+        1.00f to Color(0xFF0C47C0),
+    )
+
 // Status colors that stay readable on the blue title bar.
 val LunaTitleInfo = Color(0xFFBFDCFF)
 val LunaTitleSuccess = Color(0xFF9BF57A)

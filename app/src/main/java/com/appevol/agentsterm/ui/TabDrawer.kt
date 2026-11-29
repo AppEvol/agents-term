@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BugReport
@@ -42,7 +43,9 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -57,8 +60,20 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.LunaBeige
+import com.appevol.agentsterm.ui.theme.LunaBeigeShadow
+import com.appevol.agentsterm.ui.theme.LunaButtonBorder
+import com.appevol.agentsterm.ui.theme.LunaButtonFaceBands
+import com.appevol.agentsterm.ui.theme.LunaCardBorder
+import com.appevol.agentsterm.ui.theme.LunaCardFinished
+import com.appevol.agentsterm.ui.theme.LunaCardFinishedBorder
+import com.appevol.agentsterm.ui.theme.LunaInk
+import com.appevol.agentsterm.ui.theme.LunaSelection
+import com.appevol.agentsterm.ui.theme.LunaWindowFrameEdge
+import com.appevol.agentsterm.ui.theme.LunaWorkingChip
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PrimaryActionButton
+import com.appevol.agentsterm.ui.theme.background
 import com.appevol.agentsterm.ui.theme.barBackground
 import com.appevol.agentsterm.ui.theme.isLunaControls
 import com.appevol.agentsterm.ui.theme.statusColor
@@ -97,11 +112,25 @@ fun TabDrawerContent(
     }
 }
 
-/** The background of the tab list. XP lists are white. */
+/** The background of the tab list. In XP it is the beige of a window, under white cards. */
 internal val sidebarColor: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (isLunaControls) Color.White else MaterialTheme.colorScheme.surfaceContainerLow
+    get() = if (isLunaControls) LunaBeige else MaterialTheme.colorScheme.surfaceContainerLow
+
+// XP cards and buttons are rounder than the theme's 4dp cap on everything else.
+private val LunaHeaderShape = RoundedCornerShape(8.dp)
+private val LunaCardShape = RoundedCornerShape(6.dp)
+private val LunaChipShape = RoundedCornerShape(3.dp)
+
+/** The bevelled, button-faced look of the drawer's bottom rows in XP. */
+@Composable
+private fun Modifier.drawerButtonFace(shape: Shape): Modifier =
+    if (isLunaControls) {
+        shadow(1.dp, shape).clip(shape).background(LunaButtonFaceBands)
+    } else {
+        clip(shape)
+    }
 
 @Composable
 fun TabSidebarBody(
@@ -127,12 +156,22 @@ fun TabSidebarBody(
     ) {
         // VM connection status card
         val header = AppTheme.chrome.panelHeader
+        val luna = isLunaControls
+        val headerShape = if (luna) LunaHeaderShape else themedCorner(16.dp)
         Surface(
-            shape = themedCorner(16.dp),
+            shape = headerShape,
             color = Color.Transparent,
             contentColor = header.content,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().clip(themedCorner(16.dp)).barBackground(header),
+            border =
+                BorderStroke(
+                    1.dp,
+                    if (luna) LunaWindowFrameEdge else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            modifier =
+                Modifier.fillMaxWidth()
+                    .then(if (luna) Modifier.shadow(3.dp, headerShape) else Modifier)
+                    .clip(headerShape)
+                    .barBackground(header),
         ) {
             Row(
                 modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -225,7 +264,7 @@ fun TabSidebarBody(
             Text(
                 text = stringResource(R.string.drawer_persistent_tabs, state.tabs.size),
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = MonoFontFamily,
+                fontFamily = if (luna) null else MonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -241,6 +280,7 @@ fun TabSidebarBody(
                     Surface(
                         shape = themedCorner(8.dp),
                         color = AppTheme.colors.success.copy(alpha = 0.16f),
+                        border = if (luna) BorderStroke(1.dp, LunaCardFinishedBorder) else null,
                         modifier =
                             Modifier.semantics(mergeDescendants = true) {}
                                 .testTag("drawer_finished_count_badge"),
@@ -271,12 +311,24 @@ fun TabSidebarBody(
                             )
                         }
                     }
+                    // In XP it is a push button.
                     Surface(
                         shape = themedCorner(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.4f)),
+                        color =
+                            if (luna) Color.Transparent
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border =
+                            BorderStroke(
+                                1.dp,
+                                if (luna) LunaButtonBorder
+                                else AppTheme.colors.success.copy(alpha = 0.4f),
+                            ),
                         modifier =
                             Modifier.clip(themedCorner(8.dp))
+                                .then(
+                                    if (luna) Modifier.background(LunaButtonFaceBands)
+                                    else Modifier,
+                                )
                                 .clickable(onClick = onCloseFinishedTabs)
                                 .testTag("drawer_close_finished_button"),
                     ) {
@@ -284,7 +336,7 @@ fun TabSidebarBody(
                             text = stringResource(R.string.drawer_close_finished),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = AppTheme.colors.success,
+                            color = if (luna) LunaInk else AppTheme.colors.success,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -329,13 +381,22 @@ fun TabSidebarBody(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(8.dp))
 
+        val bottomShape = if (luna) LunaCardShape else themedCorner(14.dp)
+        val bottomColor =
+            if (luna) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
+        val bottomBorder =
+            BorderStroke(
+                1.dp,
+                if (luna) LunaBeigeShadow else MaterialTheme.colorScheme.outlineVariant,
+            )
+
         Surface(
-            shape = themedCorner(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = bottomShape,
+            color = bottomColor,
+            border = bottomBorder,
             modifier =
                 Modifier.fillMaxWidth()
-                    .clip(themedCorner(14.dp))
+                    .drawerButtonFace(bottomShape)
                     .clickable(onClick = onOpenRecentlyClosed)
                     .testTag("drawer_recently_closed_button"),
         ) {
@@ -364,14 +425,17 @@ fun TabSidebarBody(
                 if (state.closedTabs.isNotEmpty()) {
                     Surface(
                         shape = themedCorner(8.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
+                        color =
+                            if (luna) LunaSelection else MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Text(
                             text = state.closedTabs.size.toString(),
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color =
+                                if (luna) Color.White
+                                else MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier =
                                 Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     .testTag("drawer_recently_closed_count"),
@@ -384,12 +448,12 @@ fun TabSidebarBody(
         Spacer(Modifier.height(8.dp))
 
         Surface(
-            shape = themedCorner(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = bottomShape,
+            color = bottomColor,
+            border = bottomBorder,
             modifier =
                 Modifier.fillMaxWidth()
-                    .clip(themedCorner(14.dp))
+                    .drawerButtonFace(bottomShape)
                     .clickable(onClick = onOpenAppSettings)
                     .testTag("drawer_app_settings_button"),
         ) {
@@ -440,28 +504,38 @@ private fun DrawerTabRow(
     val semantic = selection?.semantic ?: AppTheme.colors
     val muted = selection?.mutedContent ?: MaterialTheme.colorScheme.onSurfaceVariant
     val accent = selection?.content ?: MaterialTheme.colorScheme.primary
+    // XP puts every tab on a card, so the rows read as separate items on the beige pane. Only
+    // colors, borders and shadows differ: the rows keep the same size in every theme.
+    val luna = isLunaControls
     val bg =
         when {
             selection != null -> Color.Transparent
             selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            luna && isFinished -> LunaCardFinished
             isFinished -> semantic.success.copy(alpha = 0.08f)
+            luna -> Color.White
             else -> Color.Transparent
         }
     val border =
         when {
+            luna && selection != null -> BorderStroke(1.dp, LunaWindowFrameEdge)
             selection != null -> null
             selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            luna && isFinished -> BorderStroke(1.dp, LunaCardFinishedBorder)
             isFinished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
+            luna -> BorderStroke(1.dp, LunaCardBorder)
             else -> null
         }
+    val shape = if (luna) LunaCardShape else themedCorner(14.dp)
     Surface(
-        shape = themedCorner(14.dp),
+        shape = shape,
         color = bg,
         contentColor = selection?.content ?: MaterialTheme.colorScheme.onSurface,
         border = border,
         modifier =
             Modifier.fillMaxWidth()
-                .clip(themedCorner(14.dp))
+                .then(if (luna) Modifier.shadow(1.dp, shape) else Modifier)
+                .clip(shape)
                 .then(if (selection != null) Modifier.barBackground(selection) else Modifier)
                 .clickable(onClick = onClick)
                 .testTag("drawer_tab_${tab.id}"),
@@ -507,6 +581,12 @@ private fun DrawerTabRow(
                         Surface(
                             shape = themedCorner(6.dp),
                             color = semantic.success.copy(alpha = 0.18f),
+                            border =
+                                if (luna && selection == null) {
+                                    BorderStroke(1.dp, LunaCardFinishedBorder)
+                                } else {
+                                    null
+                                },
                             modifier = Modifier.testTag("drawer_tab_done_badge_${tab.id}"),
                         ) {
                             Row(
@@ -553,7 +633,25 @@ private fun DrawerTabRow(
                         color = statusColor(tab.status, semantic),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("drawer_tab_activity_${tab.id}"),
+                        // XP marks a working tab with a pale-blue chip. Horizontal padding only,
+                        // so the row keeps its height.
+                        modifier =
+                            Modifier.then(
+                                    if (luna && working) {
+                                        Modifier.background(
+                                                if (selection != null) {
+                                                    Color.White.copy(alpha = 0.2f)
+                                                } else {
+                                                    LunaWorkingChip
+                                                },
+                                                LunaChipShape,
+                                            )
+                                            .padding(horizontal = 4.dp)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .testTag("drawer_tab_activity_${tab.id}"),
                     )
                 }
                 if (isFinished) {

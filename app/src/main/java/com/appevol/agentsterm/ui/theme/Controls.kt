@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -63,7 +64,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -249,18 +249,17 @@ fun PrimaryActionButton(
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // Square on the left, rounded on the right, like the button at the end of the taskbar.
-    val shape =
-        RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 12.dp, bottomEnd = 12.dp)
+    // The glossy green of the Start button, as a rounded push button.
+    val shape = RoundedCornerShape(8.dp)
     val style =
         MaterialTheme.typography.titleMedium.copy(
-            fontWeight = FontWeight.Bold,
-            fontStyle = FontStyle.Italic,
-            shadow = Shadow(color = LunaStartTextShadow, offset = Offset(2f, 2f), blurRadius = 2f),
+            fontWeight = FontWeight.SemiBold,
+            shadow = Shadow(color = LunaStartTextShadow, offset = Offset(1f, 1f), blurRadius = 2f),
         )
     Row(
         modifier =
             modifier
+                .shadow(2.dp, shape)
                 .clip(shape)
                 .background(LunaStartBands)
                 .drawBehind { if (pressed) drawRect(Color.Black.copy(alpha = 0.18f)) }
