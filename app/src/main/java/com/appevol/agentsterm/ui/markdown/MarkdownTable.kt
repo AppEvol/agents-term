@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.AlignmentLine
@@ -67,7 +69,8 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
     val headerStyle = remember(cellStyle) { cellStyle.copy(fontWeight = FontWeight.SemiBold) }
     // Capture the parent's max width before horizontalScroll replaces it with Infinity, without
     // using BoxWithConstraints (whose layout-phase subcomposition blocks LazyColumn prefetching).
-    val availableWidthRef = remember { IntArray(1) }
+    // Backing this with snapshot state invalidates inner Layout measurement on width resizes.
+    val availableWidthState = remember { mutableIntStateOf(0) }
     Layout(
         content = {
             Box(
@@ -99,7 +102,7 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
                         repeat(rows.size - 1 + columns - 1) { Box(Modifier.background(style.outlineColor)) }
                     },
                 ) { measurables, _ ->
-                    val available = availableWidthRef[0]
+                    val available = availableWidthState.intValue
                     val cellCount = rows.size * columns
                     val cells = measurables.subList(0, cellCount)
                     val headerBackground = measurables[cellCount]
@@ -149,7 +152,10 @@ internal fun MarkdownTable(table: MdBlock.Table, style: MarkdownStyle) {
             }
         },
     ) { measurables, constraints ->
-        availableWidthRef[0] = constraints.maxWidth
+        val maxWidth = constraints.maxWidth
+        if (Snapshot.withoutReadObservation { availableWidthState.intValue } != maxWidth) {
+            availableWidthState.intValue = maxWidth
+        }
         val placeable = measurables[0].measure(constraints)
         layout(placeable.width, placeable.height) {
             placeable.place(0, 0)

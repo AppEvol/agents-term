@@ -51,15 +51,7 @@ internal data class MarkdownParseRequest(
     val revision: Long,
     val markdown: String,
     val isStreaming: Boolean,
-) {
-    fun matchesLatest(
-        latestRev: Long,
-        targetMarkdown: String,
-        targetStreaming: Boolean,
-    ): Boolean = revision == latestRev &&
-        markdown == targetMarkdown &&
-        isStreaming == targetStreaming
-}
+)
 
 /**
  * Coordinates synchronous small/O(1) parses with off-UI-thread parsing on [parseDispatcher] for
@@ -87,6 +79,10 @@ internal class AsyncMarkdownSession(
     private var workerActive: Boolean = false
     private var needsWorkerLaunch: Boolean = false
     private var workerJob: Job? = null
+
+    private var requestedRevision: Long = -1L
+    private var requestedMarkdown: String = ""
+    private var requestedStreaming: Boolean = false
 
     private var committedRevision: Long = 0L
     private var committedMarkdown: String = ""
@@ -118,37 +114,59 @@ internal class AsyncMarkdownSession(
         maxSyncChars: Int = syncThresholdChars,
     ): List<MdBlock> {
         lastSyncWorkChars = 0
-        if (markdown == committedMarkdown && isStreaming == committedStreaming) {
+        if (isCommittedAndIdle(markdown, isStreaming)) {
             return committedBlocks
         }
-        val estimatedChars = if (markdown.isEmpty()) 0 else state.estimatedWorkChars(markdown, isStreaming)
-        if (!workerActive && (markdown.isEmpty() || estimatedChars <= maxSyncChars)) {
-            val rev = latestRevision.incrementAndGet()
-            val result = state.update(markdown, isStreaming)
-            committedRevision = rev
-            committedMarkdown = markdown
-            committedStreaming = isStreaming
-            committedBlocks = result
-            lastSyncWorkChars = estimatedChars
-            return result
+        if (!workerActive) {
+            val estimatedChars = if (markdown.isEmpty()) 0 else state.estimatedWorkChars(markdown, isStreaming)
+            if (markdown.isEmpty() || estimatedChars <= maxSyncChars) {
+                val rev = latestRevision.incrementAndGet()
+                val result = state.update(markdown, isStreaming)
+                pendingRequest.set(null)
+                needsWorkerLaunch = false
+                requestedRevision = rev
+                requestedMarkdown = markdown
+                requestedStreaming = isStreaming
+                committedRevision = rev
+                committedMarkdown = markdown
+                committedStreaming = isStreaming
+                committedBlocks = result
+                lastSyncWorkChars = estimatedChars
+                return result
+            }
         }
-        val pending = pendingRequest.get()
-        if (pending != null && pending.matchesLatest(latestRevision.get(), markdown, isStreaming)) {
+        if (hasMatchingInFlightRequest(markdown, isStreaming)) {
             if (!workerActive) {
                 needsWorkerLaunch = true
             }
             return committedBlocks
         }
-        val request = MarkdownParseRequest(
-            revision = latestRevision.incrementAndGet(),
-            markdown = markdown,
-            isStreaming = isStreaming,
+        val rev = latestRevision.incrementAndGet()
+        requestedRevision = rev
+        requestedMarkdown = markdown
+        requestedStreaming = isStreaming
+        pendingRequest.set(
+            MarkdownParseRequest(
+                revision = rev,
+                markdown = markdown,
+                isStreaming = isStreaming,
+            ),
         )
-        pendingRequest.set(request)
         if (!workerActive) {
             needsWorkerLaunch = true
         }
         return committedBlocks
+    }
+
+    private fun isCommittedAndIdle(markdown: String, isStreaming: Boolean): Boolean {
+        if (workerActive || pendingRequest.get() != null) return false
+        return markdown == committedMarkdown && isStreaming == committedStreaming
+    }
+
+    private fun hasMatchingInFlightRequest(markdown: String, isStreaming: Boolean): Boolean {
+        if (!workerActive && pendingRequest.get() == null) return false
+        if (requestedRevision != latestRevision.get()) return false
+        return requestedMarkdown == markdown && requestedStreaming == isStreaming
     }
 
     /** Launches the single drain worker if [requestBlocks] queued async work. Call from [SideEffect]. */
@@ -193,6 +211,9 @@ internal class AsyncMarkdownSession(
     fun cancel() {
         pendingRequest.set(null)
         needsWorkerLaunch = false
+        requestedRevision = -1L
+        requestedMarkdown = ""
+        requestedStreaming = false
         workerJob?.cancel()
         workerJob = null
     }

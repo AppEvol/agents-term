@@ -2,14 +2,17 @@ package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.ui.graphics.Color
 import com.appevol.agentsterm.data.ChatMessage
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -20,6 +23,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StreamingMarkdownParserTest {
@@ -398,5 +402,76 @@ class StreamingMarkdownParserTest {
 
         store.cancelAll()
         assertEquals(0, store.cachedTabCount)
+    }
+
+    private class ManualDispatcher : CoroutineDispatcher() {
+        val pending = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            pending.addLast(block)
+        }
+
+        fun drainAll() {
+            while (pending.isNotEmpty()) {
+                pending.removeFirst().run()
+            }
+        }
+    }
+
+    @Test
+    fun asyncSessionDedupsRecompositionWhilePoppedRequestIsInFlight() = runTest {
+        val bgDispatcher = ManualDispatcher()
+        val commits = mutableListOf<List<MdBlock>>()
+        val session = AsyncMarkdownSession(
+            scope = this,
+            parseDispatcher = bgDispatcher,
+            syncThresholdChars = 0,
+            onAsyncCommit = { commits.add(it) },
+        )
+        val doc1 = (1..10).joinToString("\n\n") { "Paragraph $it with **bold** and `code_$it`." }
+
+        // Enqueue and advance owner scope so drainPendingRequests pops pendingRequest via getAndSet(null)
+        // and dispatches onto bgDispatcher (workerActive == true, pendingRequest == null).
+        session.requestBlocks(doc1, isStreaming = false)
+        session.launchIfNeeded()
+        runCurrent()
+        assertEquals(1, bgDispatcher.pending.size)
+
+        // Repeated recompositions requesting the same (doc1, false) while in flight must not
+        // bump latestRevision, cancel/restart the in-flight parse, or trigger extra commits.
+        repeat(4) {
+            assertEquals(emptyList<MdBlock>(), session.requestBlocks(doc1, isStreaming = false))
+            session.launchIfNeeded()
+        }
+        assertEquals(1, session.asyncDispatchCount)
+        assertEquals(1, bgDispatcher.pending.size)
+
+        bgDispatcher.drainAll()
+        runCurrent()
+
+        assertEquals(1, commits.size)
+        assertEquals(1, session.asyncDispatchCount)
+        assertEquals(MarkdownParser.parse(doc1), session.blocks)
+
+        // A genuinely different doc arriving while a request is popped & in flight supersedes
+        // the in-flight revision and commits only the latest document.
+        val doc2 = "$doc1\n\nSecond revision."
+        val doc3 = "$doc2\n\nThird revision."
+        session.requestBlocks(doc2, isStreaming = true)
+        session.launchIfNeeded()
+        runCurrent() // pops doc2 onto bgDispatcher
+        assertEquals(1, bgDispatcher.pending.size)
+
+        session.requestBlocks(doc3, isStreaming = false)
+        session.launchIfNeeded()
+        // Drain doc2 (discarded as stale) -> owner loop pops doc3 -> drain doc3 -> commits doc3.
+        while (bgDispatcher.pending.isNotEmpty()) {
+            bgDispatcher.drainAll()
+            runCurrent()
+        }
+
+        assertEquals(2, commits.size)
+        assertEquals(MarkdownParser.parse(doc3), session.blocks)
+        assertEquals(MarkdownParser.parse(doc3), commits.last())
     }
 }
