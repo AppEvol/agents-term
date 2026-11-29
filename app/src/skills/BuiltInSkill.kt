@@ -93,6 +93,7 @@ class SkillController(
         var activated = false
         var hitLimit = false
         _activeIdsByTab.update { all ->
+            hitLimit = false
             val current = all[tabId].orEmpty()
             if (skillId in current) {
                 activated = false

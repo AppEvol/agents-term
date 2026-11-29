@@ -369,14 +369,18 @@ class AgentsTermE2ETest {
         waitForText("Claude · projects")
         waitForTag("composer_input")
 
-        // This daemon predates image attachments (its /api/info does not offer them), so the
-        // composer `+` menu must offer Skills only and never Camera/Photos.
+        // This daemon predates image attachments and skills (its /api/info does not offer them),
+        // so the composer `+` menu must offer Skills only (with HTML Artifacts disabled) and never Camera/Photos.
         waitForTag("composer_plus_button")
         composeRule.onNodeWithTag("composer_plus_button").performClick()
         waitForTag("composer_menu_skills")
         assertTrue(composeRule.onAllNodesWithTag("attach_camera").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithTag("attach_photos").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("composer_menu_skills").performClick()
+        waitForTag("skills_picker_sheet")
+        composeRule.onNodeWithTag("skill_option_html-artifacts").assertIsDisplayed().assertIsNotEnabled()
         pressBack()
+        waitForTagGone("skills_picker_sheet")
 
         // Send a prompt and verify streamed reasoning, tool call, markdown text, and usage stats
         sendComposerMessage("Summarize the repo")
