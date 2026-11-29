@@ -21,8 +21,9 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.ComposerAttachments
-import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceActions
+import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -80,35 +81,10 @@ class ComposerInputSessionTest {
         AgentsTermTheme {
             WorkspaceScaffold(
                 state = state,
-                composerAttachments = attachments,
                 isExpanded = false,
-                debugSharingEnabled = false,
                 snackbarHostState = remember { SnackbarHostState() },
-                showOverflowMenu = false,
-                onToggleOverflow = {},
-                onOpenDrawer = {},
-                onNewTab = {},
-                onQuickDebugDump = {},
-                onSelectTab = onSelectTab,
-                showTaskSummary = false,
-                showTaskSummaryWhenEmpty = false,
-                onToggleTaskSummary = {},
-                onDismissTaskSummary = {},
-                onRenameTab = {},
-                onChangePermission = {},
-                onChangeSystemPrompt = {},
-                onChangeModel = {},
-                onToggleTaskDone = { _, _ -> },
-                defaultSystemPrompt = "",
-                onDeleteTab = {},
-                onOpenSettings = {},
-                onOpenAppSettings = {},
-                onReconnect = {},
-                onSendMessage = {},
-                onInterrupt = {},
-                onForceInterrupt = {},
-                onRemoveQueuedMessage = {},
-                onRetryFullAccess = {},
+                actions = WorkspaceActions(onSelectTab = onSelectTab),
+                composerAttachments = attachments,
             )
         }
     }

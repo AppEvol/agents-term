@@ -21,8 +21,8 @@ import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
-import com.appevol.agentsterm.ui.WorkspaceNavigationShell
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceNavigationShell
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,13 +72,6 @@ class DrawerBackNavigationTest {
                     drawerState = drawerState,
                     state = sampleState,
                     debugSharingEnabled = false,
-                    onSelectTab = {},
-                    onNewTab = {},
-                    onDeleteTab = {},
-                    onCloseFinishedTabs = {},
-                    onOpenSettings = {},
-                    onOpenAppSettings = {},
-                    onReconnect = {},
                 ) {
                     Button(
                         onClick = { scope.launch { drawerState.open() } },
@@ -137,13 +130,6 @@ class DrawerBackNavigationTest {
                     drawerState = drawerState,
                     state = sampleState,
                     debugSharingEnabled = false,
-                    onSelectTab = {},
-                    onNewTab = {},
-                    onDeleteTab = {},
-                    onCloseFinishedTabs = {},
-                    onOpenSettings = {},
-                    onOpenAppSettings = {},
-                    onReconnect = {},
                 ) {
                     Button(
                         onClick = { scope.launch { drawerState.open() } },

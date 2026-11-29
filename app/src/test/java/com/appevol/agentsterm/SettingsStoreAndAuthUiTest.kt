@@ -20,8 +20,10 @@ import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.TailscaleStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.ConnectScreen
-import com.appevol.agentsterm.ui.WorkspaceScaffold
+import com.appevol.agentsterm.ui.ConnectScreenState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceActions
+import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
@@ -124,29 +126,11 @@ class SettingsStoreAndAuthUiTest {
                         connectionError = "HTTP 401: Unauthorized",
                     ),
                     isExpanded = false,
-                    debugSharingEnabled = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    showOverflowMenu = false,
-                    onToggleOverflow = {},
-                    onOpenDrawer = {},
-                    onNewTab = {},
-                    onQuickDebugDump = {},
-                    onSelectTab = {},
-                    onRenameTab = {},
-                    onChangePermission = {},
-                    onChangeSystemPrompt = {},
-                    onChangeModel = {},
-                    onToggleTaskDone = { _, _ -> },
-                    defaultSystemPrompt = "",
-                    onDeleteTab = {},
-                    onOpenSettings = { openSettingsClicks++ },
-                    onOpenAppSettings = {},
-                    onReconnect = { reconnectClicks++ },
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = {},
-                    onRemoveQueuedMessage = {},
-                    onRetryFullAccess = {},
+                    actions = WorkspaceActions(
+                        onOpenSettings = { openSettingsClicks++ },
+                        onReconnect = { reconnectClicks++ },
+                    ),
                 )
             }
         }
@@ -167,24 +151,18 @@ class SettingsStoreAndAuthUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 ConnectScreen(
-                    initialConfig = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "stale"),
-                    sshProfile = SshProfile(
-                        host = "example-vm",
-                        username = "ned",
-                        authMethod = SshAuthMethod.TAILSCALE_SSH,
+                    state = ConnectScreenState(
+                        initialConfig = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "stale"),
+                        sshProfile = SshProfile(
+                            host = "example-vm",
+                            username = "ned",
+                            authMethod = SshAuthMethod.TAILSCALE_SSH,
+                        ),
+                        bootstrapState = BootstrapUiState(),
+                        errorMessage = "HTTP 401: Unauthorized",
+                        canCancel = true,
+                        preferSshMode = true,
                     ),
-                    bootstrapState = BootstrapUiState(),
-                    pendingPairing = null,
-                    isTesting = false,
-                    errorMessage = "HTTP 401: Unauthorized",
-                    canCancel = true,
-                    onCancel = {},
-                    onConnect = {},
-                    onStartSshBootstrap = {},
-                    onCancelSshBootstrap = {},
-                    onTrustNewHostKeyAndRetry = {},
-                    onConsumedPendingPairing = {},
-                    preferSshMode = true,
                     tailscaleStatus = TailscaleStatus.Active("100.80.14.113"),
                 )
             }

@@ -53,8 +53,9 @@ import com.appevol.agentsterm.ui.DaemonUpdateActions
 import com.appevol.agentsterm.ui.DaemonUpdateController
 import com.appevol.agentsterm.ui.DaemonUpdateUiState
 import com.appevol.agentsterm.ui.SettingsScreen
-import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
+import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -597,34 +598,13 @@ class DaemonSelfUpdateTest {
         WorkspaceScaffold(
             state = state,
             isExpanded = false,
-            debugSharingEnabled = false,
             snackbarHostState = remember { SnackbarHostState() },
-            showOverflowMenu = false,
-            onToggleOverflow = {},
-            onOpenDrawer = {},
-            onNewTab = {},
-            onQuickDebugDump = {},
-            onSelectTab = {},
-            onRenameTab = {},
-            onChangePermission = {},
-            onChangeSystemPrompt = {},
-            onChangeModel = {},
-            onToggleTaskDone = { _, _ -> },
-            defaultSystemPrompt = "",
-            onDeleteTab = {},
-            onOpenSettings = {},
-            onUpdateDaemon = {},
-            sshProfile = sshProfile,
-            daemonUpdateUiState = updateUi,
+            uiState = WorkspaceChromeUiState(
+                sshProfile = sshProfile,
+                daemonUpdateUiState = updateUi,
+                daemonCompatibilityOverride = compat,
+            ),
             daemonUpdateActions = actions,
-            daemonCompatibilityOverride = compat,
-            onOpenAppSettings = {},
-            onReconnect = {},
-            onSendMessage = {},
-            onInterrupt = {},
-            onForceInterrupt = {},
-            onRemoveQueuedMessage = {},
-            onRetryFullAccess = {},
         )
     }
 }
