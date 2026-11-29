@@ -1,2 +1,2 @@
 - **Close finished button stays on one line** ([PR #252](https://github.com/AppEvol/agents-term/pull/252)):
-  - In the Matrix theme, or with a larger system font, the tab drawer's **Close finished** button wrapped mid-word into three lines. The header title now gives way and ellipsizes, and the finished-count badge and the button never wrap.
+  - In the 90s Hacking theme, or with a larger system font, the tab drawer's **Close finished** button wrapped mid-word into three lines. The header title now gives way and ellipsizes, and the finished-count badge and the button never wrap.

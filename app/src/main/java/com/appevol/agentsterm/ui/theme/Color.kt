@@ -213,36 +213,36 @@ val LunaTitleDanger = Color(0xFFFFB3A8)
 val LunaTitleAccent = Color(0xFFE0CCFF)
 val LunaTitleIdle = Color(0xFFC9D8F5)
 
-// Matrix: a green phosphor screen. The film has no published palette; fans settled on #00FF41 for
-// the glyphs, but fully saturated green on pure black glows and blurs when read at length. So the
-// accent is a softer green, text is a pale mint, and secondary text a grey-green.
-val MatrixGreen = Color(0xFF3FE06C)
-val MatrixPhosphor = Color(0xFFD3F5DA)
-val MatrixPhosphorMuted = Color(0xFF86A891)
-val MatrixPhosphorDim = Color(0xFF5C7A66)
+// 90s Hacking: a green phosphor screen. Fully saturated green on pure black glows and blurs when
+// read at length, so the accent is a softer green, text is a pale mint, and secondary text a
+// grey-green.
+val Hacking90sGreen = Color(0xFF3FE06C)
+val Hacking90sPhosphor = Color(0xFFD3F5DA)
+val Hacking90sPhosphorMuted = Color(0xFF86A891)
+val Hacking90sPhosphorDim = Color(0xFF5C7A66)
 
 // The white-hot leading glyph of a falling column.
-val MatrixGlint = Color(0xFFEAFFEF)
-val MatrixGreenLight = Color(0xFF86EFA5)
-val MatrixOnGreen = Color(0xFF00210B)
-val MatrixBackground = Color(0xFF050B07)
-val MatrixSurface = Color(0xFF080F0A)
-val MatrixSurfaceContainerLow = Color(0xFF0A130D)
-val MatrixSurfaceContainer = Color(0xFF0D1811)
-val MatrixSurfaceContainerHigh = Color(0xFF112017)
-val MatrixSurfaceContainerHighest = Color(0xFF162A1D)
-val MatrixOutline = Color(0xFF2C6B40)
-val MatrixOutlineVariant = Color(0xFF1C3A26)
-val MatrixGreenContainer = Color(0xFF0F4423)
-val MatrixGreenContainerDim = Color(0xFF143320)
-val MatrixOnGreenContainer = Color(0xFFC9F7D3)
-val MatrixGreenDeep = Color(0xFF1B8A3E)
+val Hacking90sGlint = Color(0xFFEAFFEF)
+val Hacking90sGreenLight = Color(0xFF86EFA5)
+val Hacking90sOnGreen = Color(0xFF00210B)
+val Hacking90sBackground = Color(0xFF050B07)
+val Hacking90sSurface = Color(0xFF080F0A)
+val Hacking90sSurfaceContainerLow = Color(0xFF0A130D)
+val Hacking90sSurfaceContainer = Color(0xFF0D1811)
+val Hacking90sSurfaceContainerHigh = Color(0xFF112017)
+val Hacking90sSurfaceContainerHighest = Color(0xFF162A1D)
+val Hacking90sOutline = Color(0xFF2C6B40)
+val Hacking90sOutlineVariant = Color(0xFF1C3A26)
+val Hacking90sGreenContainer = Color(0xFF0F4423)
+val Hacking90sGreenContainerDim = Color(0xFF143320)
+val Hacking90sOnGreenContainer = Color(0xFFC9F7D3)
+val Hacking90sGreenDeep = Color(0xFF1B8A3E)
 
 // "New tab" is a dark key with a lit green edge rather than a solid green block.
-val MatrixActionFace = Color(0xFF0C2A17)
+val Hacking90sActionFace = Color(0xFF0C2A17)
 
 // Statuses keep their own hues, so a blocked or failed tab still stands out on a green screen.
-val MatrixTeal = Color(0xFF2EE6C8)
-val MatrixAmber = Color(0xFFFFB000)
-val MatrixRed = Color(0xFFFF4D4D)
-val MatrixLime = Color(0xFFB8FF3C)
+val Hacking90sTeal = Color(0xFF2EE6C8)
+val Hacking90sAmber = Color(0xFFFFB000)
+val Hacking90sRed = Color(0xFFFF4D4D)
+val Hacking90sLime = Color(0xFFB8FF3C)

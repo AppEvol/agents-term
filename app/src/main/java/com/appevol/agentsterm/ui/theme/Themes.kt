@@ -112,37 +112,37 @@ private val LunaColors =
 
 // One hue throughout: accents are green, body text a pale mint, and the leading-glyph white-green
 // marks what is selected or highlighted.
-private val MatrixColors =
+private val Hacking90sColors =
     darkColorScheme(
-        primary = MatrixGreen,
-        onPrimary = MatrixOnGreen,
-        primaryContainer = MatrixGreenContainer,
-        onPrimaryContainer = MatrixOnGreenContainer,
-        inversePrimary = MatrixGreenDeep,
-        secondary = MatrixGreenLight,
-        onSecondary = MatrixOnGreen,
-        secondaryContainer = MatrixGreenContainerDim,
-        onSecondaryContainer = MatrixOnGreenContainer,
-        tertiary = MatrixGlint,
-        onTertiary = MatrixOnGreen,
-        background = MatrixBackground,
-        onBackground = MatrixPhosphor,
-        surface = MatrixSurface,
-        onSurface = MatrixPhosphor,
-        surfaceVariant = MatrixSurfaceContainerHigh,
-        onSurfaceVariant = MatrixPhosphorMuted,
-        inverseSurface = MatrixPhosphor,
-        inverseOnSurface = MatrixOnGreen,
-        surfaceBright = MatrixSurfaceContainerHighest,
-        surfaceDim = MatrixBackground,
+        primary = Hacking90sGreen,
+        onPrimary = Hacking90sOnGreen,
+        primaryContainer = Hacking90sGreenContainer,
+        onPrimaryContainer = Hacking90sOnGreenContainer,
+        inversePrimary = Hacking90sGreenDeep,
+        secondary = Hacking90sGreenLight,
+        onSecondary = Hacking90sOnGreen,
+        secondaryContainer = Hacking90sGreenContainerDim,
+        onSecondaryContainer = Hacking90sOnGreenContainer,
+        tertiary = Hacking90sGlint,
+        onTertiary = Hacking90sOnGreen,
+        background = Hacking90sBackground,
+        onBackground = Hacking90sPhosphor,
+        surface = Hacking90sSurface,
+        onSurface = Hacking90sPhosphor,
+        surfaceVariant = Hacking90sSurfaceContainerHigh,
+        onSurfaceVariant = Hacking90sPhosphorMuted,
+        inverseSurface = Hacking90sPhosphor,
+        inverseOnSurface = Hacking90sOnGreen,
+        surfaceBright = Hacking90sSurfaceContainerHighest,
+        surfaceDim = Hacking90sBackground,
         surfaceContainerLowest = Color.Black,
-        surfaceContainerLow = MatrixSurfaceContainerLow,
-        surfaceContainer = MatrixSurfaceContainer,
-        surfaceContainerHigh = MatrixSurfaceContainerHigh,
-        surfaceContainerHighest = MatrixSurfaceContainerHighest,
-        outline = MatrixOutline,
-        outlineVariant = MatrixOutlineVariant,
-        error = MatrixRed,
+        surfaceContainerLow = Hacking90sSurfaceContainerLow,
+        surfaceContainer = Hacking90sSurfaceContainer,
+        surfaceContainerHigh = Hacking90sSurfaceContainerHigh,
+        surfaceContainerHighest = Hacking90sSurfaceContainerHighest,
+        outline = Hacking90sOutline,
+        outlineVariant = Hacking90sOutlineVariant,
+        error = Hacking90sRed,
         onError = Color.Black,
     )
 
@@ -179,15 +179,15 @@ private val LunaSemantic =
         idle = LunaIdle,
     )
 
-private val MatrixSemantic =
+private val Hacking90sSemantic =
     SemanticColors(
-        info = MatrixTeal,
-        success = MatrixGreen,
-        warning = MatrixAmber,
+        info = Hacking90sTeal,
+        success = Hacking90sGreen,
+        warning = Hacking90sAmber,
         onWarning = Color.Black,
-        danger = MatrixRed,
-        accent = MatrixLime,
-        idle = MatrixPhosphorDim,
+        danger = Hacking90sRed,
+        accent = Hacking90sLime,
+        idle = Hacking90sPhosphorDim,
     )
 
 private val LunaTitleBarSemantic =
@@ -222,15 +222,15 @@ private val LunaShapes =
     )
 
 // Panels are cut close to square, like the windows of a terminal UI, with just the edge taken off.
-private val MatrixMaxCorner = 6.dp
+private val Hacking90sMaxCorner = 6.dp
 
-private val MatrixShapes =
+private val Hacking90sShapes =
     Shapes(
         extraSmall = RoundedCornerShape(3.dp),
         small = RoundedCornerShape(4.dp),
-        medium = RoundedCornerShape(MatrixMaxCorner),
-        large = RoundedCornerShape(MatrixMaxCorner),
-        extraLarge = RoundedCornerShape(MatrixMaxCorner),
+        medium = RoundedCornerShape(Hacking90sMaxCorner),
+        large = RoundedCornerShape(Hacking90sMaxCorner),
+        extraLarge = RoundedCornerShape(Hacking90sMaxCorner),
     )
 
 /** Chrome for themes without a distinct title bar: bars are plain surfaces of the color scheme. */
@@ -322,42 +322,40 @@ val XpLunaTheme =
         fonts = FontStyle.SYSTEM,
     )
 
-private val MatrixFlatChrome = flatChrome(MatrixColors, MatrixSemantic, isDark = true)
+private val Hacking90sFlatChrome = flatChrome(Hacking90sColors, Hacking90sSemantic, isDark = true)
 
-val MatrixTheme =
+val Hacking90sTheme =
     AppThemeSpec(
-        id = AppThemeId.MATRIX,
+        id = AppThemeId.HACKING_90S,
         isDark = true,
-        colorScheme = MatrixColors,
-        colors = MatrixSemantic,
+        colorScheme = Hacking90sColors,
+        colors = Hacking90sSemantic,
         chrome =
-            MatrixFlatChrome.copy(
-                // Titles are the bright green, with the bloom the film's glyphs have.
+            Hacking90sFlatChrome.copy(
+                // Titles are the bright green, with a phosphor bloom.
                 titleBar =
-                    MatrixFlatChrome.titleBar.copy(
-                        content = MatrixGreen,
+                    Hacking90sFlatChrome.titleBar.copy(
+                        content = Hacking90sGreen,
                         titleShadow =
                             Shadow(
-                                color = MatrixGreen.copy(alpha = 0.7f),
+                                color = Hacking90sGreen.copy(alpha = 0.7f),
                                 offset = Offset.Zero,
                                 blurRadius = 14f,
                             ),
                     ),
-                panelHeader = MatrixFlatChrome.panelHeader.copy(content = MatrixPhosphor),
-                primaryAction = MatrixActionFace,
-                onPrimaryAction = MatrixGreen,
-                primaryActionGlow = MatrixGreen,
-                codeRain = MatrixGreen,
-                maxCorner = MatrixMaxCorner,
+                panelHeader = Hacking90sFlatChrome.panelHeader.copy(content = Hacking90sPhosphor),
+                primaryAction = Hacking90sActionFace,
+                onPrimaryAction = Hacking90sGreen,
+                primaryActionGlow = Hacking90sGreen,
+                codeRain = Hacking90sGreen,
+                maxCorner = Hacking90sMaxCorner,
             ),
-        // The film's falling glyphs are a custom, mirrored katakana face that nobody could read a
-        // chat
-        // in. Its screens are monospaced terminals, so everything is set in the terminal's own
+        // An old green-screen terminal is monospaced, so everything is set in the terminal's own
         // font.
         typography = appTypography(display = MonoTextFontFamily, body = MonoTextFontFamily),
-        shapes = MatrixShapes,
+        shapes = Hacking90sShapes,
         fonts = FontStyle.MONO,
-        terminalPalette = TerminalThemePalette.Matrix,
+        terminalPalette = TerminalThemePalette.Hacking90s,
     )
 
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
@@ -366,6 +364,6 @@ fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
         AppThemeId.XP_LUNA -> XpLunaTheme
         AppThemeId.MIDNIGHT -> MidnightTheme
         AppThemeId.DAYLIGHT -> DaylightTheme
-        AppThemeId.MATRIX -> MatrixTheme
+        AppThemeId.HACKING_90S -> Hacking90sTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }

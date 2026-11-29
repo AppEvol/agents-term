@@ -1,14 +1,21 @@
 package com.appevol.agentsterm.ui.theme
 
+import android.provider.Settings
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -26,8 +33,8 @@ import kotlin.random.Random
  * the scaffold's own container transparent.
  */
 
-/** Half-width katakana and digits, as in the film's code. */
-private const val RAIN_GLYPHS = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789"
+/** Plain ASCII: hex digits and the symbols of source code. */
+private const val RAIN_GLYPHS = "0123456789abcdef<>{}[]()/\\=+*#$%&|;:"
 private val RainColumnSpacing = 22.dp
 private val RainGlyphSize = 12.sp
 private val RainLineHeight = 15.sp
@@ -98,3 +105,106 @@ private fun rainStreams(measurer: TextMeasurer, density: Density, width: Float):
         }
         streams
     }
+
+private val HeroColumnSpacing = 14.dp
+private val HeroGlyphSize = 13.sp
+private val HeroCellHeight = 15.dp
+private const val HERO_SEED = 1990
+
+/** How often the rain moves on, in steps per second: whole-cell steps, like a terminal redraw. */
+private const val HERO_STEPS_PER_SECOND = 24f
+private const val HERO_MIN_SPEED = 5f
+private const val HERO_MAX_SPEED = 13f
+private const val HERO_MIN_TRAIL = 5
+private const val HERO_MAX_TRAIL = 14
+
+/** A glyph in a trail is swapped for another about this many times a second. */
+private const val HERO_GLYPH_CHURN = 3f
+private const val HERO_TRAIL_ALPHA = 0.75f
+
+private class HeroColumn(
+    val speed: Float,
+    val phase: Float,
+    val trail: Int,
+    val gap: Int,
+    val churnPhase: Float,
+)
+
+/**
+ * Animated falling code filling its bounds, in [color] with a pale [headColor] leading glyph. Each
+ * column drops a trail that fades out behind its head and swaps glyphs as it goes. Only the draw
+ * phase reads the clock, so the rain never recomposes. With animations turned off in the system
+ * settings it holds still.
+ */
+@Composable
+fun CodeRain(color: Color, headColor: Color, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer()
+    val fontFamily = MaterialTheme.typography.bodySmall.fontFamily ?: FontFamily.Monospace
+    val context = LocalContext.current
+    val animate = remember {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) != 0f
+    }
+    val step = remember { mutableLongStateOf(0L) }
+    if (animate) {
+        LaunchedEffect(Unit) {
+            val start = withInfiniteAnimationFrameNanos { it }
+            while (true) {
+                withInfiniteAnimationFrameNanos { now ->
+                    step.longValue = ((now - start) * HERO_STEPS_PER_SECOND / 1e9).toLong()
+                }
+            }
+        }
+    }
+    Spacer(
+        modifier.drawWithCache {
+            val style = TextStyle(fontFamily = fontFamily, fontSize = HeroGlyphSize)
+            val glyphs = RAIN_GLYPHS.map { measurer.measure(it.toString(), style) }
+            val spacing = HeroColumnSpacing.toPx()
+            val cell = HeroCellHeight.toPx()
+            val rows = (size.height / cell).toInt() + 1
+            val random = Random(HERO_SEED)
+            val columns =
+                List((size.width / spacing).toInt() + 1) {
+                    HeroColumn(
+                        speed =
+                            HERO_MIN_SPEED + random.nextFloat() * (HERO_MAX_SPEED - HERO_MIN_SPEED),
+                        phase = random.nextFloat() * 1000f,
+                        trail = random.nextInt(HERO_MIN_TRAIL, HERO_MAX_TRAIL + 1),
+                        gap = random.nextInt(0, rows),
+                        churnPhase = random.nextFloat() * 100f,
+                    )
+                }
+            onDrawBehind {
+                // Seconds since the rain started, read here so a new step only redraws.
+                val time = step.longValue / HERO_STEPS_PER_SECOND + 30f
+                columns.forEachIndexed { index, column ->
+                    val x = spacing / 2 + index * spacing
+                    val cycle = rows + column.trail + column.gap
+                    val head = ((time * column.speed + column.phase) % cycle).toInt()
+                    for (offset in 0..column.trail) {
+                        val row = head - offset
+                        if (row !in 0 until rows) continue
+                        val churn = (time * HERO_GLYPH_CHURN + column.churnPhase + row * 0.37f)
+                        val glyph =
+                            glyphs[
+                                Math.floorMod(
+                                    index * 31 + row * 17 + churn.toInt() * 7,
+                                    glyphs.size,
+                                )]
+                        val alpha = HERO_TRAIL_ALPHA * (1f - offset.toFloat() / (column.trail + 1))
+                        drawText(
+                            glyph,
+                            color = if (offset == 0) headColor else color,
+                            topLeft = Offset(x - glyph.size.width / 2f, row * cell),
+                            alpha = if (offset == 0) 1f else alpha,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
