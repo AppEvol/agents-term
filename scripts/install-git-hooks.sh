@@ -7,7 +7,7 @@ if git config --get core.hooksPath >/dev/null; then
 fi
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 mkdir -p -- "$hooks"
-for hook in pre-commit pre-push; do
+for hook in pre-commit commit-msg pre-push; do
     target=$hooks/$hook
     if [[ -L $target || ( -e $target && ! -f $target ) ]] ||
         { [[ -e $target ]] && ! grep -Fxq "# Managed by AgentsTerm's scripts/install-git-hooks.sh" "$target"; }; then
@@ -17,8 +17,8 @@ for hook in pre-commit pre-push; do
 done
 temp=$(mktemp -d "$hooks/.install-XXXXXX")
 trap 'rm -rf -- "$temp"' EXIT
-for hook in pre-commit pre-push; do
+for hook in pre-commit commit-msg pre-push; do
     install -m 755 "$source_dir/$hook.sh" "$temp/$hook"
     mv -f -- "$temp/$hook" "$hooks/$hook"
 done
-echo "Installed pre-commit and pre-push hooks in $hooks"
+echo "Installed pre-commit, commit-msg, and pre-push hooks in $hooks"

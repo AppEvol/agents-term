@@ -77,3 +77,66 @@ class GitHooksTest(unittest.TestCase):
         self.push("detached")
         self.assertEqual(self.git(self.main, "show", "main:version").stdout, "two")
         self.assertEqual(self.version(), "one")
+
+    def test_commit_msg_hook_blocks_ai_attribution(self):
+        self.git(self.feature, "config", "user.name", "Fixture User")
+        self.git(self.feature, "config", "user.email", "fixture@example.com")
+        (self.feature / "note.txt").write_text("hello\n", encoding="utf-8")
+        self.git(self.feature, "add", "note.txt")
+
+        # Fallback path (when scripts/check_commit_attribution.py is not in the worktree).
+        blocked_fallback = subprocess.run(
+            [
+                "git",
+                "commit",
+                "-m",
+                "Add note\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+            ],
+            cwd=self.feature,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(blocked_fallback.returncode, 0)
+        self.assertIn("Co-Authored-By", blocked_fallback.stderr)
+
+        # Primary path (when scripts/check_commit_attribution.py is present in the worktree).
+        checker_src = INSTALLER.parent / "check_commit_attribution.py"
+        checker_dst = self.feature / "scripts" / "check_commit_attribution.py"
+        checker_dst.parent.mkdir(parents=True, exist_ok=True)
+        checker_dst.write_text(checker_src.read_text(encoding="utf-8"), encoding="utf-8")
+
+        blocked_author = subprocess.run(
+            [
+                "git",
+                "commit",
+                "--author=Claude <noreply@anthropic.com>",
+                "-m",
+                "Add note",
+            ],
+            cwd=self.feature,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(blocked_author.returncode, 0)
+        self.assertIn("author", blocked_author.stderr)
+
+        blocked_notice = subprocess.run(
+            [
+                "git",
+                "commit",
+                "-m",
+                "Add note\n\nGenerated with Claude Code",
+            ],
+            cwd=self.feature,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(blocked_notice.returncode, 0)
+        self.assertIn("AI attribution notice", blocked_notice.stderr)
+
+        # Clean commit succeeds.
+        self.git(self.feature, "commit", "-m", "Add note mentioning Claude harness")
+        self.assertEqual(
+            self.git(self.feature, "log", "-1", "--format=%s").stdout.strip(),
+            "Add note mentioning Claude harness",
+        )
