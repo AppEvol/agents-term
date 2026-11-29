@@ -11,6 +11,9 @@ enum class AppThemeId(val storageKey: String) {
     /** The original light palette. */
     DAYLIGHT("daylight"),
 
+    /** Green phosphor on black, set in a monospaced font, after the film's code screens. */
+    MATRIX("matrix"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system"),
     ;

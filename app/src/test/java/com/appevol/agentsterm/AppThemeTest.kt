@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.AppThemeId
@@ -38,7 +40,9 @@ import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.DaylightTheme
+import com.appevol.agentsterm.ui.theme.MatrixTheme
 import com.appevol.agentsterm.ui.theme.MidnightTheme
+import com.appevol.agentsterm.ui.theme.MonoTextFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
@@ -129,7 +133,47 @@ class AppThemeTest {
             assertSame(XpLunaTheme, appThemeSpec(AppThemeId.XP_LUNA, dark))
             assertSame(MidnightTheme, appThemeSpec(AppThemeId.MIDNIGHT, dark))
             assertSame(DaylightTheme, appThemeSpec(AppThemeId.DAYLIGHT, dark))
+            assertSame(MatrixTheme, appThemeSpec(AppThemeId.MATRIX, dark))
         }
+    }
+
+    @Test
+    fun matrixThemeIsGreenOnBlackInAMonospacedFontWithItsOwnTerminalColors() {
+        var ptyTheme by mutableStateOf(PtyTheme.FOLLOW_APP)
+        var palette = TerminalThemePalette.Light
+        var bodyFont: FontFamily? = null
+        var corner: Shape? = null
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MATRIX) {
+                palette = terminalThemePalette(ptyTheme)
+                bodyFont = MaterialTheme.typography.bodyLarge.fontFamily
+                corner = themedCorner(14.dp)
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(TerminalThemePalette.Matrix, palette)
+            assertEquals(MonoTextFontFamily, bodyFont)
+            assertEquals(RoundedCornerShape(2.dp), corner)
+        }
+        // Text has to stay readable on every surface it can sit on.
+        val scheme = MatrixTheme.colorScheme
+        for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+
+        // An explicit terminal choice still wins over the app theme.
+        ptyTheme = PtyTheme.LIGHT
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Light, palette) }
+        ptyTheme = PtyTheme.DARK
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Dark, palette) }
+    }
+
+    private fun contrast(a: Color, b: Color): Float {
+        val (light, dark) = listOf(a.luminance(), b.luminance()).sortedDescending()
+        return (light + 0.05f) / (dark + 0.05f)
     }
 
     @Test
@@ -204,7 +248,7 @@ class AppThemeTest {
         }
 
         // The same taps do the same things whichever theme draws the controls.
-        for (id in listOf(AppThemeId.XP_LUNA, AppThemeId.MIDNIGHT)) {
+        for (id in listOf(AppThemeId.XP_LUNA, AppThemeId.MIDNIGHT, AppThemeId.MATRIX)) {
             theme = id
             checked = false
             chip = false

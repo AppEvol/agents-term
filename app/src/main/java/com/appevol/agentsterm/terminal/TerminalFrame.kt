@@ -139,5 +139,21 @@ data class TerminalThemePalette(
                 0x218BFF, 0xA475F9, 0x3192AA, 0x8C959F,
             ),
         )
+
+        /**
+         * Green phosphor for the Matrix app theme. The ANSI colors lean green but keep their hues,
+         * so diffs, errors and prompts that rely on color still read.
+         */
+        val Matrix = TerminalThemePalette(
+            foregroundRgb = 0x3CE86E,
+            backgroundRgb = 0x030A05,
+            cursorRgb = 0xD7FFE0,
+            ansi16Rgb = intArrayOf(
+                0x0A3D18, 0xFF4D4D, 0x00D936, 0xE6C229,
+                0x4AA3F0, 0xC792EA, 0x2EE6C8, 0x9DEFB2,
+                0x1F7A3A, 0xFF8080, 0x00FF41, 0xFFE566,
+                0x7CC4FF, 0xE0B8FF, 0x7DFFE6, 0xD7FFE0,
+            ),
+        )
     }
 }

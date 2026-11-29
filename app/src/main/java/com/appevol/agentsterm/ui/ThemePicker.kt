@@ -46,6 +46,7 @@ private fun AppThemeId.nameRes(): Int = when (this) {
     AppThemeId.XP_LUNA -> R.string.theme_xp_luna_name
     AppThemeId.MIDNIGHT -> R.string.theme_midnight_name
     AppThemeId.DAYLIGHT -> R.string.theme_daylight_name
+    AppThemeId.MATRIX -> R.string.theme_matrix_name
     AppThemeId.SYSTEM -> R.string.theme_system_name
 }
 
@@ -54,6 +55,7 @@ private fun AppThemeId.descriptionRes(): Int = when (this) {
     AppThemeId.XP_LUNA -> R.string.theme_xp_luna_description
     AppThemeId.MIDNIGHT -> R.string.theme_midnight_description
     AppThemeId.DAYLIGHT -> R.string.theme_daylight_description
+    AppThemeId.MATRIX -> R.string.theme_matrix_description
     AppThemeId.SYSTEM -> R.string.theme_system_description
 }
 
