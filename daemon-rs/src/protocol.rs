@@ -1899,6 +1899,30 @@ mod contract_tests {
             send_msg.attachments,
             Some(vec![AttachmentRef::Id("att_0123456789abcdef".to_string())])
         );
+        assert_eq!(send_msg.skills, None);
+
+        let send_msg_skills: SendMessageRequest =
+            serde_json::from_value(root["sendMessageWithSkills"].clone())
+                .expect("sendMessageWithSkills");
+        assert_eq!(
+            send_msg_skills.text.as_deref(),
+            Some("Build a metrics dashboard")
+        );
+        assert_eq!(
+            send_msg_skills.override_permission_mode.as_deref(),
+            Some("plan")
+        );
+        assert_eq!(send_msg_skills.attachments, None);
+        assert_eq!(
+            send_msg_skills.skills,
+            Some(vec![MessageSkillInput {
+                id: "html-artifacts".to_string(),
+                name: "HTML Artifacts".to_string(),
+                instructions:
+                    "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
+                        .to_string(),
+            }])
+        );
 
         let send_stdin: SendStdinRequest =
             serde_json::from_value(root["sendStdin"].clone()).expect("sendStdin");
@@ -1916,6 +1940,31 @@ mod contract_tests {
         assert_eq!(
             interrupt.attachments,
             Some(vec![AttachmentRef::Id("att_0123456789abcdef".to_string())])
+        );
+        assert_eq!(interrupt.skills, None);
+
+        let interrupt_skills: InterruptTabRequest =
+            serde_json::from_value(root["interruptTabWithSkills"].clone())
+                .expect("interruptTabWithSkills");
+        assert_eq!(interrupt_skills.process_queue, Some(false));
+        assert_eq!(
+            interrupt_skills.text.as_deref(),
+            Some("Switch to an interactive chart")
+        );
+        assert_eq!(
+            interrupt_skills.override_permission_mode.as_deref(),
+            Some("full-access")
+        );
+        assert_eq!(interrupt_skills.attachments, None);
+        assert_eq!(
+            interrupt_skills.skills,
+            Some(vec![MessageSkillInput {
+                id: "html-artifacts".to_string(),
+                name: "HTML Artifacts".to_string(),
+                instructions:
+                    "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
+                        .to_string(),
+            }])
         );
 
         let daemon_update: DaemonUpdateRequest =

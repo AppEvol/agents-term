@@ -15,6 +15,7 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.MessageSkillPayload
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
@@ -89,6 +90,9 @@ class WireContractTest {
         assertTrue(info.supportsPtyShell)
         assertTrue(info.supportsSelfUpdate)
         assertTrue(info.supportsArtifacts)
+        assertTrue(info.supportsSkills)
+        assertEquals(5, info.skills?.maxPerMessage)
+        assertEquals(16_384, info.skills?.maxInstructionBytes)
         assertTrue(info.supportsGistPublish)
         assertEquals(8 * 1024 * 1024L, info.attachments?.maxBytes)
 
@@ -144,6 +148,8 @@ class WireContractTest {
 
         val userMsg = transcript.messages[0]
         assertEquals("att_0123456789abcdef", userMsg.attachments.single().id)
+        assertEquals("html-artifacts", userMsg.skills.single().id)
+        assertEquals("HTML Artifacts", userMsg.skills.single().name)
 
         val assistantMsg = transcript.messages[1]
         assertEquals("tool", assistantMsg.segments[1].type)
@@ -177,6 +183,7 @@ class WireContractTest {
         )
         assertTrue(queued.queued)
         assertEquals("q_001", queued.queuedMessage?.id)
+        assertEquals("html-artifacts", queued.queuedMessage?.skills?.single()?.id)
         assertEquals("tab_abc123", queued.tab?.id)
 
         val queueAction = decodeAgentsTermJson<QueueActionResponse>(readFixture("queue_action_response.json"))
@@ -356,10 +363,35 @@ class WireContractTest {
         "ptyRestart" to encodeAgentsTermJson(PtyRestartPayload(cols = 100, rows = 30)),
     )
 
+    private fun skillsClientRequests(): Map<String, String> {
+        val sampleSkill = MessageSkillPayload(
+            id = "html-artifacts",
+            name = "HTML Artifacts",
+            instructions = "Create a self-contained HTML artifact via agentsterm-daemon artifact create.",
+        )
+        return mapOf(
+            "sendMessageWithSkills" to encodeAgentsTermJson(
+                SendMessageRequest(
+                    text = "Build a metrics dashboard",
+                    overridePermissionMode = "plan",
+                    skills = listOf(sampleSkill),
+                ),
+            ),
+            "interruptTabWithSkills" to encodeAgentsTermJson(
+                InterruptTabRequest(
+                    processQueue = false,
+                    text = "Switch to an interactive chart",
+                    overridePermissionMode = "full-access",
+                    skills = listOf(sampleSkill),
+                ),
+            ),
+        )
+    }
+
     @Test
     fun encodesClientRequestsMatchingRustFixtures() {
         val expected = readObjectFixture("client_requests.json")
-        val encoded = tabAndMessageClientRequests() + daemonDumpAndPtyClientRequests()
+        val encoded = tabAndMessageClientRequests() + skillsClientRequests() + daemonDumpAndPtyClientRequests()
         assertEquals(expected.keys, encoded.keys)
         for ((key, rawJson) in encoded) {
             assertEquals("client request '$key' drifted", expected[key], parseJsonObject(rawJson))

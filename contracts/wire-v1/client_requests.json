@@ -39,6 +39,17 @@
       "att_0123456789abcdef"
     ]
   },
+  "sendMessageWithSkills": {
+    "text": "Build a metrics dashboard",
+    "overridePermissionMode": "plan",
+    "skills": [
+      {
+        "id": "html-artifacts",
+        "name": "HTML Artifacts",
+        "instructions": "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
+      }
+    ]
+  },
   "sendStdin": {
     "data": "yes\n",
     "eof": false
@@ -49,6 +60,18 @@
     "overridePermissionMode": "full-access",
     "attachments": [
       "att_0123456789abcdef"
+    ]
+  },
+  "interruptTabWithSkills": {
+    "processQueue": false,
+    "text": "Switch to an interactive chart",
+    "overridePermissionMode": "full-access",
+    "skills": [
+      {
+        "id": "html-artifacts",
+        "name": "HTML Artifacts",
+        "instructions": "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
+      }
     ]
   },
   "daemonUpdate": {
