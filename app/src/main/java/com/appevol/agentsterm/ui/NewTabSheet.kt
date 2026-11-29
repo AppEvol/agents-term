@@ -22,8 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -47,8 +45,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -301,9 +301,9 @@ internal fun NewTabSheetContent(
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Icon(
                                         imageVector = when (agent.type) {
-                                            "agy" -> Icons.Rounded.AutoAwesome
-                                            "claude" -> Icons.Rounded.AutoAwesome
-                                            "codex" -> Icons.Rounded.Code
+                                            "agy" -> ImageVector.vectorResource(R.drawable.ic_antigravity)
+                                            "claude" -> ImageVector.vectorResource(R.drawable.ic_claudecode)
+                                            "codex" -> ImageVector.vectorResource(R.drawable.ic_codex)
                                             else -> Icons.Rounded.Terminal
                                         },
                                         contentDescription = null,
