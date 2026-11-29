@@ -163,6 +163,83 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         edit_latest = next(c for c in calls if c[:3] == ["release", "edit", "latest"])
         self.assertIn("--latest=false", edit_latest)
 
+    def test_read_app_major_minor_uses_repo_version_and_validates_format(self) -> None:
+        repo_version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(repo_version, r"^[0-9]+\.[0-9]+$")
+
+        env = self._base_env()
+        env.pop("APP_MAJOR_MINOR", None)
+        env.pop("VERSION_FILE", None)
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "read_app_major_minor.sh")],
+            cwd=self.work,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertEqual(proc.stdout.strip(), repo_version)
+
+        override = subprocess.run(
+            [str(CI_SCRIPTS / "read_app_major_minor.sh")],
+            cwd=self.work,
+            env=self._base_env(APP_MAJOR_MINOR="1.2"),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(override.returncode, 0, msg=override.stderr)
+        self.assertEqual(override.stdout.strip(), "1.2")
+
+        bad_file = self.tmp / "BAD_VERSION"
+        bad_file.write_text("0.4.0\n", encoding="utf-8")
+        bad_env = self._base_env(VERSION_FILE=str(bad_file))
+        bad_env.pop("APP_MAJOR_MINOR", None)
+        bad_proc = subprocess.run(
+            [str(CI_SCRIPTS / "read_app_major_minor.sh")],
+            cwd=self.work,
+            env=bad_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(bad_proc.returncode, 0)
+        self.assertIn("Invalid APP_MAJOR_MINOR", bad_proc.stderr)
+
+    def test_publish_reads_repo_version_and_transitions_across_minor_bump(self) -> None:
+        _create_dist_files(self.work)
+        self._install_fake_gh(
+            existing_tags=["latest", "v0.3.615-aaaaaaa", "v0.3.613-1111111"],
+            existing_release_views=["latest"],
+            latest_ref_exists=True,
+        )
+
+        repo_version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        env = self._base_env(
+            GITHUB_SHA="1234567890abcdef1234567890abcdef12345678",
+            GITHUB_RUN_ID="1001",
+            GITHUB_RUN_NUMBER="616",
+            GITHUB_REPOSITORY="AppEvol/agents-term",
+            DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+            RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
+        )
+        env.pop("APP_MAJOR_MINOR", None)
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "publish_versioned_releases.sh")],
+            cwd=self.work,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+        expected_tag = f"v{repo_version}.616-1234567"
+        calls = self._read_invocations()
+        create_call = next(c for c in calls if c[:2] == ["release", "create"])
+        self.assertEqual(create_call[2], expected_tag)
+        self.assertIn("--latest", create_call)
+        self.assertNotIn("--latest=false", create_call)
+        self.assertEqual(create_call[create_call.index("--notes-start-tag") + 1], "v0.3.615-aaaaaaa")
+        self.assertTrue((self.work / "dist" / f"AgentsTerm-{expected_tag}-debug.apk").is_file())
+
     def test_publish_requires_matching_signing_key(self) -> None:
         _create_dist_files(self.work)
         self._install_fake_gh(existing_tags=[], existing_release_views=[])

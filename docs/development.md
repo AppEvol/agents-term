@@ -137,7 +137,7 @@ gradle :app:bundleRelease     # -> app/build/outputs/bundle/release/app-release.
 
 ## Automatic Verified Releases (GitHub Actions)
 
-Every push to `main` that passes `Static Checks`, `Build APK & Unit Tests`, the VM daemon tests, and `End-to-End Android Instrumented Tests` automatically publishes a new versioned GitHub Release (`v0.3.<run_number>-<short_sha>`) with auto-generated release notes, incrementing Android `versionCode` / `versionName`, and both `AgentsTerm-debug.apk` and `AgentsTerm-v0.3.<run_number>-<short_sha>-debug.apk` attached alongside the `x86_64` and `aarch64` daemon binaries, SHA-256 checksums, and Ed25519 `.sha256.sig` signatures.
+Every push to `main` that passes `Static Checks`, `Build APK & Unit Tests`, the VM daemon tests, and `End-to-End Android Instrumented Tests` automatically publishes a new versioned GitHub Release (`v<major>.<minor>.<run_number>-<short_sha>`, where `<major>.<minor>` is read from the root `VERSION` file) with auto-generated release notes, incrementing Android `versionCode` / `versionName`, and both `AgentsTerm-debug.apk` and `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-debug.apk` attached alongside the `x86_64` and `aarch64` daemon binaries, SHA-256 checksums, and Ed25519 `.sha256.sig` signatures. Bump the single-line `VERSION` file to advance the release minor/major series across Android, CI, and the Rust daemon.
 
 ### Release Signing Key (`release-signing` Environment)
 
