@@ -31,9 +31,12 @@ object HtmlArtifactsSkill : BuiltInSkill {
 
         How to work:
         - Start with a small version that works end to end, then extend it. Do not write a large page in one pass and ship it unseen.
-        - Look at the page before you register it. Static checks (syntax, matching IDs) do not show whether it renders. If a Chrome or Chromium binary is installed, take a phone-sized screenshot and read it:
+        - Look at the page before you register it. Static checks (syntax, matching IDs) do not show whether it renders. Render it in the user's own phone WebView, off screen, and read the PNG:
+          `agentsterm-daemon artifact preview --file <path.html> -o /tmp/preview.png`
+          The output also lists the viewport the page saw and its `console` errors. Fix what looks wrong (blank areas, overflowing or overlapping content, unreadable text, script errors) and preview again.
+        - If `preview` exits with code 3 (no phone can render it right now) or is not a known subcommand, fall back to a phone-sized headless browser when one is installed:
           `google-chrome --headless=new --no-sandbox --hide-scrollbars --window-size=412,915 --virtual-time-budget=3000 --screenshot=/tmp/preview.png file://<path.html>`
-          Fix what looks wrong (blank areas, overflowing or overlapping content, unreadable text) and look again. If no browser is available, say in your reply that the page is unverified.
+          A desktop browser can render a page that the phone does not, so say in your reply that the page was not checked on the phone. If neither works, say it is unverified.
         - Register the artifact with:
           `agentsterm-daemon artifact create --title "<Short Descriptive Title>" --file <path.html>`
           (`${'$'}AGENTSTERM_TAB_ID` and `${'$'}AGENTSTERM_MESSAGE_ID` are set automatically in your environment so the artifact attaches directly to your reply.)

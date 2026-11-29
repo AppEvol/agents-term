@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::thread;
@@ -29,6 +29,8 @@ const EXIT_USAGE: i32 = 1;
 const EXIT_DAEMON: i32 = 2;
 const EXIT_NOT_READY: i32 = 3;
 const EXIT_APP: i32 = 4;
+
+const PREVIEW_COMMAND: &str = "artifact_preview";
 
 const NOT_READY_CODES: &[&str] = &[
     "no_app_connected",
@@ -156,6 +158,50 @@ impl Client {
             ));
         }
         Err(CliErr::new(message, EXIT_DAEMON, Some("daemon_error")))
+    }
+}
+
+impl Client {
+    /// Downloads the stored HTML of an artifact registered on `tab_id`.
+    fn artifact_html(&self, tab_id: &str, artifact_id: &str) -> Result<String, CliErr> {
+        let path = format!(
+            "/api/tabs/{}/artifacts/{}/content",
+            urlencoding::encode(tab_id),
+            urlencoding::encode(artifact_id)
+        );
+        let resp = http_request(
+            "GET",
+            &self.host,
+            self.port,
+            &path,
+            Some(&self.token),
+            None,
+            self.http_timeout,
+        )
+        .map_err(|e| {
+            CliErr::new(
+                format!("Cannot reach daemon at {}: {e}", self.base_url()),
+                EXIT_DAEMON,
+                Some("daemon_unreachable"),
+            )
+        })?;
+        if resp.status != 200 {
+            return Err(CliErr::new(
+                format!(
+                    "Artifact {artifact_id} was not found on tab {tab_id} (HTTP {})",
+                    resp.status
+                ),
+                EXIT_USAGE,
+                Some("bad_args"),
+            ));
+        }
+        String::from_utf8(resp.body).map_err(|_| {
+            CliErr::new(
+                "Artifact content is not UTF-8",
+                EXIT_DAEMON,
+                Some("daemon_error"),
+            )
+        })
     }
 }
 
@@ -294,7 +340,57 @@ fn save_screenshot(
     timeout_s: f64,
     output: Option<&str>,
 ) -> Result<Value, CliErr> {
-    let mut resp = client.command("screenshot", json!({}), timeout_s)?;
+    save_png_command(client, "screenshot", json!({}), timeout_s, output)
+}
+
+/// Sends `artifact_preview` for `html` and saves the returned PNG, after checking that the
+/// connected app build knows the command (older builds would answer "Unknown command").
+fn save_artifact_preview(
+    client: &dyn AppClient,
+    html: &str,
+    wait_ms: Option<u64>,
+    timeout_s: f64,
+    output: Option<&str>,
+) -> Result<Value, CliErr> {
+    let status = client.status()?;
+    let commands = status
+        .pointer("/activeClient/commands")
+        .and_then(Value::as_array);
+    if let Some(commands) = commands {
+        if !commands.iter().any(|c| c.as_str() == Some(PREVIEW_COMMAND)) {
+            return Err(CliErr::new(
+                "The connected app build cannot preview artifacts; update the app",
+                EXIT_NOT_READY,
+                Some("unsupported_app"),
+            ));
+        }
+    }
+    let mut args = json!({ "html": html });
+    if let Some(ms) = wait_ms {
+        args["waitMs"] = json!(ms);
+    }
+    // The app waits for the page to load (up to 10 s) and then for `waitMs` before capturing.
+    let needed_s = wait_ms.unwrap_or(1_500) as f64 / 1000.0 + 15.0;
+    save_png_command(
+        client,
+        PREVIEW_COMMAND,
+        args,
+        timeout_s.max(needed_s),
+        output,
+    )
+}
+
+/// Runs an app command that answers with `pngBase64`, writes the PNG to `output` (or a file
+/// under the daemon's tmp folder) and replaces the Base64 in the response with `path` and `bytes`.
+fn save_png_command(
+    client: &dyn AppClient,
+    command: &str,
+    args: Value,
+    timeout_s: f64,
+    output: Option<&str>,
+) -> Result<Value, CliErr> {
+    let kind = command.replace('_', "-");
+    let mut resp = client.command(command, args, timeout_s)?;
     let b64 = resp
         .get_mut("result")
         .and_then(Value::as_object_mut)
@@ -303,7 +399,7 @@ fn save_screenshot(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
             CliErr::new(
-                "App returned no screenshot data",
+                format!("App returned no image data for '{command}'"),
                 EXIT_APP,
                 Some("app_error"),
             )
@@ -313,13 +409,13 @@ fn save_screenshot(
         .decode(b64.trim())
         .map_err(|e| {
             CliErr::new(
-                format!("Invalid screenshot base64: {e}"),
+                format!("Invalid image base64 from '{command}': {e}"),
                 EXIT_APP,
                 Some("app_error"),
             )
         })?;
 
-    let out_path = capture_output_path(output, "screenshot", "png")?;
+    let out_path = capture_output_path(output, &kind, "png")?;
     fs::write(&out_path, &bytes).map_err(|e| {
         CliErr::new(
             format!("Failed to write {}: {e}", out_path.display()),
@@ -569,6 +665,7 @@ INSPECTION COMMANDS (read-only; need remote inspection opt-in)
   logcat             Fetch app process Android logcat (--lines N, --raw)
   crash              Fetch last saved uncaught-exception stack trace (--raw)
   screenshot         Capture app window PNG (-o PATH)
+  artifact-preview   Render an HTML artifact in the phone's WebView, off screen, to a PNG
   ui                 List on-screen UI elements (--brief, --interactive, --tag, --text, --exact)
   wait               Poll `ui` until a matching element appears or disappears (--gone)
   dump               Upload full debug bundle to ~/.agents-term/debug-dumps/latest/
@@ -657,6 +754,23 @@ fn subcommand_help(prog: &str, cmd: &str) -> Option<String> {
              Replaces `pngBase64` in the JSON output with `path` and `bytes`.\n\n\
              Options:\n\
                -o, --output PATH  Output PNG path (default: ~/.agents-term/tmp/agentsterm-screenshot-<timestamp>-<pid>.png)\n"
+        ),
+        "artifact-preview" => format!(
+            "Usage: {prog} artifact-preview (--file PATH | --stdin | ARTIFACT_ID) [-o PATH] [--wait-ms N]\n\n\
+             Render an HTML artifact in the phone's own WebView, off screen, and save a PNG of it.\n\
+             The page gets the same sandbox and size as the in-app artifact viewer, so the PNG shows\n\
+             what the user will see when they open it. Nothing appears on the phone.\n\
+             Also available as `agentsterm-daemon artifact preview`.\n\n\
+             The JSON output has `path`, `widthPx`/`heightPx`, `pageLoaded`, the `viewport` the page\n\
+             saw in CSS pixels (`scrollHeight` above `height` means it scrolls), and `console`:\n\
+             the page's console output and uncaught script errors.\n\n\
+             Options:\n\
+               -f, --file PATH    HTML file to preview (it does not have to be registered)\n\
+               --stdin            Read the HTML from stdin\n\
+               ARTIFACT_ID        Preview an artifact already registered on the tab\n\
+               --tab TAB          Tab of ARTIFACT_ID (default: $AGENTSTERM_TAB_ID)\n\
+               --wait-ms N        Time to let the page run after it loads (default 1500, max 10000)\n\
+               -o, --output PATH  Output PNG path (default: ~/.agents-term/tmp/agentsterm-artifact-preview-<timestamp>-<pid>.png)\n"
         ),
         "record" => format!(
             "Usage: {prog} record start [--max-duration SEC]\n\
@@ -1283,6 +1397,81 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
                 j += 1;
             }
             let resp = save_screenshot(&client, timeout_s, output.as_deref())?;
+            emit(&resp, pretty);
+            Ok(0)
+        }
+        "artifact-preview" => {
+            let mut output: Option<String> = None;
+            let mut file: Option<String> = None;
+            let mut artifact: Option<String> = None;
+            let mut tab: Option<String> = None;
+            let mut read_stdin = false;
+            let mut wait_ms: Option<u64> = None;
+            let mut j = 0;
+            while j < sub_args.len() {
+                let (flag, inline) = split_flag(&sub_args[j]);
+                match flag {
+                    "-o" | "--output" => {
+                        output = Some(take_opt_val(sub_args, &mut j, "--output", inline)?);
+                    }
+                    "-f" | "--file" => {
+                        file = Some(take_opt_val(sub_args, &mut j, "--file", inline)?);
+                    }
+                    "--artifact" => {
+                        artifact = Some(take_opt_val(sub_args, &mut j, "--artifact", inline)?);
+                    }
+                    "--tab" => tab = Some(take_opt_val(sub_args, &mut j, "--tab", inline)?),
+                    "--stdin" => read_stdin = true,
+                    "--wait-ms" => {
+                        let v = take_opt_val(sub_args, &mut j, "--wait-ms", inline)?;
+                        wait_ms =
+                            Some(v.parse::<u64>().map_err(|_| {
+                                CliErr::bad_args(format!("Invalid --wait-ms: {v}"))
+                            })?);
+                    }
+                    other if !other.starts_with('-') && artifact.is_none() => {
+                        artifact = Some(other.to_string());
+                    }
+                    other => {
+                        return Err(CliErr::bad_args(format!(
+                            "Unknown artifact preview option: {other}"
+                        )));
+                    }
+                }
+                j += 1;
+            }
+            let sources = [file.is_some(), artifact.is_some(), read_stdin];
+            if sources.iter().filter(|given| **given).count() != 1 {
+                return Err(CliErr::bad_args(
+                    "Give the HTML to preview as exactly one of --file <path>, --stdin or <artifactId>",
+                ));
+            }
+            let html = if let Some(path) = file {
+                fs::read_to_string(expand_tilde(&path))
+                    .map_err(|e| CliErr::bad_args(format!("Failed to read {path}: {e}")))?
+            } else if let Some(artifact_id) = artifact {
+                let tab_id = tab
+                    .or_else(|| env::var("AGENTSTERM_TAB_ID").ok())
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .ok_or_else(|| {
+                        CliErr::bad_args(
+                            "Missing tab ID: pass --tab <tabId> or run inside an AgentsTerm tab",
+                        )
+                    })?;
+                client.artifact_html(&tab_id, &artifact_id)?
+            } else {
+                let mut buf = String::new();
+                io::stdin().read_to_string(&mut buf).map_err(|e| {
+                    CliErr::bad_args(format!("Failed to read HTML from stdin: {e}"))
+                })?;
+                buf
+            };
+            if html.trim().is_empty() {
+                return Err(CliErr::bad_args("The HTML to preview is empty"));
+            }
+            let resp =
+                save_artifact_preview(&client, &html, wait_ms, timeout_s, output.as_deref())?;
             emit(&resp, pretty);
             Ok(0)
         }
