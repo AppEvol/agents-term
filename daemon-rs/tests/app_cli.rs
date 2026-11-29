@@ -910,10 +910,13 @@ fn control_disabled_is_not_ready() {
 fn record_start_and_status_build_app_requests() {
     let h = CliHarness::new();
 
-    let sent = h.sent(&["record", "start", "--max-duration", "120"]);
+    let sent = h.sent(&["record", "start", "--max-duration", "120", "--fps", "15"]);
     assert_eq!(
         sent,
-        vec![("record_start".to_string(), json!({ "maxDurationSec": 120 }))]
+        vec![(
+            "record_start".to_string(),
+            json!({ "maxDurationSec": 120, "fps": 15 })
+        )]
     );
     // The user has to approve the recording on the phone, so the default 15 seconds is not enough.
     let timeout_ms = h.server.state.lock().unwrap().requests[0]["timeoutMs"]
@@ -996,6 +999,9 @@ fn record_rejects_bad_usage_and_disabled_recording_is_not_ready() {
         &["record"][..],
         &["record", "pause"][..],
         &["record", "start", "--max-duration", "0"][..],
+        &["record", "start", "--fps", "0"][..],
+        &["record", "start", "--fps", "61"][..],
+        &["record", "start", "--fps", "abc"][..],
         &["record", "start", "-o", "x.mp4"][..],
         &["record", "status", "--no-fetch"][..],
     ] {

@@ -1,0 +1,4 @@
+- **Screen recording frame rate** ([PR #TBD](https://github.com/AppEvol/agents-term/pulls)):
+  - `agents_term_app_cli record start --fps N` sets the frame rate the video is encoded at, from 1 to 60. The default stays 30.
+  - `record start` and `record status` report the `fps` in use.
+  - AGENTS.md now says the app and the daemon always run matching versions, so contract changes do not need to support older builds.

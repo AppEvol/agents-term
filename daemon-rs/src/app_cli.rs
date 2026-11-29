@@ -44,6 +44,8 @@ const NOT_READY_CODES: &[&str] = &[
 /// How long `record start` waits: the user has to approve the recording on the phone, and the
 /// app gives up on them after 60 seconds.
 const RECORD_START_TIMEOUT_S: f64 = 75.0;
+/// Highest `record start --fps` (the app clamps to the same range).
+const RECORD_MAX_FPS: u64 = 60;
 /// Bytes of video asked for per `record_read` round trip (the app's own maximum).
 const RECORD_CHUNK_BYTES: u64 = 512 * 1024;
 
@@ -693,7 +695,7 @@ EXAMPLES
   {prog} wait --tag menu_app_settings --gone --wait-timeout 5
   {prog} logs --category error --category ws --limit 50
   {prog} dump --note \"repro context\"
-  {prog} record start --max-duration 120
+  {prog} record start --max-duration 120 --fps 15
   {prog} record stop -o /tmp/flow.mp4
 
 OUTPUT & EXIT CODES
@@ -773,7 +775,7 @@ fn subcommand_help(prog: &str, cmd: &str) -> Option<String> {
                -o, --output PATH  Output PNG path (default: ~/.agents-term/tmp/agentsterm-artifact-preview-<timestamp>-<pid>.png)\n"
         ),
         "record" => format!(
-            "Usage: {prog} record start [--max-duration SEC]\n\
+            "Usage: {prog} record start [--max-duration SEC] [--fps N]\n\
              \x20      {prog} record stop [-o|--output PATH] [--no-fetch]\n\
              \x20      {prog} record status\n\n\
              Record a video of the phone screen (MP4, no audio), for example as evidence of a test.\n\
@@ -787,6 +789,7 @@ fn subcommand_help(prog: &str, cmd: &str) -> Option<String> {
              `status` reports `idle`, `recording` or `finished`.\n\n\
              Options:\n\
                --max-duration SEC  Stop by itself after SEC seconds (default: 60, at most 600)\n\
+               --fps N             Target frame rate, 1 to 60 (default: 30)\n\
                -o, --output PATH   Output MP4 path (default: ~/.agents-term/tmp/agentsterm-recording-<timestamp>-<pid>.mp4)\n\
                --no-fetch          Stop without downloading the video\n"
         ),
@@ -1481,6 +1484,7 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
             };
             let opts = &sub_args[1..];
             let mut max_duration: Option<u64> = None;
+            let mut fps: Option<u64> = None;
             let mut output: Option<String> = None;
             let mut no_fetch = false;
             let mut j = 0;
@@ -1493,6 +1497,19 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
                             Some(v.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| {
                                 CliErr::bad_args(format!("Invalid --max-duration: {v}"))
                             })?);
+                    }
+                    ("start", "--fps") => {
+                        let v = take_opt_val(opts, &mut j, "--fps", inline)?;
+                        fps = Some(
+                            v.parse::<u64>()
+                                .ok()
+                                .filter(|n| (1..=RECORD_MAX_FPS).contains(n))
+                                .ok_or_else(|| {
+                                    CliErr::bad_args(format!(
+                                        "Invalid --fps: {v} (expected 1 to {RECORD_MAX_FPS})"
+                                    ))
+                                })?,
+                        );
                     }
                     ("stop", "-o" | "--output") => {
                         output = Some(take_opt_val(opts, &mut j, "--output", inline)?);
@@ -1511,6 +1528,9 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
                     let mut args = Map::new();
                     if let Some(secs) = max_duration {
                         args.insert("maxDurationSec".into(), json!(secs));
+                    }
+                    if let Some(fps) = fps {
+                        args.insert("fps".into(), json!(fps));
                     }
                     let resp = client.command(
                         "record_start",

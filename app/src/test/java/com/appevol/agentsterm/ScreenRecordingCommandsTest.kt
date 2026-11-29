@@ -27,16 +27,19 @@ class ScreenRecordingCommandsTest {
         var startError: String? = null
         var video = ByteArray(0)
         var lastMaxDurationMs: Long? = null
+        var lastFps: Int? = null
 
-        override suspend fun start(maxDurationMs: Long): ScreenRecording {
+        override suspend fun start(maxDurationMs: Long, fps: Int): ScreenRecording {
             startError?.let { throw AppStateCommandException(it) }
             lastMaxDurationMs = maxDurationMs
+            lastFps = fps
             return ScreenRecording(
                     id = "rec1",
                     startedAtMs = 1_000,
                     width = 1080,
                     height = 2400,
                     maxDurationMs = maxDurationMs,
+                    fps = fps,
                     file = tmp.newFile(),
                 )
                 .also { recording = it }
@@ -140,8 +143,10 @@ class ScreenRecordingCommandsTest {
     fun startStopAndStatusDescribeTheRecording() = runTest {
         assertEquals("idle", result("record_status")["state"])
 
-        val started = result("record_start", mapOf("maxDurationSec" to 20.0))
+        val started = result("record_start", mapOf("maxDurationSec" to 20.0, "fps" to 15.0))
         assertEquals(20_000L, fake.lastMaxDurationMs)
+        assertEquals(15, fake.lastFps)
+        assertEquals(15.0, started["fps"])
         assertEquals("recording", started["state"])
         assertEquals("rec1", started["recordingId"])
         assertEquals(1080.0, started["width"])
@@ -167,6 +172,11 @@ class ScreenRecordingCommandsTest {
             ScreenRecordingCommands.DEFAULT_MAX_DURATION_SEC * 1000,
             fake.lastMaxDurationMs,
         )
+        assertEquals(ScreenRecordingCommands.DEFAULT_FPS, fake.lastFps)
+        result("record_start", mapOf("fps" to 240.0))
+        assertEquals(ScreenRecordingCommands.MAX_FPS, fake.lastFps)
+        result("record_start", mapOf("fps" to 0.0))
+        assertEquals(1, fake.lastFps)
         result("record_start", mapOf("maxDurationSec" to 100_000.0))
         assertEquals(ScreenRecordingCommands.MAX_DURATION_SEC * 1000, fake.lastMaxDurationMs)
         result("record_start", mapOf("maxDurationSec" to 0.0))
