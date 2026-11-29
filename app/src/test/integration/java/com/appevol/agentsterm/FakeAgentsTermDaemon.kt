@@ -361,6 +361,7 @@ class FakeAgentsTermDaemon(
                 path = requestedPath,
                 parent = requestedPath.trimEnd('/').substringBeforeLast('/').ifBlank { "/" },
                 directories = emptyList(),
+                exists = false,
             )
             return jsonResponse(200, encodeAgentsTermJson(listing))
         }
