@@ -27,9 +27,11 @@ require_success "daemon-change-check" "${DAEMON_CHANGE_CHECK:-}"
 if [ "${RUN_ANDROID_BUILD:-}" = "false" ]; then
   require_success_or_skipped "build-and-unit-test" "${BUILD_AND_UNIT_TEST:-}"
   require_success_or_skipped "e2e-tests" "${E2E_TESTS:-}"
+  require_success_or_skipped "android-microbenchmark" "${ANDROID_MICROBENCHMARK:-}"
 else
   require_success "build-and-unit-test" "${BUILD_AND_UNIT_TEST:-}"
   require_success "e2e-tests" "${E2E_TESTS:-}"
+  require_success "android-microbenchmark" "${ANDROID_MICROBENCHMARK:-}"
 fi
 require_success_or_skipped "rust-daemon-build-and-test" "${RUST_DAEMON:-}"
 require_success_or_skipped "installer-tests" "${INSTALLER_TESTS:-}"
