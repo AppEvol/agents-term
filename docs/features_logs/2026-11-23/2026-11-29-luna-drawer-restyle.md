@@ -1,0 +1,6 @@
+- **XP Luna tab drawer restyle** ([PR #263](https://github.com/AppEvol/agents-term/pull/263)):
+  - The drawer pane is XP beige; each tab sits on a rounded white card, pale green once finished.
+  - The selected tab is a glossy blue bar with a navy edge; working tabs show a pale-blue "Working" chip.
+  - The connection header has a navy frame and shadow; "New Tab" is a rounded, upright glossy green button.
+  - "Close finished", "Recently closed" and "Settings & Debug" look like XP push buttons; the closed-tab count is a blue badge.
+  - Tab rows keep exactly the same heights as before.
