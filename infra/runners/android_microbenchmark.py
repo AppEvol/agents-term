@@ -87,6 +87,7 @@ def run_android_microbenchmark(
         prepare_device()
         _clean_previous_outputs(repo_root)
         log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         cmd = build_gradle_command(
             suppress_emulator_error=suppress_emulator_error,
             extra_gradle_args=extra_gradle_args,

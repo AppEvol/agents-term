@@ -268,7 +268,7 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
 
             def fake_stream(cmd: object, *, log_path: Path, cwd: Path) -> tuple[int, str]:
                 del cmd, cwd
-                log_path.parent.mkdir(parents=True, exist_ok=True)
+                self.assertTrue(log_path.parent.is_dir())
                 log_path.write_text("ok\n", encoding="utf-8")
                 junit_dir = root / android_microbenchmark.MICROBENCHMARK_JUNIT_DIR / "release"
                 junit_dir.mkdir(parents=True, exist_ok=True)
