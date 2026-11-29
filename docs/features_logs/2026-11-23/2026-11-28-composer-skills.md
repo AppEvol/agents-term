@@ -1,4 +1,4 @@
-- **Composer `+` menu and built-in skills (HTML Artifacts)**:
+- **Composer `+` menu and built-in skills (HTML Artifacts)** ([PR #241](https://github.com/AppEvol/agents-term/pull/241)):
   - Replaced the composer's paperclip button on agent tabs with a ChatGPT-style `+` menu offering Camera, Photos, and a Skills picker sheet (`app/src/skills/`) with per-tab next-message-only active skill chips and removable badges.
   - Added the built-in **HTML Artifacts** skill (`html-artifacts`), gated on daemon `skills` and `artifacts` support, moving HTML artifact instructions out of the default system prompt so they are injected only when selected.
   - Added typed per-message `skills` support in the Rust VM daemon (`GET /api/info` `skills` capability, `POST /api/tabs/:id/messages` and `POST /api/tabs/:id/interrupt` validation and XML-escaped `<active_skills>` turn-only prompt injection, clean transcript/queued `{id, name}` skill badges, and bidirectional `contracts/wire-v1/` fixtures).
