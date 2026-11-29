@@ -85,6 +85,10 @@ import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.formatAttachmentCount
+import com.appevol.agentsterm.skills.ActiveSkillsRow
+import com.appevol.agentsterm.skills.ComposerPlusButton
+import com.appevol.agentsterm.skills.ComposerSkills
+import com.appevol.agentsterm.skills.QueuedSkillBadges
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.LunaInputBorder
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -276,14 +280,24 @@ private fun QueuedMessagesTray(
                                 modifier = Modifier.size(14.dp),
                             )
                         }
-                        Text(
-                            text = queuedMessageLabel(item),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                        Column(
                             modifier = Modifier.weight(1f),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = queuedMessageLabel(item),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (item.skills.isNotEmpty()) {
+                                QueuedSkillBadges(
+                                    queuedId = item.id,
+                                    skills = item.skills,
+                                )
+                            }
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -378,6 +392,7 @@ internal fun ChatComposer(
     keyboard: ComposerKeyboard,
     actions: ChatComposerActions,
     attachments: ComposerAttachments? = null,
+    skills: ComposerSkills? = null,
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -627,6 +642,14 @@ internal fun ChatComposer(
                     )
                 }
 
+                if (skills != null && skills.active.isNotEmpty()) {
+                    ActiveSkillsRow(
+                        active = skills.active,
+                        onRemove = skills.onRemove,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+
                 if (state.showShellStdinControls) {
                     ShellRunningControlRow(
                         mode = state.shellComposerMode,
@@ -648,9 +671,10 @@ internal fun ChatComposer(
                             .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        if (attachments != null) {
-                            AttachImageButton(
+                        if (attachments != null || skills != null) {
+                            ComposerPlusButton(
                                 attachments = attachments,
+                                skills = skills,
                                 enabled = state.isConnected,
                                 modifier = Modifier.padding(bottom = 2.dp),
                             )

@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.ModelSlashCommand
+import com.appevol.agentsterm.data.SkillCapabilities
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.captureWindowScreenshotBase64
 import com.appevol.agentsterm.data.formatModelChipLabel
@@ -31,6 +32,9 @@ import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
 import com.appevol.agentsterm.data.resolveModelIdFromQuery
 import com.appevol.agentsterm.data.resolveTabTaskSummary
+import com.appevol.agentsterm.skills.ComposerSkills
+import com.appevol.agentsterm.skills.SkillRegistry
+import com.appevol.agentsterm.skills.skillsEnabledForTab
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.workspace.WorkspaceActions
@@ -59,7 +63,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     LaunchedEffect(ptyPalette) { viewModel.ptySessions.updatePalette(ptyPalette) }
     val appTheme by viewModel.appTheme.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.attachments.pendingByTab.collectAsStateWithLifecycle()
-    // Null hides the attach button: on shell tabs, and on daemons that predate attachments.
+    val activeSkillIdsByTab by viewModel.skills.activeIdsByTab.collectAsStateWithLifecycle()
+    // Null hides Camera/Photos: on shell tabs, and on daemons that predate attachments.
     val composerAttachments = remember(state.activeTab, state.serverInfo?.attachments, pendingAttachments) {
         val tab = state.activeTab
         attachmentLimitsForTab(state.serverInfo, tab)?.let { limits ->
@@ -69,6 +74,25 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onAttach = { uris -> tab?.let { viewModel.attachments.attach(it.id, uris, limits) } },
                 onRemove = { localId -> tab?.let { viewModel.attachments.remove(it.id, localId) } },
             )
+        }
+    }
+    // Null hides Skills on shell tabs.
+    val composerSkills = remember(state.activeTab, state.serverInfo, activeSkillIdsByTab) {
+        val tab = state.activeTab
+        if (skillsEnabledForTab(tab)) {
+            val tabId = requireNotNull(tab).id
+            val maxSkills = state.serverInfo?.skills?.maxPerMessage ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE
+            val active = SkillRegistry.resolveAll(activeSkillIdsByTab[tabId].orEmpty())
+                .filter { it.isAvailable(state.serverInfo) }
+            ComposerSkills(
+                allSkills = SkillRegistry.all,
+                active = active,
+                serverInfo = state.serverInfo,
+                onToggle = { skillId -> viewModel.skills.toggle(tabId, skillId, maxPerMessage = maxSkills) },
+                onRemove = { skillId -> viewModel.skills.remove(tabId, skillId) },
+            )
+        } else {
+            null
         }
     }
     val daemonUpdateUiState by viewModel.daemonUpdateController.uiState.collectAsStateWithLifecycle()
@@ -431,6 +455,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 activeMessagesFlow = viewModel.activeMessages,
                 activeArtifactsFlow = viewModel.activeArtifacts,
                 composerAttachments = composerAttachments,
+                composerSkills = composerSkills,
                 activeDraft = activeDraft,
             )
         }

@@ -1173,16 +1173,17 @@ class AgentsTermRepository(
         text: String,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
+        skills: List<MessageSkillPayload> = emptyList(),
     ): Result<Unit> {
         val cfg = _state.value.config
         debugRecorder?.record(
             "ui",
             "send_message",
-            "Sending message to tab=$tabId len=${text.length} overrideMode=${overridePermissionMode ?: "none"}",
+            "Sending message to tab=$tabId len=${text.length} overrideMode=${overridePermissionMode ?: "none"} skills=${skills.size}",
             payload = text.take(500),
         )
         return runCatchingCancellable {
-            val resp = api.sendMessage(cfg, tabId, text, overridePermissionMode, attachmentIds)
+            val resp = api.sendMessage(cfg, tabId, text, overridePermissionMode, attachmentIds, skills)
             resp.tab?.let { updated -> _state.update { applyReplacedTab(it, updated) } }
             Unit
         }.onFailure { err ->
@@ -1214,12 +1215,13 @@ class AgentsTermRepository(
         text: String? = null,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
+        skills: List<MessageSkillPayload> = emptyList(),
     ) {
         val cfg = _state.value.config
         debugRecorder?.record(
             "ui",
             "interrupt_tab",
-            "Interrupting tab=$tabId processQueue=$processQueue hasText=${!text.isNullOrBlank()}",
+            "Interrupting tab=$tabId processQueue=$processQueue hasText=${!text.isNullOrBlank()} skills=${skills.size}",
         )
         runCatchingCancellable {
             api.interruptTab(
@@ -1229,6 +1231,7 @@ class AgentsTermRepository(
                 text = text,
                 overridePermissionMode = overridePermissionMode,
                 attachmentIds = attachmentIds,
+                skills = skills,
             )?.let { updated -> _state.update { applyReplacedTab(it, updated) } }
         }.onFailure { err -> showBanner(err.message ?: "Failed to interrupt") }
     }

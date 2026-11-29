@@ -1,13 +1,8 @@
 package com.appevol.agentsterm.ui.chat
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -32,20 +27,14 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -53,8 +42,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -66,7 +53,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -131,83 +117,6 @@ internal fun Modifier.receiveImages(onImages: (List<Uri>) -> Unit): Modifier = c
     }
     if (uris.isNotEmpty()) onImages(uris)
     remaining
-}
-
-/** The composer's attach button, offering the camera and the system photo picker. */
-@Composable
-internal fun AttachImageButton(
-    attachments: ComposerAttachments,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val onAttach by rememberUpdatedState(attachments.onAttach)
-    var menuOpen by remember { mutableStateOf(false) }
-    var captureUri by rememberSaveable { mutableStateOf<String?>(null) }
-
-    val photoPicker = rememberLauncherForActivityResult(
-        // The picker needs no storage permission and includes the Screenshots album.
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = attachments.limits.maxPerMessage.coerceAtLeast(2)),
-    ) { uris -> if (uris.isNotEmpty()) onAttach(uris) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val uri = captureUri?.let(Uri::parse)
-        captureUri = null
-        if (saved && uri != null) onAttach(listOf(uri))
-    }
-
-    fun launchOrExplain(missingMessage: Int, launch: () -> Unit) {
-        try {
-            launch()
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, missingMessage, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    Box(modifier = modifier) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = enabled) { menuOpen = true }
-                .testTag("attach_button"),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AddPhotoAlternate,
-                contentDescription = stringResource(R.string.action_attach_image),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_take_photo)) },
-                leadingIcon = { Icon(Icons.Rounded.PhotoCamera, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    launchOrExplain(R.string.attachment_no_camera) {
-                        val uri = createCameraCaptureUri(context)
-                        captureUri = uri.toString()
-                        camera.launch(uri)
-                    }
-                },
-                modifier = Modifier.testTag("attach_camera"),
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_choose_photos)) },
-                leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    launchOrExplain(R.string.attachment_no_picker) {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    }
-                },
-                modifier = Modifier.testTag("attach_photos"),
-            )
-        }
-    }
 }
 
 /** Thumbnails of the images attached to the message being written, each removable. */

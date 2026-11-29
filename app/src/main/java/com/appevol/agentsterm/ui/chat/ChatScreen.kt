@@ -71,6 +71,8 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.skills.ComposerSkills
+import com.appevol.agentsterm.skills.MessageSkillsRow
 import com.appevol.agentsterm.ui.HtmlArtifactCard
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
@@ -424,6 +426,7 @@ fun ChatWorkspace(
     modelLabel: String? = null,
     hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
+    skills: ComposerSkills? = null,
     draft: TextFieldState = key(tab.id) { rememberTextFieldState() },
     throughput: Map<String, String> = emptyMap(),
     keyboard: ComposerKeyboard = ComposerKeyboard.forAgent(tab.agent),
@@ -638,6 +641,7 @@ fun ChatWorkspace(
             keyboard = keyboard,
             actions = composerActions,
             attachments = attachments,
+            skills = skills,
         )
     }
 }
@@ -722,6 +726,13 @@ private fun UserMessageBubble(message: ChatMessage) {
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (message.skills.isNotEmpty()) {
+            MessageSkillsRow(
+                messageId = message.id,
+                skills = message.skills,
+                modifier = Modifier.widthIn(max = 320.dp),
+            )
+        }
         if (message.attachments.isNotEmpty()) {
             MessageAttachmentsRow(
                 tabId = message.tabId,

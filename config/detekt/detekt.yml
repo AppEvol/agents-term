@@ -8,6 +8,9 @@ naming:
     ignoreAnnotated: ['Composable']
     # Tests may use `backticked names` or snake_case.
     excludes: ['**/test/**']
+  InvalidPackageDeclaration:
+    # Built-in skills live directly under `app/src/skills/` using `com.appevol.agentsterm.skills.*`.
+    rootPackage: 'com.appevol.agentsterm'
 
 style:
   MagicNumber:

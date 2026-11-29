@@ -370,9 +370,13 @@ class AgentsTermE2ETest {
         waitForTag("composer_input")
 
         // This daemon predates image attachments (its /api/info does not offer them), so the
-        // composer must not offer an attach button that could never work.
-        waitForTag("composer_input")
-        assertTrue(composeRule.onAllNodesWithTag("attach_button").fetchSemanticsNodes().isEmpty())
+        // composer `+` menu must offer Skills only and never Camera/Photos.
+        waitForTag("composer_plus_button")
+        composeRule.onNodeWithTag("composer_plus_button").performClick()
+        waitForTag("composer_menu_skills")
+        assertTrue(composeRule.onAllNodesWithTag("attach_camera").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("attach_photos").fetchSemanticsNodes().isEmpty())
+        pressBack()
 
         // Send a prompt and verify streamed reasoning, tool call, markdown text, and usage stats
         sendComposerMessage("Summarize the repo")

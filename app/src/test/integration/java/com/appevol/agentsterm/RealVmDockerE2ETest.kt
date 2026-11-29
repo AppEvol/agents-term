@@ -340,7 +340,7 @@ class RealVmDockerE2ETest {
     fun test03_pastedImagesAreStoredOnTheVmShownInTheChatAndOpenedByTheAgent() {
         bootstrapOverRealSsh()
         createTab("claude", "Real Images")
-        waitForTag("attach_button")
+        waitForTag("composer_plus_button")
 
         // Paste two copied screenshots into the composer; each uploads to the VM straight away.
         val firstSize = copyScreenshotToClipboard("e2e_shot_1.png", Color.rgb(20, 90, 200))

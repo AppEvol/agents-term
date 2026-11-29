@@ -30,9 +30,13 @@
     <string name="action_stop_agent">Hold to stop agent</string>
     <string name="action_hold_interrupt_queue">Hold to interrupt and process queue</string>
     <string name="action_remove_queued">Remove queued message</string>
-    <string name="action_attach_image">Attach image</string>
-    <string name="action_take_photo">Take photo</string>
-    <string name="action_choose_photos">Choose photos</string>
+    <string name="action_composer_add">Add attachment or skill</string>
+    <string name="composer_menu_camera">Camera</string>
+    <string name="composer_menu_photos">Photos</string>
+    <string name="composer_menu_skills">Skills</string>
+    <string name="skills_sheet_title">Skills</string>
+    <string name="skills_sheet_subtitle">Apply to your next message only</string>
+    <string name="skills_remove_chip">Remove %1$s skill</string>
     <string name="action_remove_attachment">Remove image</string>
     <string name="action_close_image">Close image</string>
     <string name="attachment_uploading">Uploading image</string>

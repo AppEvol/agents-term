@@ -56,6 +56,7 @@ import com.appevol.agentsterm.data.exportDebugBundleZip
 import com.appevol.agentsterm.data.generateDebugDumpId
 import com.appevol.agentsterm.data.parseSshSetupUri
 import com.appevol.agentsterm.data.sanitizeDebugText
+import com.appevol.agentsterm.skills.SkillController
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtySessionManager
 import kotlinx.coroutines.CancellationException
@@ -202,6 +203,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val attachments = attachmentControllerFor(application, viewModelScope, attachmentImages, repo::showBanner) { tabId, bytes, mimeType ->
         runCatching { api.uploadAttachment(state.value.config, tabId, bytes, mimeType) }
     }
+    val skills = SkillController(
+        onLimitReached = { max -> repo.showBanner("A message can have at most $max skills") },
+    )
     private val _isRefreshingClosedTabs = MutableStateFlow(false)
     val isRefreshingClosedTabs: StateFlow<Boolean> = _isRefreshingClosedTabs.asStateFlow()
 
@@ -645,6 +649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.deleteTab(tabId).onSuccess { archived ->
                 ptySessions.remove(tabId)
+                skills.clear(tabId)
                 onDeleted?.invoke(archived)
             }
         }
@@ -698,40 +703,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendMessage(text: String, overridePermissionMode: String? = null) {
-        val tabId = state.value.activeTab?.id ?: return
+        val currentState = state.value
+        val tabId = currentState.activeTab?.id ?: return
         val attachmentIds = attachments.takeReady(tabId).map { it.id }
         if (text.isBlank() && attachmentIds.isEmpty()) return
-        viewModelScope.launch {
-            repo.sendMessage(tabId, text, overridePermissionMode, attachmentIds)
-        }
+        val activeSkills = skills.takeActivePayloads(tabId, currentState.serverInfo)
+        viewModelScope.launch { repo.sendMessage(tabId, text, overridePermissionMode, attachmentIds, activeSkills) }
     }
 
     fun sendShellStdin(data: String? = null, eof: Boolean = false) {
         val tab = state.value.activeTab ?: return
         if (tab.agent != "shell") return
-        viewModelScope.launch {
-            repo.sendStdin(tab.id, data = data, eof = eof)
-        }
+        viewModelScope.launch { repo.sendStdin(tab.id, data = data, eof = eof) }
     }
 
     fun retryLastUserPromptWithFullAccess() {
-        val activeTab = state.value.activeTab ?: return
-        val lastUser = state.value.activeMessages.lastOrNull { it.role == "user" } ?: return
+        val currentState = state.value
+        val activeTab = currentState.activeTab ?: return
+        val lastUser = currentState.activeMessages.lastOrNull { it.role == "user" } ?: return
+        val retrySkills = skills.resolveAvailablePayloads(lastUser.skills, currentState.serverInfo)
         viewModelScope.launch {
             repo.sendMessage(
                 activeTab.id,
                 lastUser.text,
                 overridePermissionMode = "full-access",
                 attachmentIds = lastUser.attachments.map { it.id },
+                skills = retrySkills,
             )
         }
     }
 
     fun interruptActiveTab(processQueue: Boolean = false, text: String? = null) {
-        val tabId = state.value.activeTab?.id ?: return
+        val currentState = state.value
+        val tabId = currentState.activeTab?.id ?: return
         val attachmentIds = if (processQueue) attachments.takeReady(tabId).map { it.id } else emptyList()
+        val hasMessage = processQueue && (!text.isNullOrBlank() || attachmentIds.isNotEmpty())
+        val activeSkills = if (hasMessage) skills.takeActivePayloads(tabId, currentState.serverInfo) else emptyList()
         viewModelScope.launch {
-            repo.interruptTab(tabId, processQueue = processQueue, text = text, attachmentIds = attachmentIds)
+            repo.interruptTab(tabId, processQueue, text, attachmentIds = attachmentIds, skills = activeSkills)
         }
     }
 

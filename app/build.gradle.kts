@@ -249,6 +249,7 @@ android {
     }
     sourceSets {
         getByName("main") {
+            kotlin.directories.add("src/skills")
             jniLibs.directories.add(layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path)
         }
         getByName("androidTest") {

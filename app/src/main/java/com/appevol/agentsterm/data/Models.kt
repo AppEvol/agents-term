@@ -402,6 +402,8 @@ data class ServerInfo(
     val attachments: AttachmentLimits? = null,
     /** HTML artifact capabilities; null on daemons that predate HTML artifacts. */
     val artifacts: ArtifactCapabilities? = null,
+    /** Per-message skills capabilities; null on daemons that predate native skill injection. */
+    val skills: SkillCapabilities? = null,
     /** Interactive PTY terminal capability; null on daemons that predate PTY tabs. */
     val pty: PtyCapabilities? = null,
     /** In-place daemon self-update & rollback capabilities; null on older daemons. */
@@ -410,8 +412,35 @@ data class ServerInfo(
     val supportsPtyShell: Boolean get() = pty != null
     val supportsSelfUpdate: Boolean get() = selfUpdate?.supported == true
     val supportsArtifacts: Boolean get() = artifacts != null
+    val supportsSkills: Boolean get() = skills != null
     val supportsGistPublish: Boolean get() = artifacts?.gistPublishAvailable == true
 }
+
+@JsonClass(generateAdapter = true)
+data class SkillCapabilities(
+    val maxPerMessage: Int = DEFAULT_MAX_SKILLS_PER_MESSAGE,
+    val maxInstructionBytes: Int = DEFAULT_MAX_SKILL_INSTRUCTION_BYTES,
+) {
+    companion object {
+        const val DEFAULT_MAX_SKILLS_PER_MESSAGE = 5
+        const val DEFAULT_MAX_SKILL_INSTRUCTION_BYTES = 16 * 1024
+    }
+}
+
+/** Outgoing skill payload sent on `POST /api/tabs/:id/messages` and `POST /api/tabs/:id/interrupt`. */
+@JsonClass(generateAdapter = true)
+data class MessageSkillPayload(
+    val id: String,
+    val name: String,
+    val instructions: String,
+)
+
+/** Lightweight skill badge metadata stored on user messages and queued messages. */
+@JsonClass(generateAdapter = true)
+data class MessageSkillRef(
+    val id: String,
+    val name: String = "",
+)
 
 @JsonClass(generateAdapter = true)
 data class ArtifactCapabilities(
@@ -512,6 +541,7 @@ data class QueuedMessage(
     val overridePermissionMode: String? = null,
     val createdAt: Long = 0L,
     val attachments: List<MessageAttachment> = emptyList(),
+    val skills: List<MessageSkillRef> = emptyList(),
 )
 
 /** What a tab is doing from the user's point of view. Every tab is in exactly one of these. */
@@ -628,6 +658,7 @@ data class ChatMessage(
     val updatedAt: Long = 0L,
     val attachments: List<MessageAttachment> = emptyList(),
     val artifacts: List<HtmlArtifact> = emptyList(),
+    val skills: List<MessageSkillRef> = emptyList(),
     val exitCode: Int? = null,
     val model: String? = null,
 )
@@ -970,6 +1001,8 @@ data class SendMessageRequest(
     val overridePermissionMode: String? = null,
     /** Ids of uploaded attachments; left out entirely when there are none. */
     val attachments: List<String>? = null,
+    /** Per-message skills to inject for this turn; left out entirely when there are none. */
+    val skills: List<MessageSkillPayload>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -993,6 +1026,7 @@ data class InterruptTabRequest(
     val text: String? = null,
     val overridePermissionMode: String? = null,
     val attachments: List<String>? = null,
+    val skills: List<MessageSkillPayload>? = null,
 )
 
 @JsonClass(generateAdapter = true)
