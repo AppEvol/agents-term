@@ -197,8 +197,6 @@ async fn run_curl(
         "\n%{http_code}",
         "-K",
         "-",
-        "--",
-        url,
     ])
     .env("PATH", enriched_path())
     .stdin(std::process::Stdio::piped())
@@ -209,6 +207,7 @@ async fn run_curl(
     if let Some(payload) = body {
         cmd.args(["--data-binary", payload]);
     }
+    cmd.args(["--", url]);
 
     let mut child = cmd.spawn().map_err(|source| UsageHttpError::Spawn {
         tool: "curl",
@@ -504,5 +503,72 @@ exit 1
         assert_eq!(status, 401);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn run_curl_sends_post_body_and_headers_before_url_separator() {
+        use tokio::io::AsyncReadExt;
+        use tokio::net::TcpListener;
+
+        let curl_bin = resolve_binary("curl").expect("curl must be installed");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut req_buf = Vec::new();
+            let mut tmp = [0u8; 1024];
+            let header_end = loop {
+                let n = socket.read(&mut tmp).await.unwrap();
+                assert!(n > 0, "client closed before sending headers");
+                req_buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let header_text = String::from_utf8_lossy(&req_buf[..header_end]).to_string();
+            let content_length: usize = header_text
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    if k.eq_ignore_ascii_case("content-length") {
+                        v.trim().parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            while req_buf.len() < header_end + content_length {
+                let n = socket.read(&mut tmp).await.unwrap();
+                assert!(n > 0, "client closed before sending full body");
+                req_buf.extend_from_slice(&tmp[..n]);
+            }
+            let body_text =
+                String::from_utf8_lossy(&req_buf[header_end..header_end + content_length])
+                    .to_string();
+
+            let resp =
+                "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+            socket.write_all(resp.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+            (header_text, body_text)
+        });
+
+        let headers = [
+            ("Authorization", "Bearer secret-tok".to_string()),
+            ("Content-Type", "application/json".to_string()),
+            ("User-Agent", "antigravity".to_string()),
+        ];
+        let url = format!("http://{addr}/v1internal:fetchAvailableModels");
+        let (status, resp_body) = run_curl(&curl_bin, "POST", &url, &headers, Some("{}"))
+            .await
+            .unwrap();
+
+        let (req_headers, req_body) = server.await.unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(resp_body, r#"{"ok":true}"#);
+        assert!(req_headers.starts_with("POST /v1internal:fetchAvailableModels HTTP/"));
+        assert!(req_headers.contains("Authorization: Bearer secret-tok"));
+        assert_eq!(req_body, "{}");
     }
 }
