@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.HtmlArtifact
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -43,6 +44,8 @@ private data class ChatAutoScrollSignal(
     val lastExitCode: Int?,
     val hasError: Boolean,
     val deniedActionCount: Int,
+    val lastArtifactCount: Int,
+    val tabArtifactCount: Int,
     val sendGeneration: Int,
 )
 
@@ -105,6 +108,7 @@ internal fun rememberChatAutoScrollState(
     tabId: String,
     listState: LazyListState,
     messages: List<ChatMessage>,
+    artifacts: List<HtmlArtifact>,
     feedItemCount: Int,
     markdownCommitVersion: Long,
 ): ChatAutoScrollState {
@@ -164,10 +168,12 @@ internal fun rememberChatAutoScrollState(
         lastExitCode = lastMessage?.exitCode,
         hasError = !lastMessage?.error.isNullOrBlank(),
         deniedActionCount = lastMessage?.deniedActions?.size ?: 0,
+        lastArtifactCount = lastMessage?.artifacts?.size ?: 0,
+        tabArtifactCount = artifacts.size,
         sendGeneration = scrollState.sendGeneration,
     )
     LaunchedEffect(tabId, autoScrollSignal) {
-        if (messages.isEmpty() || !scrollState.autoScrollPinned) return@LaunchedEffect
+        if (feedItemCount == 0 || !scrollState.autoScrollPinned) return@LaunchedEffect
         if (listState.isScrollInProgress) {
             snapshotFlow { listState.isScrollInProgress }.first { !it }
         }

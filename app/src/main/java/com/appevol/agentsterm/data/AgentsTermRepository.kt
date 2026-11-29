@@ -38,6 +38,7 @@ data class WorkspaceState(
     val selectedTabId: String? = null,
     val lastCwd: String? = null,
     val messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
+    val artifactsByTab: Map<String, List<HtmlArtifact>> = emptyMap(),
     val loadingTabIds: Set<String> = emptySet(),
     val reopenedTabIds: Set<String> = emptySet(),
     val bannerMessage: String? = null,
@@ -52,6 +53,9 @@ data class WorkspaceState(
 
     val activeMessages: List<ChatMessage>
         get() = activeTab?.let { messagesByTab[it.id] }.orEmpty()
+
+    val activeArtifacts: List<HtmlArtifact>
+        get() = activeTab?.let { artifactsByTab[it.id] }.orEmpty()
 
     /**
      * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
@@ -218,6 +222,7 @@ fun reduceWorkspaceEvent(
                 closedTabs = nextClosed,
                 selectedTabId = nextSelected,
                 messagesByTab = state.messagesByTab - id,
+                artifactsByTab = state.artifactsByTab - id,
                 reopenedTabIds = state.reopenedTabIds - id,
             )
         }
@@ -289,12 +294,32 @@ fun reduceWorkspaceEvent(
             val existing = state.messagesByTab[tabId].orEmpty()
             val updated = if (existing.any { it.id == msg.id }) {
                 existing.map { cur ->
-                    if (cur.id == msg.id) reconcileUpdatedMessageSegments(cur, msg) else cur
+                    if (cur.id == msg.id) {
+                        val reconciled = reconcileUpdatedMessageSegments(cur, msg)
+                        if (reconciled.artifacts.isEmpty() && cur.artifacts.isNotEmpty()) {
+                            reconciled.copy(artifacts = cur.artifacts)
+                        } else {
+                            reconciled
+                        }
+                    } else {
+                        cur
+                    }
                 }
             } else {
                 existing + msg
             }
-            state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+            val nextArtifacts = if (msg.artifacts.isNotEmpty()) {
+                val normalized = msg.artifacts.map { art ->
+                    if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
+                }
+                state.artifactsByTab + (tabId to mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), normalized))
+            } else {
+                state.artifactsByTab
+            }
+            state.copy(
+                messagesByTab = state.messagesByTab + (tabId to updated),
+                artifactsByTab = nextArtifacts,
+            )
         }
 
         "daemon_update_status" -> {
@@ -304,8 +329,54 @@ fun reduceWorkspaceEvent(
             )
         }
 
+        "artifact_created", "artifact_updated" -> {
+            val artifact = event.artifact ?: return state
+            val tabId = event.tabId?.takeIf { it.isNotBlank() }
+                ?: artifact.tabId.takeIf { it.isNotBlank() }
+                ?: return state
+            upsertArtifactInWorkspace(state, tabId, artifact)
+        }
+
         else -> state
     }
+}
+
+private fun mergeArtifactLists(
+    existing: List<HtmlArtifact>,
+    incoming: List<HtmlArtifact>,
+): List<HtmlArtifact> {
+    if (incoming.isEmpty()) return existing
+    val byId = LinkedHashMap<String, HtmlArtifact>(existing.size + incoming.size)
+    for (item in existing) byId[item.id] = item
+    for (item in incoming) byId[item.id] = item
+    return byId.values.sortedBy { it.createdAt }
+}
+
+internal fun upsertArtifactInWorkspace(
+    state: WorkspaceState,
+    tabId: String,
+    rawArtifact: HtmlArtifact,
+): WorkspaceState {
+    val artifact = if (rawArtifact.tabId.isBlank()) rawArtifact.copy(tabId = tabId) else rawArtifact
+    val nextTabArtifacts = mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), listOf(artifact))
+    val msgId = artifact.messageId?.takeIf { it.isNotBlank() }
+    val existingMessages = state.messagesByTab[tabId]
+    val nextMessagesByTab = if (msgId != null && existingMessages != null && existingMessages.any { it.id == msgId }) {
+        val updatedMessages = existingMessages.map { msg ->
+            if (msg.id == msgId) {
+                msg.copy(artifacts = mergeArtifactLists(msg.artifacts, listOf(artifact)))
+            } else {
+                msg
+            }
+        }
+        state.messagesByTab + (tabId to updatedMessages)
+    } else {
+        state.messagesByTab
+    }
+    return state.copy(
+        messagesByTab = nextMessagesByTab,
+        artifactsByTab = state.artifactsByTab + (tabId to nextTabArtifacts),
+    )
 }
 
 data class ResolvedDirectoryListing(
@@ -424,8 +495,21 @@ private fun applyDeletedTab(
         closedTabs = nextClosed,
         selectedTabId = nextSelected,
         messagesByTab = state.messagesByTab - tabId,
+        artifactsByTab = state.artifactsByTab - tabId,
         reopenedTabIds = state.reopenedTabIds - tabId,
     )
+}
+
+private fun collectTabArtifacts(
+    tabId: String,
+    messages: List<ChatMessage>,
+    topLevelArtifacts: List<HtmlArtifact>,
+): List<HtmlArtifact> {
+    val fromMessages = messages.flatMap { it.artifacts }
+    val normalized = (fromMessages + topLevelArtifacts).map { art ->
+        if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
+    }
+    return mergeArtifactLists(emptyList(), normalized)
 }
 
 private fun applyRevivedTab(
@@ -438,11 +522,13 @@ private fun applyRevivedTab(
     } else {
         state.tabs + revived
     }
+    val mergedArtifacts = collectTabArtifacts(revived.id, resp.messages, resp.artifacts)
     return state.copy(
         tabs = updatedTabs,
         closedTabs = resp.closedTabs ?: state.closedTabs.filterNot { it.id == revived.id },
         selectedTabId = revived.id,
         messagesByTab = state.messagesByTab + (revived.id to resp.messages),
+        artifactsByTab = state.artifactsByTab + (revived.id to mergedArtifacts),
     )
 }
 
@@ -525,11 +611,15 @@ private fun applyTabMessagesLoaded(
     state: WorkspaceState,
     tabId: String,
     res: TabMessagesResponse,
-): WorkspaceState = state.copy(
-    tabs = state.tabs.map { if (it.id == res.tab.id) res.tab else it },
-    messagesByTab = state.messagesByTab + (tabId to res.messages),
-    loadingTabIds = state.loadingTabIds - tabId,
-)
+): WorkspaceState {
+    val mergedArtifacts = collectTabArtifacts(tabId, res.messages, res.artifacts)
+    return state.copy(
+        tabs = state.tabs.map { if (it.id == res.tab.id) res.tab else it },
+        messagesByTab = state.messagesByTab + (tabId to res.messages),
+        artifactsByTab = state.artifactsByTab + (tabId to mergedArtifacts),
+        loadingTabIds = state.loadingTabIds - tabId,
+    )
+}
 
 private fun applyDeletedTabWithPendingFlush(
     state: WorkspaceState,
@@ -1200,6 +1290,10 @@ class AgentsTermRepository(
             return Result.failure(IllegalStateException("Not connected to a VM daemon"))
         }
         return runCatchingCancellable { api.uploadDebugDump(cfg, request) }
+    }
+
+    fun applyArtifactUpdate(tabId: String, artifact: HtmlArtifact) {
+        _state.update { upsertArtifactInWorkspace(it, tabId, artifact) }
     }
 
     fun updateDaemonUpdateStatus(status: DaemonUpdateStatus?) {

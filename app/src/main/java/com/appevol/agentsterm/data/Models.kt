@@ -400,6 +400,8 @@ data class ServerInfo(
     val agents: List<AvailableAgentInfo> = emptyList(),
     /** Image attachment limits; null on daemons that predate attachments. */
     val attachments: AttachmentLimits? = null,
+    /** HTML artifact capabilities; null on daemons that predate HTML artifacts. */
+    val artifacts: ArtifactCapabilities? = null,
     /** Interactive PTY terminal capability; null on daemons that predate PTY tabs. */
     val pty: PtyCapabilities? = null,
     /** In-place daemon self-update & rollback capabilities; null on older daemons. */
@@ -407,7 +409,60 @@ data class ServerInfo(
 ) {
     val supportsPtyShell: Boolean get() = pty != null
     val supportsSelfUpdate: Boolean get() = selfUpdate?.supported == true
+    val supportsArtifacts: Boolean get() = artifacts != null
+    val supportsGistPublish: Boolean get() = artifacts?.gistPublishAvailable == true
 }
+
+@JsonClass(generateAdapter = true)
+data class ArtifactCapabilities(
+    val maxBytes: Long = DEFAULT_MAX_ARTIFACT_BYTES,
+    val maxPerTab: Int = DEFAULT_MAX_ARTIFACTS_PER_TAB,
+    val mimeTypes: List<String> = emptyList(),
+    val gistPublishAvailable: Boolean = false,
+) {
+    companion object {
+        const val DEFAULT_MAX_ARTIFACT_BYTES = 2L * 1024 * 1024
+        const val DEFAULT_MAX_ARTIFACTS_PER_TAB = 50
+    }
+}
+
+/** An HTML artifact created on the VM for a tab, previewable in-app and shareable. */
+@JsonClass(generateAdapter = true)
+data class HtmlArtifact(
+    val id: String,
+    val tabId: String = "",
+    val messageId: String? = null,
+    val title: String = "HTML Artifact",
+    val mimeType: String = "text/html",
+    val bytes: Long = 0L,
+    val sha256: String? = null,
+    val createdAt: Long = 0L,
+    val gistId: String? = null,
+    val gistUrl: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class ArtifactsResponse(
+    val artifacts: List<HtmlArtifact> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class SingleArtifactResponse(
+    val artifact: HtmlArtifact,
+)
+
+@JsonClass(generateAdapter = true)
+data class PublishArtifactGistRequest(
+    val force: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class PublishArtifactGistResponse(
+    val artifact: HtmlArtifact,
+    val gistId: String,
+    val gistUrl: String? = null,
+    val alreadyPublished: Boolean = false,
+)
 
 @JsonClass(generateAdapter = true)
 data class AttachmentLimits(
@@ -572,6 +627,7 @@ data class ChatMessage(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val attachments: List<MessageAttachment> = emptyList(),
+    val artifacts: List<HtmlArtifact> = emptyList(),
     val exitCode: Int? = null,
     val model: String? = null,
 )
@@ -599,6 +655,7 @@ data class DeleteTabResponse(
 data class ReviveTabResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage> = emptyList(),
+    val artifacts: List<HtmlArtifact> = emptyList(),
     val closedTabs: List<TabRecord>? = null,
 )
 
@@ -625,6 +682,7 @@ data class SingleTabResponse(
 data class TabMessagesResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage> = emptyList(),
+    val artifacts: List<HtmlArtifact> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -946,6 +1004,7 @@ data class QueueActionResponse(
 @JsonClass(generateAdapter = true)
 data class ErrorResponse(
     val error: String? = null,
+    val code: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -963,6 +1022,7 @@ data class WsServerEnvelope(
     val textDelta: String? = null,
     val thinkingDelta: String? = null,
     val toolCall: ToolCallItem? = null,
+    val artifact: HtmlArtifact? = null,
     val update: DaemonUpdateStatus? = null,
     val ts: Long? = null,
     // App state reporter requests (type = "app_state_request"); see AppStateReporter.kt.

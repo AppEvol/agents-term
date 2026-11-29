@@ -73,6 +73,7 @@ fn effective_system_prompt(tab: &Value) -> String {
 
 struct ActiveTurn {
     assistant_msg_id: String,
+    msg_arc: Arc<Mutex<Value>>,
     agent: String,
     pid: Option<u32>,
     interrupted: bool,
@@ -85,9 +86,10 @@ struct ActiveTurn {
 }
 
 impl ActiveTurn {
-    fn new(assistant_msg_id: String, agent: String) -> Self {
+    fn new(assistant_msg_id: String, msg_arc: Arc<Mutex<Value>>, agent: String) -> Self {
         Self {
             assistant_msg_id,
+            msg_arc,
             agent,
             pid: None,
             interrupted: false,
@@ -177,6 +179,74 @@ impl AgentRunner {
 
     pub fn is_running(&self, tab_id: &str) -> bool {
         self.active.lock_recovered().contains_key(tab_id)
+    }
+
+    /// Returns the assistant message ID of the currently running turn on `tab_id`, if any.
+    pub fn active_message_id(&self, tab_id: &str) -> Option<String> {
+        let turn_arc = self.active.lock().unwrap().get(tab_id).cloned()?;
+        let turn = turn_arc.lock().unwrap();
+        let id = turn.assistant_msg_id.trim();
+        if id.is_empty() {
+            None
+        } else {
+            Some(id.to_string())
+        }
+    }
+
+    /// Attaches or updates an artifact summary on `message_id` in `tab_id`, updating both the
+    /// active streaming turn (if any, so subsequent deltas keep the artifact) and the store, and
+    /// broadcasts `message_updated` when a matching message was updated.
+    pub fn attach_artifact_to_message(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        artifact: Value,
+    ) -> Option<Value> {
+        let active_msg_arc = {
+            let active = self.active.lock().unwrap();
+            active.get(tab_id).and_then(|turn_arc| {
+                let turn = turn_arc.lock().unwrap();
+                if turn.assistant_msg_id == message_id {
+                    Some(Arc::clone(&turn.msg_arc))
+                } else {
+                    None
+                }
+            })
+        };
+        if let Some(msg_arc) = active_msg_arc {
+            let mut m = msg_arc.lock().unwrap();
+            if let Some(obj) = m.as_object_mut() {
+                let aid = artifact.get("id").and_then(Value::as_str);
+                let mut list = obj
+                    .get("artifacts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(aid) = aid {
+                    if let Some(existing) = list
+                        .iter_mut()
+                        .find(|a| a.get("id").and_then(Value::as_str) == Some(aid))
+                    {
+                        *existing = artifact.clone();
+                    } else {
+                        list.push(artifact.clone());
+                    }
+                } else {
+                    list.push(artifact.clone());
+                }
+                obj.insert("artifacts".into(), Value::Array(list));
+                obj.insert("updatedAt".into(), json!(now_ms()));
+            }
+        }
+        let updated = self
+            .store
+            .upsert_message_artifact(tab_id, message_id, artifact)?;
+        (self.broadcast)(json!({
+            "type": "message_updated",
+            "tabId": tab_id,
+            "message": updated,
+        }));
+        Some(updated)
     }
 
     pub fn mark_system_prompt_updated(&self, tab_id: &str) {
@@ -1452,7 +1522,11 @@ impl AgentRunner {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let active_arc = Arc::new(Mutex::new(ActiveTurn::new(msg_id, label.clone())));
+        let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
+            msg_id.clone(),
+            Arc::clone(&msg_arc),
+            label.clone(),
+        )));
         self.active
             .lock_recovered()
             .insert(tab_id.clone(), active_arc.clone());
@@ -1468,6 +1542,8 @@ impl AgentRunner {
                 .env("FORCE_COLOR", "0")
                 .env("NO_COLOR", "1")
                 .env("TERM", "dumb")
+                .env("AGENTSTERM_TAB_ID", &tab_id)
+                .env("AGENTSTERM_MESSAGE_ID", &msg_id)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -1656,7 +1732,7 @@ impl AgentRunner {
             .to_string();
 
         let (stdin_tx, stdin_rx) = tokio::sync::watch::channel(StdinState::Pending);
-        let mut active_turn = ActiveTurn::new(msg_id, "shell".to_string());
+        let mut active_turn = ActiveTurn::new(msg_id, Arc::clone(&msg_arc), "shell".to_string());
         active_turn.stdin_rx = Some(stdin_rx);
         let active_arc = Arc::new(Mutex::new(active_turn));
         self.active

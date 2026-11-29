@@ -116,6 +116,23 @@ jobs:
           path: allure-results/infra/
           if-no-files-found: ignore
 
+      - name: Run HTML artifact viewer unit tests
+        run: >-
+          python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
+          --start-dir viewer/tests
+          --top-level-dir .
+          --output allure-results/viewer
+          --parent-suite "HTML Artifact Viewer Tests"
+          --tag viewer
+
+      - name: Upload Allure results (viewer tests)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-viewer
+          path: allure-results/viewer/
+          if-no-files-found: ignore
+
   daemon-change-check:
     name: Daemon Change Check (reuse verified binaries when unchanged)
     runs-on: ubuntu-latest
@@ -575,7 +592,7 @@ jobs:
           include-hidden-files: true
 
   publish-allure-pages:
-    name: Publish Allure 3 Dashboard (GitHub Pages)
+    name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
     runs-on: ubuntu-latest
     needs: [allure-report]
     if: >-
@@ -608,6 +625,9 @@ jobs:
           name: allure-report
           path: allure-report
 
+      - name: Stage GitHub Pages site (Allure 3 at / and HTML Artifact Viewer at /view/)
+        run: scripts/ci/stage_pages_site.sh
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -615,7 +635,7 @@ jobs:
         id: upload_pages
         uses: actions/upload-pages-artifact@v3
         with:
-          path: allure-report
+          path: pages-site
 
       - name: Wait for GitHub Pages artifact metadata to propagate
         env:
@@ -626,7 +646,7 @@ jobs:
           EXPECTED_ARTIFACT_ID: ${{ steps.upload_pages.outputs.artifact_id }}
         run: scripts/ci/wait_for_run_artifact.sh
 
-      - name: Deploy Allure 3 dashboard to GitHub Pages
+      - name: Deploy GitHub Pages bundle
         id: deployment
         uses: actions/deploy-pages@v4
 

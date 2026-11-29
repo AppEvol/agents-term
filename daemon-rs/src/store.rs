@@ -1101,6 +1101,59 @@ impl StateStore {
             self.schedule_save();
         }
     }
+
+    /// Appends or updates an artifact summary on a tab's persisted message.
+    /// Returns the updated message if the tab and message exist.
+    pub fn upsert_message_artifact(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        artifact: Value,
+    ) -> Option<Value> {
+        let artifact_id = artifact
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let updated = {
+            let mut inner = self.inner.lock().unwrap();
+            if !inner
+                .tabs
+                .iter()
+                .any(|t| t.get("id").and_then(Value::as_str) == Some(tab_id))
+            {
+                return None;
+            }
+            let msgs = inner.messages_by_tab.get_mut(tab_id)?;
+            let msg = msgs
+                .iter_mut()
+                .find(|m| m.get("id").and_then(Value::as_str) == Some(message_id))?;
+            let obj = msg.as_object_mut()?;
+            let mut artifacts = obj
+                .get("artifacts")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(ref aid) = artifact_id {
+                if let Some(existing) = artifacts
+                    .iter_mut()
+                    .find(|a| a.get("id").and_then(Value::as_str) == Some(aid.as_str()))
+                {
+                    *existing = artifact;
+                } else {
+                    artifacts.push(artifact);
+                }
+            } else {
+                artifacts.push(artifact);
+            }
+            obj.insert("artifacts".into(), Value::Array(artifacts));
+            obj.insert("updatedAt".into(), json!(now_ms()));
+            let cloned = msg.clone();
+            inner.mark_messages_dirty(tab_id);
+            cloned
+        };
+        self.schedule_save();
+        Some(updated)
+    }
 }
 
 pub(crate) fn apply_message_delta(

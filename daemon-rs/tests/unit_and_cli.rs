@@ -344,3 +344,37 @@ fn cli_rejects_no_auth_unknown_flags_and_invalid_ports() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn artifact_cli_does_not_create_config_or_state_dir() {
+    let home = make_temp_dir("agentsterm-artifact-cli-ro");
+    let state_dir = home.join("never-created");
+    let unused_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    let out = Command::new(bin_path())
+        .args([
+            "artifact",
+            "list",
+            "--tab",
+            "tab_123456",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &unused_port.to_string(),
+        ])
+        .env("HOME", &home)
+        .env("AGENTSTERM_HOME", &state_dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        !state_dir.exists(),
+        "artifact CLI must never create $AGENTSTERM_HOME"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}

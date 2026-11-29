@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https: blob:; style-src 'unsafe-inline' https: data:; img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; worker-src blob:; connect-src https://api.github.com https://gist.githubusercontent.com; frame-src 'none'; object-src 'none'; base-uri 'none';">
+  <title>AgentsTerm Artifact Viewer</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-muted: #f0f2f5;
+      --border: #dcdfe6;
+      --text: #161922;
+      --text-muted: #5a6275;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --code-bg: #f4f6f8;
+      --shadow: 0 8px 30px rgba(15, 23, 42, 0.14);
+      --toolbar-h: 44px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --surface: #161b22;
+        --surface-muted: #21262d;
+        --border: #30363d;
+        --text: #e6edf3;
+        --text-muted: #8b949e;
+        --accent: #58a6ff;
+        --accent-hover: #79b8ff;
+        --danger: #f85149;
+        --danger-bg: #2d1416;
+        --danger-border: #6e2b2f;
+        --code-bg: #0d1117;
+        --shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100dvh;
+      height: 100%;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: var(--toolbar-h);
+      padding: env(safe-area-inset-top, 0px) calc(10px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px));
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .toolbar[hidden] {
+      display: none;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 12px;
+      letter-spacing: 0.01em;
+      color: var(--text-muted);
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px 7px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .artifact-title {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .artifact-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-icon {
+      width: 28px;
+      padding: 0;
+    }
+
+    .floating-toggle {
+      position: fixed;
+      top: calc(8px + env(safe-area-inset-top, 0px));
+      right: calc(8px + env(safe-area-inset-right, 0px));
+      z-index: 20;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0.72;
+      box-shadow: var(--shadow);
+      transition: opacity 0.15s ease;
+    }
+
+    .floating-toggle:hover,
+    .floating-toggle:focus-visible {
+      opacity: 1;
+    }
+
+    .floating-toggle[hidden] {
+      display: none;
+    }
+
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .artifact-frame {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #ffffff;
+      display: block;
+    }
+
+    .artifact-frame[hidden] {
+      display: none;
+    }
+
+    .state-panel {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+      overflow-y: auto;
+    }
+
+    .state-panel[hidden] {
+      display: none;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-error {
+      border-color: var(--danger-border);
+    }
+
+    .card h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      margin: 0 0 12px;
+      color: var(--text-muted);
+    }
+
+    .card p:last-child {
+      margin-bottom: 0;
+    }
+
+    .error-badge {
+      display: inline-block;
+      margin-bottom: 10px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--danger);
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+    }
+
+    .error-detail {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+      word-break: break-word;
+    }
+
+    .error-detail[hidden] {
+      display: none;
+    }
+
+    .error-actions {
+      margin-top: 16px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .error-actions[hidden] {
+      display: none;
+    }
+
+    .spec-list {
+      margin: 14px 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 8px;
+    }
+
+    .spec-list li {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+
+    .spec-list code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .spec-desc {
+      display: block;
+      margin-top: 2px;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .loading-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      color: var(--text-muted);
+    }
+
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-backdrop[hidden] {
+      display: none;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 960px;
+      height: min(85dvh, 85vh);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .modal-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .source-code {
+      flex: 1;
+      margin: 0;
+      padding: 14px;
+      overflow: auto;
+      background: var(--code-bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre;
+      tab-size: 2;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    @media (max-width: 600px) {
+      .brand,
+      .artifact-meta {
+        display: none;
+      }
+      .btn-label {
+        display: none;
+      }
+      .btn {
+        padding: 0 8px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header id="toolbar" class="toolbar">
+      <div class="toolbar-left">
+        <span class="brand">AgentsTerm</span>
+        <span id="artifact-title" class="artifact-title">HTML Artifact Viewer</span>
+        <span id="artifact-meta" class="artifact-meta" hidden></span>
+      </div>
+      <div class="toolbar-actions">
+        <button id="btn-source" class="btn" type="button" disabled aria-expanded="false" aria-controls="source-modal" title="View HTML source">
+          <span aria-hidden="true">&lt;/&gt;</span>
+          <span class="btn-label">View Source</span>
+        </button>
+        <button id="btn-download" class="btn" type="button" disabled title="Download .html file">
+          <span aria-hidden="true">&#8595;</span>
+          <span class="btn-label">Download .html</span>
+        </button>
+        <button id="btn-collapse" class="btn btn-icon" type="button" disabled title="Hide toolbar" aria-label="Hide toolbar">
+          <span aria-hidden="true">&#10005;</span>
+        </button>
+      </div>
+    </header>
+
+    <button id="btn-expand" class="floating-toggle" type="button" hidden aria-label="Show toolbar">
+      Show bar
+    </button>
+
+    <main id="stage" class="stage">
+      <iframe
+        id="artifact-frame"
+        class="artifact-frame"
+        title="Sandboxed HTML artifact"
+        sandbox="allow-scripts allow-forms allow-modals"
+        referrerpolicy="no-referrer"
+        hidden
+      ></iframe>
+
+      <section id="state-empty" class="state-panel" hidden>
+        <div class="card">
+          <h1>AgentsTerm HTML Artifact Viewer</h1>
+          <p>
+            A zero-backend static viewer for interactive HTML artifacts. Shared artifacts decode directly
+            in your browser and render inside a sandboxed iframe with an isolated opaque origin.
+          </p>
+          <ul class="spec-list">
+            <li>
+              <code>#v1.&lt;base64url&gt;</code>
+              <span class="spec-desc">Raw-deflate compressed HTML embedded in the URL fragment (never sent to any server).</span>
+            </li>
+            <li>
+              <code>#gist=&lt;gistId&gt;</code>
+              <span class="spec-desc">HTML loaded directly from a GitHub Secret Gist via the GitHub Gist API.</span>
+            </li>
+          </ul>
+          <p>Open a link shared from AgentsTerm to view an artifact here.</p>
+        </div>
+      </section>
+
+      <section id="state-loading" class="state-panel" hidden aria-live="polite">
+        <div class="loading-box">
+          <div class="spinner" aria-hidden="true"></div>
+          <div id="loading-message">Loading artifact&hellip;</div>
+        </div>
+      </section>
+
+      <section id="state-error" class="state-panel" hidden role="alert">
+        <div class="card card-error">
+          <span class="error-badge">Unable to load artifact</span>
+          <h1 id="error-title">Error</h1>
+          <p id="error-message"></p>
+          <div id="error-detail" class="error-detail" hidden></div>
+          <div id="error-actions" class="error-actions" hidden>
+            <button id="btn-retry" class="btn btn-primary" type="button">Retry</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="source-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="source-title" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="source-title" class="modal-title">Source</h2>
+        <div class="modal-actions">
+          <button id="btn-copy-source" class="btn" type="button">Copy</button>
+          <button id="btn-modal-download" class="btn" type="button">Download .html</button>
+          <button id="btn-close-source" class="btn btn-primary" type="button">Close</button>
+        </div>
+      </div>
+      <pre id="source-code" class="source-code"></pre>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var GIST_ID_RE = /^[a-fA-F0-9]{10,64}$/;
+      var BASE64URL_RE = /^[A-Za-z0-9_-]+={0,2}$/;
+      var GIST_API_BASE = 'https://api.github.com/gists/';
+      var GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com/';
+      var MAX_ENCODED_CHARS = 700000;
+      var MAX_COMPRESSED_BYTES = 512 * 1024;
+      var MAX_DECOMPRESSED_BYTES = 5 * 1024 * 1024;
+      var DEFAULT_TITLE = 'HTML Artifact';
+      var REQUIRED_SANDBOX_TOKENS = ['allow-scripts', 'allow-forms', 'allow-modals'];
+      var FORBIDDEN_SANDBOX_TOKENS = [
+        'allow-same-origin',
+        'allow-top-navigation',
+        'allow-top-navigation-by-user-activation',
+        'allow-popups',
+        'allow-downloads'
+      ];
+
+      var toolbarEl = document.getElementById('toolbar');
+      var titleEl = document.getElementById('artifact-title');
+      var metaEl = document.getElementById('artifact-meta');
+      var btnSource = document.getElementById('btn-source');
+      var btnDownload = document.getElementById('btn-download');
+      var btnCollapse = document.getElementById('btn-collapse');
+      var btnExpand = document.getElementById('btn-expand');
+
+      var frameEl = document.getElementById('artifact-frame');
+      var stateEmptyEl = document.getElementById('state-empty');
+      var stateLoadingEl = document.getElementById('state-loading');
+      var loadingMessageEl = document.getElementById('loading-message');
+      var stateErrorEl = document.getElementById('state-error');
+      var errorTitleEl = document.getElementById('error-title');
+      var errorMessageEl = document.getElementById('error-message');
+      var errorDetailEl = document.getElementById('error-detail');
+      var errorActionsEl = document.getElementById('error-actions');
+      var btnRetry = document.getElementById('btn-retry');
+
+      var sourceModalEl = document.getElementById('source-modal');
+      var sourceTitleEl = document.getElementById('source-title');
+      var sourceCodeEl = document.getElementById('source-code');
+      var btnCopySource = document.getElementById('btn-copy-source');
+      var btnModalDownload = document.getElementById('btn-modal-download');
+      var btnCloseSource = document.getElementById('btn-close-source');
+
+      var currentHtml = null;
+      var currentFilename = 'artifact.html';
+      var activeController = null;
+      var copyResetTimer = null;
+
+      function formatBytes(byteCount) {
+        if (byteCount < 1024) {
+          return byteCount + ' B';
+        }
+        if (byteCount < 1024 * 1024) {
+          return (byteCount / 1024).toFixed(1) + ' KB';
+        }
+        return (byteCount / (1024 * 1024)).toFixed(2) + ' MB';
+      }
+
+      function parseHash(rawHash) {
+        var trimmed = (rawHash || '').replace(/^#/, '').trim();
+        if (!trimmed) {
+          return { mode: 'empty' };
+        }
+        if (trimmed.indexOf('v1.') === 0) {
+          var payload = trimmed.slice(3);
+          if (!payload) {
+            return {
+              mode: 'error',
+              title: 'Empty artifact link',
+              message: 'This URL has a #v1. prefix but does not contain an encoded HTML payload.'
+            };
+          }
+          return { mode: 'v1', payload: payload };
+        }
+        if (trimmed.indexOf('gist=') === 0) {
+          var gistId = trimmed.slice(5);
+          if (!GIST_ID_RE.test(gistId)) {
+            return {
+              mode: 'error',
+              title: 'Invalid Gist ID',
+              message: 'The GitHub Gist ID in this link is malformed. Expected 10 to 64 hexadecimal characters.'
+            };
+          }
+          return { mode: 'gist', gistId: gistId };
+        }
+        return {
+          mode: 'error',
+          title: 'Unsupported link format',
+          message: 'Expected a #v1.<base64url> or #gist=<id> URL fragment.'
+        };
+      }
+
+      function decodeBase64Url(input) {
+        if (input.length > MAX_ENCODED_CHARS) {
+          throw new Error('Encoded payload exceeds maximum supported size.');
+        }
+        if (!BASE64URL_RE.test(input)) {
+          throw new Error('Payload contains invalid Base64URL characters. The link may have been corrupted or truncated.');
+        }
+        var std = input.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+        var remainder = std.length % 4;
+        if (remainder === 1) {
+          throw new Error('Payload length is invalid. The link may have been truncated.');
+        }
+        if (remainder > 0) {
+          std += '===='.slice(remainder);
+        }
+        var binary;
+        try {
+          binary = atob(std);
+        } catch (_err) {
+          throw new Error('Failed to decode Base64URL payload. The link may be corrupted.');
+        }
+        if (binary.length > MAX_COMPRESSED_BYTES) {
+          throw new Error('Compressed artifact exceeds maximum supported size (512 KB).');
+        }
+        var bytes = new Uint8Array(binary.length);
+        for (var i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+      }
+
+      async function readStreamLimited(readable, maxBytes) {
+        var reader = readable.getReader();
+        var chunks = [];
+        var total = 0;
+        try {
+          while (true) {
+            var step = await reader.read();
+            if (step.done) {
+              break;
+            }
+            var chunk = step.value;
+            total += chunk.byteLength;
+            if (total > maxBytes) {
+              try {
+                await reader.cancel();
+              } catch (_cancelErr) {
+                // Ignore cancellation cleanup errors.
+              }
+              throw new Error('Artifact exceeds maximum supported size (' + formatBytes(maxBytes) + ').');
+            }
+            chunks.push(chunk);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        var merged = new Uint8Array(total);
+        var offset = 0;
+        for (var i = 0; i < chunks.length; i += 1) {
+          merged.set(chunks[i], offset);
+          offset += chunks[i].byteLength;
+        }
+        return merged;
+      }
+
+      async function inflateRawLimited(compressedBytes) {
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error(
+            'Your browser does not support native DecompressionStream("deflate-raw"). Please open this link in a recent Chrome, Safari, Firefox, or Edge.'
+          );
+        }
+        var decompressed;
+        try {
+          var stream = new Blob([compressedBytes])
+            .stream()
+            .pipeThrough(new DecompressionStream('deflate-raw'));
+          decompressed = await readStreamLimited(stream, MAX_DECOMPRESSED_BYTES);
+        } catch (err) {
+          if (err && err.message && err.message.indexOf('maximum supported size') !== -1) {
+            throw err;
+          }
+          throw new Error(
+            'Could not decompress the HTML artifact. Some chat apps (like Discord or SMS) truncate long URLs — ask the sender to share the .html file or a Gist link instead.'
+          );
+        }
+        return {
+          html: new TextDecoder('utf-8', { fatal: false }).decode(decompressed),
+          byteLength: decompressed.byteLength
+        };
+      }
+
+      function selectGistFile(filesMap) {
+        if (!filesMap || typeof filesMap !== 'object') {
+          return null;
+        }
+        var keys = Object.keys(filesMap);
+        var entries = [];
+        for (var i = 0; i < keys.length; i += 1) {
+          var item = filesMap[keys[i]];
+          if (item && typeof item === 'object') {
+            entries.push(item);
+          }
+        }
+        if (entries.length === 0) {
+          return null;
+        }
+        for (var j = 0; j < entries.length; j += 1) {
+          if (typeof entries[j].filename === 'string' && /\.html?$/i.test(entries[j].filename)) {
+            return entries[j];
+          }
+        }
+        for (var k = 0; k < entries.length; k += 1) {
+          if (entries[k].language === 'HTML') {
+            return entries[k];
+          }
+        }
+        return entries[0];
+      }
+
+      async function fetchGistHtml(gistId, signal) {
+        if (!GIST_ID_RE.test(gistId)) {
+          throw {
+            title: 'Invalid Gist ID',
+            message: 'The GitHub Gist ID in this link is malformed.',
+            retryable: false
+          };
+        }
+        var resp;
+        try {
+          resp = await fetch(GIST_API_BASE + gistId, {
+            headers: { Accept: 'application/vnd.github+json' },
+            signal: signal,
+            referrerPolicy: 'no-referrer'
+          });
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            throw err;
+          }
+          throw {
+            title: 'Network error',
+            message: 'Could not reach api.github.com. Check your internet connection and try again.',
+            detail: err && err.message ? err.message : '',
+            retryable: true
+          };
+        }
+
+        if (resp.status === 404) {
+          throw {
+            title: 'Gist not found',
+            message: 'This GitHub Gist does not exist or has been deleted.',
+            retryable: false
+          };
+        }
+
+        if (resp.status === 403 || resp.status === 429) {
+          var resetHeader = resp.headers.get('x-ratelimit-reset');
+          var resetNote = '';
+          if (resetHeader && /^\d+$/.test(resetHeader)) {
+            var resetDate = new Date(parseInt(resetHeader, 10) * 1000);
+            resetNote = ' Rate limit resets at ' + resetDate.toLocaleTimeString() + '.';
+          }
+          throw {
+            title: 'GitHub API rate limit reached',
+            message: 'GitHub temporarily rate-limited unauthenticated requests from this network.' + resetNote,
+            detail: 'HTTP ' + resp.status,
+            retryable: true
+          };
+        }
+
+        if (!resp.ok) {
+          throw {
+            title: 'Failed to load Gist',
+            message: 'GitHub returned an unexpected error while loading this Gist.',
+            detail: 'HTTP ' + resp.status,
+            retryable: true
+          };
+        }
+
+        var data;
+        try {
+          data = await resp.json();
+        } catch (_parseErr) {
+          throw {
+            title: 'Invalid Gist response',
+            message: 'GitHub returned an unreadable JSON payload.',
+            retryable: true
+          };
+        }
+
+        var file = selectGistFile(data && data.files);
+        if (!file) {
+          throw {
+            title: 'Empty Gist',
+            message: 'This GitHub Gist does not contain any files to display.',
+            retryable: false
+          };
+        }
+
+        var html;
+        var byteLength;
+        if (file.truncated || typeof file.content !== 'string') {
+          if (typeof file.raw_url !== 'string' || file.raw_url.indexOf(GIST_RAW_ORIGIN) !== 0) {
+            throw {
+              title: 'Invalid Gist file URL',
+              message: 'Refusing to fetch truncated Gist content from an unexpected host.',
+              retryable: false
+            };
+          }
+          var rawResp;
+          try {
+            rawResp = await fetch(file.raw_url, {
+              signal: signal,
+              referrerPolicy: 'no-referrer'
+            });
+          } catch (rawErr) {
+            if (rawErr && rawErr.name === 'AbortError') {
+              throw rawErr;
+            }
+            throw {
+              title: 'Network error',
+              message: 'Failed to download full Gist content from GitHub.',
+              detail: rawErr && rawErr.message ? rawErr.message : '',
+              retryable: true
+            };
+          }
+          if (!rawResp.ok) {
+            throw {
+              title: 'Failed to download Gist file',
+              message: 'GitHub returned an error while downloading the full Gist file.',
+              detail: 'HTTP ' + rawResp.status,
+              retryable: true
+            };
+          }
+          if (rawResp.body && typeof rawResp.body.getReader === 'function') {
+            var rawBytes = await readStreamLimited(rawResp.body, MAX_DECOMPRESSED_BYTES);
+            html = new TextDecoder('utf-8', { fatal: false }).decode(rawBytes);
+            byteLength = rawBytes.byteLength;
+          } else {
+            html = await rawResp.text();
+            byteLength = new TextEncoder().encode(html).byteLength;
+            if (byteLength > MAX_DECOMPRESSED_BYTES) {
+              throw {
+                title: 'Artifact too large',
+                message: 'Artifact exceeds maximum supported size (' + formatBytes(MAX_DECOMPRESSED_BYTES) + ').',
+                retryable: false
+              };
+            }
+          }
+        } else {
+          html = file.content;
+          byteLength = new TextEncoder().encode(html).byteLength;
+          if (byteLength > MAX_DECOMPRESSED_BYTES) {
+            throw {
+              title: 'Artifact too large',
+              message: 'Artifact exceeds maximum supported size (' + formatBytes(MAX_DECOMPRESSED_BYTES) + ').',
+              retryable: false
+            };
+          }
+        }
+
+        return {
+          html: html,
+          byteLength: byteLength,
+          filename: typeof file.filename === 'string' ? file.filename : null,
+          description: typeof data.description === 'string' ? data.description.trim() : ''
+        };
+      }
+
+      function extractTitle(html, fallback) {
+        try {
+          var doc = new DOMParser().parseFromString(html, 'text/html');
+          var parsedTitle = doc && typeof doc.title === 'string' ? doc.title.replace(/\s+/g, ' ').trim() : '';
+          if (parsedTitle) {
+            return parsedTitle.slice(0, 140);
+          }
+        } catch (_err) {
+          // Fall back to regex extraction below.
+        }
+        var match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+        if (match && match[1]) {
+          var fallbackTitle = match[1].replace(/\s+/g, ' ').trim();
+          if (fallbackTitle) {
+            return fallbackTitle.slice(0, 140);
+          }
+        }
+        return fallback || DEFAULT_TITLE;
+      }
+
+      function toDownloadFilename(title, preferredFilename) {
+        var base = '';
+        if (preferredFilename && /\.html?$/i.test(preferredFilename)) {
+          base = preferredFilename.replace(/\.html?$/i, '');
+        } else {
+          base = title || 'artifact';
+        }
+        var slug = base
+          .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+          .replace(/[^A-Za-z0-9._-]+/g, '-')
+          .replace(/^[-_.]+|[-_.]+$/g, '')
+          .slice(0, 64);
+        if (!slug) {
+          slug = 'artifact';
+        }
+        return slug + '.html';
+      }
+
+      function enforceIframeSandbox() {
+        var sandboxVal = (frameEl.getAttribute('sandbox') || '').trim();
+        var tokens = sandboxVal ? sandboxVal.split(/\s+/) : [];
+        for (var i = 0; i < FORBIDDEN_SANDBOX_TOKENS.length; i += 1) {
+          if (tokens.indexOf(FORBIDDEN_SANDBOX_TOKENS[i]) !== -1) {
+            throw new Error('Unsafe iframe sandbox configuration detected.');
+          }
+        }
+        for (var j = 0; j < REQUIRED_SANDBOX_TOKENS.length; j += 1) {
+          if (tokens.indexOf(REQUIRED_SANDBOX_TOKENS[j]) === -1) {
+            throw new Error('Incomplete iframe sandbox configuration detected.');
+          }
+        }
+      }
+
+      function hideAllViews() {
+        frameEl.hidden = true;
+        stateEmptyEl.hidden = true;
+        stateLoadingEl.hidden = true;
+        stateErrorEl.hidden = true;
+      }
+
+      function setArtifactActionsEnabled(enabled) {
+        btnSource.disabled = !enabled;
+        btnDownload.disabled = !enabled;
+        btnCollapse.disabled = !enabled;
+        if (!enabled) {
+          toolbarEl.hidden = false;
+          btnExpand.hidden = true;
+          closeSourceModal();
+        }
+      }
+
+      function showEmptyState() {
+        currentHtml = null;
+        currentFilename = 'artifact.html';
+        frameEl.removeAttribute('srcdoc');
+        hideAllViews();
+        stateEmptyEl.hidden = false;
+        titleEl.textContent = 'HTML Artifact Viewer';
+        titleEl.title = 'HTML Artifact Viewer';
+        metaEl.hidden = true;
+        document.title = 'AgentsTerm Artifact Viewer';
+        setArtifactActionsEnabled(false);
+      }
+
+      function showLoadingState(message) {
+        currentHtml = null;
+        frameEl.removeAttribute('srcdoc');
+        hideAllViews();
+        loadingMessageEl.textContent = message;
+        stateLoadingEl.hidden = false;
+        setArtifactActionsEnabled(false);
+      }
+
+      function showErrorState(title, message, detail, retryable) {
+        currentHtml = null;
+        currentFilename = 'artifact.html';
+        frameEl.removeAttribute('srcdoc');
+        hideAllViews();
+        errorTitleEl.textContent = title || 'Error';
+        errorMessageEl.textContent = message || 'Something went wrong while loading this artifact.';
+        if (detail) {
+          errorDetailEl.textContent = detail;
+          errorDetailEl.hidden = false;
+        } else {
+          errorDetailEl.textContent = '';
+          errorDetailEl.hidden = true;
+        }
+        errorActionsEl.hidden = !retryable;
+        stateErrorEl.hidden = false;
+        titleEl.textContent = 'HTML Artifact Viewer';
+        titleEl.title = 'HTML Artifact Viewer';
+        metaEl.hidden = true;
+        document.title = 'Error — AgentsTerm Artifact Viewer';
+        setArtifactActionsEnabled(false);
+      }
+
+      function showArtifact(html, options) {
+        enforceIframeSandbox();
+        var fallbackTitle = options.description || (options.filename ? options.filename.replace(/\.html?$/i, '') : DEFAULT_TITLE);
+        var title = extractTitle(html, fallbackTitle);
+        currentHtml = html;
+        currentFilename = toDownloadFilename(title, options.filename);
+
+        hideAllViews();
+        frameEl.removeAttribute('srcdoc');
+        frameEl.srcdoc = html;
+        frameEl.hidden = false;
+
+        titleEl.textContent = title;
+        titleEl.title = title;
+        metaEl.textContent = options.modeLabel + ' · ' + formatBytes(options.byteLength);
+        metaEl.hidden = false;
+        document.title = title + ' — AgentsTerm Viewer';
+        setArtifactActionsEnabled(true);
+      }
+
+      function openSourceModal() {
+        if (currentHtml === null) {
+          return;
+        }
+        sourceTitleEl.textContent = 'Source — ' + currentFilename;
+        sourceCodeEl.textContent = currentHtml;
+        sourceModalEl.hidden = false;
+        btnSource.setAttribute('aria-expanded', 'true');
+        btnCloseSource.focus();
+      }
+
+      function closeSourceModal() {
+        if (sourceModalEl.hidden) {
+          return;
+        }
+        sourceModalEl.hidden = true;
+        sourceCodeEl.textContent = '';
+        btnSource.setAttribute('aria-expanded', 'false');
+      }
+
+      function downloadCurrentArtifact() {
+        if (currentHtml === null) {
+          return;
+        }
+        var blob = new Blob([currentHtml], { type: 'text/html;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = currentFilename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(function () {
+          URL.revokeObjectURL(url);
+        }, 1000);
+      }
+
+      async function copySourceToClipboard() {
+        if (currentHtml === null) {
+          return;
+        }
+        if (copyResetTimer) {
+          clearTimeout(copyResetTimer);
+          copyResetTimer = null;
+        }
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(currentHtml);
+            btnCopySource.textContent = 'Copied';
+          } else {
+            btnCopySource.textContent = 'Clipboard unavailable';
+          }
+        } catch (_err) {
+          btnCopySource.textContent = 'Copy failed';
+        }
+        copyResetTimer = setTimeout(function () {
+          btnCopySource.textContent = 'Copy';
+          copyResetTimer = null;
+        }, 1800);
+      }
+
+      async function loadFromCurrentHash() {
+        if (activeController) {
+          activeController.abort();
+          activeController = null;
+        }
+
+        var parsed = parseHash(window.location.hash);
+        if (parsed.mode === 'empty') {
+          showEmptyState();
+          return;
+        }
+        if (parsed.mode === 'error') {
+          showErrorState(parsed.title, parsed.message, '', false);
+          return;
+        }
+
+        if (parsed.mode === 'v1') {
+          showLoadingState('Decompressing artifact\u2026');
+          try {
+            var compressed = decodeBase64Url(parsed.payload);
+            var result = await inflateRawLimited(compressed);
+            showArtifact(result.html, {
+              byteLength: result.byteLength,
+              modeLabel: 'Link',
+              filename: null,
+              description: ''
+            });
+          } catch (err) {
+            showErrorState(
+              'Corrupted or invalid artifact link',
+              err && err.message ? err.message : 'Unable to decode this artifact link.',
+              '',
+              false
+            );
+          }
+          return;
+        }
+
+        if (parsed.mode === 'gist') {
+          var controller = new AbortController();
+          activeController = controller;
+          showLoadingState('Fetching GitHub Gist\u2026');
+          try {
+            var gistResult = await fetchGistHtml(parsed.gistId, controller.signal);
+            if (activeController !== controller) {
+              return;
+            }
+            activeController = null;
+            showArtifact(gistResult.html, {
+              byteLength: gistResult.byteLength,
+              modeLabel: 'Gist',
+              filename: gistResult.filename,
+              description: gistResult.description
+            });
+          } catch (err) {
+            if (err && err.name === 'AbortError') {
+              return;
+            }
+            if (activeController === controller) {
+              activeController = null;
+            }
+            showErrorState(
+              (err && err.title) || 'Failed to load Gist',
+              (err && err.message) || 'Unable to load this GitHub Gist.',
+              (err && err.detail) || '',
+              Boolean(err && err.retryable)
+            );
+          }
+        }
+      }
+
+      btnSource.addEventListener('click', function () {
+        if (sourceModalEl.hidden) {
+          openSourceModal();
+        } else {
+          closeSourceModal();
+        }
+      });
+
+      btnDownload.addEventListener('click', downloadCurrentArtifact);
+      btnModalDownload.addEventListener('click', downloadCurrentArtifact);
+      btnCopySource.addEventListener('click', copySourceToClipboard);
+      btnCloseSource.addEventListener('click', closeSourceModal);
+
+      sourceModalEl.addEventListener('click', function (event) {
+        if (event.target === sourceModalEl) {
+          closeSourceModal();
+        }
+      });
+
+      btnCollapse.addEventListener('click', function () {
+        toolbarEl.hidden = true;
+        btnExpand.hidden = false;
+      });
+
+      btnExpand.addEventListener('click', function () {
+        toolbarEl.hidden = false;
+        btnExpand.hidden = true;
+      });
+
+      btnRetry.addEventListener('click', function () {
+        loadFromCurrentHash();
+      });
+
+      window.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !sourceModalEl.hidden) {
+          closeSourceModal();
+        }
+      });
+
+      window.addEventListener('hashchange', function () {
+        loadFromCurrentHash();
+      });
+
+      loadFromCurrentHash();
+    })();
+  </script>
+</body>
+</html>

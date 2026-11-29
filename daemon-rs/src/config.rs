@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::artifacts::{
+    gist_publish_available, ARTIFACT_MIME_TYPE, MAX_ARTIFACTS_PER_TAB, MAX_ARTIFACT_BYTES,
+};
 use crate::attachments::{supported_mime_types, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_BYTES};
 use crate::models::get_cached_agent_models;
 use crate::pty::{PTY_BUFFER_BYTES, PTY_MAX_COLS, PTY_MAX_ROWS, PTY_PROTOCOL_VERSION};
@@ -169,6 +172,11 @@ pub fn tab_attachments_dir(tab_id: &str) -> Option<PathBuf> {
     tab_dir(tab_id).map(|d| d.join("attachments"))
 }
 
+/// Folder holding self-contained HTML artifacts created for a tab.
+pub fn tab_artifacts_dir(tab_id: &str) -> Option<PathBuf> {
+    tab_dir(tab_id).map(|d| d.join("artifacts"))
+}
+
 pub fn live_debugging_doc_path() -> PathBuf {
     agents_term_home().join("live-debugging.md")
 }
@@ -271,6 +279,11 @@ pub fn default_system_prompt(permission_mode: Option<&str>) -> String {
     let base = format!(
         "You are responding inside AgentsTerm, a mobile app terminal/chat view on a phone or tablet. \
 Keep formatting mobile-friendly (concise paragraphs, short lists, avoid overly wide tables or ASCII art).\n\n\
+HTML artifacts: when the user asks for an interactive visual, chart, dashboard, diagram, demo, or \
+standalone HTML page, create a self-contained mobile-friendly `.html` file (inline CSS/JS, responsive \
+viewport) and register it via `agentsterm-daemon artifact create --title \"<Title>\" --file <path.html>` \
+(or pipe HTML with `--stdin`). `$AGENTSTERM_TAB_ID` and `$AGENTSTERM_MESSAGE_ID` are set automatically \
+so the artifact attaches to your reply as an interactive card in the app.\n\n\
 Live app debugging: when troubleshooting AgentsTerm itself, you can inspect or drive the live phone app \
 (state, logs, logcat, crash traces, screenshots, UI tree/control) via `agents_term_app_cli` \
 (run `agents_term_app_cli --help` for usage, or `agentsterm-daemon app`) or check uploaded dumps in \
@@ -560,6 +573,12 @@ pub fn build_server_info(bind_host: Option<&str>) -> Value {
             "maxBytes": MAX_ATTACHMENT_BYTES,
             "maxPerMessage": MAX_ATTACHMENTS_PER_MESSAGE,
             "mimeTypes": supported_mime_types(),
+        },
+        "artifacts": {
+            "maxBytes": MAX_ARTIFACT_BYTES,
+            "maxPerTab": MAX_ARTIFACTS_PER_TAB,
+            "mimeTypes": [ARTIFACT_MIME_TYPE],
+            "gistPublishAvailable": gist_publish_available(true),
         },
         "pty": {
             "version": PTY_PROTOCOL_VERSION,

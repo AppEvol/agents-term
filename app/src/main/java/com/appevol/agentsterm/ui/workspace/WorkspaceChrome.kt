@@ -83,6 +83,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonCompatibilityInfo
+import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -176,6 +177,8 @@ internal data class WorkspaceChatActions(
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},
     val onRetryFullAccess: () -> Unit = {},
+    val onOpenArtifact: (HtmlArtifact) -> Unit = {},
+    val onShareArtifact: (HtmlArtifact) -> Unit = {},
     val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? = null,
 )
 
@@ -282,6 +285,8 @@ internal fun WorkspaceScaffold(
     ),
     activeMessagesFlow: StateFlow<List<ChatMessage>>? = null,
     activeMessages: List<ChatMessage> = emptyList(),
+    activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
+    activeArtifacts: List<HtmlArtifact> = emptyList(),
     composerAttachments: ComposerAttachments? = null,
     activeDraft: TextFieldState? = rememberActiveDraft(state),
 ) {
@@ -800,6 +805,8 @@ internal fun WorkspaceScaffold(
                 draft = requireNotNull(activeDraft),
                 activeMessagesFlow = activeMessagesFlow,
                 fallbackMessages = activeMessages,
+                activeArtifactsFlow = activeArtifactsFlow,
+                fallbackArtifacts = activeArtifacts,
                 isLoading = activeTab.id in state.loadingTabIds,
                 isConnected = state.connectionState == ConnectionState.CONNECTED,
                 modelLabel = activeModelInfo,
@@ -938,6 +945,8 @@ private fun ActiveTabChatContent(
     draft: TextFieldState,
     activeMessagesFlow: StateFlow<List<ChatMessage>>?,
     fallbackMessages: List<ChatMessage>,
+    activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
+    fallbackArtifacts: List<HtmlArtifact>,
     isLoading: Boolean,
     isConnected: Boolean,
     modelLabel: String?,
@@ -952,6 +961,11 @@ private fun ActiveTabChatContent(
     } else {
         fallbackMessages
     }
+    val artifacts = if (activeArtifactsFlow != null) {
+        activeArtifactsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackArtifacts
+    }
     val workspaceChatActions = remember(tab.agent, onOpenModelPicker, chatActions) {
         ChatWorkspaceActions(
             onOpenModelPicker = onOpenModelPicker,
@@ -961,6 +975,8 @@ private fun ActiveTabChatContent(
             onForceInterrupt = chatActions.onForceInterrupt,
             onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
             onRetryFullAccess = chatActions.onRetryFullAccess,
+            onOpenArtifact = chatActions.onOpenArtifact,
+            onShareArtifact = chatActions.onShareArtifact,
         )
     }
     ChatWorkspace(
@@ -968,6 +984,7 @@ private fun ActiveTabChatContent(
         tab = tab,
         draft = draft,
         messages = messages,
+        artifacts = artifacts,
         isLoading = isLoading,
         isConnected = isConnected,
         modifier = modifier,

@@ -1,0 +1,4 @@
+- **HTML artifacts and zero-setup sharing** ([#231](https://github.com/AppEvol/agents-term/issues/231)):
+  - Added per-tab HTML artifact storage, REST/WebSocket APIs, `agentsterm-daemon artifact <create|list|get>` CLI, system-prompt guidance, and optional Secret GitHub Gist publishing (`gh gist create`) in the Rust VM daemon.
+  - Added inline HTML artifact cards, a fullscreen sandboxed WebView preview (`about:blank` null origin with strict private-network/scheme request filtering), and a Share sheet in the Android app supporting self-contained `#v1.` links, `.html` file export via `FileProvider`, and Secret Gist `#gist=` links.
+  - Added a self-contained static HTML artifact viewer (`viewer/index.html`) deployed alongside Allure on GitHub Pages at `/view/` to render `#v1.` compressed payloads and `#gist=` Secret Gists inside a sandboxed `srcdoc` iframe.

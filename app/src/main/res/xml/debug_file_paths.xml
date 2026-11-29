@@ -7,4 +7,8 @@
     <cache-path
         name="camera_captures"
         path="camera_captures/" />
+    <!-- Exported HTML artifacts shared via Android Share Sheet. -->
+    <cache-path
+        name="shared_artifacts"
+        path="shared_artifacts/" />
 </paths>
