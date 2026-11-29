@@ -6,7 +6,7 @@ import subprocess
 import sys
 from typing import Optional, Sequence, Tuple
 
-from test_utils_py.runners.android_retries import run_suite_locked
+from infra.runners.android_retries import run_suite_locked
 
 REQUIRED_ADB_COMMANDS: Tuple[Tuple[str, ...], ...] = (
     ("adb", "reverse", "tcp:2222", "tcp:2222"),

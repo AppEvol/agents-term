@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 from typing import Dict, Optional
 
-from test_utils_py import REPO_ROOT
-from test_utils_py.runners import android_retries
+from infra import REPO_ROOT
+from infra.runners import android_retries
 
 RUNNER = REPO_ROOT / "scripts" / "android_test_retries.py"
 E2E_RUNNER = REPO_ROOT / "scripts" / "ci" / "run_android_e2e.py"

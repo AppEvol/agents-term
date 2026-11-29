@@ -99,21 +99,21 @@ jobs:
           path: allure-results/scripts/
           if-no-files-found: ignore
 
-      - name: Run test_utils_py unit tests
+      - name: Run infra unit tests
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
-          --start-dir test_utils_py/tests
+          --start-dir infra/tests
           --top-level-dir .
-          --output allure-results/test-utils
-          --parent-suite "Test Utilities (Python)"
-          --tag test-utils
+          --output allure-results/infra
+          --parent-suite "Infrastructure & Test Utilities (Python)"
+          --tag infra
 
-      - name: Upload Allure results (test_utils_py)
+      - name: Upload Allure results (infra)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: allure-results-test-utils
-          path: allure-results/test-utils/
+          name: allure-results-infra
+          path: allure-results/infra/
           if-no-files-found: ignore
 
   daemon-change-check:
@@ -549,7 +549,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/agentsterm-allure
-          key: allure3-${{ runner.os }}-node22-${{ hashFiles('test_utils_py/reporters/allure_cli.py') }}
+          key: allure3-${{ runner.os }}-node22-${{ hashFiles('infra/reporters/allure_cli.py') }}
 
       - name: Download all Allure result artifacts
         uses: actions/download-artifact@v4

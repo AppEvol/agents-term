@@ -8,16 +8,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
-from test_utils_py.analytics.badges import generate_badges
-from test_utils_py.reporters.allure_cli import generate_report
-from test_utils_py.reporters.allure_model import parse_key_values
-from test_utils_py.reporters.ci_report import run_ci_report
-from test_utils_py.reporters.junit_converter import convert_junit_xml
-from test_utils_py.reporters.markdown import build_markdown_summary, write_summary_outputs
-from test_utils_py.reporters.merger import merge_results
-from test_utils_py.runners.android_e2e import run_android_e2e
-from test_utils_py.runners.cargo_runner import parse_cargo_test_output, run_cargo_tests
-from test_utils_py.runners.unittest_runner import run_unittest_suite
+from infra.analytics.badges import generate_badges
+from infra.reporters.allure_cli import generate_report
+from infra.reporters.allure_model import parse_key_values
+from infra.reporters.ci_report import run_ci_report
+from infra.reporters.junit_converter import convert_junit_xml
+from infra.reporters.markdown import build_markdown_summary, write_summary_outputs
+from infra.reporters.merger import merge_results
+from infra.runners.android_e2e import run_android_e2e
+from infra.runners.cargo_runner import parse_cargo_test_output, run_cargo_tests
+from infra.runners.unittest_runner import run_unittest_suite
 
 
 def _cmd_unittest(args: argparse.Namespace) -> int:

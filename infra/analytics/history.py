@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
 
-from test_utils_py.reporters.allure_model import label_value
+from infra.reporters.allure_model import label_value
 
 
 def filter_valid_jsonl_lines(raw_text: str, *, max_entries: int) -> List[str]:

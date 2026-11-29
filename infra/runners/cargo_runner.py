@@ -6,8 +6,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from test_utils_py.process import stream_command
-from test_utils_py.reporters.allure_model import build_result, now_ms, write_result, write_text_attachment
+from infra.process import stream_command
+from infra.reporters.allure_model import build_result, now_ms, write_result, write_text_attachment
 
 CARGO_RUNNING_RE = re.compile(r"^\s*Running\s+(.+?)\s+\(([^)]+)\)\s*$")
 CARGO_DOCTEST_RE = re.compile(r"^\s*Doc-tests\s+(.+?)\s*$")

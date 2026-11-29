@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from test_utils_py import REPO_ROOT
+from infra import REPO_ROOT
 
 ENTRY = REPO_ROOT / "scripts" / "native_test_retries.py"
 

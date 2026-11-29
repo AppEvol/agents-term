@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from test_utils_py.reporters.allure_model import build_result, format_exc_info, now_ms, write_result
+from infra.reporters.allure_model import build_result, format_exc_info, now_ms, write_result
 
 
 class AllureTextTestResult(unittest.TextTestResult):

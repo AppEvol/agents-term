@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from test_utils_py import REPO_ROOT
-from test_utils_py.reporters.junit_converter import convert_junit_xml
-from test_utils_py.reporters.merger import merge_results
+from infra import REPO_ROOT
+from infra.reporters.junit_converter import convert_junit_xml
+from infra.reporters.merger import merge_results
 
 ALLURE_VERSION = "3.33.0"
 MIN_NODE_MAJOR = 22

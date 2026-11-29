@@ -8,8 +8,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from test_utils_py.reporters.allure_model import label_value
-from test_utils_py.retry import MAX_RETRIES, recovered
+from infra.reporters.allure_model import label_value
+from infra.retry import MAX_RETRIES, recovered
 
 
 def fold_retries(directory: Path) -> int:

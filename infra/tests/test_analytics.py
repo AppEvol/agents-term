@@ -1,4 +1,4 @@
-"""Unit tests for test_utils_py.analytics (metrics, history filtering/capping, SVG badges)."""
+"""Unit tests for infra.analytics (metrics, history filtering/capping, SVG badges)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from test_utils_py.analytics.badges import generate_badges, render_svg_badge
-from test_utils_py.analytics.history import cap_history_file, filter_valid_jsonl_lines
-from test_utils_py.analytics.metrics import format_duration_ms
-from test_utils_py.runners.cargo_runner import parse_cargo_test_output
+from infra.analytics.badges import generate_badges, render_svg_badge
+from infra.analytics.history import cap_history_file, filter_valid_jsonl_lines
+from infra.analytics.metrics import format_duration_ms
+from infra.runners.cargo_runner import parse_cargo_test_output
 
 
 class AnalyticsTest(unittest.TestCase):

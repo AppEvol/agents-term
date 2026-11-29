@@ -11,12 +11,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from test_utils_py import REPO_ROOT
-from test_utils_py.analytics.badges import generate_badges
-from test_utils_py.analytics.history import cap_history_file, filter_valid_jsonl_lines
-from test_utils_py.reporters.allure_cli import generate_report
-from test_utils_py.reporters.markdown import build_markdown_summary, write_summary_outputs
-from test_utils_py.reporters.merger import merge_results
+from infra import REPO_ROOT
+from infra.analytics.badges import generate_badges
+from infra.analytics.history import cap_history_file, filter_valid_jsonl_lines
+from infra.reporters.allure_cli import generate_report
+from infra.reporters.markdown import build_markdown_summary, write_summary_outputs
+from infra.reporters.merger import merge_results
 
 
 def _write_github_output(github_output: Optional[Path], key: str, value: str) -> None:

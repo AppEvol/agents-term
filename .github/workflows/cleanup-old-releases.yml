@@ -1,0 +1,54 @@
+name: Cleanup Old Releases
+
+on:
+  schedule:
+    # Run daily at 03:17 UTC to prune CI releases older than 48 hours.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview which releases would be deleted without deleting them'
+        type: boolean
+        required: false
+        default: false
+      retention_hours:
+        description: 'Keep non-major releases published within this many hours'
+        type: string
+        required: false
+        default: '48'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-old-releases
+  cancel-in-progress: false
+
+jobs:
+  cleanup-old-releases:
+    name: Delete old non-major GitHub Releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Prune old GitHub Releases and their git tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          RETENTION_HOURS: ${{ inputs.retention_hours || '48' }}
+        run: |
+          set -euo pipefail
+          args=(--retention-hours "${RETENTION_HOURS}")
+          if [ "${DRY_RUN}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 scripts/ci/cleanup_old_releases.py "${args[@]}"
