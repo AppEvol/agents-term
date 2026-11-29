@@ -40,15 +40,15 @@ use crate::config::{
 use crate::log::{log_info, log_warn};
 use crate::models::{get_agent_models, warm_agent_models_cache};
 use crate::protocol::{
-    AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse, AttachmentRef,
-    ClosedTabsResponse, CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest,
-    DaemonUpdateRequest, DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse,
-    DebugDumpsListResponse, DeleteTabResponse, ErrorResponse, FsDirectoryEntry, FsListResponse,
-    InterruptTabRequest, MessageAttachment, MessageSkillInput, OkResponse, PatchOption,
-    PtyClientCommand, PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse,
-    QueueActionResponse, ReviveTabResponse, SendMessageRequest, SendStdinRequest,
-    SingleArtifactResponse, SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord,
-    UpdateTabRequest, UploadAttachmentResponse, WsClientMessage, WsServerEvent,
+    AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse, ClosedTabsResponse,
+    CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
+    DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse, DebugDumpsListResponse,
+    DeleteTabResponse, ErrorResponse, FsDirectoryEntry, FsListResponse, InterruptTabRequest,
+    MessageAttachment, MessageSkillInput, OkResponse, PatchOption, PtyClientCommand,
+    PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
+    ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
+    SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord, UpdateTabRequest,
+    UploadAttachmentResponse, WsClientMessage, WsServerEvent,
 };
 use crate::pty::{
     encode_output_frame, PtyManager, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS,
@@ -1013,7 +1013,7 @@ async fn post_tab_messages(
 /// Resolves the attachment ids a message refers to into the images staged for its tab.
 fn message_attachments(
     tab: &TabRecord,
-    items: &[AttachmentRef],
+    items: &[String],
 ) -> Result<Vec<MessageAttachment>, String> {
     let attachments = resolve_attachments(&tab.id, items)?;
     if !attachments.is_empty() && tab.is_shell() {

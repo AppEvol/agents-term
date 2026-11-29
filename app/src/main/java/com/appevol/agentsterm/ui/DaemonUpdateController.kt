@@ -91,7 +91,7 @@ class DaemonUpdateController(
         config: ConnectionConfig,
         serverInfo: com.appevol.agentsterm.data.ServerInfo?,
     ) {
-        if (connectionState != ConnectionState.CONNECTED || serverInfo?.supportsSelfUpdate != true || !config.isValid) {
+        if (connectionState != ConnectionState.CONNECTED || serverInfo == null || !config.isValid) {
             if (connectionState != ConnectionState.CONNECTED) {
                 lastSyncedServerIdentity = null
             }
@@ -103,15 +103,6 @@ class DaemonUpdateController(
         scope.launch {
             runCatching { api.getDaemonUpdateStatus(config) }
                 .onSuccess { repo.updateDaemonUpdateStatus(it) }
-        }
-    }
-
-    fun openOrStartUpdate(onFallbackSsh: () -> Unit) {
-        val compat = evaluateDaemonCompatibility(repo.state.value.serverInfo)
-        if (compat.supportsSelfUpdate) {
-            startUpdate(compat)
-        } else {
-            onFallbackSsh()
         }
     }
 

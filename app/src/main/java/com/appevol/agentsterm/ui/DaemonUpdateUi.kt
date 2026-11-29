@@ -703,7 +703,6 @@ internal fun DaemonSelfUpdateSettingsSection(
     updateStatus: DaemonUpdateStatus?,
     updateUiState: DaemonUpdateUiState,
     daemonPort: Int,
-    onUpdateLegacySsh: () -> Unit,
     onStartSelfUpdate: () -> Unit,
     onRequestForceRestart: () -> Unit,
     onCancelPendingUpdate: () -> Unit,
@@ -860,9 +859,9 @@ internal fun DaemonSelfUpdateSettingsSection(
         SettingsOutdatedOrMismatchCard(
             daemonCompat = daemonCompat,
             enabled = !updateUiState.isSubmitting && updateStatus?.isCheckingOrApplying != true && updateStatus?.isRestarting != true,
-            onUpdate = if (daemonCompat.supportsSelfUpdate) onStartSelfUpdate else onUpdateLegacySsh,
+            onUpdate = onStartSelfUpdate,
         )
-    } else if (isConnected && daemonCompat.supportsSelfUpdate) {
+    } else if (isConnected) {
         ThemedOutlinedButton(
             onClick = onStartSelfUpdate,
             enabled = !updateUiState.isSubmitting && updateStatus?.isCheckingOrApplying != true && updateStatus?.isRestarting != true,
@@ -884,7 +883,7 @@ internal fun DaemonSelfUpdateSettingsSection(
     val rollbackAvailable = daemonCompat.rollbackAvailable || updateStatus?.rollbackAvailable == true
     val prevShort = daemonCompat.shortPreviousBuildHash
         ?: updateStatus?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() }?.take(7)
-    if (isConnected && daemonCompat.supportsSelfUpdate && rollbackAvailable) {
+    if (isConnected && rollbackAvailable) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ThemedOutlinedButton(
                 onClick = onRequestRollback,
@@ -984,31 +983,19 @@ private fun SettingsOutdatedOrMismatchCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = if (daemonCompat.supportsSelfUpdate) {
-                        stringResource(R.string.settings_daemon_self_update_title)
-                    } else {
-                        stringResource(R.string.settings_daemon_outdated_title)
-                    },
+                    text = stringResource(R.string.settings_daemon_self_update_title),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
+            val targetLabel = daemonCompat.expectedReleaseTag.ifBlank { daemonCompat.appVersionLabel }
             Text(
-                text = if (daemonCompat.supportsSelfUpdate) {
-                    val targetLabel = daemonCompat.expectedReleaseTag.ifBlank { daemonCompat.appVersionLabel }
-                    stringResource(
-                        R.string.settings_daemon_self_update_body,
-                        daemonCompat.daemonVersionLabel,
-                        targetLabel,
-                    )
-                } else {
-                    stringResource(
-                        R.string.settings_daemon_outdated_body,
-                        daemonCompat.expectedProtocolVersion,
-                        daemonCompat.daemonVersionLabel,
-                    )
-                },
+                text = stringResource(
+                    R.string.settings_daemon_self_update_body,
+                    daemonCompat.daemonVersionLabel,
+                    targetLabel,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1026,13 +1013,7 @@ private fun SettingsOutdatedOrMismatchCard(
                     modifier = Modifier.size(17.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (daemonCompat.supportsSelfUpdate) {
-                        stringResource(R.string.settings_daemon_self_update_button)
-                    } else {
-                        stringResource(R.string.settings_update_daemon_button)
-                    },
-                )
+                Text(text = stringResource(R.string.settings_daemon_self_update_button))
             }
         }
     }

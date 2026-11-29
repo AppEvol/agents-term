@@ -17,7 +17,6 @@ fn parse_agy_access_token(parsed: &Value) -> Option<String> {
         .get("token")
         .and_then(|t| t.get("access_token"))
         .and_then(Value::as_str)
-        .or_else(|| parsed.get("access_token").and_then(Value::as_str))
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
@@ -335,14 +334,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parses_agy_access_token_from_keyring_and_legacy_shapes() {
+    fn parses_agy_access_token_from_keyring_payload() {
         let keyring = json!({
             "token": { "access_token": " tok-1 ", "refresh_token": "r", "expiry": "2026-11-27T08:56:14Z" },
             "auth_method": "consumer"
         });
         assert_eq!(parse_agy_access_token(&keyring).as_deref(), Some("tok-1"));
-        let flat = json!({ "access_token": "tok-2" });
-        assert_eq!(parse_agy_access_token(&flat).as_deref(), Some("tok-2"));
+        assert_eq!(
+            parse_agy_access_token(&json!({ "access_token": "tok-2" })),
+            None
+        );
         assert_eq!(
             parse_agy_access_token(&json!({ "token": { "access_token": "" } })),
             None

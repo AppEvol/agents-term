@@ -296,7 +296,6 @@ fun SettingsScreen(
                             updateStatus = workspaceState.daemonUpdateStatus,
                             updateUiState = daemonUpdateUiState,
                             daemonPort = workspaceState.config.port,
-                            onUpdateLegacySsh = onUpdateDaemon,
                             onStartSelfUpdate = daemonUpdateActions.onStartSelfUpdate,
                             onRequestForceRestart = { activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART },
                             onCancelPendingUpdate = daemonUpdateActions.onCancelPendingUpdate,

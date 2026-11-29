@@ -23,7 +23,6 @@ use crate::config::{
 use crate::http_client::http_request;
 
 pub(crate) const UNIT_NAME: &str = "agentsterm-daemon.service";
-const LEGACY_UNIT_NAME: &str = "herdr-mobile.service";
 const CRON_MARKER: &str = "# agentsterm-daemon-reboot";
 const MAX_DAEMON_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
@@ -111,43 +110,6 @@ fn stop_detached() {
         }
     }
     let _ = fs::remove_file(&pid_file);
-}
-
-fn stop_legacy_daemons() {
-    if env_is_one("AGENTSTERM_KEEP_LEGACY")
-        || (custom_agents_term_home().is_some() && !env_is_one("AGENTSTERM_STOP_ALL"))
-    {
-        return;
-    }
-    let my_pid = std::process::id() as i32;
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else {
-            continue;
-        };
-        if pid == my_pid || pid <= 1 {
-            continue;
-        }
-        let Ok(cmdline_bytes) = fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        if cmdline_bytes.is_empty() {
-            continue;
-        }
-        let cmdline = String::from_utf8_lossy(&cmdline_bytes).replace('\0', " ");
-        let is_legacy_python = cmdline.contains("agentsterm-daemon")
-            && (cmdline.contains("python") || cmdline.contains("agentsterm_daemon"));
-        let is_legacy_node = cmdline.contains("agent-terminal") && cmdline.contains("node");
-        let is_other_rust_serve = cmdline.contains("agentsterm-daemon")
-            && cmdline.contains(" serve")
-            && !cmdline.contains("install");
-        if is_legacy_python || is_legacy_node || is_other_rust_serve {
-            log_step(&format!("Stopping previous daemon process (pid {pid})"));
-            kill_pid_gracefully(pid);
-        }
-    }
 }
 
 pub(crate) fn ensure_app_cli_symlinks(exe: &Path) {
@@ -333,7 +295,7 @@ fn remove_cron_reboot() {
     }
     let filtered: Vec<&str> = existing
         .lines()
-        .filter(|l| !l.contains(CRON_MARKER) && !l.contains("herdr-mobile/start-daemon.sh"))
+        .filter(|l| !l.contains(CRON_MARKER))
         .collect();
     let new_content = if filtered.is_empty() {
         String::new()
@@ -349,7 +311,7 @@ fn install_cron_reboot(exe: &Path, host: &str, port: u16) -> bool {
     };
     let mut lines: Vec<String> = existing
         .lines()
-        .filter(|l| !l.contains(CRON_MARKER) && !l.contains("herdr-mobile/start-daemon.sh"))
+        .filter(|l| !l.contains(CRON_MARKER))
         .map(str::to_string)
         .collect();
     let env_prefix = match custom_agents_term_home() {
@@ -512,7 +474,6 @@ pub fn run_install(host_arg: Option<String>, port: u16, force_restart: bool) -> 
             );
         }
     } else {
-        stop_legacy_daemons();
         if systemd_ready {
             let unit_dir = home_dir().join(".config/systemd/user");
             if let Err(err) = fs::create_dir_all(&unit_dir) {
@@ -555,13 +516,6 @@ WantedBy=default.target\n",
             }
             let _ = fs::set_permissions(&unit_path, fs::Permissions::from_mode(0o644));
             log_step(&format!("Installed {}", unit_path.display()));
-            if unit_dir.join(LEGACY_UNIT_NAME).exists() {
-                let _ = Command::new("systemctl")
-                    .args(["--user", "disable", "--now", LEGACY_UNIT_NAME])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
             let _ = Command::new("systemctl")
                 .args(["--user", "daemon-reload"])
                 .status();

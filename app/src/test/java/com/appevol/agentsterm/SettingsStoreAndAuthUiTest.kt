@@ -92,27 +92,6 @@ class SettingsStoreAndAuthUiTest {
     }
 
     @Test
-    fun inPlaceUpgradeMigratesLegacyConnectionOutOfBackupPrefs() {
-        // Simulate an existing install upgrading from an older APK that stored vm_token in backed-up prefs.
-        val backedUpPrefs = context.getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
-        backedUpPrefs.edit(commit = true) {
-            putString("vm_host", "100.71.219.26")
-            putInt("vm_port", 7501)
-            putString("vm_token", "legacy_tok_456")
-        }
-
-        val store = SettingsStore(context)
-        assertEquals(
-            ConnectionConfig(host = "100.71.219.26", port = 7501, token = "legacy_tok_456"),
-            store.loadConnection(),
-        )
-        assertFalse(backedUpPrefs.contains("vm_token"))
-        assertFalse(backedUpPrefs.contains("vm_host"))
-        assertFalse(backedUpPrefs.contains("vm_port"))
-        assertEquals("100.71.219.26", store.loadSshProfile().host)
-    }
-
-    @Test
     fun workspaceScaffoldShowsRepairBannerAndPlaceholderOnAuthError() {
         var openSettingsClicks = 0
         var reconnectClicks = 0

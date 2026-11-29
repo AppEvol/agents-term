@@ -31,41 +31,6 @@ fn default_true() -> bool {
     true
 }
 
-/// Deserializes an `i64` timestamp leniently from either JSON integers or legacy JSON floats.
-fn de_i64_lenient<'de, D>(deserializer: D) -> Result<i64, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let val = Option::<Value>::deserialize(deserializer)?;
-    Ok(val
-        .as_ref()
-        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-        .unwrap_or(0))
-}
-
-/// Deserializes an `Option<i64>` timestamp leniently from null, integers, or legacy floats.
-fn de_opt_i64_lenient<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let val = Option::<Value>::deserialize(deserializer)?;
-    Ok(val
-        .as_ref()
-        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))))
-}
-
-/// Deserializes an `Option<u64>` leniently from null, positive integers, or positive floats.
-fn de_opt_u64_lenient<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let val = Option::<Value>::deserialize(deserializer)?;
-    Ok(val.as_ref().and_then(|v| {
-        v.as_u64()
-            .or_else(|| v.as_f64().filter(|f| *f > 0.0).map(|f| f as u64))
-    }))
-}
-
 /// Tri-state field for PATCH endpoints (`Absent` = keep current value, `Null` = clear, `Value` = set).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PatchOption<T> {
@@ -225,7 +190,7 @@ pub struct HtmlArtifact {
     pub bytes: u64,
     #[serde(default)]
     pub sha256: Option<String>,
-    #[serde(default, deserialize_with = "de_i64_lenient")]
+    #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
     pub gist_id: Option<String>,
@@ -332,7 +297,7 @@ pub struct QueuedMessage {
     pub text: String,
     #[serde(default)]
     pub override_permission_mode: Option<String>,
-    #[serde(default, deserialize_with = "de_i64_lenient")]
+    #[serde(default)]
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MessageAttachment>,
@@ -341,7 +306,7 @@ pub struct QueuedMessage {
 }
 
 /// Persisted cumulative token counters for harnesses whose CLI reports session-cumulative
-/// totals across resumed turns (e.g. Codex, or legacy Agy results without per-step usage).
+/// totals across resumed turns (e.g. Codex).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsageBaseline {
@@ -390,15 +355,11 @@ pub struct TabRecord {
     pub task_summary: Option<String>,
     #[serde(default)]
     pub queued_messages: Vec<QueuedMessage>,
-    #[serde(default, deserialize_with = "de_i64_lenient")]
+    #[serde(default)]
     pub created_at: i64,
-    #[serde(default, deserialize_with = "de_i64_lenient")]
+    #[serde(default)]
     pub updated_at: i64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "de_opt_i64_lenient"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_usage: Option<SessionUsageBaseline>,
@@ -539,9 +500,9 @@ pub struct ChatMessage {
     pub error: Option<String>,
     #[serde(default)]
     pub usage: Option<UsageStats>,
-    #[serde(default, deserialize_with = "de_i64_lenient")]
+    #[serde(default)]
     pub created_at: i64,
-    #[serde(default, deserialize_with = "de_i64_lenient")]
+    #[serde(default)]
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MessageAttachment>,
@@ -666,23 +627,6 @@ pub struct UpdateTabRequest {
     pub status: Option<String>,
 }
 
-/// Accepts either bare attachment ID strings (`"att_..."`) or attachment objects (`{"id": "att_..."}`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AttachmentRef {
-    Id(String),
-    Object { id: String },
-}
-
-impl AttachmentRef {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Id(s) => s,
-            Self::Object { id } => id,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
@@ -691,7 +635,7 @@ pub struct SendMessageRequest {
     #[serde(default)]
     pub override_permission_mode: Option<String>,
     #[serde(default)]
-    pub attachments: Option<Vec<AttachmentRef>>,
+    pub attachments: Option<Vec<String>>,
     #[serde(default)]
     pub skills: Option<Vec<MessageSkillInput>>,
 }
@@ -726,7 +670,7 @@ pub struct InterruptTabRequest {
     #[serde(default)]
     pub override_permission_mode: Option<String>,
     #[serde(default)]
-    pub attachments: Option<Vec<AttachmentRef>>,
+    pub attachments: Option<Vec<String>>,
     #[serde(default)]
     pub skills: Option<Vec<MessageSkillInput>>,
 }
@@ -881,7 +825,7 @@ pub struct DebugDumpsListResponse {
 pub struct DebugDumpUploadRequest {
     #[serde(default)]
     pub dump_id: Option<String>,
-    #[serde(default, deserialize_with = "de_opt_i64_lenient")]
+    #[serde(default)]
     pub created_at: Option<i64>,
     #[serde(default)]
     pub note: Option<String>,
@@ -921,7 +865,7 @@ pub struct AppCommandRequest {
     pub command: Option<String>,
     #[serde(default)]
     pub args: Option<Value>,
-    #[serde(default, deserialize_with = "de_opt_u64_lenient")]
+    #[serde(default)]
     pub timeout_ms: Option<u64>,
 }
 
@@ -1897,7 +1841,7 @@ mod contract_tests {
         assert_eq!(send_msg.override_permission_mode.as_deref(), Some("plan"));
         assert_eq!(
             send_msg.attachments,
-            Some(vec![AttachmentRef::Id("att_0123456789abcdef".to_string())])
+            Some(vec!["att_0123456789abcdef".to_string()])
         );
         assert_eq!(send_msg.skills, None);
 
@@ -1939,7 +1883,7 @@ mod contract_tests {
         );
         assert_eq!(
             interrupt.attachments,
-            Some(vec![AttachmentRef::Id("att_0123456789abcdef".to_string())])
+            Some(vec!["att_0123456789abcdef".to_string()])
         );
         assert_eq!(interrupt.skills, None);
 

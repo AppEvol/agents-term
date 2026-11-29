@@ -156,6 +156,7 @@ class AgentsTermRepositoryReconnectTest {
                 path = resolved,
                 parent = resolved.substringBeforeLast('/').ifBlank { "/" },
                 directories = emptyList(),
+                exists = false,
             )
         }
 
@@ -399,17 +400,12 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals("/home/ned/projects", withSubdirs.listing.path)
         assertFalse(withSubdirs.fellBackToHome)
 
-        // 2) Existing empty folder (verified via parent) stays without fallback
+        // 2) Existing empty folder stays without fallback
         val emptyExisting = resolveInitialDirectoryListing("/home/ned/projects/empty-repo", "/home/ned", ::fetch).getOrThrow()
         assertEquals("/home/ned/projects/empty-repo", emptyExisting.listing.path)
         assertFalse(emptyExisting.fellBackToHome)
 
-        // 3) Deleted folder on legacy daemon (empty listing & missing from parent) falls back to home
-        val deletedLegacy = resolveInitialDirectoryListing("/home/ned/projects/deleted-repo", "/home/ned", ::fetch).getOrThrow()
-        assertEquals("/home/ned", deletedLegacy.listing.path)
-        assertTrue(deletedLegacy.fellBackToHome)
-
-        // 4) Daemon returning explicit exists=false falls back to home
+        // 3) Daemon returning explicit exists=false falls back to home
         val deletedExplicit = resolveInitialDirectoryListing("/home/ned/.hidden-gone", "/home/ned") { p ->
             if (p == "/home/ned/.hidden-gone") {
                 Result.success(FsListResponse(path = p, parent = "/home/ned", directories = emptyList(), exists = false))

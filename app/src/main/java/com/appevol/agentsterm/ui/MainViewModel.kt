@@ -310,7 +310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _route.update { it.openConnect(preferSsh = preferSsh) }
     }
 
-    fun openDaemonUpdate() = daemonUpdateController.openOrStartUpdate { openConnectionSettings(preferSsh = true) }
+    fun openDaemonUpdate() = daemonUpdateController.startUpdateForCurrentDaemon()
 
     fun closeConnectionSettingsIfConfigured() {
         if (state.value.config.isValid) {

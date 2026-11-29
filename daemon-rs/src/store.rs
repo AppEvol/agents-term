@@ -341,9 +341,7 @@ impl StateStore {
                 let state_field = obj
                     .remove("state")
                     .and_then(|v| v.as_str().map(str::to_string));
-                let has_closed_at_key = obj.contains_key("closedAt");
-                let is_closed = state_field.as_deref() == Some("closed")
-                    || (state_field.is_none() && has_closed_at_key);
+                let is_closed = state_field.as_deref() == Some("closed");
 
                 let Ok(mut tab) = serde_json::from_value::<TabRecord>(Value::Object(obj)) else {
                     log_warn(&format!(

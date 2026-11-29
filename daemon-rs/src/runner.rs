@@ -1891,51 +1891,6 @@ impl AgentRunner {
         );
     }
 
-    fn prior_session_usage_for_tab(
-        &self,
-        tab: &TabRecord,
-        harness_kind: &str,
-        current_msg_id: &str,
-    ) -> Option<SessionUsageBaseline> {
-        if let Some(baseline) = tab.session_usage.clone() {
-            return Some(baseline);
-        }
-        let session_id = tab
-            .session_ref
-            .as_ref()
-            .filter(|s| s.kind == harness_kind && !s.value.is_empty())
-            .map(|s| s.value.clone())?;
-        // Migrate pre-existing resumed tabs created before `sessionUsage` was persisted:
-        // inspect previous assistant messages to recover the last cumulative totals.
-        let messages = self.store.get_messages(&tab.id);
-        let mut last_baseline: Option<SessionUsageBaseline> = None;
-        for msg in messages {
-            if msg.role != "assistant" || msg.id == current_msg_id {
-                continue;
-            }
-            let out = msg.usage.as_ref().and_then(|u| u.output_tokens);
-            if msg.status == "complete" && out.is_some() {
-                last_baseline = Some(SessionUsageBaseline {
-                    session_id: session_id.clone(),
-                    input_tokens: msg.usage.as_ref().and_then(|u| u.input_tokens),
-                    output_tokens: out,
-                    thinking_tokens: msg.usage.as_ref().and_then(|u| u.thinking_tokens),
-                    valid: true,
-                });
-            } else if msg.status != "complete" || !msg.tool_calls.is_empty() {
-                // An intervening real turn ended without reporting usage; invalidate any baseline.
-                last_baseline = Some(SessionUsageBaseline {
-                    session_id: session_id.clone(),
-                    input_tokens: last_baseline.as_ref().and_then(|b| b.input_tokens),
-                    output_tokens: last_baseline.as_ref().and_then(|b| b.output_tokens),
-                    thinking_tokens: last_baseline.as_ref().and_then(|b| b.thinking_tokens),
-                    valid: false,
-                });
-            }
-        }
-        last_baseline
-    }
-
     /// Runs one turn of a coding-agent harness: builds its command, spawns it, and feeds each
     /// output line to the harness's parser.
     fn run_harness_turn(
@@ -1959,9 +1914,7 @@ impl AgentRunner {
             );
             return;
         };
-        let current_msg_id = msg_arc.lock_recovered().id.clone();
-        let prior_session_usage =
-            self.prior_session_usage_for_tab(&tab, harness.kind(), &current_msg_id);
+        let prior_session_usage = tab.session_usage.clone();
         let system_prompt_dirty = self.system_prompt_dirty.lock_recovered().remove(&tab_id);
         let prepared = harness.prepare_turn(TurnRequest {
             system_prompt: effective_system_prompt(&tab),
@@ -2060,105 +2013,6 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
-    }
-
-    #[test]
-    fn infers_prior_session_usage_from_legacy_messages_and_invalidates_after_interruption() {
-        let env = ScratchRunner::new();
-        let tab = env
-            .store
-            .create_tab("codex", None, None, None, Some("gpt-test"), None, None)
-            .unwrap();
-        let tab_id = tab.id.clone();
-        let tab = env
-            .store
-            .update_tab(
-                &tab_id,
-                TabPatch {
-                    session_ref: Some(Some(AgentSessionRef {
-                        kind: "codex".to_string(),
-                        value: "thread-legacy".to_string(),
-                    })),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-
-        env.store.add_message(
-            &tab_id,
-            ChatMessage {
-                id: "m1".to_string(),
-                tab_id: tab_id.clone(),
-                role: "assistant".to_string(),
-                text: String::new(),
-                thinking: None,
-                tool_calls: Vec::new(),
-                segments: Vec::new(),
-                denied_actions: Vec::new(),
-                permission_mode: None,
-                status: "complete".to_string(),
-                error: None,
-                usage: Some(UsageStats {
-                    input_tokens: Some(5000),
-                    output_tokens: Some(700),
-                    thinking_tokens: Some(100),
-                    cost_usd: None,
-                    duration_ms: None,
-                }),
-                created_at: 1,
-                updated_at: 1,
-                attachments: Vec::new(),
-                skills: Vec::new(),
-                artifacts: Vec::new(),
-                exit_code: None,
-                model: None,
-            },
-        );
-        let inferred = env
-            .runner
-            .prior_session_usage_for_tab(&tab, "codex", "m_current")
-            .expect("inferred baseline");
-        assert_eq!(inferred.session_id, "thread-legacy");
-        assert_eq!(inferred.output_tokens, Some(700));
-        assert!(inferred.valid);
-
-        // A subsequent interrupted turn invalidates the inferred baseline.
-        env.store.add_message(
-            &tab_id,
-            ChatMessage {
-                id: "m2".to_string(),
-                tab_id: tab_id.clone(),
-                role: "assistant".to_string(),
-                text: String::new(),
-                thinking: None,
-                tool_calls: Vec::new(),
-                segments: Vec::new(),
-                denied_actions: Vec::new(),
-                permission_mode: None,
-                status: "interrupted".to_string(),
-                error: None,
-                usage: Some(UsageStats {
-                    input_tokens: None,
-                    output_tokens: None,
-                    thinking_tokens: None,
-                    cost_usd: None,
-                    duration_ms: Some(12000),
-                }),
-                created_at: 2,
-                updated_at: 2,
-                attachments: Vec::new(),
-                skills: Vec::new(),
-                artifacts: Vec::new(),
-                exit_code: None,
-                model: None,
-            },
-        );
-        let invalidated = env
-            .runner
-            .prior_session_usage_for_tab(&tab, "codex", "m_current")
-            .expect("invalidated baseline");
-        assert_eq!(invalidated.output_tokens, Some(700));
-        assert!(!invalidated.valid);
     }
 
     #[tokio::test]

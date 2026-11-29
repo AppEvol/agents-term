@@ -123,7 +123,7 @@ class DaemonSelfUpdateTest {
         )
         assertEquals(DaemonCompatibilityStatus.BUILD_MISMATCH, pinnedMismatch.status)
         assertTrue(pinnedMismatch.isOutdated && pinnedMismatch.isBuildMismatch && !pinnedMismatch.isProtocolOutdated)
-        assertTrue(pinnedMismatch.supportsSelfUpdate && pinnedMismatch.rollbackAvailable)
+        assertTrue(pinnedMismatch.rollbackAvailable)
         assertEquals("ccccccc", pinnedMismatch.shortPreviousBuildHash)
         assertEquals("watchdog timeout", pinnedMismatch.lastAutoRollbackError)
         assertEquals("v0.3.350-1234567", pinnedMismatch.targetUpdateVersion)

@@ -4,9 +4,9 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::harnesses::turn::{
-    cumulative_delta, denied_from, json_flag_present, session_ref_value, tool_output_text,
-    truncate_chars, union_interval_ms, value_as_u64, GenerationSample, PreparedTurn,
-    SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    denied_from, json_flag_present, tool_output_text, truncate_chars, value_as_u64,
+    GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
+    MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
 use crate::util::{
@@ -23,7 +23,6 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         system_prompt,
         system_prompt_dirty,
         attachments_dir,
-        prior_session_usage,
         ..
     } = req;
 
@@ -69,18 +68,13 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
 
     let parser = AgyTurn {
         session_ref: session,
-        is_resume,
-        prior_session_usage,
-        started_at: now_ms(),
         step_usages: BTreeMap::new(),
         synthetic_step_seq: 0,
-        result_usage: None,
         saw_text: false,
         text_step: None,
         think_step: None,
         denied: Vec::new(),
         tool_starts: HashMap::new(),
-        tool_intervals: Vec::new(),
         breaks: BlockBreaks::default(),
     };
     PreparedTurn {
@@ -101,18 +95,13 @@ struct AgyStepUsage {
 
 struct AgyTurn {
     session_ref: Option<AgentSessionRef>,
-    is_resume: bool,
-    prior_session_usage: Option<SessionUsageBaseline>,
-    started_at: i64,
     step_usages: BTreeMap<String, AgyStepUsage>,
     synthetic_step_seq: u64,
-    result_usage: Option<AgyStepUsage>,
     saw_text: bool,
     text_step: Option<Value>,
     think_step: Option<Value>,
     denied: Vec<DeniedAction>,
     tool_starts: HashMap<String, i64>,
-    tool_intervals: Vec<(i64, i64)>,
     breaks: BlockBreaks,
 }
 
@@ -402,11 +391,6 @@ impl TurnParser for AgyTurn {
                             .and_then(is_finite_number)
                             .map(|d| (d * 1000.0).round() as i64);
                         let tracked_start = self.tool_starts.remove(&tool_id);
-                        if let Some(s) = tracked_start {
-                            self.tool_intervals.push((s, end));
-                        } else if let Some(ms) = reported_ms.filter(|&m| m > 0) {
-                            self.tool_intervals.push((end.saturating_sub(ms), end));
-                        }
                         let dur = reported_ms.or_else(|| tracked_start.map(|s| end - s));
                         if is_denied {
                             self.denied.push(DeniedAction {
@@ -493,14 +477,6 @@ impl TurnParser for AgyTurn {
                         };
                         m.error = Some(msg_err);
                     }
-                }
-                if let Some(u) = parse_agy_usage(
-                    res.get("usage"),
-                    res.get("duration_seconds"),
-                    res.get("duration_ms"),
-                    res.get("total_cost_usd"),
-                ) {
-                    self.result_usage = Some(u);
                 }
                 if let Some(denials) = res.get("permission_denials").and_then(Value::as_array) {
                     for d in denials {
@@ -669,10 +645,7 @@ impl TurnParser for AgyTurn {
                 let is_err =
                     json_flag_present(b.get("is_error")) || json_flag_present(b.get("error"));
                 let end = now_ms();
-                let dur = self.tool_starts.remove(&tool_id).map(|s| {
-                    self.tool_intervals.push((s, end));
-                    end - s
-                });
+                let dur = self.tool_starts.remove(&tool_id).map(|s| end - s);
                 let name = existing
                     .as_ref()
                     .map(|e| e.name.clone())
@@ -709,14 +682,6 @@ impl TurnParser for AgyTurn {
                     sink.message().error = Some(res_val.to_string());
                 }
             }
-            if let Some(u) = parse_agy_usage(
-                obj.get("usage"),
-                obj.get("duration_seconds"),
-                obj.get("duration_ms"),
-                obj.get("total_cost_usd"),
-            ) {
-                self.result_usage = Some(u);
-            }
             if let Some(denials) = obj.get("permission_denials").and_then(Value::as_array) {
                 for d in denials {
                     if let Some(dobj) = d.as_object() {
@@ -742,20 +707,9 @@ impl TurnParser for AgyTurn {
         }
     }
 
-    fn finish(mut self: Box<Self>) -> TurnOutcome {
-        let finished_at = now_ms();
-        for (_, start) in self.tool_starts.drain() {
-            self.tool_intervals.push((start, finished_at));
-        }
-
-        let session_id = session_ref_value(self.session_ref.as_ref());
-        let matching_prior = self
-            .prior_session_usage
-            .as_ref()
-            .filter(|b| Some(b.session_id.as_str()) == session_id.as_deref());
-
-        let (usage, throughput, session_usage) = if !self.step_usages.is_empty() {
-            // Real `agy` CLI emits exact per-LLM-call usage and duration_seconds on each
+    fn finish(self: Box<Self>) -> TurnOutcome {
+        let (usage, throughput) = if !self.step_usages.is_empty() {
+            // `agy` CLI emits exact per-LLM-call usage and duration_seconds on each
             // `agent_response` step, excluding tool calls and prior turns in the conversation.
             let turn_in = sum_opt_u64(self.step_usages.values().map(|s| s.input_tokens));
             let turn_out = sum_opt_u64(self.step_usages.values().map(|s| s.output_tokens));
@@ -783,80 +737,9 @@ impl TurnParser for AgyTurn {
                 cost_usd: turn_cost,
                 duration_ms: None,
             });
-            let updated_baseline = session_id.and_then(|sid| {
-                self.result_usage.as_ref().map(|raw| SessionUsageBaseline {
-                    session_id: sid,
-                    input_tokens: raw.input_tokens,
-                    output_tokens: raw.output_tokens,
-                    thinking_tokens: raw.thinking_tokens,
-                    valid: true,
-                })
-            });
-            (usage, throughput, updated_baseline)
-        } else if let Some(raw) = self.result_usage {
-            // Fallback for older/fake `agy` output that only emits a final `result` event.
-            let turn_in = cumulative_delta(
-                raw.input_tokens,
-                matching_prior.and_then(|p| p.input_tokens),
-            );
-            let turn_out = cumulative_delta(
-                raw.output_tokens,
-                matching_prior.and_then(|p| p.output_tokens),
-            );
-            let turn_think = cumulative_delta(
-                raw.thinking_tokens,
-                matching_prior.and_then(|p| p.thinking_tokens),
-            );
-            let baseline_clean = match matching_prior {
-                Some(p) => p.valid,
-                None => !self.is_resume,
-            };
-            let turn_dur_ms = if self.is_resume {
-                None
-            } else {
-                raw.duration_ms
-            };
-            let usage = Some(UsageStats {
-                input_tokens: turn_in,
-                output_tokens: turn_out,
-                thinking_tokens: turn_think,
-                cost_usd: raw.cost_usd,
-                duration_ms: turn_dur_ms.map(|d| d as i64),
-            });
-            let throughput = if baseline_clean {
-                turn_out
-                    .filter(|&tokens| tokens > 0)
-                    .and_then(|output_tokens| {
-                        let wall_ms = (finished_at - self.started_at).max(0) as u64;
-                        let base_ms = turn_dur_ms.unwrap_or(wall_ms);
-                        let tool_ms =
-                            union_interval_ms(&self.tool_intervals, self.started_at, finished_at);
-                        let active_ms = base_ms.saturating_sub(tool_ms);
-                        (active_ms > 0).then_some(GenerationSample {
-                            output_tokens,
-                            duration_ms: active_ms,
-                        })
-                    })
-            } else {
-                None
-            };
-            let updated_baseline = session_id.map(|sid| SessionUsageBaseline {
-                session_id: sid,
-                input_tokens: raw.input_tokens,
-                output_tokens: raw.output_tokens,
-                thinking_tokens: raw.thinking_tokens,
-                valid: true,
-            });
-            (usage, throughput, updated_baseline)
+            (usage, throughput)
         } else {
-            let invalidated = session_id.map(|sid| SessionUsageBaseline {
-                session_id: sid,
-                input_tokens: matching_prior.and_then(|p| p.input_tokens),
-                output_tokens: matching_prior.and_then(|p| p.output_tokens),
-                thinking_tokens: matching_prior.and_then(|p| p.thinking_tokens),
-                valid: false,
-            });
-            (None, None, invalidated)
+            (None, None)
         };
 
         TurnOutcome {
@@ -864,7 +747,7 @@ impl TurnParser for AgyTurn {
             usage,
             denied: self.denied,
             throughput,
-            session_usage,
+            session_usage: None,
         }
     }
 }
@@ -959,33 +842,6 @@ mod tests {
                 duration_ms: 6000,
             })
         );
-        let baseline = outcome.session_usage.expect("baseline");
-        assert_eq!(baseline.output_tokens, Some(15_500));
-        assert!(baseline.valid);
-    }
-
-    #[test]
-    fn fallback_result_only_subtracts_prior_session_baseline() {
-        let env = TestTurnEnv::new("agy");
-        let tab = test_tab(None, Some(("agy", "conv-1")));
-        let mut req = test_request(tab, "full-access", false);
-        req.prior_session_usage = Some(SessionUsageBaseline {
-            session_id: "conv-1".to_string(),
-            input_tokens: Some(1000),
-            output_tokens: Some(200),
-            thinking_tokens: Some(50),
-            valid: true,
-        });
-        let mut turn = prepare_turn(req);
-        turn.parser.handle_line(
-            r#"{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"ok","duration_seconds":500.0,"usage":{"input_tokens":1400,"output_tokens":260,"thinking_tokens":80}}}"#,
-            &env.sink,
-        );
-        let outcome = turn.parser.finish();
-        let usage = outcome.usage.expect("usage");
-        assert_eq!(usage.input_tokens, Some(400));
-        assert_eq!(usage.output_tokens, Some(60));
-        assert_eq!(usage.thinking_tokens, Some(30));
-        assert_eq!(usage.duration_ms, None);
+        assert_eq!(outcome.session_usage, None);
     }
 }

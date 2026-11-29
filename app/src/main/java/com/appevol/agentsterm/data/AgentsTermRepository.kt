@@ -162,7 +162,7 @@ fun reduceWorkspaceEvent(
             val nextSelected = validCurrent ?: validPreferred ?: validServerActive ?: incomingTabs.firstOrNull()?.id
             val nextServer = event.server ?: state.serverInfo
             val nextUpdateStatus = when {
-                nextServer?.supportsSelfUpdate != true -> null
+                nextServer == null -> null
                 state.daemonUpdateStatus?.isRestarting == true -> null
                 else -> state.daemonUpdateStatus
             }
@@ -387,9 +387,6 @@ data class ResolvedDirectoryListing(
 /**
  * Loads the preferred initial folder for a new agent tab, falling back to the VM user's home
  * directory when the preferred folder has been deleted or is no longer a valid directory.
- *
- * Works with both daemons that expose `exists: false` / HTTP errors and older daemons that return
- * HTTP 200 with an empty directory list for missing paths (verified via the parent directory).
  */
 suspend fun resolveInitialDirectoryListing(
     preferredPath: String?,
@@ -429,32 +426,8 @@ suspend fun resolveInitialDirectoryListing(
         return Result.success(ResolvedDirectoryListing(listing, fellBackToHome = false))
     }
 
-    when (listing.exists) {
-        false -> return loadHomeFallback()
-        true -> return Result.success(ResolvedDirectoryListing(listing, fellBackToHome = false))
-        null -> Unit
-    }
-
-    if (listing.directories.isNotEmpty() || listing.parent == null) {
-        return Result.success(ResolvedDirectoryListing(listing, fellBackToHome = false))
-    }
-
-    val baseName = resolvedPath.substringAfterLast('/')
-    if (baseName.isEmpty() || baseName.startsWith(".")) {
-        // Daemons omit hidden entries from parent directory listings, so do not falsely treat
-        // a hidden directory as deleted when the daemon does not report `exists`.
-        return Result.success(ResolvedDirectoryListing(listing, fellBackToHome = false))
-    }
-
-    val parentResult = listDirectories(listing.parent)
-    if (parentResult.isSuccess) {
-        val parentListing = parentResult.getOrThrow()
-        val existsInParent = parentListing.directories.any { entry ->
-            normalizeFsPath(entry.path) == resolvedPath || entry.name == baseName
-        }
-        if (!existsInParent) {
-            return loadHomeFallback()
-        }
+    if (listing.exists == false) {
+        return loadHomeFallback()
     }
 
     return Result.success(ResolvedDirectoryListing(listing, fellBackToHome = false))

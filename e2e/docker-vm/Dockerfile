@@ -3,7 +3,6 @@
 #
 # Available targets (`docker build --target <name>`):
 #   vm-ubuntu-2404     Ubuntu 24.04 LTS (dash, curl, cron, zero git/python3)
-#   vm-minimal         Alias for vm-ubuntu-2404 (used by Android Emulator E2E)
 #   vm-ubuntu-2204     Ubuntu 22.04 LTS (dash, curl, cron, zero git/python3)
 #   vm-debian-12       Debian 12 Bookworm (dash, wget-only/no curl, cron, zero git/python3)
 #   vm-almalinux-9     AlmaLinux 9 / RHEL 9 compatible (bash, curl, cronie, zero git)
@@ -62,9 +61,6 @@ RUN chmod 755 \
 
 EXPOSE 22 17591
 ENTRYPOINT ["/usr/local/bin/vm-entrypoint.sh"]
-
-# Backward-compatible alias used by Android Emulator E2E and existing docs.
-FROM vm-ubuntu-2404 AS vm-minimal
 
 # ---------------------------------------------------------------------------
 # 2. Ubuntu 22.04 LTS (zero git, zero python3, curl + dash + Vixie cron)
