@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui
 
+import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.AgentsTermApiClient
 import com.appevol.agentsterm.data.AgentsTermRepository
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -40,6 +41,7 @@ data class DaemonUpdateUiState(
     val sshRollback: SshRollbackUiState = SshRollbackUiState(),
 )
 
+@Immutable
 data class DaemonUpdateActions(
     val onStartSelfUpdate: () -> Unit = {},
     val onRestartNow: () -> Unit = {},

@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -162,6 +163,31 @@ private fun TailscaleStatusHint(status: TailscaleStatus) {
     }
 }
 
+@Immutable
+data class ConnectScreenState(
+    val initialConfig: ConnectionConfig,
+    val sshProfile: SshProfile = SshProfile(),
+    val bootstrapState: BootstrapUiState = BootstrapUiState(),
+    val pendingPairing: ConnectionConfig? = null,
+    val pendingSshAutofill: SshSetupAutofill? = null,
+    val isTesting: Boolean = false,
+    val errorMessage: String? = null,
+    val canCancel: Boolean = false,
+    val preferSshMode: Boolean = false,
+)
+
+@Immutable
+data class ConnectScreenActions(
+    val onCancel: () -> Unit = {},
+    val onConnect: (ConnectionConfig) -> Unit = {},
+    val onStartSshBootstrap: (SshBootstrapConfig) -> Unit = {},
+    val onCancelSshBootstrap: () -> Unit = {},
+    val onTrustNewHostKeyAndRetry: (SshBootstrapConfig) -> Unit = {},
+    val onConsumedPendingPairing: () -> Unit = {},
+    val onConsumedPendingSshAutofill: () -> Unit = {},
+    val onOpenAppSettings: () -> Unit = {},
+)
+
 private enum class ConnectMode {
     SSH_BOOTSTRAP,
     DIRECT_URI,
@@ -170,27 +196,22 @@ private enum class ConnectMode {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectScreen(
-    initialConfig: ConnectionConfig,
-    sshProfile: SshProfile,
-    bootstrapState: BootstrapUiState,
-    pendingPairing: ConnectionConfig?,
-    pendingSshAutofill: SshSetupAutofill? = null,
-    isTesting: Boolean,
-    errorMessage: String?,
-    canCancel: Boolean,
-    onCancel: () -> Unit,
-    onConnect: (ConnectionConfig) -> Unit,
-    onStartSshBootstrap: (SshBootstrapConfig) -> Unit,
-    onCancelSshBootstrap: () -> Unit,
-    onTrustNewHostKeyAndRetry: (SshBootstrapConfig) -> Unit,
-    onConsumedPendingPairing: () -> Unit,
-    onConsumedPendingSshAutofill: () -> Unit = {},
-    onOpenAppSettings: () -> Unit = {},
-    preferSshMode: Boolean = false,
+    state: ConnectScreenState,
+    actions: ConnectScreenActions = ConnectScreenActions(),
     tailscaleStatus: TailscaleStatus? = rememberTailscaleStatus(),
 ) {
+    val initialConfig = state.initialConfig
+    val sshProfile = state.sshProfile
+    val bootstrapState = state.bootstrapState
+    val pendingPairing = state.pendingPairing
+    val pendingSshAutofill = state.pendingSshAutofill
+    val isTesting = state.isTesting
+    val errorMessage = state.errorMessage
+    val canCancel = state.canCancel
+    val preferSshMode = state.preferSshMode
+
     if (canCancel) {
-        BackHandler(onBack = onCancel)
+        BackHandler(onBack = actions.onCancel)
     }
 
     // Keep the screen awake during SSH bootstrap so Android does not suspend the SSH socket.
@@ -268,7 +289,7 @@ fun ConnectScreen(
             host = pendingPairing.host
             portText = pendingPairing.port.toString()
             token = pendingPairing.token
-            onConsumedPendingPairing()
+            actions.onConsumedPendingPairing()
         }
     }
 
@@ -276,7 +297,7 @@ fun ConnectScreen(
         if (pendingSshAutofill != null) {
             applySshAutofill(pendingSshAutofill)
             sshAutofillFeedback = sshPasteSuccessMsg
-            onConsumedPendingSshAutofill()
+            actions.onConsumedPendingSshAutofill()
         }
     }
 
@@ -304,7 +325,7 @@ fun ConnectScreen(
                     navigationIcon = {
                         if (canCancel) {
                             TitleBarIconButton(
-                                onClick = onCancel,
+                                onClick = actions.onCancel,
                                 modifier = Modifier.testTag("connect_back_button"),
                             ) {
                                 Icon(
@@ -322,7 +343,7 @@ fun ConnectScreen(
                     },
                     actions = {
                         TitleBarIconButton(
-                            onClick = onOpenAppSettings,
+                            onClick = actions.onOpenAppSettings,
                             modifier = Modifier.testTag("connect_settings_button"),
                         ) {
                             Icon(
@@ -770,7 +791,7 @@ fun ConnectScreen(
                         BootstrapConsoleCard(
                             state = bootstrapState,
                             onTrustNewKeyAndRetry = {
-                                onTrustNewHostKeyAndRetry(buildSshConfig())
+                                actions.onTrustNewHostKeyAndRetry(buildSshConfig())
                             },
                         )
                     }
@@ -778,7 +799,7 @@ fun ConnectScreen(
                     // Primary SSH Bootstrap CTA / Cancel button
                     if (bootstrapState.isRunning) {
                         ThemedOutlinedButton(
-                            onClick = onCancelSshBootstrap,
+                            onClick = actions.onCancelSshBootstrap,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTheme.colors.danger),
                             border = BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.6f)),
                             modifier = Modifier
@@ -804,7 +825,7 @@ fun ConnectScreen(
                         ThemedButton(
                             onClick = {
                                 autofillManager?.commit()
-                                onStartSshBootstrap(candidateConfig)
+                                actions.onStartSshBootstrap(candidateConfig)
                             },
                             enabled = candidateConfig.isValid && authReady,
                             modifier = Modifier
@@ -990,7 +1011,7 @@ fun ConnectScreen(
                         onClick = {
                             autofillManager?.commit()
                             val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7501
-                            onConnect(
+                            actions.onConnect(
                                 ConnectionConfig(
                                     host = host.trim(),
                                     port = port,

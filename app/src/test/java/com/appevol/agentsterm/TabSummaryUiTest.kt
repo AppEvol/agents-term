@@ -21,8 +21,10 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.ui.TabSidebarBody
-import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceActions
+import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
+import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -93,58 +95,41 @@ class TabSummaryUiTest {
                 state = state.toChromeState(),
                 activeMessages = state.activeMessages,
                 isExpanded = false,
-                debugSharingEnabled = false,
                 snackbarHostState = remember { SnackbarHostState() },
-                showOverflowMenu = false,
-                onToggleOverflow = {},
-                onOpenDrawer = {},
-                onNewTab = {},
-                onQuickDebugDump = {},
-                onSelectTab = { tappedId ->
-                    if (tappedId == selectedId) {
-                        if (isVisibleFor(tappedId)) {
+                uiState = WorkspaceChromeUiState(
+                    showTaskSummary = summaryTabId == selectedId,
+                    showTaskSummaryWhenEmpty = allowEmpty,
+                ),
+                actions = WorkspaceActions(
+                    onSelectTab = { tappedId ->
+                        if (tappedId == selectedId) {
+                            if (isVisibleFor(tappedId)) {
+                                summaryTabId = null
+                                allowEmpty = false
+                            } else {
+                                summaryTabId = tappedId
+                                allowEmpty = true
+                            }
+                        } else {
+                            selectedId = tappedId
+                            summaryTabId = tappedId
+                            allowEmpty = false
+                        }
+                    },
+                    onToggleTaskSummary = {
+                        if (isVisibleFor(selectedId)) {
                             summaryTabId = null
                             allowEmpty = false
                         } else {
-                            summaryTabId = tappedId
+                            summaryTabId = selectedId
                             allowEmpty = true
                         }
-                    } else {
-                        selectedId = tappedId
-                        summaryTabId = tappedId
-                        allowEmpty = false
-                    }
-                },
-                showTaskSummary = summaryTabId == selectedId,
-                showTaskSummaryWhenEmpty = allowEmpty,
-                onToggleTaskSummary = {
-                    if (isVisibleFor(selectedId)) {
+                    },
+                    onDismissTaskSummary = {
                         summaryTabId = null
                         allowEmpty = false
-                    } else {
-                        summaryTabId = selectedId
-                        allowEmpty = true
-                    }
-                },
-                onDismissTaskSummary = {
-                    summaryTabId = null
-                    allowEmpty = false
-                },
-                onRenameTab = {},
-                onChangePermission = {},
-                onChangeSystemPrompt = {},
-                onChangeModel = {},
-                onToggleTaskDone = { _, _ -> },
-                defaultSystemPrompt = "",
-                onDeleteTab = {},
-                onOpenSettings = {},
-                onOpenAppSettings = {},
-                onReconnect = {},
-                onSendMessage = {},
-                onInterrupt = {},
-                onForceInterrupt = {},
-                onRemoveQueuedMessage = {},
-                onRetryFullAccess = {},
+                    },
+                ),
             )
         }
     }

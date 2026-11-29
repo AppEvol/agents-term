@@ -23,8 +23,10 @@ import com.appevol.agentsterm.data.appReleaseInfoFromTag
 import com.appevol.agentsterm.ui.AppUpdateDialog
 import com.appevol.agentsterm.ui.AppUpdateUiState
 import com.appevol.agentsterm.ui.SettingsScreen
-import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceActions
+import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
+import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -72,37 +74,21 @@ class AppUpdateUiTest {
                 WorkspaceScaffold(
                     state = connectedState,
                     isExpanded = false,
-                    debugSharingEnabled = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    showOverflowMenu = showOverflow,
-                    onToggleOverflow = { showOverflow = it },
-                    appUpdateState = AppUpdateUiState(
-                        currentVersionLabel = "v0.3.450-1111111",
-                        isLocalDevBuild = false,
-                        latestRelease = sampleRelease,
-                        updateAvailable = true,
-                        badgeDismissed = false,
+                    uiState = WorkspaceChromeUiState(
+                        showOverflowMenu = showOverflow,
+                        appUpdateState = AppUpdateUiState(
+                            currentVersionLabel = "v0.3.450-1111111",
+                            isLocalDevBuild = false,
+                            latestRelease = sampleRelease,
+                            updateAvailable = true,
+                            badgeDismissed = false,
+                        ),
                     ),
-                    onOpenAppUpdate = { openedUpdateDialog = true },
-                    onOpenDrawer = {},
-                    onNewTab = {},
-                    onQuickDebugDump = {},
-                    onSelectTab = {},
-                    onRenameTab = {},
-                    onChangePermission = {},
-                    onChangeSystemPrompt = {},
-                    onChangeModel = {},
-                    onToggleTaskDone = { _, _ -> },
-                    defaultSystemPrompt = "",
-                    onDeleteTab = {},
-                    onOpenSettings = {},
-                    onOpenAppSettings = {},
-                    onReconnect = {},
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = {},
-                    onRemoveQueuedMessage = {},
-                    onRetryFullAccess = {},
+                    actions = WorkspaceActions(
+                        onToggleOverflow = { showOverflow = it },
+                        onOpenAppUpdate = { openedUpdateDialog = true },
+                    ),
                 )
             }
         }
@@ -124,36 +110,20 @@ class AppUpdateUiTest {
                 WorkspaceScaffold(
                     state = connectedState,
                     isExpanded = false,
-                    debugSharingEnabled = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    showOverflowMenu = showOverflow,
-                    onToggleOverflow = { showOverflow = it },
-                    appUpdateState = AppUpdateUiState(
-                        currentVersionLabel = "v0.3.450-1111111",
-                        isLocalDevBuild = false,
-                        latestRelease = sampleRelease,
-                        updateAvailable = true,
-                        badgeDismissed = true,
+                    uiState = WorkspaceChromeUiState(
+                        showOverflowMenu = showOverflow,
+                        appUpdateState = AppUpdateUiState(
+                            currentVersionLabel = "v0.3.450-1111111",
+                            isLocalDevBuild = false,
+                            latestRelease = sampleRelease,
+                            updateAvailable = true,
+                            badgeDismissed = true,
+                        ),
                     ),
-                    onOpenDrawer = {},
-                    onNewTab = {},
-                    onQuickDebugDump = {},
-                    onSelectTab = {},
-                    onRenameTab = {},
-                    onChangePermission = {},
-                    onChangeSystemPrompt = {},
-                    onChangeModel = {},
-                    onToggleTaskDone = { _, _ -> },
-                    defaultSystemPrompt = "",
-                    onDeleteTab = {},
-                    onOpenSettings = {},
-                    onOpenAppSettings = {},
-                    onReconnect = {},
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = {},
-                    onRemoveQueuedMessage = {},
-                    onRetryFullAccess = {},
+                    actions = WorkspaceActions(
+                        onToggleOverflow = { showOverflow = it },
+                    ),
                 )
             }
         }
@@ -174,35 +144,19 @@ class AppUpdateUiTest {
                 WorkspaceScaffold(
                     state = connectedState,
                     isExpanded = false,
-                    debugSharingEnabled = false,
                     snackbarHostState = remember { SnackbarHostState() },
-                    showOverflowMenu = showOverflow,
-                    onToggleOverflow = { showOverflow = it },
-                    appUpdateState = AppUpdateUiState(
-                        currentVersionLabel = "v0.3.457-cc4da24",
-                        isLocalDevBuild = false,
-                        latestRelease = sampleRelease,
-                        updateAvailable = false,
+                    uiState = WorkspaceChromeUiState(
+                        showOverflowMenu = showOverflow,
+                        appUpdateState = AppUpdateUiState(
+                            currentVersionLabel = "v0.3.457-cc4da24",
+                            isLocalDevBuild = false,
+                            latestRelease = sampleRelease,
+                            updateAvailable = false,
+                        ),
                     ),
-                    onOpenDrawer = {},
-                    onNewTab = {},
-                    onQuickDebugDump = {},
-                    onSelectTab = {},
-                    onRenameTab = {},
-                    onChangePermission = {},
-                    onChangeSystemPrompt = {},
-                    onChangeModel = {},
-                    onToggleTaskDone = { _, _ -> },
-                    defaultSystemPrompt = "",
-                    onDeleteTab = {},
-                    onOpenSettings = {},
-                    onOpenAppSettings = {},
-                    onReconnect = {},
-                    onSendMessage = {},
-                    onInterrupt = {},
-                    onForceInterrupt = {},
-                    onRemoveQueuedMessage = {},
-                    onRetryFullAccess = {},
+                    actions = WorkspaceActions(
+                        onToggleOverflow = { showOverflow = it },
+                    ),
                 )
             }
         }

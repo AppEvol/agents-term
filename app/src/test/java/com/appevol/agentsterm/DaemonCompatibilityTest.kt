@@ -37,8 +37,9 @@ import com.appevol.agentsterm.data.isUnknownEndpointResponse
 import com.appevol.agentsterm.ui.AgentUsageController
 import com.appevol.agentsterm.ui.ModelPickerSheetContent
 import com.appevol.agentsterm.ui.SettingsScreen
-import com.appevol.agentsterm.ui.WorkspaceScaffold
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.workspace.WorkspaceActions
+import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -346,30 +347,8 @@ class DaemonCompatibilityTest {
         WorkspaceScaffold(
             state = state,
             isExpanded = false,
-            debugSharingEnabled = false,
             snackbarHostState = remember { SnackbarHostState() },
-            showOverflowMenu = false,
-            onToggleOverflow = {},
-            onOpenDrawer = {},
-            onNewTab = {},
-            onQuickDebugDump = {},
-            onSelectTab = {},
-            onRenameTab = {},
-            onChangePermission = {},
-            onChangeSystemPrompt = {},
-            onChangeModel = {},
-            onToggleTaskDone = { _, _ -> },
-            defaultSystemPrompt = "",
-            onDeleteTab = {},
-            onOpenSettings = {},
-            onUpdateDaemon = onUpdateDaemon,
-            onOpenAppSettings = {},
-            onReconnect = {},
-            onSendMessage = {},
-            onInterrupt = {},
-            onForceInterrupt = {},
-            onRemoveQueuedMessage = {},
-            onRetryFullAccess = {},
+            actions = WorkspaceActions(onUpdateDaemon = onUpdateDaemon),
         )
     }
 }
