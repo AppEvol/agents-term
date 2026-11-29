@@ -1,0 +1,480 @@
+package com.appevol.agentsterm
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToString
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.appevol.agentsterm.data.AgentModelOption
+import com.appevol.agentsterm.data.AgentUsageItem
+import com.appevol.agentsterm.data.AgentUsageResponse
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.appWindowRoots
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
+
+@RunWith(AndroidJUnit4::class)
+class WorkspaceFeaturesE2ETest {
+
+    @get:Rule(order = 0)
+    val windowFocusDiagnostics = TestRule { base, _ ->
+        object : Statement() {
+            override fun evaluate() {
+                try {
+                    base.evaluate()
+                } catch (err: AssertionError) {
+                    if ("[window focus at failure]" in err.message.orEmpty()) throw err
+                    val focus = queryWindowFocusDiagnostics()
+                    throw AssertionError("${err.message}\n[window focus at failure] $focus", err)
+                }
+            }
+        }
+    }
+
+    @get:Rule(order = 1)
+    val composeRule = createEmptyComposeRule()
+
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var daemon: FakeAgentsTermDaemon? = null
+
+    @Before
+    fun setUp() {
+        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+        context.getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+    }
+
+    @After
+    fun tearDown() {
+        scenario?.close()
+        scenario = null
+        daemon?.close()
+        daemon = null
+    }
+
+    private fun shell(command: String): String {
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+    }
+
+    private fun queryWindowFocusDiagnostics(): String = runCatching {
+        val lines = sequenceOf("dumpsys window displays", "dumpsys window")
+            .map { shell(it) }
+            .map { output ->
+                output.lineSequence()
+                    .filter { "mCurrentFocus" in it || "mFocusedApp" in it || "mObscuringWindow" in it }
+                    .map { it.trim() }
+                    .distinct()
+                    .toList()
+            }
+            .firstOrNull { it.isNotEmpty() }
+            .orEmpty()
+        if (lines.isEmpty()) "(none found)" else lines.joinToString(" | ")
+    }.getOrElse { "unavailable: $it" }
+
+    private fun closeSoftKeyboard() {
+        scenario?.onActivity { activity ->
+            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            for (root in appWindowRoots(activity).asReversed()) {
+                val focused = root.findFocus()
+                val token = focused?.windowToken ?: root.windowToken
+                focused?.clearFocus()
+                WindowCompat.getInsetsController(activity.window, root)
+                    .hide(WindowInsetsCompat.Type.ime())
+                imm?.hideSoftInputFromWindow(token, 0)
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            var imeVisible = false
+            scenario?.onActivity { activity ->
+                imeVisible = appWindowRoots(activity).any { root ->
+                    ViewCompat.getRootWindowInsets(root)
+                        ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                }
+            }
+            !imeVisible
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun launchWithPairingUri(activeDaemon: FakeAgentsTermDaemon) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val deepLink = Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            setClass(context, MainActivity::class.java)
+        }
+        scenario = ActivityScenario.launch(deepLink)
+    }
+
+    private fun formatTimeoutDiagnostics(header: String): String {
+        val focus = queryWindowFocusDiagnostics()
+        val reqs = daemon?.recordedRequests?.joinToString("\n  ") ?: "(no daemon)"
+        val roots = runCatching { composeRule.onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE) }
+            .getOrElse { it.toString() }
+        return "$header\n" +
+            "[window focus at failure] $focus\n" +
+            "Daemon requests:\n  $reqs\n" +
+            "Compose roots:\n$roots"
+    }
+
+    private fun waitForCondition(
+        description: String,
+        timeoutMs: Long = 10_000L,
+        condition: () -> Boolean,
+    ) {
+        try {
+            composeRule.waitUntil(timeoutMillis = timeoutMs, condition = condition)
+        } catch (err: ComposeTimeoutException) {
+            throw AssertionError(formatTimeoutDiagnostics("Timed out waiting for $description."), err)
+        }
+    }
+
+    private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 10_000L) {
+        waitForCondition("text='$text' (substring=$substring)", timeoutMs) {
+            composeRule.onAllNodesWithText(text, substring = substring)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    }
+
+    private fun waitForTag(tag: String, timeoutMs: Long = 10_000L, useUnmergedTree: Boolean = false) {
+        waitForCondition("tag='$tag'", timeoutMs) {
+            composeRule.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    }
+
+    private fun waitForTagGone(tag: String, timeoutMs: Long = 10_000L, useUnmergedTree: Boolean = false) {
+        waitForCondition("tag='$tag' to disappear", timeoutMs) {
+            composeRule.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+                .fetchSemanticsNodes()
+                .isEmpty()
+        }
+    }
+
+    @Test
+    fun recentlyClosedTabsSearchAndReviveRestoresTranscriptEndToEnd() {
+        val now = System.currentTimeMillis()
+        val liveTab = TabRecord(
+            id = "tab_live",
+            title = "Active Debug Tab",
+            agent = "claude",
+            cwd = "/home/ci/projects/agents-term",
+            status = "idle",
+        )
+        val liveMsg = ChatMessage(
+            id = "m_live_1",
+            tabId = "tab_live",
+            role = "assistant",
+            text = "Transcript preserved after revive",
+            status = "complete",
+        )
+        val olderClosed = (1..5).map { idx ->
+            TabRecord(
+                id = "closed_$idx",
+                title = "Archived Worker $idx",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "idle",
+                closedAt = now - idx * 60_000L,
+            )
+        }
+        val activeDaemon = FakeAgentsTermDaemon(
+            initialTabs = listOf(liveTab),
+            initialMessages = mapOf("tab_live" to listOf(liveMsg)),
+            initialClosedTabs = olderClosed,
+        ).also {
+            it.start()
+            daemon = it
+        }
+
+        launchWithPairingUri(activeDaemon)
+        waitForText("Transcript preserved after revive")
+
+        // Close the active tab; the empty workspace offers Recently Closed Tabs.
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        composeRule.onNodeWithText("Close tab").performClick()
+        waitForTag("empty_recently_closed_button")
+
+        composeRule.onNodeWithTag("empty_recently_closed_button").performClick()
+        waitForTag("recently_closed_search_input")
+
+        // Search filters out non-matching tabs and locates the newly closed tab.
+        composeRule.onNodeWithTag("recently_closed_search_input").performTextReplacement("no-such-tab-xyz")
+        waitForTag("recently_closed_no_matches")
+
+        composeRule.onNodeWithTag("recently_closed_search_input").performTextReplacement("Active Debug")
+        waitForTag("closed_tab_tab_live")
+        assertTrue(composeRule.onAllNodesWithTag("closed_tab_closed_1").fetchSemanticsNodes().isEmpty())
+
+        // Revive the closed tab and confirm its transcript returns to the workspace.
+        closeSoftKeyboard()
+        composeRule.onNodeWithTag("revive_tab_tab_live").performSemanticsAction(SemanticsActions.OnClick)
+        waitForTagGone("recently_closed_search_input")
+        waitForText("Active Debug Tab")
+        waitForText("Transcript preserved after revive")
+        assertTrue(activeDaemon.hasTab("tab_live"))
+        assertFalse(activeDaemon.closedTabIds().contains("tab_live"))
+    }
+
+    @Test
+    fun permissionModeDialogUpdatesActiveTabModeEndToEnd() {
+        val tab = TabRecord(
+            id = "tab_perm",
+            title = "Claude · repo",
+            agent = "claude",
+            cwd = "/home/ci/projects",
+            permissionMode = "default",
+            status = "idle",
+        )
+        val activeDaemon = FakeAgentsTermDaemon(initialTabs = listOf(tab)).also {
+            it.start()
+            daemon = it
+        }
+
+        launchWithPairingUri(activeDaemon)
+        waitForTag("composer_input")
+
+        // Switch permission mode from default -> plan.
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        waitForText("Permission mode (default)")
+        composeRule.onNodeWithText("Permission mode (default)").performClick()
+        waitForText("Tool Permission Mode")
+        composeRule.onNodeWithText("Plan Only (read-only)").performClick()
+        waitForCondition("daemon permission mode to become plan") {
+            activeDaemon.tabPermissionMode("tab_perm") == "plan"
+        }
+
+        // Switch permission mode from plan -> full-access.
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        waitForText("Permission mode (plan)")
+        composeRule.onNodeWithText("Permission mode (plan)").performClick()
+        waitForText("Tool Permission Mode")
+        composeRule.onNodeWithText("Full Access (auto-approve tools)").performClick()
+        waitForCondition("daemon permission mode to become full-access") {
+            activeDaemon.tabPermissionMode("tab_perm") == "full-access"
+        }
+
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        waitForText("Permission mode (full-access)")
+        composeRule.onNodeWithText("Permission mode (full-access)").assertIsDisplayed()
+    }
+
+    @Test
+    fun themeSelectionInSettingsPersistsAcrossActivityRestart() {
+        val tab = TabRecord(
+            id = "tab_theme",
+            title = "Antigravity · theme",
+            agent = "agy",
+            cwd = "/home/ci/projects",
+            status = "idle",
+        )
+        val activeDaemon = FakeAgentsTermDaemon(initialTabs = listOf(tab)).also {
+            it.start()
+            daemon = it
+        }
+
+        launchWithPairingUri(activeDaemon)
+        waitForTag("overflow_menu_button")
+
+        // Open Settings, verify default XP Luna theme, then switch to Midnight.
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("menu_app_settings").performClick()
+        waitForTag("theme_option_xp_luna")
+        composeRule.onNodeWithTag("theme_option_xp_luna").assertIsSelected()
+
+        composeRule.onNodeWithTag("theme_option_midnight").performScrollTo().performClick()
+        composeRule.onNodeWithTag("theme_option_midnight").assertIsSelected()
+
+        // Cold-restart MainActivity and verify Midnight stays selected.
+        scenario?.close()
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        waitForTag("overflow_menu_button")
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("menu_app_settings").performClick()
+        waitForTag("theme_option_midnight")
+        composeRule.onNodeWithTag("theme_option_midnight").assertIsSelected()
+
+        // Switch to Daylight to verify another live theme update.
+        composeRule.onNodeWithTag("theme_option_daylight").performScrollTo().performClick()
+        composeRule.onNodeWithTag("theme_option_daylight").assertIsSelected()
+    }
+
+    @Test
+    fun backgroundTabCompletionShowsUnreadIndicatorsAndClearsOnSelect() {
+        val alpha = TabRecord(
+            id = "tab_alpha",
+            title = "Alpha Agent",
+            agent = "agy",
+            cwd = "/home/ci/projects",
+            status = "idle",
+        )
+        val beta = TabRecord(
+            id = "tab_beta",
+            title = "Beta Agent",
+            agent = "claude",
+            cwd = "/home/ci/projects",
+            status = "idle",
+        )
+        val alphaMsg = ChatMessage(
+            id = "m_alpha_1",
+            tabId = "tab_alpha",
+            role = "assistant",
+            text = "Hello from Alpha",
+            status = "complete",
+        )
+        val activeDaemon = FakeAgentsTermDaemon(
+            initialTabs = listOf(alpha, beta),
+            initialMessages = mapOf("tab_alpha" to listOf(alphaMsg)),
+        ).also {
+            it.start()
+            daemon = it
+        }
+
+        launchWithPairingUri(activeDaemon)
+        waitForText("Hello from Alpha")
+        assertTrue(
+            composeRule.onAllNodesWithTag("quick_tab_unread_tab_beta", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+
+        // Complete a reply on the non-active Beta tab and confirm unread indicators appear.
+        activeDaemon.completeBackgroundReply("tab_beta", "Background build finished cleanly.")
+        waitForTag("quick_tab_unread_tab_beta", useUnmergedTree = true)
+
+        composeRule.onNodeWithTag("open_drawer_button").performClick()
+        waitForTag("drawer_tab_unread_tab_beta", useUnmergedTree = true)
+
+        // Selecting Beta loads its transcript, sends mark-read, and clears its unread indicator.
+        composeRule.onNodeWithTag("drawer_tab_tab_beta").performClick()
+        waitForText("Background build finished cleanly.")
+        waitForCondition("tab_beta to be marked read") {
+            activeDaemon.markedReadTabIds.contains("tab_beta")
+        }
+        waitForTagGone("quick_tab_unread_tab_beta", useUnmergedTree = true)
+    }
+
+    private fun startModelUsageDaemon(): FakeAgentsTermDaemon {
+        val now = System.currentTimeMillis()
+        val tab = TabRecord(
+            id = "tab_usage",
+            title = "Claude · quota",
+            agent = "claude",
+            cwd = "/home/ci/projects",
+            status = "idle",
+        )
+        val extraClaudeModels = listOf(
+            AgentModelOption("claude-fast-4", "Fast 4", "Low-latency drafts"),
+            AgentModelOption("claude-balanced-4", "Balanced 4", "Everyday coding"),
+            AgentModelOption("claude-deep-4", "Deep 4", "Extended reasoning"),
+            AgentModelOption("claude-exp-preview", "Experimental Preview", "Next-gen preview"),
+        )
+        val claudeUsage = AgentUsageResponse(
+            agent = "claude",
+            fetchedAt = now,
+            plan = "Max",
+            items = listOf(
+                AgentUsageItem(
+                    id = "five_hour",
+                    label = "5-hour session",
+                    subtitle = "All models",
+                    remainingPercent = 76.0,
+                    resetsAtMs = now + 3_600_000L,
+                ),
+                AgentUsageItem(
+                    id = "weekly",
+                    label = "Weekly allowance",
+                    subtitle = "Opus & Sonnet",
+                    remainingPercent = 42.0,
+                    resetsAtMs = now + 86_400_000L,
+                ),
+            ),
+        )
+        return FakeAgentsTermDaemon(
+            initialTabs = listOf(tab),
+            extraModelsByAgent = mapOf("claude" to extraClaudeModels),
+            agentUsageByType = mapOf("claude" to claudeUsage),
+        ).also {
+            it.start()
+            daemon = it
+        }
+    }
+
+    @Test
+    fun modelPickerSearchAndUsagePanelDisplayAndRefreshQuotasEndToEnd() {
+        val activeDaemon = startModelUsageDaemon()
+
+        launchWithPairingUri(activeDaemon)
+        waitForTag("model_picker_chip")
+
+        // Open ModelPickerSheet and inspect live usage quotas.
+        composeRule.onNodeWithTag("model_picker_chip").performClick()
+        waitForTag("model_picker_usage_button")
+        composeRule.onNodeWithTag("model_picker_usage_button").performClick()
+
+        waitForTag("model_picker_usage_panel")
+        waitForText("MAX")
+        waitForTag("model_usage_row_five_hour")
+        waitForTag("model_usage_row_weekly")
+        waitForText("76% left")
+        waitForText("42% left")
+        assertEquals(1, activeDaemon.usageFetchCount.get())
+
+        // Re-tapping Usage refreshes quota data from the daemon.
+        composeRule.onNodeWithTag("model_picker_usage_button").performClick()
+        waitForCondition("usage refresh request") { activeDaemon.usageFetchCount.get() >= 2 }
+
+        // Search filters the 7-model list and selects the matched model.
+        waitForTag("model_picker_search_input")
+        composeRule.onNodeWithTag("model_picker_search_input").performScrollTo().performTextReplacement("Experimental")
+        waitForTag("model_option_claude-exp-preview")
+        assertTrue(composeRule.onAllNodesWithTag("model_option_claude-opus-5-5").fetchSemanticsNodes().isEmpty())
+
+        closeSoftKeyboard()
+        composeRule.onNodeWithTag("model_option_claude-exp-preview")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        waitForTagGone("model_picker_search_input")
+        waitForCondition("model to update to claude-exp-preview") {
+            activeDaemon.tabModel("tab_usage") == "claude-exp-preview"
+        }
+    }
+}

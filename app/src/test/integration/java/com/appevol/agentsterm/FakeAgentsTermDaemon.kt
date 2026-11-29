@@ -2,9 +2,12 @@ package com.appevol.agentsterm
 
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentModelsResponse
+import com.appevol.agentsterm.data.AgentUsageItem
+import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.AgentsTermMoshi
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DEFAULT_AGENT_SYSTEM_PROMPT
 import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
@@ -14,14 +17,18 @@ import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.EXPECTED_DAEMON_PROTOCOL_VERSION
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.MAX_CLOSED_TABS
+import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.QueueActionResponse
 import com.appevol.agentsterm.data.QueuedMessage
+import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
@@ -57,6 +64,10 @@ class FakeAgentsTermDaemon(
     val hostname: String = "ci-test-vm",
     initialTabs: List<TabRecord> = emptyList(),
     initialMessages: Map<String, List<ChatMessage>> = emptyMap(),
+    initialClosedTabs: List<TabRecord> = emptyList(),
+    initialClosedMessages: Map<String, List<ChatMessage>> = emptyMap(),
+    extraModelsByAgent: Map<String, List<AgentModelOption>> = emptyMap(),
+    private val agentUsageByType: Map<String, AgentUsageResponse> = emptyMap(),
     protocolVersion: Int? = EXPECTED_DAEMON_PROTOCOL_VERSION,
     initialBuildHash: String = BuildConfig.EXPECTED_DAEMON_BUILD_HASH,
     initialSelfUpdate: DaemonSelfUpdateInfo? = null,
@@ -68,7 +79,9 @@ class FakeAgentsTermDaemon(
     private val executor = Executors.newCachedThreadPool()
 
     private val tabs = initialTabs.toMutableList()
+    private val closedTabs = initialClosedTabs.toMutableList()
     private val messagesByTab = initialMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+    private val closedMessagesByTab = initialClosedMessages.mapValues { it.value.toMutableList() }.toMutableMap()
     private val activeSockets = CopyOnWriteArrayList<WebSocket>()
 
     val interruptedTabIds = CopyOnWriteArrayList<String>()
@@ -80,6 +93,7 @@ class FakeAgentsTermDaemon(
     val daemonUpdateCancelCount = AtomicInteger(0)
     val recordedDaemonRollbackRequests = CopyOnWriteArrayList<DaemonRollbackRequest>()
     val webSocketUpgradeCount = AtomicInteger(0)
+    val usageFetchCount = AtomicInteger(0)
 
     /** Raw text frames the app sent over the WebSocket (app_hello, app_state_response). */
     val receivedAppFrames = CopyOnWriteArrayList<String>()
@@ -161,7 +175,7 @@ class FakeAgentsTermDaemon(
                     AgentModelOption("claude-opus-5-5", "Opus 5.5", "For complex work and everyday tasks"),
                     AgentModelOption("claude-sonnet-5-5", "Sonnet 5.5", "Most efficient for simpler tasks"),
                     AgentModelOption("claude-haiku-5-5", "Haiku 5.5", "Fastest for quick answers"),
-                ),
+                ) + extraModelsByAgent["claude"].orEmpty(),
             ),
             AvailableAgentInfo(
                 type = "codex",
@@ -173,7 +187,7 @@ class FakeAgentsTermDaemon(
                 models = listOf(
                     AgentModelOption("gpt-6.2-sol", "GPT-6.2-Sol"),
                     AgentModelOption("gpt-6-astra", "GPT-6-Astra", isDefault = true),
-                ),
+                ) + extraModelsByAgent["codex"].orEmpty(),
             ),
             AvailableAgentInfo("shell", "Shell", "Persistent bash", "bash", true),
         ),
@@ -183,10 +197,46 @@ class FakeAgentsTermDaemon(
         tabs.firstOrNull { it.id == tabId }?.model
     }
 
+    fun tabPermissionMode(tabId: String): String? = synchronized(lock) {
+        tabs.firstOrNull { it.id == tabId }?.permissionMode
+    }
+
     fun hasTab(tabId: String): Boolean = synchronized(lock) { tabs.any { it.id == tabId } }
+
+    fun closedTabIds(): List<String> = synchronized(lock) { closedTabs.map { it.id } }
 
     fun tabSystemPrompt(tabId: String): String? = synchronized(lock) {
         tabs.firstOrNull { it.id == tabId }?.systemPrompt
+    }
+
+    /** Simulates a completed assistant turn on [tabId] while the user is viewing another tab. */
+    fun completeBackgroundReply(tabId: String, replyText: String) {
+        val now = System.currentTimeMillis()
+        val (updatedTab, replyMsg) = synchronized(lock) {
+            val idx = tabs.indexOfFirst { it.id == tabId }
+            check(idx >= 0) { "Tab $tabId not found" }
+            val msg = ChatMessage(
+                id = "msg_${msgCounter.incrementAndGet()}",
+                tabId = tabId,
+                role = "assistant",
+                text = replyText,
+                status = "complete",
+                createdAt = now,
+                updatedAt = now,
+            )
+            messagesByTab.getOrPut(tabId) { mutableListOf() }.add(msg)
+            val next = tabs[idx].copy(
+                status = "idle",
+                statusDetail = null,
+                unread = true,
+                lastMessagePreview = replyText,
+                updatedAt = now,
+            )
+            tabs[idx] = next
+            next to msg
+        }
+        broadcast(WsServerEnvelope(type = "message_created", tabId = tabId, message = replyMsg))
+        broadcast(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
     }
 
     private val fsListings = mutableMapOf(
@@ -301,6 +351,8 @@ class FakeAgentsTermDaemon(
             return jsonResponse(200, encodeAgentsTermJson(resp))
         }
 
+        handleAgentUsageRoute(method, path)?.let { return it }
+
         if (method == "GET" && path == "/api/fs") {
             val requestedPath = request.requestUrl?.queryParameter("path") ?: serverInfo.defaultCwd
             val listing = synchronized(lock) {
@@ -367,6 +419,8 @@ class FakeAgentsTermDaemon(
             return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(tab)))
         }
 
+        handleClosedTabsRoute(method, path)?.let { return it }
+
         val tabSubMatch = Regex("^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue)(?:/([^/]+))?)?$").matchEntire(path)
         if (tabSubMatch != null) {
             val tabId = tabSubMatch.groupValues[1]
@@ -428,6 +482,7 @@ class FakeAgentsTermDaemon(
                             type = "snapshot",
                             server = serverInfo,
                             tabs = tabs.toList(),
+                            closedTabs = closedTabs.toList(),
                             activeTabId = tabs.firstOrNull()?.id,
                             ts = System.currentTimeMillis(),
                         )
@@ -498,13 +553,102 @@ class FakeAgentsTermDaemon(
         return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(updated)))
     }
 
-    private fun handleDeleteTab(tabId: String): MockResponse {
-        synchronized(lock) {
-            tabs.removeAll { it.id == tabId }
-            messagesByTab.remove(tabId)
+    private fun handleAgentUsageRoute(method: String, path: String): MockResponse? {
+        val match = Regex("^/api/agents/([^/]+)/usage$").matchEntire(path) ?: return null
+        if (method != "GET") return jsonResponse(405, """{"error":"Method not allowed"}""")
+        val agentType = match.groupValues[1]
+        usageFetchCount.incrementAndGet()
+        val now = System.currentTimeMillis()
+        val resp = agentUsageByType[agentType] ?: AgentUsageResponse(
+            agent = agentType,
+            fetchedAt = now,
+            plan = "Pro",
+            items = listOf(
+                AgentUsageItem(
+                    id = "session",
+                    label = "5-hour session",
+                    subtitle = "All models",
+                    remainingPercent = 82.0,
+                    resetsAtMs = now + 7_200_000L,
+                ),
+            ),
+        )
+        return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleClosedTabsRoute(method: String, path: String): MockResponse? {
+        if (path == "/api/tabs/closed") {
+            if (method != "GET") return jsonResponse(405, """{"error":"Method not allowed"}""")
+            val resp = synchronized(lock) { ClosedTabsResponse(closedTabs = closedTabs.toList()) }
+            return jsonResponse(200, encodeAgentsTermJson(resp))
         }
-        broadcast(WsServerEnvelope(type = "tab_deleted", tabId = tabId))
-        return jsonResponse(200, """{"ok":true}""")
+        val reviveMatch = Regex("^/api/tabs/closed/([^/]+)/revive$").matchEntire(path) ?: return null
+        if (method != "POST") return jsonResponse(405, """{"error":"Method not allowed"}""")
+        return handleReviveClosedTab(reviveMatch.groupValues[1])
+    }
+
+    private fun handleReviveClosedTab(tabId: String): MockResponse {
+        val (revived, restoredMessages, remainingClosed) = synchronized(lock) {
+            if (tabs.size >= MAX_OPEN_TABS) {
+                return jsonResponse(409, """{"error":"Tab limit reached"}""")
+            }
+            val idx = closedTabs.indexOfFirst { it.id == tabId }
+            if (idx < 0) return jsonResponse(404, """{"error":"Closed tab not found"}""")
+            val archived = closedTabs.removeAt(idx)
+            val restored = archived.copy(
+                status = "idle",
+                statusDetail = null,
+                closedAt = null,
+                updatedAt = System.currentTimeMillis(),
+            )
+            val msgs = closedMessagesByTab.remove(tabId)?.toMutableList() ?: mutableListOf()
+            tabs.add(restored)
+            messagesByTab[tabId] = msgs
+            Triple(restored, msgs.toList(), closedTabs.toList())
+        }
+        broadcast(WsServerEnvelope(type = "tab_created", tab = revived, closedTabs = remainingClosed))
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(
+                ReviveTabResponse(tab = revived, messages = restoredMessages, closedTabs = remainingClosed),
+            ),
+        )
+    }
+
+    private fun handleDeleteTab(tabId: String): MockResponse {
+        val (archived, snapshotClosed) = synchronized(lock) {
+            val idx = tabs.indexOfFirst { it.id == tabId }
+            val removed = if (idx >= 0) tabs.removeAt(idx) else null
+            val removedMsgs = messagesByTab.remove(tabId)
+            if (removed != null) {
+                val now = System.currentTimeMillis()
+                val closed = removed.copy(closedAt = now, updatedAt = now)
+                closedTabs.removeAll { it.id == tabId }
+                closedTabs.add(0, closed)
+                while (closedTabs.size > MAX_CLOSED_TABS) {
+                    val dropped = closedTabs.removeAt(closedTabs.lastIndex)
+                    closedMessagesByTab.remove(dropped.id)
+                }
+                if (removedMsgs != null) {
+                    closedMessagesByTab[tabId] = removedMsgs
+                }
+                closed to closedTabs.toList()
+            } else {
+                null to closedTabs.toList()
+            }
+        }
+        broadcast(
+            WsServerEnvelope(
+                type = "tab_deleted",
+                tabId = tabId,
+                closedTab = archived,
+                closedTabs = snapshotClosed,
+            ),
+        )
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(DeleteTabResponse(ok = true, closedTab = archived, closedTabs = snapshotClosed)),
+        )
     }
 
     private fun handleGetMessages(tabId: String): MockResponse {

@@ -7,7 +7,7 @@ naming:
     # @Composable functions are PascalCase by convention.
     ignoreAnnotated: ['Composable']
     # Tests may use `backticked names` or snake_case.
-    excludes: ['**/test/**', '**/androidTest/**']
+    excludes: ['**/test/**']
 
 style:
   MagicNumber:
