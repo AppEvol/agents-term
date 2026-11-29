@@ -44,7 +44,7 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 @StringRes
 private fun AppThemeId.nameRes(): Int =
     when (this) {
-        AppThemeId.XP_LUNA -> R.string.theme_xp_luna_name
+        AppThemeId.RETRO_DESKTOP -> R.string.theme_retro_desktop_name
         AppThemeId.MIDNIGHT -> R.string.theme_midnight_name
         AppThemeId.DAYLIGHT -> R.string.theme_daylight_name
         AppThemeId.HACKING_90S -> R.string.theme_hacking_90s_name
@@ -54,7 +54,7 @@ private fun AppThemeId.nameRes(): Int =
 @StringRes
 private fun AppThemeId.descriptionRes(): Int =
     when (this) {
-        AppThemeId.XP_LUNA -> R.string.theme_xp_luna_description
+        AppThemeId.RETRO_DESKTOP -> R.string.theme_retro_desktop_description
         AppThemeId.MIDNIGHT -> R.string.theme_midnight_description
         AppThemeId.DAYLIGHT -> R.string.theme_daylight_description
         AppThemeId.HACKING_90S -> R.string.theme_hacking_90s_description

@@ -60,22 +60,22 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.LunaBeige
-import com.appevol.agentsterm.ui.theme.LunaBeigeShadow
-import com.appevol.agentsterm.ui.theme.LunaButtonBorder
-import com.appevol.agentsterm.ui.theme.LunaButtonFaceBands
-import com.appevol.agentsterm.ui.theme.LunaCardBorder
-import com.appevol.agentsterm.ui.theme.LunaCardFinished
-import com.appevol.agentsterm.ui.theme.LunaCardFinishedBorder
-import com.appevol.agentsterm.ui.theme.LunaInk
-import com.appevol.agentsterm.ui.theme.LunaSelection
-import com.appevol.agentsterm.ui.theme.LunaWindowFrameEdge
-import com.appevol.agentsterm.ui.theme.LunaWorkingChip
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PrimaryActionButton
+import com.appevol.agentsterm.ui.theme.RetroBeige
+import com.appevol.agentsterm.ui.theme.RetroBeigeShadow
+import com.appevol.agentsterm.ui.theme.RetroButtonBorder
+import com.appevol.agentsterm.ui.theme.RetroButtonFaceBands
+import com.appevol.agentsterm.ui.theme.RetroCardBorder
+import com.appevol.agentsterm.ui.theme.RetroCardFinished
+import com.appevol.agentsterm.ui.theme.RetroCardFinishedBorder
+import com.appevol.agentsterm.ui.theme.RetroInk
+import com.appevol.agentsterm.ui.theme.RetroSelection
+import com.appevol.agentsterm.ui.theme.RetroWindowFrameEdge
+import com.appevol.agentsterm.ui.theme.RetroWorkingChip
 import com.appevol.agentsterm.ui.theme.background
 import com.appevol.agentsterm.ui.theme.barBackground
-import com.appevol.agentsterm.ui.theme.isLunaControls
+import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -112,22 +112,24 @@ fun TabDrawerContent(
     }
 }
 
-/** The background of the tab list. In XP it is the beige of a window, under white cards. */
+/**
+ * The background of the tab list. In the retro look it is the beige of a window, under white cards.
+ */
 internal val sidebarColor: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (isLunaControls) LunaBeige else MaterialTheme.colorScheme.surfaceContainerLow
+    get() = if (isRetroControls) RetroBeige else MaterialTheme.colorScheme.surfaceContainerLow
 
-// XP cards and buttons are rounder than the theme's 4dp cap on everything else.
-private val LunaHeaderShape = RoundedCornerShape(8.dp)
-private val LunaCardShape = RoundedCornerShape(6.dp)
-private val LunaChipShape = RoundedCornerShape(3.dp)
+// Retro cards and buttons are rounder than the theme's 4dp cap on everything else.
+private val RetroHeaderShape = RoundedCornerShape(8.dp)
+private val RetroCardShape = RoundedCornerShape(6.dp)
+private val RetroChipShape = RoundedCornerShape(3.dp)
 
-/** The bevelled, button-faced look of the drawer's bottom rows in XP. */
+/** The bevelled, button-faced look of the drawer's bottom rows in the retro theme. */
 @Composable
 private fun Modifier.drawerButtonFace(shape: Shape): Modifier =
-    if (isLunaControls) {
-        shadow(1.dp, shape).clip(shape).background(LunaButtonFaceBands)
+    if (isRetroControls) {
+        shadow(1.dp, shape).clip(shape).background(RetroButtonFaceBands)
     } else {
         clip(shape)
     }
@@ -156,8 +158,8 @@ fun TabSidebarBody(
     ) {
         // VM connection status card
         val header = AppTheme.chrome.panelHeader
-        val luna = isLunaControls
-        val headerShape = if (luna) LunaHeaderShape else themedCorner(16.dp)
+        val retro = isRetroControls
+        val headerShape = if (retro) RetroHeaderShape else themedCorner(16.dp)
         Surface(
             shape = headerShape,
             color = Color.Transparent,
@@ -165,11 +167,11 @@ fun TabSidebarBody(
             border =
                 BorderStroke(
                     1.dp,
-                    if (luna) LunaWindowFrameEdge else MaterialTheme.colorScheme.outlineVariant,
+                    if (retro) RetroWindowFrameEdge else MaterialTheme.colorScheme.outlineVariant,
                 ),
             modifier =
                 Modifier.fillMaxWidth()
-                    .then(if (luna) Modifier.shadow(3.dp, headerShape) else Modifier)
+                    .then(if (retro) Modifier.shadow(3.dp, headerShape) else Modifier)
                     .clip(headerShape)
                     .barBackground(header),
         ) {
@@ -264,7 +266,7 @@ fun TabSidebarBody(
             Text(
                 text = stringResource(R.string.drawer_persistent_tabs, state.tabs.size),
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = if (luna) null else MonoFontFamily,
+                fontFamily = if (retro) null else MonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -280,7 +282,7 @@ fun TabSidebarBody(
                     Surface(
                         shape = themedCorner(8.dp),
                         color = AppTheme.colors.success.copy(alpha = 0.16f),
-                        border = if (luna) BorderStroke(1.dp, LunaCardFinishedBorder) else null,
+                        border = if (retro) BorderStroke(1.dp, RetroCardFinishedBorder) else null,
                         modifier =
                             Modifier.semantics(mergeDescendants = true) {}
                                 .testTag("drawer_finished_count_badge"),
@@ -311,22 +313,22 @@ fun TabSidebarBody(
                             )
                         }
                     }
-                    // In XP it is a push button.
+                    // In the retro look it is a push button.
                     Surface(
                         shape = themedCorner(8.dp),
                         color =
-                            if (luna) Color.Transparent
+                            if (retro) Color.Transparent
                             else MaterialTheme.colorScheme.surfaceContainerHigh,
                         border =
                             BorderStroke(
                                 1.dp,
-                                if (luna) LunaButtonBorder
+                                if (retro) RetroButtonBorder
                                 else AppTheme.colors.success.copy(alpha = 0.4f),
                             ),
                         modifier =
                             Modifier.clip(themedCorner(8.dp))
                                 .then(
-                                    if (luna) Modifier.background(LunaButtonFaceBands)
+                                    if (retro) Modifier.background(RetroButtonFaceBands)
                                     else Modifier,
                                 )
                                 .clickable(onClick = onCloseFinishedTabs)
@@ -336,7 +338,7 @@ fun TabSidebarBody(
                             text = stringResource(R.string.drawer_close_finished),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
-                            color = if (luna) LunaInk else AppTheme.colors.success,
+                            color = if (retro) RetroInk else AppTheme.colors.success,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -381,13 +383,13 @@ fun TabSidebarBody(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Spacer(Modifier.height(8.dp))
 
-        val bottomShape = if (luna) LunaCardShape else themedCorner(14.dp)
+        val bottomShape = if (retro) RetroCardShape else themedCorner(14.dp)
         val bottomColor =
-            if (luna) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
+            if (retro) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
         val bottomBorder =
             BorderStroke(
                 1.dp,
-                if (luna) LunaBeigeShadow else MaterialTheme.colorScheme.outlineVariant,
+                if (retro) RetroBeigeShadow else MaterialTheme.colorScheme.outlineVariant,
             )
 
         Surface(
@@ -426,7 +428,8 @@ fun TabSidebarBody(
                     Surface(
                         shape = themedCorner(8.dp),
                         color =
-                            if (luna) LunaSelection else MaterialTheme.colorScheme.primaryContainer,
+                            if (retro) RetroSelection
+                            else MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Text(
                             text = state.closedTabs.size.toString(),
@@ -434,7 +437,7 @@ fun TabSidebarBody(
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             color =
-                                if (luna) Color.White
+                                if (retro) Color.White
                                 else MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier =
                                 Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -504,29 +507,30 @@ private fun DrawerTabRow(
     val semantic = selection?.semantic ?: AppTheme.colors
     val muted = selection?.mutedContent ?: MaterialTheme.colorScheme.onSurfaceVariant
     val accent = selection?.content ?: MaterialTheme.colorScheme.primary
-    // XP puts every tab on a card, so the rows read as separate items on the beige pane. Only
+    // The retro look puts every tab on a card, so the rows read as separate items on the beige
+    // pane. Only
     // colors, borders and shadows differ: the rows keep the same size in every theme.
-    val luna = isLunaControls
+    val retro = isRetroControls
     val bg =
         when {
             selection != null -> Color.Transparent
             selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-            luna && isFinished -> LunaCardFinished
+            retro && isFinished -> RetroCardFinished
             isFinished -> semantic.success.copy(alpha = 0.08f)
-            luna -> Color.White
+            retro -> Color.White
             else -> Color.Transparent
         }
     val border =
         when {
-            luna && selection != null -> BorderStroke(1.dp, LunaWindowFrameEdge)
+            retro && selection != null -> BorderStroke(1.dp, RetroWindowFrameEdge)
             selection != null -> null
             selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-            luna && isFinished -> BorderStroke(1.dp, LunaCardFinishedBorder)
+            retro && isFinished -> BorderStroke(1.dp, RetroCardFinishedBorder)
             isFinished -> BorderStroke(1.dp, semantic.success.copy(alpha = 0.35f))
-            luna -> BorderStroke(1.dp, LunaCardBorder)
+            retro -> BorderStroke(1.dp, RetroCardBorder)
             else -> null
         }
-    val shape = if (luna) LunaCardShape else themedCorner(14.dp)
+    val shape = if (retro) RetroCardShape else themedCorner(14.dp)
     Surface(
         shape = shape,
         color = bg,
@@ -534,7 +538,7 @@ private fun DrawerTabRow(
         border = border,
         modifier =
             Modifier.fillMaxWidth()
-                .then(if (luna) Modifier.shadow(1.dp, shape) else Modifier)
+                .then(if (retro) Modifier.shadow(1.dp, shape) else Modifier)
                 .clip(shape)
                 .then(if (selection != null) Modifier.barBackground(selection) else Modifier)
                 .clickable(onClick = onClick)
@@ -582,8 +586,8 @@ private fun DrawerTabRow(
                             shape = themedCorner(6.dp),
                             color = semantic.success.copy(alpha = 0.18f),
                             border =
-                                if (luna && selection == null) {
-                                    BorderStroke(1.dp, LunaCardFinishedBorder)
+                                if (retro && selection == null) {
+                                    BorderStroke(1.dp, RetroCardFinishedBorder)
                                 } else {
                                     null
                                 },
@@ -633,18 +637,19 @@ private fun DrawerTabRow(
                         color = statusColor(tab.status, semantic),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        // XP marks a working tab with a pale-blue chip. Horizontal padding only,
+                        // The retro look marks a working tab with a pale-blue chip. Horizontal
+                        // padding only,
                         // so the row keeps its height.
                         modifier =
                             Modifier.then(
-                                    if (luna && working) {
+                                    if (retro && working) {
                                         Modifier.background(
                                                 if (selection != null) {
                                                     Color.White.copy(alpha = 0.2f)
                                                 } else {
-                                                    LunaWorkingChip
+                                                    RetroWorkingChip
                                                 },
-                                                LunaChipShape,
+                                                RetroChipShape,
                                             )
                                             .padding(horizontal = 4.dp)
                                     } else {

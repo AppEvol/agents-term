@@ -54,9 +54,9 @@ enum class ControlStyle {
     MATERIAL,
 
     /**
-     * Windows XP: bevelled push buttons, check boxes instead of switches, tabs with orange caps.
+     * Retro desktop: bevelled push buttons, check boxes instead of switches, tabs with orange caps.
      */
-    LUNA,
+    RETRO,
 }
 
 /** The parts of a theme's look that go beyond colors and type. */

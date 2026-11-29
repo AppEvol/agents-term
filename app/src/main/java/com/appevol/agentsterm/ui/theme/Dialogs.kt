@@ -42,11 +42,11 @@ import com.appevol.agentsterm.R
  */
 internal val LocalIsDefaultButton = compositionLocalOf { false }
 
-private val LunaWindowShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+private val RetroWindowShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
 
 /**
- * A dialog with a title, a body and its buttons. In the XP look it is a small window: a blue title
- * bar with a red close button, over a beige body.
+ * A dialog with a title, a body and its buttons. In the retro look it is a small window: a blue
+ * title bar with a red close button, over a beige body.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -57,7 +57,7 @@ fun ThemedAlertDialog(
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable (() -> Unit)? = null,
 ) {
-    if (!isLunaControls) {
+    if (!isRetroControls) {
         AlertDialog(
             onDismissRequest = onDismissRequest,
             title = title,
@@ -72,10 +72,10 @@ fun ThemedAlertDialog(
         Column(
             modifier =
                 Modifier.widthIn(min = 280.dp, max = 560.dp)
-                    .shadow(12.dp, LunaWindowShape)
-                    .clip(LunaWindowShape)
-                    .background(LunaWindowFrame)
-                    .border(1.dp, LunaWindowFrameEdge, LunaWindowShape),
+                    .shadow(12.dp, RetroWindowShape)
+                    .clip(RetroWindowShape)
+                    .background(RetroWindowFrame)
+                    .border(1.dp, RetroWindowFrameEdge, RetroWindowShape),
         ) {
             Row(
                 modifier =
@@ -92,7 +92,7 @@ fun ThemedAlertDialog(
                         )
                     }
                 }
-                LunaCloseButton(onClick = onDismissRequest)
+                RetroCloseButton(onClick = onDismissRequest)
             }
             Column(
                 modifier =
@@ -107,7 +107,7 @@ fun ThemedAlertDialog(
                     Box(modifier = Modifier.weight(1f, fill = false)) {
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
                     }
-                    // XP order: the default button first, Cancel last.
+                    // Desktop dialog order: the default button first, Cancel last.
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
                         horizontalArrangement = Arrangement.End,
@@ -121,16 +121,16 @@ fun ThemedAlertDialog(
     }
 }
 
-/** The red close button at the end of an XP title bar. */
+/** The red close button at the end of a retro title bar. */
 @Composable
-private fun LunaCloseButton(onClick: () -> Unit) {
+private fun RetroCloseButton(onClick: () -> Unit) {
     val shape = RoundedCornerShape(4.dp)
     val label = stringResource(R.string.action_close)
     Box(
         modifier =
             Modifier.size(30.dp)
                 .clip(shape)
-                .background(Brush.linearGradient(LunaCloseButtonColors))
+                .background(Brush.linearGradient(RetroCloseButtonColors))
                 .border(1.dp, Color.White.copy(alpha = 0.9f), shape)
                 .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,

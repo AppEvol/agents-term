@@ -43,6 +43,7 @@ import com.appevol.agentsterm.ui.theme.DaylightTheme
 import com.appevol.agentsterm.ui.theme.Hacking90sTheme
 import com.appevol.agentsterm.ui.theme.MidnightTheme
 import com.appevol.agentsterm.ui.theme.MonoTextFontFamily
+import com.appevol.agentsterm.ui.theme.RetroDesktopTheme
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
@@ -50,7 +51,6 @@ import com.appevol.agentsterm.ui.theme.ThemedSwitch
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
-import com.appevol.agentsterm.ui.theme.XpLunaTheme
 import com.appevol.agentsterm.ui.theme.appThemeSpec
 import com.appevol.agentsterm.ui.theme.themedCorner
 import org.junit.Assert.assertEquals
@@ -70,13 +70,16 @@ class AppThemeTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun windowsXpLookIsTheDefaultTheme() {
-        assertEquals(AppThemeId.XP_LUNA, AppThemeId.Default)
-        assertEquals(AppThemeId.XP_LUNA, AppThemeId.fromStorageKey(null))
-        assertEquals(AppThemeId.XP_LUNA, AppThemeId.fromStorageKey("a_theme_from_a_newer_build"))
+    fun retroDesktopLookIsTheDefaultTheme() {
+        assertEquals(AppThemeId.RETRO_DESKTOP, AppThemeId.Default)
+        assertEquals(AppThemeId.RETRO_DESKTOP, AppThemeId.fromStorageKey(null))
+        assertEquals(
+            AppThemeId.RETRO_DESKTOP,
+            AppThemeId.fromStorageKey("a_theme_from_a_newer_build"),
+        )
 
         val store = SettingsStore(ApplicationProvider.getApplicationContext<Context>())
-        assertEquals(AppThemeId.XP_LUNA, store.loadAppTheme())
+        assertEquals(AppThemeId.RETRO_DESKTOP, store.loadAppTheme())
     }
 
     @Test
@@ -129,7 +132,7 @@ class AppThemeTest {
         assertSame(MidnightTheme, appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = true))
         assertSame(DaylightTheme, appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = false))
         for (dark in listOf(true, false)) {
-            assertSame(XpLunaTheme, appThemeSpec(AppThemeId.XP_LUNA, dark))
+            assertSame(RetroDesktopTheme, appThemeSpec(AppThemeId.RETRO_DESKTOP, dark))
             assertSame(MidnightTheme, appThemeSpec(AppThemeId.MIDNIGHT, dark))
             assertSame(DaylightTheme, appThemeSpec(AppThemeId.DAYLIGHT, dark))
             assertSame(Hacking90sTheme, appThemeSpec(AppThemeId.HACKING_90S, dark))
@@ -179,7 +182,7 @@ class AppThemeTest {
 
     @Test
     fun eachThemeAppliesItsOwnColorsAndCorners() {
-        var theme by mutableStateOf(AppThemeId.XP_LUNA)
+        var theme by mutableStateOf(AppThemeId.RETRO_DESKTOP)
         var background = Color.Unspecified
         var success = Color.Unspecified
         var corner: Shape? = null
@@ -192,28 +195,28 @@ class AppThemeTest {
         }
 
         composeRule.waitForIdle()
-        assertEquals(XpLunaTheme.colorScheme.background, background)
-        assertEquals(XpLunaTheme.colors.success, success)
-        // The XP look squares off every corner the app asks for.
+        assertEquals(RetroDesktopTheme.colorScheme.background, background)
+        assertEquals(RetroDesktopTheme.colors.success, success)
+        // The retro look squares off every corner the app asks for.
         assertEquals(RoundedCornerShape(4.dp), corner)
 
         theme = AppThemeId.MIDNIGHT
         composeRule.waitForIdle()
         assertEquals(MidnightTheme.colorScheme.background, background)
-        assertNotEquals(XpLunaTheme.colors.success, success)
+        assertNotEquals(RetroDesktopTheme.colors.success, success)
         assertEquals(RoundedCornerShape(14.dp), corner)
     }
 
     @Test
     fun themePickerOffersEveryThemeAndReportsTheTappedOne() {
-        var selected by mutableStateOf(AppThemeId.XP_LUNA)
+        var selected by mutableStateOf(AppThemeId.RETRO_DESKTOP)
         composeRule.setContent {
             AgentsTermTheme(theme = selected) {
                 ThemePickerCard(selected = selected, onSelect = { selected = it })
             }
         }
 
-        composeRule.onNodeWithTag("theme_option_xp_luna").assertIsSelected()
+        composeRule.onNodeWithTag("theme_option_retro_desktop").assertIsSelected()
         for (theme in AppThemeId.entries.reversed()) {
             composeRule.onNodeWithTag("theme_option_${theme.storageKey}").performClick()
             composeRule.waitForIdle()
@@ -224,8 +227,8 @@ class AppThemeTest {
     }
 
     @Test
-    fun windowsXpLookDrawsItsOwnControlsAndTheyStillWork() {
-        var theme by mutableStateOf(AppThemeId.XP_LUNA)
+    fun retroDesktopLookDrawsItsOwnControlsAndTheyStillWork() {
+        var theme by mutableStateOf(AppThemeId.RETRO_DESKTOP)
         var checked by mutableStateOf(false)
         var chip by mutableStateOf(false)
         var clicks = 0
@@ -264,7 +267,7 @@ class AppThemeTest {
         }
 
         // The same taps do the same things whichever theme draws the controls.
-        for (id in listOf(AppThemeId.XP_LUNA, AppThemeId.MIDNIGHT, AppThemeId.HACKING_90S)) {
+        for (id in listOf(AppThemeId.RETRO_DESKTOP, AppThemeId.MIDNIGHT, AppThemeId.HACKING_90S)) {
             theme = id
             checked = false
             chip = false
@@ -286,10 +289,10 @@ class AppThemeTest {
     }
 
     @Test
-    fun windowsXpTextBoxTakesTypedTextAndKeepsItsLabel() {
+    fun retroDesktopTextBoxTakesTypedTextAndKeepsItsLabel() {
         var text by mutableStateOf("")
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
                 ThemedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -305,11 +308,11 @@ class AppThemeTest {
     }
 
     @Test
-    fun windowsXpDialogIsAWindowWhoseCloseButtonDismissesIt() {
+    fun retroDesktopDialogIsAWindowWhoseCloseButtonDismissesIt() {
         var dismissed = 0
         var saved = 0
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.XP_LUNA) {
+            AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
                 ThemedAlertDialog(
                     onDismissRequest = { dismissed++ },
                     title = { Text("Rename tab") },

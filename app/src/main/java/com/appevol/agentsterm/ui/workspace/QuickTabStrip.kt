@@ -50,9 +50,9 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.LunaTabBorder
-import com.appevol.agentsterm.ui.theme.LunaTabPageBorder
-import com.appevol.agentsterm.ui.theme.isLunaControls
+import com.appevol.agentsterm.ui.theme.RetroTabBorder
+import com.appevol.agentsterm.ui.theme.RetroTabPageBorder
+import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlin.math.roundToInt
@@ -84,7 +84,7 @@ internal fun QuickTabStrip(
     finishedTabIds: Set<String> = emptySet(),
     onSelect: (String) -> Unit,
 ) {
-    val luna = isLunaControls
+    val retro = isRetroControls
     val scrollState = rememberScrollState()
     val tabBounds = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
     var hasAutoScrolled by remember { mutableStateOf(false) }
@@ -126,14 +126,14 @@ internal fun QuickTabStrip(
     }
 
     val stripBackground =
-        if (luna) {
+        if (retro) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
             MaterialTheme.colorScheme.surface
         }
     val baselineColor =
-        if (luna) {
-            LunaTabPageBorder
+        if (retro) {
+            RetroTabPageBorder
         } else {
             MaterialTheme.colorScheme.outlineVariant
         }
@@ -163,7 +163,7 @@ internal fun QuickTabStrip(
                         tab = tab,
                         selected = selected,
                         finished = finished,
-                        luna = luna,
+                        retro = retro,
                         onSelect = { onSelect(tab.id) },
                         modifier =
                             Modifier.onPlaced { coordinates ->
@@ -188,13 +188,13 @@ private fun QuickTabItem(
     tab: TabRecord,
     selected: Boolean,
     finished: Boolean,
-    luna: Boolean,
+    retro: Boolean,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tabShape = themedCorner(10.dp)
     val indicatorShape =
-        if (luna) {
+        if (retro) {
             RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp)
         } else {
             RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
@@ -209,7 +209,7 @@ private fun QuickTabItem(
         when {
             selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
             finished -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f))
-            luna -> BorderStroke(1.dp, LunaTabBorder)
+            retro -> BorderStroke(1.dp, RetroTabBorder)
             else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
         }
     val textColor =

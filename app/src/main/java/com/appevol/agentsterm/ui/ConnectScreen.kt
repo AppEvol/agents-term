@@ -105,17 +105,17 @@ import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.CodeRain
 import com.appevol.agentsterm.ui.theme.DarkBackground
 import com.appevol.agentsterm.ui.theme.DarkOnSurface
-import com.appevol.agentsterm.ui.theme.LunaHillBackdrop
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.RetroHillBackdrop
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
-import com.appevol.agentsterm.ui.theme.isLunaControls
-import com.appevol.agentsterm.ui.theme.lunaTab
-import com.appevol.agentsterm.ui.theme.lunaTabBaseline
+import com.appevol.agentsterm.ui.theme.isRetroControls
+import com.appevol.agentsterm.ui.theme.retroTab
+import com.appevol.agentsterm.ui.theme.retroTabBaseline
 import com.appevol.agentsterm.ui.theme.screenBackdrop
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
@@ -384,9 +384,9 @@ fun ConnectScreen(
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         val codeRain = AppTheme.chrome.codeRain
-                        if (isLunaControls) {
-                            // The XP look swaps the dark photo for a blue sky over a green hill.
-                            LunaHillBackdrop(modifier = Modifier.fillMaxSize())
+                        if (isRetroControls) {
+                            // The retro look swaps the dark photo for a blue sky over a green hill.
+                            RetroHillBackdrop(modifier = Modifier.fillMaxSize())
                         } else {
                             if (codeRain != null) {
                                 // Green-screen themes swap the photo for live falling code.
@@ -471,29 +471,30 @@ fun ConnectScreen(
                 tailscaleStatus?.let { TailscaleStatusHint(it) }
 
                 // Mode switcher: SSH + agy Auto-Setup vs Direct / Pairing URI
-                // In the XP look the two modes are tabs standing on a line; elsewhere, a segmented
+                // In the retro look the two modes are tabs standing on a line; elsewhere, a
+                // segmented
                 // box.
-                val lunaTabs = isLunaControls
+                val retroTabs = isRetroControls
                 Surface(
-                    shape = if (lunaTabs) RectangleShape else themedCorner(16.dp),
+                    shape = if (retroTabs) RectangleShape else themedCorner(16.dp),
                     color =
-                        if (lunaTabs) Color.Transparent
+                        if (retroTabs) Color.Transparent
                         else MaterialTheme.colorScheme.surfaceContainer,
                     border =
-                        if (lunaTabs) null
+                        if (retroTabs) null
                         else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier =
                         Modifier.fillMaxWidth()
-                            .then(if (lunaTabs) Modifier.lunaTabBaseline() else Modifier),
+                            .then(if (retroTabs) Modifier.retroTabBaseline() else Modifier),
                 ) {
                     Row(
                         modifier =
                             Modifier.fillMaxWidth()
                                 .padding(
-                                    if (lunaTabs) PaddingValues(horizontal = 4.dp)
+                                    if (retroTabs) PaddingValues(horizontal = 4.dp)
                                     else PaddingValues(4.dp),
                                 ),
-                        horizontalArrangement = Arrangement.spacedBy(if (lunaTabs) 2.dp else 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (retroTabs) 2.dp else 4.dp),
                     ) {
                         ModeTabButton(
                             selected = mode == ConnectMode.SSH_BOOTSTRAP,
@@ -1157,22 +1158,24 @@ private fun ModeTabButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val luna = isLunaControls
+    val retro = isRetroControls
     val contentColor =
         when {
-            luna -> MaterialTheme.colorScheme.onSurface
+            retro -> MaterialTheme.colorScheme.onSurface
             selected -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
     Surface(
-        shape = if (luna) RectangleShape else themedCorner(12.dp),
+        shape = if (retro) RectangleShape else themedCorner(12.dp),
         color =
-            if (selected && !luna) MaterialTheme.colorScheme.primaryContainer
+            if (selected && !retro) MaterialTheme.colorScheme.primaryContainer
             else Color.Transparent,
         modifier =
             modifier
                 .height(44.dp)
-                .then(if (luna) Modifier.lunaTab(selected) else Modifier.clip(themedCorner(12.dp)))
+                .then(
+                    if (retro) Modifier.retroTab(selected) else Modifier.clip(themedCorner(12.dp)),
+                )
                 .clickable(onClick = onClick),
     ) {
         Row(

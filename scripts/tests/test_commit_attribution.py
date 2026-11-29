@@ -38,7 +38,7 @@ class CommitAttributionUnitTest(unittest.TestCase):
         )
 
     def test_rejects_co_authored_by_trailers(self) -> None:
-        message = "Restyle the Luna tab drawer\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
+        message = "Restyle the tab drawer\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n"
         violations = checker.check_message_text(message, context="commit")
         self.assertEqual(len(violations), 1)
         self.assertIn("Co-Authored-By", violations[0])

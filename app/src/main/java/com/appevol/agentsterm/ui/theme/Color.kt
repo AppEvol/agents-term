@@ -58,32 +58,32 @@ val LightWarning = Color(0xFFB45309)
 val LightAccent = Color(0xFF6D28D9)
 val LightIdle = Color(0xFF64748B)
 
-// Windows XP "Luna" (blue) palette. The values are the ones the XP visual style draws with.
-val LunaBlue = Color(0xFF0054E3)
-val LunaNavy = Color(0xFF0A246A)
-val LunaSelection = Color(0xFF316AC5)
-val LunaSelectionSoft = Color(0xFFC1D2EE)
-val LunaBeige = Color(0xFFECE9D8)
-val LunaBeigeLight = Color(0xFFF7F5EC)
-val LunaBeigeDeep = Color(0xFFE2DEC9)
-val LunaBeigeDeeper = Color(0xFFD6D1BA)
-val LunaBeigeShadow = Color(0xFFACA899)
-val LunaGroupBorder = Color(0xFFD0D0BF)
-val LunaInputBorder = Color(0xFF7F9DB9)
-val LunaInk = Color(0xFF000000)
-val LunaInkMuted = Color(0xFF4A473A)
-val LunaInkDisabled = Color(0xFFACA899)
-val LunaGroupTitle = Color(0xFF0046D5)
-val LunaGreen = Color(0xFF1F7A16)
-val LunaOrange = Color(0xFFB85C00)
-val LunaRed = Color(0xFFC4210F)
-val LunaPurple = Color(0xFF6B3FA0)
-val LunaIdle = Color(0xFF7A7868)
-val LunaTooltip = Color(0xFFFFFFE1)
+// Retro Desktop palette: blue title bars over beige window chrome.
+val RetroBlue = Color(0xFF0054E3)
+val RetroNavy = Color(0xFF0A246A)
+val RetroSelection = Color(0xFF316AC5)
+val RetroSelectionSoft = Color(0xFFC1D2EE)
+val RetroBeige = Color(0xFFECE9D8)
+val RetroBeigeLight = Color(0xFFF7F5EC)
+val RetroBeigeDeep = Color(0xFFE2DEC9)
+val RetroBeigeDeeper = Color(0xFFD6D1BA)
+val RetroBeigeShadow = Color(0xFFACA899)
+val RetroGroupBorder = Color(0xFFD0D0BF)
+val RetroInputBorder = Color(0xFF7F9DB9)
+val RetroInk = Color(0xFF000000)
+val RetroInkMuted = Color(0xFF4A473A)
+val RetroInkDisabled = Color(0xFFACA899)
+val RetroGroupTitle = Color(0xFF0046D5)
+val RetroGreen = Color(0xFF1F7A16)
+val RetroOrange = Color(0xFFB85C00)
+val RetroRed = Color(0xFFC4210F)
+val RetroPurple = Color(0xFF6B3FA0)
+val RetroIdle = Color(0xFF7A7868)
+val RetroTooltip = Color(0xFFFFFFE1)
 
-// The Luna title bar: a bright highlight along the top edge, a long mid-blue body, and a dark lip
+// The Retro title bar: a bright highlight along the top edge, a long mid-blue body, and a dark lip
 // along the bottom edge.
-val LunaTitleBarBands =
+val RetroTitleBarBands =
     BandedGradient(
         0.00f to Color(0xFF0997FF),
         0.08f to Color(0xFF0053EE),
@@ -96,44 +96,44 @@ val LunaTitleBarBands =
     )
 
 // For thumbnails too small to show the bands.
-val LunaTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0066FF))
-val LunaTitleTextShadow = Color(0xFF0F1089)
-val LunaOnTitleBarMuted = Color(0xFFD6E4FF)
+val RetroTitleBarFallbackColors = listOf(Color(0xFF0053EE), Color(0xFF0066FF))
+val RetroTitleTextShadow = Color(0xFF0F1089)
+val RetroOnTitleBarMuted = Color(0xFFD6E4FF)
 
 // Caption buttons (minimize, maximize) on the title bar.
-val LunaCaptionButtonColors = listOf(Color(0xFF6BA5FF), Color(0xFF2A6CEC), Color(0xFF1A4BC4))
+val RetroCaptionButtonColors = listOf(Color(0xFF6BA5FF), Color(0xFF2A6CEC), Color(0xFF1A4BC4))
 
 // The red close button, and the frame around a window.
-val LunaCloseButtonColors = listOf(Color(0xFFF1A689), Color(0xFFD5462A), Color(0xFFB02A12))
-val LunaWindowFrame = Color(0xFF0855DD)
-val LunaWindowFrameEdge = Color(0xFF001EA0)
+val RetroCloseButtonColors = listOf(Color(0xFFF1A689), Color(0xFFD5462A), Color(0xFFB02A12))
+val RetroWindowFrame = Color(0xFF0855DD)
+val RetroWindowFrameEdge = Color(0xFF001EA0)
 
 // Push buttons: a white-to-warm-grey face inside a navy border.
-val LunaButtonBorder = Color(0xFF003C74)
-val LunaButtonBorderDisabled = Color(0xFFC9C7BA)
-val LunaButtonFaceBands =
+val RetroButtonBorder = Color(0xFF003C74)
+val RetroButtonBorderDisabled = Color(0xFFC9C7BA)
+val RetroButtonFaceBands =
     BandedGradient(0.00f to Color.White, 0.86f to Color(0xFFECEBE5), 1.00f to Color(0xFFD8D0C4))
-val LunaButtonPressedBands =
+val RetroButtonPressedBands =
     BandedGradient(
         0.00f to Color(0xFFCDCAC3),
         0.08f to Color(0xFFE3E3DB),
         0.94f to Color(0xFFE5E5DE),
         1.00f to Color(0xFFF2F2F1),
     )
-val LunaButtonFaceDisabled = Color(0xFFF5F4EA)
+val RetroButtonFaceDisabled = Color(0xFFF5F4EA)
 
 // The ring inside the default button of a dialog.
-val LunaDefaultRingColors = listOf(Color(0xFFCEE7FF), Color(0xFFBCD4F6), Color(0xFF89ADE4))
+val RetroDefaultRingColors = listOf(Color(0xFFCEE7FF), Color(0xFFBCD4F6), Color(0xFF89ADE4))
 
 // Check boxes and radio buttons.
-val LunaCheckBorder = Color(0xFF1D5281)
-val LunaCheckBorderDisabled = Color(0xFFCAC8BB)
-val LunaCheckFaceColors = listOf(Color(0xFFDCDCD7), Color.White)
-val LunaCheckMark = Color(0xFF21A121)
+val RetroCheckBorder = Color(0xFF1D5281)
+val RetroCheckBorderDisabled = Color(0xFFCAC8BB)
+val RetroCheckFaceColors = listOf(Color(0xFFDCDCD7), Color.White)
+val RetroCheckMark = Color(0xFF21A121)
 
 // The Start button.
-val LunaStartGreen = Color(0xFF3C923A)
-val LunaStartBands =
+val RetroStartGreen = Color(0xFF3C923A)
+val RetroStartBands =
     BandedGradient(
         0.00f to Color(0xFF7CC576),
         0.08f to Color(0xFF47A341),
@@ -141,32 +141,32 @@ val LunaStartBands =
         0.90f to Color(0xFF2F7E2E),
         1.00f to Color(0xFF25681F),
     )
-val LunaStartBorder = Color(0xFF1E5A1A)
-val LunaStartTextShadow = Color(0xFF1B4D16)
+val RetroStartBorder = Color(0xFF1E5A1A)
+val RetroStartTextShadow = Color(0xFF1B4D16)
 
 // Tab controls: the selected tab wears an orange cap.
-val LunaTabBorder = Color(0xFF91A7B4)
-val LunaTabPageBorder = Color(0xFF919B9C)
-val LunaTabPage = Color(0xFFFCFCFE)
-val LunaTabFaceBands =
+val RetroTabBorder = Color(0xFF91A7B4)
+val RetroTabPageBorder = Color(0xFF919B9C)
+val RetroTabPage = Color(0xFFFCFCFE)
+val RetroTabFaceBands =
     BandedGradient(
         0.00f to Color.White,
         0.26f to Color(0xFFFAFAF9),
         0.95f to Color(0xFFF0F0EA),
         1.00f to Color(0xFFECEBE5),
     )
-val LunaTabCapEdge = Color(0xFFE68B2C)
-val LunaTabCap = Color(0xFFFFC73C)
+val RetroTabCapEdge = Color(0xFFE68B2C)
+val RetroTabCap = Color(0xFFFFC73C)
 
 // The Explorer task pane: a blue gutter holding pale panels with gradient headers.
-val LunaTaskPaneColors = listOf(Color(0xFF7BA2E7), Color(0xFF6375D6))
-val LunaTaskHeaderColors = listOf(Color.White, Color(0xFFC6D3F7))
-val LunaTaskHeaderText = Color(0xFF215DC6)
-val LunaTaskBody = Color(0xFFD6DFF7)
+val RetroTaskPaneColors = listOf(Color(0xFF7BA2E7), Color(0xFF6375D6))
+val RetroTaskHeaderColors = listOf(Color.White, Color(0xFFC6D3F7))
+val RetroTaskHeaderText = Color(0xFF215DC6)
+val RetroTaskBody = Color(0xFFD6DFF7)
 
-// The sky, clouds (x, y and radius as fractions of the size) and hills of the XP backdrop.
-val LunaSkyColors = listOf(Color(0xFF1E5ACB), Color(0xFF3F86E6), Color(0xFF9CCBF7))
-val LunaClouds =
+// The sky, clouds (x, y and radius as fractions of the size) and hills of the retro backdrop.
+val RetroSkyColors = listOf(Color(0xFF1E5ACB), Color(0xFF3F86E6), Color(0xFF9CCBF7))
+val RetroClouds =
     listOf(
         Triple(0.63f, 0.21f, 0.13f),
         Triple(0.71f, 0.25f, 0.17f),
@@ -174,12 +174,12 @@ val LunaClouds =
         Triple(0.31f, 0.31f, 0.09f),
         Triple(0.37f, 0.33f, 0.11f),
     )
-val LunaFarHillColors = listOf(Color(0xFF6FB63A), Color(0xFF3E8A1E))
-val LunaNearHillColors = listOf(Color(0xFF8ED04B), Color(0xFF4C9F22))
+val RetroFarHillColors = listOf(Color(0xFF6FB63A), Color(0xFF3E8A1E))
+val RetroNearHillColors = listOf(Color(0xFF8ED04B), Color(0xFF4C9F22))
 
 // The marquee progress bar's green blocks.
-val LunaProgressBorder = Color(0xFF686868)
-val LunaProgressBands =
+val RetroProgressBorder = Color(0xFF686868)
+val RetroProgressBands =
     BandedGradient(
         0.00f to Color(0xFFACEDAD),
         0.14f to Color(0xFF7BE47D),
@@ -193,11 +193,11 @@ val LunaProgressBands =
 
 // The tab drawer: white cards with a warm edge on the beige pane, pale green once finished, and a
 // glossy blue bar under the selected one.
-val LunaCardBorder = Color(0xFFC3BEA6)
-val LunaCardFinished = Color(0xFFE5F1DA)
-val LunaCardFinishedBorder = Color(0xFFA6C996)
-val LunaWorkingChip = Color(0xFFD3E2FA)
-val LunaSelectedRowBands =
+val RetroCardBorder = Color(0xFFC3BEA6)
+val RetroCardFinished = Color(0xFFE5F1DA)
+val RetroCardFinishedBorder = Color(0xFFA6C996)
+val RetroWorkingChip = Color(0xFFD3E2FA)
+val RetroSelectedRowBands =
     BandedGradient(
         0.00f to Color(0xFF5A9BF5),
         0.06f to Color(0xFF2E73EA),
@@ -206,12 +206,12 @@ val LunaSelectedRowBands =
     )
 
 // Status colors that stay readable on the blue title bar.
-val LunaTitleInfo = Color(0xFFBFDCFF)
-val LunaTitleSuccess = Color(0xFF9BF57A)
-val LunaTitleWarning = Color(0xFFFFD75E)
-val LunaTitleDanger = Color(0xFFFFB3A8)
-val LunaTitleAccent = Color(0xFFE0CCFF)
-val LunaTitleIdle = Color(0xFFC9D8F5)
+val RetroTitleInfo = Color(0xFFBFDCFF)
+val RetroTitleSuccess = Color(0xFF9BF57A)
+val RetroTitleWarning = Color(0xFFFFD75E)
+val RetroTitleDanger = Color(0xFFFFB3A8)
+val RetroTitleAccent = Color(0xFFE0CCFF)
+val RetroTitleIdle = Color(0xFFC9D8F5)
 
 // 90s Hacking: a green phosphor screen. Fully saturated green on pure black glows and blurs when
 // read at length, so the accent is a softer green, text is a pale mint, and secondary text a

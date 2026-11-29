@@ -356,11 +356,11 @@ class WorkspaceFeaturesE2ETest {
         launchWithPairingUri(activeDaemon)
         waitForTag("overflow_menu_button")
 
-        // Open Settings, verify default XP Luna theme, then switch to Midnight.
+        // Open Settings, verify default Retro Desktop theme, then switch to Midnight.
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
         composeRule.onNodeWithTag("menu_app_settings").performClick()
-        waitForTag("theme_option_xp_luna")
-        composeRule.onNodeWithTag("theme_option_xp_luna").assertIsSelected()
+        waitForTag("theme_option_retro_desktop")
+        composeRule.onNodeWithTag("theme_option_retro_desktop").assertIsSelected()
 
         composeRule.onNodeWithTag("theme_option_midnight").performScrollTo().performClick()
         composeRule.onNodeWithTag("theme_option_midnight").assertIsSelected()
