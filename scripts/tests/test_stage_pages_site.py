@@ -113,11 +113,15 @@ class StagePagesSiteTest(unittest.TestCase):
             bench_dir.mkdir()
             (bench_dir / "benchmarks.json").write_text('{"schema_version":1}\n', encoding="utf-8")
             (bench_dir / "benchmark-history.jsonl").write_text('{"commit":"abc"}\n', encoding="utf-8")
+            (bench_dir / "benchmarks.html").write_text("<html>Benchmarks</html>", encoding="utf-8")
+            (bench_dir / "benchmarks.svg").write_text("<svg>bench</svg>", encoding="utf-8")
 
             proc = self._run_stage(allure_dir, viewer_dir, out_dir, benchmark_dir=bench_dir)
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             self.assertEqual((out_dir / "benchmarks.json").read_text(encoding="utf-8"), '{"schema_version":1}\n')
             self.assertEqual((out_dir / "benchmark-history.jsonl").read_text(encoding="utf-8"), '{"commit":"abc"}\n')
+            self.assertEqual((out_dir / "benchmarks.html").read_text(encoding="utf-8"), "<html>Benchmarks</html>")
+            self.assertEqual((out_dir / "badges" / "benchmarks.svg").read_text(encoding="utf-8"), "<svg>bench</svg>")
 
     def test_ci_workflow_wires_viewer_tests_and_pages_staging(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")

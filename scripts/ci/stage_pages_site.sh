@@ -33,6 +33,13 @@ if [ -n "${BENCHMARK_RESULTS_DIR}" ] && [ -f "${BENCHMARK_RESULTS_DIR}/benchmark
   if [ -f "${BENCHMARK_RESULTS_DIR}/benchmark-history.jsonl" ]; then
     cp "${BENCHMARK_RESULTS_DIR}/benchmark-history.jsonl" "${PAGES_OUT_DIR}/benchmark-history.jsonl"
   fi
+  if [ -f "${BENCHMARK_RESULTS_DIR}/benchmarks.html" ]; then
+    cp "${BENCHMARK_RESULTS_DIR}/benchmarks.html" "${PAGES_OUT_DIR}/benchmarks.html"
+  fi
+  if [ -f "${BENCHMARK_RESULTS_DIR}/benchmarks.svg" ]; then
+    mkdir -p "${PAGES_OUT_DIR}/badges"
+    cp "${BENCHMARK_RESULTS_DIR}/benchmarks.svg" "${PAGES_OUT_DIR}/badges/benchmarks.svg"
+  fi
 fi
 
 touch "${PAGES_OUT_DIR}/.nojekyll"
