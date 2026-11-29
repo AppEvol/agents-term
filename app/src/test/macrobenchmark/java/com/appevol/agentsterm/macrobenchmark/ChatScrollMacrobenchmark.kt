@@ -16,9 +16,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 internal const val TARGET_PACKAGE_NAME = "com.aistudio.herdrmobile.k7x2qp"
-private const val BENCHMARK_ACTIVITY_ACTION = "com.appevol.agentsterm.BENCHMARK"
-private const val UI_WAIT_TIMEOUT_MS = 15_000L
-private const val FLING_SETTLE_TIMEOUT_MS = 1_500L
+internal const val BENCHMARK_ACTIVITY_ACTION = "com.appevol.agentsterm.BENCHMARK"
+internal const val UI_WAIT_TIMEOUT_MS = 15_000L
+internal const val FLING_SETTLE_TIMEOUT_MS = 1_500L
 private const val GESTURE_MARGIN_DIVISOR = 5
 
 @RunWith(AndroidJUnit4::class)
