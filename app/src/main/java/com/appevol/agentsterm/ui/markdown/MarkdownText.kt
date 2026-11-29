@@ -42,7 +42,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
-import com.appevol.agentsterm.ui.theme.isLunaControls
+import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.FontStyle
 
 /**
  * Renders Markdown as the app shows it in chat.
@@ -91,12 +92,19 @@ internal fun rememberMarkdownStyle(textColor: Color): MarkdownStyle {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val linkHandler = rememberMarkdownLinkHandler()
-    // The XP look sets everything in the system sans-serif, which has real bold weights of its own.
-    val systemFont = isLunaControls
-    return remember(colors, typography, textColor, linkHandler, systemFont) {
-        val bodyFont = if (systemFont) FontFamily.SansSerif else MarkdownBodyFont
-        val headingFont = if (systemFont) FontFamily.SansSerif else MarkdownHeadingFont
-        val body = typography.bodyLarge.copy(fontFamily = bodyFont, lineHeight = 23.sp)
+    val fonts = AppTheme.spec.fonts
+    return remember(colors, typography, textColor, linkHandler, fonts) {
+        val (bodyFont, headingFont) = when (fonts) {
+            FontStyle.BRAND -> MarkdownBodyFont to MarkdownHeadingFont
+
+            // The system sans-serif has real bold weights of its own.
+            FontStyle.SYSTEM -> FontFamily.SansSerif to FontFamily.SansSerif
+
+            FontStyle.MONO -> MarkdownMonoFont to MarkdownMonoFont
+        }
+        // Monospaced letters are wider, so a slightly smaller size keeps a similar line length.
+        val bodySize = if (fonts == FontStyle.MONO) 14.sp else typography.bodyLarge.fontSize
+        val body = typography.bodyLarge.copy(fontFamily = bodyFont, fontSize = bodySize, lineHeight = 23.sp)
         val title = typography.titleLarge.copy(fontFamily = headingFont, fontWeight = FontWeight.SemiBold)
         MarkdownStyle(
             textColor = textColor,

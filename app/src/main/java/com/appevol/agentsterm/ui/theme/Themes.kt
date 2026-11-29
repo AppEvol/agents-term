@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.AppThemeId
+import com.appevol.agentsterm.terminal.TerminalThemePalette
 
 private val MidnightColors = darkColorScheme(
     primary = AgentsTermBlueSoft,
@@ -106,6 +107,41 @@ private val LunaColors = lightColorScheme(
     onError = Color.White,
 )
 
+// One hue throughout: accents are the bright green, body text a softer one, and the leading-glyph
+// white-green marks what is selected or highlighted.
+private val MatrixColors = darkColorScheme(
+    primary = MatrixGreen,
+    onPrimary = MatrixOnGreen,
+    primaryContainer = MatrixGreenContainer,
+    onPrimaryContainer = MatrixOnGreenContainer,
+    inversePrimary = MatrixGreenDeep,
+    secondary = MatrixGreenLight,
+    onSecondary = MatrixOnGreen,
+    secondaryContainer = MatrixOutlineVariant,
+    onSecondaryContainer = MatrixOnGreenContainer,
+    tertiary = MatrixGlint,
+    onTertiary = MatrixOnGreen,
+    background = MatrixBackground,
+    onBackground = MatrixPhosphor,
+    surface = MatrixSurface,
+    onSurface = MatrixPhosphor,
+    surfaceVariant = MatrixSurfaceContainerHigh,
+    onSurfaceVariant = MatrixPhosphorMuted,
+    inverseSurface = MatrixPhosphor,
+    inverseOnSurface = MatrixOnGreen,
+    surfaceBright = MatrixSurfaceContainerHighest,
+    surfaceDim = MatrixBackground,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = MatrixSurfaceContainerLow,
+    surfaceContainer = MatrixSurfaceContainer,
+    surfaceContainerHigh = MatrixSurfaceContainerHigh,
+    surfaceContainerHighest = MatrixSurfaceContainerHighest,
+    outline = MatrixOutline,
+    outlineVariant = MatrixOutlineVariant,
+    error = MatrixRed,
+    onError = Color.Black,
+)
+
 private val MidnightSemantic = SemanticColors(
     info = AgentsTermBlue,
     success = AgentsTermEmerald,
@@ -136,6 +172,16 @@ private val LunaSemantic = SemanticColors(
     idle = LunaIdle,
 )
 
+private val MatrixSemantic = SemanticColors(
+    info = MatrixTeal,
+    success = MatrixGreen,
+    warning = MatrixAmber,
+    onWarning = Color.Black,
+    danger = MatrixRed,
+    accent = MatrixLime,
+    idle = MatrixPhosphorDim,
+)
+
 private val LunaTitleBarSemantic = SemanticColors(
     info = LunaTitleInfo,
     success = LunaTitleSuccess,
@@ -162,6 +208,17 @@ private val LunaShapes = Shapes(
     medium = RoundedCornerShape(LunaMaxCorner),
     large = RoundedCornerShape(LunaMaxCorner),
     extraLarge = RoundedCornerShape(8.dp),
+)
+
+// A terminal screen has square corners.
+private val MatrixMaxCorner = 2.dp
+
+private val MatrixShapes = Shapes(
+    extraSmall = RoundedCornerShape(MatrixMaxCorner),
+    small = RoundedCornerShape(MatrixMaxCorner),
+    medium = RoundedCornerShape(MatrixMaxCorner),
+    large = RoundedCornerShape(MatrixMaxCorner),
+    extraLarge = RoundedCornerShape(MatrixMaxCorner),
 )
 
 /** Chrome for themes without a distinct title bar: bars are plain surfaces of the color scheme. */
@@ -240,6 +297,31 @@ val XpLunaTheme = AppThemeSpec(
     // XP set its UI in Tahoma; the platform sans-serif is the closest font every phone has.
     typography = appTypography(display = FontFamily.SansSerif, body = FontFamily.SansSerif),
     shapes = LunaShapes,
+    fonts = FontStyle.SYSTEM,
+)
+
+private val MatrixFlatChrome = flatChrome(MatrixColors, MatrixSemantic, isDark = true)
+
+val MatrixTheme = AppThemeSpec(
+    id = AppThemeId.MATRIX,
+    isDark = true,
+    colorScheme = MatrixColors,
+    colors = MatrixSemantic,
+    chrome = MatrixFlatChrome.copy(
+        // Titles are the bright green, with the bloom the film's glyphs have.
+        titleBar = MatrixFlatChrome.titleBar.copy(
+            content = MatrixGreen,
+            titleShadow = Shadow(color = MatrixGreen.copy(alpha = 0.7f), offset = Offset.Zero, blurRadius = 14f),
+        ),
+        panelHeader = MatrixFlatChrome.panelHeader.copy(content = MatrixGreen),
+        maxCorner = MatrixMaxCorner,
+    ),
+    // The film's falling glyphs are a custom, mirrored katakana face that nobody could read a chat
+    // in. Its screens are monospaced terminals, so everything is set in the terminal's own font.
+    typography = appTypography(display = MonoTextFontFamily, body = MonoTextFontFamily),
+    shapes = MatrixShapes,
+    fonts = FontStyle.MONO,
+    terminalPalette = TerminalThemePalette.Matrix,
 )
 
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
@@ -247,5 +329,6 @@ fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec = whe
     AppThemeId.XP_LUNA -> XpLunaTheme
     AppThemeId.MIDNIGHT -> MidnightTheme
     AppThemeId.DAYLIGHT -> DaylightTheme
+    AppThemeId.MATRIX -> MatrixTheme
     AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
 }
