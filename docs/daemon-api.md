@@ -9,7 +9,7 @@ Bearer authentication is always enabled:
 - REST endpoints require `Authorization: Bearer <token>`.
 - The WebSocket endpoint (`/ws`) accepts `Authorization: Bearer <token>` or `?token=<token>`.
 
-Keep REST and WebSocket payloads backward compatible with released Android app builds. Typed Rust wire models live in `daemon-rs/src/protocol.rs`, and bidirectional Rust ↔ Kotlin contract fixtures live in `contracts/wire-v1/`.
+The app and the daemon always run matching versions (each APK pins the daemon release built from the same commit, and the daemon self-updates to it), so a payload change can update both sides together without supporting older builds. Typed Rust wire models live in `daemon-rs/src/protocol.rs`, and bidirectional Rust ↔ Kotlin contract fixtures live in `contracts/wire-v1/`.
 
 ## Endpoints
 

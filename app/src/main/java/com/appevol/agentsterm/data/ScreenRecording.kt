@@ -22,6 +22,8 @@ data class ScreenRecording(
     val width: Int,
     val height: Int,
     val maxDurationMs: Long,
+    /** Target frame rate the video is encoded at. */
+    val fps: Int,
     val file: File,
     /** Null while recording. */
     val durationMs: Long? = null,
@@ -36,9 +38,10 @@ data class ScreenRecording(
 interface ScreenRecorder {
     /**
      * Asks the user to approve the capture and returns once recording has begun. The recording ends
-     * by itself after [maxDurationMs]. Starting discards the previous recording.
+     * by itself after [maxDurationMs] and is encoded at [fps] frames per second. Starting discards
+     * the previous recording.
      */
-    suspend fun start(maxDurationMs: Long): ScreenRecording
+    suspend fun start(maxDurationMs: Long, fps: Int): ScreenRecording
 
     /** Ends the running recording, or returns the one that already ended by itself. */
     suspend fun stop(): ScreenRecording
@@ -61,7 +64,13 @@ class ScreenRecordingCommands(
             "record_start" -> {
                 val seconds =
                     (args["maxDurationSec"] as? Number)?.toLong() ?: DEFAULT_MAX_DURATION_SEC
-                describe(recorder.start(seconds.coerceIn(1, MAX_DURATION_SEC) * 1000))
+                val fps = (args["fps"] as? Number)?.toInt() ?: DEFAULT_FPS
+                describe(
+                    recorder.start(
+                        seconds.coerceIn(1, MAX_DURATION_SEC) * 1000,
+                        fps.coerceIn(1, MAX_FPS),
+                    ),
+                )
             }
 
             "record_stop" -> describe(recorder.stop())
@@ -81,6 +90,7 @@ class ScreenRecordingCommands(
             "durationMs" to
                 (recording.durationMs ?: (clockMs() - recording.startedAtMs).coerceAtLeast(0)),
             "maxDurationMs" to recording.maxDurationMs,
+            "fps" to recording.fps,
             "width" to recording.width,
             "height" to recording.height,
             "stopReason" to recording.stopReason,
@@ -124,6 +134,8 @@ class ScreenRecordingCommands(
 
         const val DEFAULT_MAX_DURATION_SEC = 60L
         const val MAX_DURATION_SEC = 600L
+        const val DEFAULT_FPS = 30
+        const val MAX_FPS = 60
 
         /** Largest chunk `record_read` returns: small enough for one WebSocket message. */
         const val MAX_CHUNK_BYTES = 512 * 1024

@@ -91,7 +91,7 @@ class AndroidScreenRecorder(
     private val state = ScreenRecordingService.state
     private val starting = AtomicBoolean(false)
 
-    override suspend fun start(maxDurationMs: Long): ScreenRecording {
+    override suspend fun start(maxDurationMs: Long, fps: Int): ScreenRecording {
         val before = state.value
         val running = before is ScreenRecordingState.Active && !before.recording.isFinished
         if (running || !starting.compareAndSet(false, true)) {
@@ -128,6 +128,7 @@ class AndroidScreenRecorder(
                     .putExtra(ScreenRecordingService.EXTRA_ID, id)
                     .putExtra(ScreenRecordingService.EXTRA_FILE, File(dir, "$id.mp4").absolutePath)
                     .putExtra(ScreenRecordingService.EXTRA_MAX_DURATION_MS, maxDurationMs)
+                    .putExtra(ScreenRecordingService.EXTRA_FPS, fps)
             ContextCompat.startForegroundService(context, intent)
 
             val started =
@@ -226,6 +227,7 @@ class ScreenRecordingService : Service() {
                 IntentCompat.getParcelableExtra(intent, EXTRA_GRANT, Intent::class.java)
                     ?: error("missing screen capture grant")
             val maxDurationMs = intent.getLongExtra(EXTRA_MAX_DURATION_MS, 0L)
+            val fps = intent.getIntExtra(EXTRA_FPS, ScreenRecordingCommands.DEFAULT_FPS)
             val (width, height, densityDpi) = captureSize()
 
             val mediaRecorder = newMediaRecorder().also { recorder = it }
@@ -233,7 +235,7 @@ class ScreenRecordingService : Service() {
             mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
             mediaRecorder.setVideoSize(width, height)
-            mediaRecorder.setVideoFrameRate(FRAME_RATE)
+            mediaRecorder.setVideoFrameRate(fps)
             mediaRecorder.setVideoEncodingBitRate(BIT_RATE)
             mediaRecorder.setOutputFile(file.absolutePath)
             mediaRecorder.prepare()
@@ -266,6 +268,7 @@ class ScreenRecordingService : Service() {
                     width = width,
                     height = height,
                     maxDurationMs = maxDurationMs,
+                    fps = fps,
                     file = file,
                 )
             recording = started
@@ -411,10 +414,10 @@ class ScreenRecordingService : Service() {
         const val EXTRA_ID = "id"
         const val EXTRA_FILE = "file"
         const val EXTRA_MAX_DURATION_MS = "maxDurationMs"
+        const val EXTRA_FPS = "fps"
 
         private const val CHANNEL_ID = "screen_recording"
         private const val NOTIFICATION_ID = 7501
-        private const val FRAME_RATE = 30
         private const val MIN_WIDTH = 360
         private const val SHRINK_STEP = 0.75f
 
