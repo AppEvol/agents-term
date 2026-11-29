@@ -1,22 +1,24 @@
 //! Model list for the Claude Code harness, read from Claude's settings and model catalog.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::home_dir;
-
 use crate::models::{nonblank, read_json_safe};
+use crate::protocol::AgentModelOption;
 
-pub(crate) fn read_models_from_disk(home: Option<&Path>) -> (Option<String>, Vec<Value>) {
+pub(crate) fn read_models_from_disk(
+    home: Option<&Path>,
+) -> (Option<String>, Vec<AgentModelOption>) {
     let base: PathBuf = home.map(Path::to_path_buf).unwrap_or_else(home_dir);
     let claude_dir = base.join(".claude");
     let default_model =
         read_json_safe(&claude_dir.join("settings.json")).and_then(|s| nonblank(s.get("model")));
 
     let catalog_dir = claude_dir.join("cache").join("model-catalog");
-    let mut models: Vec<Value> = Vec::new();
+    let mut models: Vec<AgentModelOption> = Vec::new();
     let mut seen = HashSet::new();
     if let Ok(entries) = fs::read_dir(&catalog_dir) {
         let mut files: Vec<PathBuf> = entries
@@ -60,12 +62,12 @@ pub(crate) fn read_models_from_disk(home: Option<&Path>) -> (Option<String>, Vec
                 let name = nonblank(obj.get("name")).unwrap_or_else(|| model_id.to_string());
                 let description = nonblank(obj.get("description"));
                 let is_default = default_model.as_deref() == Some(model_id);
-                models.push(json!({
-                    "id": model_id,
-                    "name": name,
-                    "description": description,
-                    "isDefault": is_default,
-                }));
+                models.push(AgentModelOption {
+                    id: model_id.to_string(),
+                    name,
+                    description,
+                    is_default,
+                });
             }
             if !models.is_empty() {
                 break;
@@ -75,9 +77,24 @@ pub(crate) fn read_models_from_disk(home: Option<&Path>) -> (Option<String>, Vec
 
     if models.is_empty() {
         models = vec![
-            json!({ "id": "opus", "name": "Opus", "description": "Most capable Claude model alias" }),
-            json!({ "id": "sonnet", "name": "Sonnet", "description": "Balanced Claude model alias" }),
-            json!({ "id": "haiku", "name": "Haiku", "description": "Fastest Claude model alias" }),
+            AgentModelOption {
+                id: "opus".to_string(),
+                name: "Opus".to_string(),
+                description: Some("Most capable Claude model alias".to_string()),
+                is_default: false,
+            },
+            AgentModelOption {
+                id: "sonnet".to_string(),
+                name: "Sonnet".to_string(),
+                description: Some("Balanced Claude model alias".to_string()),
+                is_default: false,
+            },
+            AgentModelOption {
+                id: "haiku".to_string(),
+                name: "Haiku".to_string(),
+                description: Some("Fastest Claude model alias".to_string()),
+                is_default: false,
+            },
         ];
     }
     (default_model, models)

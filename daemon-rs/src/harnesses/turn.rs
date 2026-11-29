@@ -1,14 +1,17 @@
 //! What a harness needs to run one turn: the request it builds CLI arguments from, the parser
 //! that turns the CLI's output into chat updates, and the [`TurnSink`] it reports them to.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub(crate) use crate::protocol::SessionUsageBaseline;
+use crate::protocol::{
+    AgentSessionRef, ChatMessage, DeniedAction, TabRecord, ToolCallItem, UsageStats,
+};
 use crate::runner::AgentRunner as Runner;
 use crate::util::{
-    is_finite_number, js_round, js_str, js_truthy, json_compact, json_pretty, summarize_tool_input,
-    MutexExt,
+    is_finite_number, json_compact, json_pretty, json_scalar_string, summarize_tool_input, MutexExt,
 };
 
 /// Tool output longer than this many characters is truncated in the chat.
@@ -22,52 +25,11 @@ pub(crate) struct GenerationSample {
     pub duration_ms: u64,
 }
 
-/// Persisted cumulative token counters for harnesses whose CLI reports session-cumulative
-/// totals across resumed turns (e.g. Codex, or legacy Agy results without per-step usage).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SessionUsageBaseline {
-    pub session_id: String,
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub thinking_tokens: Option<u64>,
-    /// False when an intervening turn on this session ended without reporting usage, so the
-    /// next cumulative report includes unattributed tokens and must not emit a throughput sample.
-    pub valid: bool,
-}
-
-impl SessionUsageBaseline {
-    pub(crate) fn from_value(v: &Value) -> Option<Self> {
-        let obj = v.as_object()?;
-        let session_id = obj
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())?
-            .to_string();
-        Some(Self {
-            session_id,
-            input_tokens: value_as_u64(obj.get("inputTokens")),
-            output_tokens: value_as_u64(obj.get("outputTokens")),
-            thinking_tokens: value_as_u64(obj.get("thinkingTokens")),
-            valid: obj.get("valid").and_then(Value::as_bool).unwrap_or(true),
-        })
-    }
-
-    pub(crate) fn to_value(&self) -> Value {
-        json!({
-            "sessionId": self.session_id,
-            "inputTokens": self.input_tokens,
-            "outputTokens": self.output_tokens,
-            "thinkingTokens": self.thinking_tokens,
-            "valid": self.valid,
-        })
-    }
-}
-
 /// Everything a harness needs to build the CLI arguments for one turn.
 #[derive(Clone)]
 pub(crate) struct TurnRequest {
     /// The tab as stored (model, sessionRef, ...).
-    pub tab: Value,
+    pub tab: TabRecord,
     /// The prompt to send, with attachments and any summary request already added.
     pub prompt: String,
     pub cwd: String,
@@ -93,9 +55,9 @@ pub(crate) struct PreparedTurn {
 
 /// What a finished turn hands back to the runner.
 pub(crate) struct TurnOutcome {
-    pub session_ref: Option<Value>,
-    pub usage: Option<Value>,
-    pub denied: Vec<Value>,
+    pub session_ref: Option<AgentSessionRef>,
+    pub usage: Option<UsageStats>,
+    pub denied: Vec<DeniedAction>,
     /// Pure LLM generation measurement for throughput tracking.
     pub throughput: Option<GenerationSample>,
     /// Updated cumulative session usage baseline for harnesses that report cumulative totals.
@@ -112,11 +74,11 @@ pub(crate) trait TurnParser: Send {
 pub(crate) struct TurnSink {
     runner: Runner,
     tab_id: String,
-    message: Arc<Mutex<Value>>,
+    message: Arc<Mutex<ChatMessage>>,
 }
 
 impl TurnSink {
-    pub(crate) fn new(runner: Runner, tab_id: String, message: Arc<Mutex<Value>>) -> Self {
+    pub(crate) fn new(runner: Runner, tab_id: String, message: Arc<Mutex<ChatMessage>>) -> Self {
         Self {
             runner,
             tab_id,
@@ -125,7 +87,7 @@ impl TurnSink {
     }
 
     /// The assistant message being built.
-    pub(crate) fn message(&self) -> MutexGuard<'_, Value> {
+    pub(crate) fn message(&self) -> MutexGuard<'_, ChatMessage> {
         self.message.lock_recovered()
     }
 
@@ -139,7 +101,7 @@ impl TurnSink {
             .emit_delta(&self.tab_id, &self.message, text, thinking, bypass_filters);
     }
 
-    pub(crate) fn upsert_tool_call(&self, tool_call: Value) {
+    pub(crate) fn upsert_tool_call(&self, tool_call: ToolCallItem) {
         self.runner
             .upsert_tool_call(&self.tab_id, &self.message, tool_call);
     }
@@ -161,12 +123,17 @@ impl TurnSink {
         );
     }
 
-    pub(crate) fn find_tool(&self, tool_id: &str) -> Option<Value> {
+    pub(crate) fn find_tool(&self, tool_id: &str) -> Option<ToolCallItem> {
         Runner::find_tool(&self.message, tool_id)
     }
 
     /// Records the harness's session ID on the tab so the next turn resumes it.
-    pub(crate) fn persist_session_ref(&self, current: &mut Option<Value>, kind: &str, value: &str) {
+    pub(crate) fn persist_session_ref(
+        &self,
+        current: &mut Option<AgentSessionRef>,
+        kind: &str,
+        value: &str,
+    ) {
         self.runner
             .persist_session_ref(&self.tab_id, current, kind, value);
     }
@@ -194,11 +161,22 @@ pub(crate) fn value_as_u64(v: Option<&Value>) -> Option<u64> {
     }
     is_finite_number(val).and_then(|f| {
         if f >= 0.0 {
-            u64::try_from(js_round(f)).ok()
+            Some(f.round() as u64)
         } else {
             None
         }
     })
+}
+
+/// Checks whether a loosely-typed flag/error field from an external CLI stream indicates true/present.
+pub(crate) fn json_flag_present(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && f.is_finite()),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(_) | Value::Object(_)) => true,
+    }
 }
 
 pub(crate) fn cumulative_delta(raw: Option<u64>, prev: Option<u64>) -> Option<u64> {
@@ -209,11 +187,9 @@ pub(crate) fn cumulative_delta(raw: Option<u64>, prev: Option<u64>) -> Option<u6
     })
 }
 
-pub(crate) fn session_ref_value(session_ref: Option<&Value>) -> Option<String> {
+pub(crate) fn session_ref_value(session_ref: Option<&AgentSessionRef>) -> Option<String> {
     session_ref
-        .and_then(Value::as_object)
-        .and_then(|o| o.get("value"))
-        .and_then(Value::as_str)
+        .map(|s| s.value.as_str())
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
@@ -267,7 +243,7 @@ pub(crate) fn tool_output_text(raw: Option<&Value>) -> Option<String> {
             .iter()
             .map(|x| {
                 if let Some(t) = x.as_object().and_then(|o| o.get("text")) {
-                    js_str(t)
+                    json_scalar_string(t)
                 } else {
                     json_compact(x)
                 }
@@ -283,40 +259,40 @@ pub(crate) fn denied_from(
     default_action: &str,
     default_name: &str,
     use_alt_keys: bool,
-) -> Value {
+) -> DeniedAction {
     let action = if use_alt_keys {
         rec.get("tool_name")
             .or_else(|| rec.get("action"))
             .filter(|v| !v.is_null())
-            .map(js_str)
+            .map(json_scalar_string)
             .unwrap_or_else(|| default_action.to_string())
     } else {
         rec.get("tool_name")
             .filter(|v| !v.is_null())
-            .map(js_str)
+            .map(json_scalar_string)
             .unwrap_or_else(|| default_action.to_string())
     };
-    let display = if use_alt_keys {
+    let display_name = if use_alt_keys {
         rec.get("tool_name")
             .or_else(|| rec.get("displayName"))
             .filter(|v| !v.is_null())
-            .map(js_str)
+            .map(json_scalar_string)
             .unwrap_or_else(|| default_name.to_string())
     } else {
         rec.get("tool_name")
             .filter(|v| !v.is_null())
-            .map(js_str)
+            .map(json_scalar_string)
             .unwrap_or_else(|| default_name.to_string())
     };
     let detail = rec
         .get("tool_input")
-        .filter(|v| js_truthy(v))
+        .filter(|v| json_flag_present(Some(v)))
         .map(|v| summarize_tool_input(Some(v)));
-    json!({
-        "action": action,
-        "displayName": display,
-        "detail": detail,
-    })
+    DeniedAction {
+        action,
+        display_name,
+        detail,
+    }
 }
 
 pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
@@ -327,9 +303,37 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -> TabRecord {
+    TabRecord {
+        id: "tab_test".to_string(),
+        title: "Test".to_string(),
+        agent: "test".to_string(),
+        cwd: "/work".to_string(),
+        permission_mode: "full-access".to_string(),
+        model: model.map(str::to_string),
+        system_prompt: None,
+        shell_mode: None,
+        status: "idle".to_string(),
+        status_detail: None,
+        session_ref: session_ref.map(|(k, v)| AgentSessionRef {
+            kind: k.to_string(),
+            value: v.to_string(),
+        }),
+        unread: false,
+        last_message_preview: None,
+        task_summary: None,
+        queued_messages: Vec::new(),
+        created_at: 1,
+        updated_at: 1,
+        closed_at: None,
+        session_usage: None,
+    }
+}
+
 /// A turn request for argument tests: tab `tab_test`, cwd `/work`, system prompt `SYS`.
 #[cfg(test)]
-pub(crate) fn test_request(tab: Value, permission_mode: &str, dirty: bool) -> TurnRequest {
+pub(crate) fn test_request(tab: TabRecord, permission_mode: &str, dirty: bool) -> TurnRequest {
     TurnRequest {
         tab,
         prompt: "hello".to_string(),
@@ -359,23 +363,27 @@ impl TestTurnEnv {
         let tab = store
             .create_tab(agent, None, None, None, None, None, None)
             .unwrap();
-        let tab_id = tab["id"].as_str().unwrap().to_string();
-        let msg = json!({
-            "id": "msg_test",
-            "tabId": tab_id,
-            "role": "assistant",
-            "text": "",
-            "thinking": "",
-            "segments": [],
-            "toolCalls": [],
-            "deniedActions": [],
-            "status": "streaming",
-            "model": Value::Null,
-            "error": Value::Null,
-            "usage": Value::Null,
-            "createdAt": 1,
-            "updatedAt": 1,
-        });
+        let tab_id = tab.id;
+        let msg = ChatMessage {
+            id: "msg_test".to_string(),
+            tab_id: tab_id.clone(),
+            role: "assistant".to_string(),
+            text: String::new(),
+            thinking: Some(String::new()),
+            tool_calls: Vec::new(),
+            segments: Vec::new(),
+            denied_actions: Vec::new(),
+            permission_mode: None,
+            status: "streaming".to_string(),
+            error: None,
+            usage: None,
+            created_at: 1,
+            updated_at: 1,
+            attachments: Vec::new(),
+            artifacts: Vec::new(),
+            exit_code: None,
+            model: None,
+        };
         store.add_message(&tab_id, msg.clone());
         let runner = Runner::new(store, Arc::new(|_| {}));
         let sink = TurnSink::new(runner, tab_id, Arc::new(Mutex::new(msg)));

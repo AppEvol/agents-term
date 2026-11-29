@@ -405,6 +405,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         self._install_fake_gh(published_hash=EXPECTED_HASH)
 
         cases = [
+            ("contracts/wire-v1/server_info.json", "true", "false", "false"),
             ("daemon-rs/tests/integration.rs", "true", "false", "false"),
             ("rust-toolchain.toml", "true", "false", "false"),
             ("scripts/ci/build_rust_daemon.sh", "true", "false", "false"),

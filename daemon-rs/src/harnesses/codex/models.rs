@@ -1,23 +1,25 @@
 //! Model list for the Codex harness, read from Codex's config and model cache.
 
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::config::home_dir;
-use crate::util::is_number;
-
 use crate::models::{nonblank, read_json_safe};
+use crate::protocol::AgentModelOption;
+use crate::util::is_number;
 
 fn codex_model_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r#"(?m)^\s*model\s*=\s*"([^"]+)""#).unwrap())
 }
 
-pub(crate) fn read_models_from_disk(home: Option<&Path>) -> (Option<String>, Vec<Value>) {
+pub(crate) fn read_models_from_disk(
+    home: Option<&Path>,
+) -> (Option<String>, Vec<AgentModelOption>) {
     let base: PathBuf = home.map(Path::to_path_buf).unwrap_or_else(home_dir);
     let codex_dir = base.join(".codex");
     let default_model = fs::read_to_string(codex_dir.join("config.toml"))
@@ -31,7 +33,7 @@ pub(crate) fn read_models_from_disk(home: Option<&Path>) -> (Option<String>, Vec
         });
 
     let mut seen = HashSet::new();
-    let mut sortable: Vec<(f64, Value)> = Vec::new();
+    let mut sortable: Vec<(f64, AgentModelOption)> = Vec::new();
     if let Some(cache_map) = read_json_safe(&codex_dir.join("models_cache.json")) {
         if let Some(raw_models) = cache_map.get("models").and_then(Value::as_array) {
             for item in raw_models {
@@ -62,21 +64,29 @@ pub(crate) fn read_models_from_disk(home: Option<&Path>) -> (Option<String>, Vec
                 let is_default = default_model.as_deref() == Some(model_id);
                 sortable.push((
                     priority,
-                    json!({
-                        "id": model_id,
-                        "name": name,
-                        "description": description,
-                        "isDefault": is_default,
-                    }),
+                    AgentModelOption {
+                        id: model_id.to_string(),
+                        name,
+                        description,
+                        is_default,
+                    },
                 ));
             }
         }
     }
     sortable.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut models: Vec<Value> = sortable.into_iter().map(|(_, m)| m).collect();
+    let mut models: Vec<AgentModelOption> = sortable.into_iter().map(|(_, m)| m).collect();
     if let Some(ref def) = default_model {
         if !seen.contains(def) {
-            models.insert(0, json!({ "id": def, "name": def, "isDefault": true }));
+            models.insert(
+                0,
+                AgentModelOption {
+                    id: def.clone(),
+                    name: def.clone(),
+                    description: None,
+                    is_default: true,
+                },
+            );
         }
     }
     (default_model, models)

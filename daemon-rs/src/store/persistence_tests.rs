@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::ToolCallItem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,10 +26,31 @@ impl Drop for TestHome {
 fn create_tab(store: &StateStore) -> String {
     store
         .create_tab("shell", None, None, None, None, None, None)
-        .unwrap()["id"]
-        .as_str()
         .unwrap()
-        .to_owned()
+        .id
+}
+
+fn sample_msg(id: &str, text: &str) -> ChatMessage {
+    ChatMessage {
+        id: id.to_string(),
+        tab_id: String::new(),
+        role: "assistant".to_string(),
+        text: text.to_string(),
+        thinking: None,
+        tool_calls: Vec::new(),
+        segments: Vec::new(),
+        denied_actions: Vec::new(),
+        permission_mode: None,
+        status: "complete".to_string(),
+        error: None,
+        usage: None,
+        created_at: 0,
+        updated_at: 0,
+        attachments: Vec::new(),
+        artifacts: Vec::new(),
+        exit_code: None,
+        model: None,
+    }
 }
 
 #[test]
@@ -49,7 +71,7 @@ fn failed_message_and_partial_index_retry_without_another_mutation() {
         Ok(())
     });
     let id = create_tab(&store);
-    let message = json!({"id":"one","text":"first"});
+    let message = sample_msg("one", "first");
     store.add_message(&id, message.clone());
     assert!(store.save_now().is_err());
     assert!(home.files().workspace_path().is_file());
@@ -82,8 +104,8 @@ fn mutation_during_snapshot_write_survives_following_flush() {
     let id = create_tab(&store);
     store.save_now().unwrap();
     pause.store(true, Ordering::SeqCst);
-    let first = json!({"id":"one","text":"first"});
-    let second = json!({"id":"two","text":"second"});
+    let first = sample_msg("one", "first");
+    let second = sample_msg("two", "second");
     store.add_message(&id, first.clone());
     writing.recv_timeout(TIMEOUT).unwrap();
     store.add_message(&id, second.clone());
@@ -112,17 +134,17 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
     store.enqueue_message(&tab_id, "third", None, &[]).unwrap();
 
     let (tab1, item1) = store.pop_next_queued_message(&tab_id).unwrap();
-    assert_eq!(item1["text"].as_str(), Some("first"));
-    assert_eq!(tab1["queuedMessages"].as_array().unwrap().len(), 2);
-    assert_eq!(tab1["queuedMessages"][0]["text"].as_str(), Some("second"));
+    assert_eq!(item1.text, "first");
+    assert_eq!(tab1.queued_messages.len(), 2);
+    assert_eq!(tab1.queued_messages[0].text, "second");
 
     let (tab2, item2) = store.pop_next_queued_message(&tab_id).unwrap();
-    assert_eq!(item2["text"].as_str(), Some("second"));
-    assert_eq!(tab2["queuedMessages"].as_array().unwrap().len(), 1);
+    assert_eq!(item2.text, "second");
+    assert_eq!(tab2.queued_messages.len(), 1);
 
     let (tab3, item3) = store.pop_next_queued_message(&tab_id).unwrap();
-    assert_eq!(item3["text"].as_str(), Some("third"));
-    assert!(tab3["queuedMessages"].as_array().unwrap().is_empty());
+    assert_eq!(item3.text, "third");
+    assert!(tab3.queued_messages.is_empty());
     assert!(store.pop_next_queued_message(&tab_id).is_none());
 }
 
@@ -133,7 +155,7 @@ fn model_throughput_survives_restart_without_tab_history() {
     let rates = store
         .record_throughput("codex", "example", 120, 2000)
         .expect("throughput sample should be recorded");
-    assert_eq!(rates[0]["tokensPerSecond"], 60.0);
+    assert_eq!(rates[0].tokens_per_second, 60.0);
     store.save_now().unwrap();
     assert!(home.files().root.join("model-throughput.json").is_file());
     assert!(!home.files().workspace_path().exists());
@@ -141,8 +163,8 @@ fn model_throughput_survives_restart_without_tab_history() {
     let reopened = StateStore::open(home.files(), write_atomic_file);
     let rates = reopened.throughput_rates();
     assert_eq!(rates.len(), 1);
-    assert_eq!(rates[0]["model"], "example");
-    assert_eq!(rates[0]["tokensPerSecond"], 60.0);
+    assert_eq!(rates[0].model, "example");
+    assert_eq!(rates[0].tokens_per_second, 60.0);
 }
 
 #[test]
@@ -188,24 +210,20 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
     }
 
     let tab = store.get_tab(&tab_id).unwrap();
-    let queued = tab["queuedMessages"].as_array().unwrap();
     assert_eq!(
-        queued.len(),
+        tab.queued_messages.len(),
         160,
         "concurrent enqueue_message lost messages"
     );
 
     // Remove one message and pop the rest atomically.
-    let first_id = queued[0]["id"].as_str().unwrap().to_string();
+    let first_id = tab.queued_messages[0].id.clone();
     let after_remove = store.remove_queued_message(&tab_id, &first_id).unwrap();
-    assert_eq!(
-        after_remove["queuedMessages"].as_array().unwrap().len(),
-        159
-    );
+    assert_eq!(after_remove.queued_messages.len(), 159);
 
     let (after_pop, popped) = store.pop_queued_messages(&tab_id).unwrap();
     assert_eq!(popped.len(), 159);
-    assert!(after_pop["queuedMessages"].as_array().unwrap().is_empty());
+    assert!(after_pop.queued_messages.is_empty());
 }
 
 #[tokio::test]
@@ -213,36 +231,52 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
     let home = TestHome::new();
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_id = create_tab(&store);
-    let msg = json!({
-        "id": "m_stream",
-        "tabId": tab_id,
-        "role": "assistant",
-        "text": "",
-        "thinking": "",
-        "segments": [{ "type": "tool_call", "toolCallId": "tc1" }],
-        "toolCalls": [{ "id": "tc1", "name": "bash", "output": "keep-me" }],
-        "status": "streaming",
-        "createdAt": 1,
-        "updatedAt": 1,
-    });
+    let msg = ChatMessage {
+        id: "m_stream".to_string(),
+        tab_id: tab_id.clone(),
+        role: "assistant".to_string(),
+        text: String::new(),
+        thinking: Some(String::new()),
+        tool_calls: vec![ToolCallItem {
+            id: "tc1".to_string(),
+            name: "bash".to_string(),
+            input_summary: String::new(),
+            input_json: None,
+            output: Some("keep-me".to_string()),
+            status: "done".to_string(),
+            duration_ms: None,
+        }],
+        segments: vec![MessageSegment::tool("tc1")],
+        denied_actions: Vec::new(),
+        permission_mode: None,
+        status: "streaming".to_string(),
+        error: None,
+        usage: None,
+        created_at: 1,
+        updated_at: 1,
+        attachments: Vec::new(),
+        artifacts: Vec::new(),
+        exit_code: None,
+        model: None,
+    };
     store.add_message(&tab_id, msg);
 
     assert!(store.append_message_delta(&tab_id, "m_stream", Some("\n\nHello"), Some("Think "), 10));
     assert!(store.append_message_delta(&tab_id, "m_stream", Some(" world"), Some("more"), 20));
-    assert_eq!(store.get_messages(&tab_id)[0]["updatedAt"], 20);
+    assert_eq!(store.get_messages(&tab_id)[0].updated_at, 20);
     store.save_now_async().await.unwrap();
 
     let reopened = StateStore::open(home.files(), write_atomic_file);
     let msgs = reopened.get_messages(&tab_id);
     assert_eq!(msgs.len(), 1);
-    assert_eq!(msgs[0]["text"], "\n\nHello world");
-    assert_eq!(msgs[0]["thinking"], "Think more");
-    assert_eq!(msgs[0]["toolCalls"][0]["output"], "keep-me");
+    assert_eq!(msgs[0].text, "\n\nHello world");
+    assert_eq!(msgs[0].thinking.as_deref(), Some("Think more"));
+    assert_eq!(msgs[0].tool_calls[0].output.as_deref(), Some("keep-me"));
     assert_eq!(
-        msgs[0]["segments"],
-        json!([
-            { "type": "tool_call", "toolCallId": "tc1" },
-            { "type": "text", "text": "Hello world" }
-        ])
+        msgs[0].segments,
+        vec![
+            MessageSegment::tool("tc1"),
+            MessageSegment::text("Hello world"),
+        ]
     );
 }

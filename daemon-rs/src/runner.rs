@@ -1,5 +1,5 @@
 use regex::Regex;
-use serde_json::{json, Map, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::future::Future;
@@ -17,22 +17,25 @@ use crate::config::{
     WORK_DONE_SYSTEM_INSTRUCTION,
 };
 use crate::harnesses::turn::{
-    value_as_u64, GenerationSample, SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest,
-    TurnSink,
+    GenerationSample, SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink,
 };
 use crate::harnesses::{self, Harness};
 use crate::log::{log_error, log_info, log_warn};
+use crate::protocol::{
+    AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageSegment, QueuedMessage,
+    SendMessageResponse, TabPatch, TabRecord, ToolCallItem, UsageStats, WsServerEvent,
+};
 use crate::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{
     apply_message_delta, validate_working_dir, StateStore, RESTART_INTERRUPTED_REASON,
 };
 use crate::util::{
-    is_task_finished_response, js_str, json_pretty, lock_or_recover, now_ms,
+    is_task_finished_response, json_pretty, json_scalar_string, lock_or_recover, now_ms,
     pad_first_prompt_for_task_summary, rand_hex, summarize_task_prompt, summarize_tool_input,
     truncate, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 
-pub type BroadcastFn = Arc<dyn Fn(Value) + Send + Sync>;
+pub type BroadcastFn = Arc<dyn Fn(WsServerEvent) + Send + Sync>;
 
 fn model_cmd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -51,15 +54,15 @@ fn existing_attachments_dir(tab_id: &str) -> Option<String> {
         .map(|dir| dir.to_string_lossy().into_owned())
 }
 
-fn tab_system_prompt(tab: &Value) -> Option<String> {
-    tab.get("systemPrompt")
-        .and_then(Value::as_str)
+fn tab_system_prompt(tab: &TabRecord) -> Option<String> {
+    tab.system_prompt
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
 
-fn effective_system_prompt(tab: &Value) -> String {
+fn effective_system_prompt(tab: &TabRecord) -> String {
     let prompt = match tab_system_prompt(tab) {
         Some(sp) if sp.contains(WORK_DONE_SYSTEM_INSTRUCTION) => sp,
         Some(sp) => format!("{sp}\n\n{WORK_DONE_SYSTEM_INSTRUCTION}"),
@@ -73,7 +76,7 @@ fn effective_system_prompt(tab: &Value) -> String {
 
 struct ActiveTurn {
     assistant_msg_id: String,
-    msg_arc: Arc<Mutex<Value>>,
+    msg_arc: Arc<Mutex<ChatMessage>>,
     agent: String,
     pid: Option<u32>,
     interrupted: bool,
@@ -86,7 +89,7 @@ struct ActiveTurn {
 }
 
 impl ActiveTurn {
-    fn new(assistant_msg_id: String, msg_arc: Arc<Mutex<Value>>, agent: String) -> Self {
+    fn new(assistant_msg_id: String, msg_arc: Arc<Mutex<ChatMessage>>, agent: String) -> Self {
         Self {
             assistant_msg_id,
             msg_arc,
@@ -183,8 +186,8 @@ impl AgentRunner {
 
     /// Returns the assistant message ID of the currently running turn on `tab_id`, if any.
     pub fn active_message_id(&self, tab_id: &str) -> Option<String> {
-        let turn_arc = self.active.lock().unwrap().get(tab_id).cloned()?;
-        let turn = turn_arc.lock().unwrap();
+        let turn_arc = self.active.lock_recovered().get(tab_id).cloned()?;
+        let turn = turn_arc.lock_recovered();
         let id = turn.assistant_msg_id.trim();
         if id.is_empty() {
             None
@@ -200,12 +203,12 @@ impl AgentRunner {
         &self,
         tab_id: &str,
         message_id: &str,
-        artifact: Value,
-    ) -> Option<Value> {
+        artifact: crate::protocol::HtmlArtifact,
+    ) -> Option<ChatMessage> {
         let active_msg_arc = {
-            let active = self.active.lock().unwrap();
+            let active = self.active.lock_recovered();
             active.get(tab_id).and_then(|turn_arc| {
-                let turn = turn_arc.lock().unwrap();
+                let turn = turn_arc.lock_recovered();
                 if turn.assistant_msg_id == message_id {
                     Some(Arc::clone(&turn.msg_arc))
                 } else {
@@ -214,38 +217,21 @@ impl AgentRunner {
             })
         };
         if let Some(msg_arc) = active_msg_arc {
-            let mut m = msg_arc.lock().unwrap();
-            if let Some(obj) = m.as_object_mut() {
-                let aid = artifact.get("id").and_then(Value::as_str);
-                let mut list = obj
-                    .get("artifacts")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                if let Some(aid) = aid {
-                    if let Some(existing) = list
-                        .iter_mut()
-                        .find(|a| a.get("id").and_then(Value::as_str) == Some(aid))
-                    {
-                        *existing = artifact.clone();
-                    } else {
-                        list.push(artifact.clone());
-                    }
-                } else {
-                    list.push(artifact.clone());
-                }
-                obj.insert("artifacts".into(), Value::Array(list));
-                obj.insert("updatedAt".into(), json!(now_ms()));
+            let mut m = msg_arc.lock_recovered();
+            if let Some(existing) = m.artifacts.iter_mut().find(|a| a.id == artifact.id) {
+                *existing = artifact.clone();
+            } else {
+                m.artifacts.push(artifact.clone());
             }
+            m.updated_at = now_ms();
         }
         let updated = self
             .store
             .upsert_message_artifact(tab_id, message_id, artifact)?;
-        (self.broadcast)(json!({
-            "type": "message_updated",
-            "tabId": tab_id,
-            "message": updated,
-        }));
+        (self.broadcast)(WsServerEvent::MessageUpdated {
+            tab_id: tab_id.to_string(),
+            message: updated.clone(),
+        });
         Some(updated)
     }
 
@@ -347,27 +333,22 @@ impl AgentRunner {
             for (tab_id, msg_id, _) in signalled {
                 // Persist explicit restart interruption reason before daemon exits (#61).
                 let mut msgs = self.store.get_messages(&tab_id);
-                if let Some(m) = msgs
-                    .iter_mut()
-                    .find(|m| m.get("id").and_then(Value::as_str) == Some(msg_id.as_str()))
-                {
-                    if let Some(obj) = m.as_object_mut() {
-                        let st = obj.get("status").and_then(Value::as_str).unwrap_or("");
-                        if st == "streaming"
-                            || (st == "interrupted"
-                                && obj.get("error").map(Value::is_null).unwrap_or(true))
-                        {
-                            obj.insert("status".into(), json!("interrupted"));
-                            obj.insert("error".into(), json!(RESTART_INTERRUPTED_REASON));
-                            obj.insert("updatedAt".into(), json!(now_ms()));
-                            self.store.replace_message(&tab_id, m.clone());
-                        }
+                if let Some(m) = msgs.iter_mut().find(|m| m.id == msg_id) {
+                    if m.status == "streaming" || (m.status == "interrupted" && m.error.is_none()) {
+                        m.status = "interrupted".to_string();
+                        m.error = Some(RESTART_INTERRUPTED_REASON.to_string());
+                        m.updated_at = now_ms();
+                        self.store.replace_message(&tab_id, m.clone());
                     }
                 }
-                let mut patch = Map::new();
-                patch.insert("status".into(), json!("idle"));
-                patch.insert("statusDetail".into(), Value::Null);
-                let _ = self.store.update_tab(&tab_id, patch);
+                let _ = self.store.update_tab(
+                    &tab_id,
+                    TabPatch {
+                        status: Some("idle".to_string()),
+                        status_detail: Some(None),
+                        ..Default::default()
+                    },
+                );
             }
         }
 
@@ -393,23 +374,18 @@ impl AgentRunner {
 
     pub fn submit_message(
         &self,
-        tab: &Value,
+        tab: &TabRecord,
         prompt_text: &str,
         override_permission_mode: Option<&str>,
-        attachments: &[Value],
-    ) -> Value {
-        let tab_id = tab.get("id").and_then(Value::as_str).unwrap_or("");
+        attachments: &[MessageAttachment],
+    ) -> SendMessageResponse {
+        let tab_id = tab.id.as_str();
         if self.is_running(tab_id) {
             return self
                 .enqueue_message(tab_id, prompt_text, override_permission_mode, attachments)
-                .unwrap_or_else(|| json!({ "queued": false }));
+                .unwrap_or(SendMessageResponse::NotQueued { queued: false });
         }
-        let has_queued = tab
-            .get("queuedMessages")
-            .and_then(Value::as_array)
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-        if has_queued {
+        if !tab.queued_messages.is_empty() {
             self.enqueue_message(tab_id, prompt_text, override_permission_mode, attachments);
             if let Some(res) = self.drain_and_start_queued(tab_id) {
                 return res;
@@ -423,59 +399,53 @@ impl AgentRunner {
         tab_id: &str,
         prompt_text: &str,
         override_permission_mode: Option<&str>,
-        attachments: &[Value],
-    ) -> Option<Value> {
+        attachments: &[MessageAttachment],
+    ) -> Option<SendMessageResponse> {
         let (updated_tab, queued_item) = self.store.enqueue_message(
             tab_id,
             prompt_text,
             override_permission_mode,
             attachments,
         )?;
-        (self.broadcast)(json!({ "type": "tab_updated", "tab": updated_tab }));
-        Some(json!({
-            "queued": true,
-            "queuedMessage": queued_item,
-            "tab": updated_tab,
-        }))
+        (self.broadcast)(WsServerEvent::TabUpdated {
+            tab: updated_tab.clone(),
+        });
+        Some(SendMessageResponse::Queued {
+            queued: true,
+            queued_message: Box::new(queued_item),
+            tab: Box::new(updated_tab),
+        })
     }
 
-    pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<Value> {
+    pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {
         // The images of a message that will never be sent are not kept.
         if let Some(tab) = self.store.get_tab(tab_id) {
-            let removed = tab
-                .get("queuedMessages")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .find(|m| m.get("id").and_then(Value::as_str) == Some(queued_id));
-            if let Some(item) = removed {
-                remove_attachment_files(tab_id, item.get("attachments"));
+            if let Some(item) = tab.queued_messages.iter().find(|m| m.id == queued_id) {
+                remove_attachment_files(tab_id, &item.attachments);
             }
         }
         let updated = self.store.remove_queued_message(tab_id, queued_id)?;
-        (self.broadcast)(json!({ "type": "tab_updated", "tab": updated }));
+        (self.broadcast)(WsServerEvent::TabUpdated {
+            tab: updated.clone(),
+        });
         Some(updated)
     }
 
-    fn combine_queued_messages(items: &[Value]) -> (String, Option<String>, Vec<Value>) {
-        let attachments: Vec<Value> = items
+    fn combine_queued_messages(
+        items: &[QueuedMessage],
+    ) -> (String, Option<String>, Vec<MessageAttachment>) {
+        let attachments: Vec<MessageAttachment> = items
             .iter()
-            .filter_map(|m| m.get("attachments").and_then(Value::as_array))
-            .flatten()
-            .cloned()
+            .flat_map(|m| m.attachments.iter().cloned())
             .collect();
         let texts: Vec<&str> = items
             .iter()
-            .filter_map(|m| m.get("text").and_then(Value::as_str).map(str::trim))
+            .map(|m| m.text.trim())
             .filter(|s| !s.is_empty())
             .collect();
         let overrides: Vec<&str> = items
             .iter()
-            .filter_map(|m| {
-                m.get("overridePermissionMode")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-            })
+            .filter_map(|m| m.override_permission_mode.as_deref().map(str::trim))
             .filter(|s| !s.is_empty())
             .collect();
         let combined_override = if overrides.contains(&"full-access") {
@@ -486,42 +456,29 @@ impl AgentRunner {
         (texts.join("\n\n"), combined_override, attachments)
     }
 
-    pub fn drain_and_start_queued(&self, tab_id: &str) -> Option<Value> {
-        let is_shell = self
-            .store
-            .get_tab(tab_id)?
-            .get("agent")
-            .and_then(Value::as_str)
-            == Some("shell");
+    pub fn drain_and_start_queued(&self, tab_id: &str) -> Option<SendMessageResponse> {
+        let is_shell = self.store.get_tab(tab_id)?.is_shell();
         if is_shell {
             loop {
                 let (updated_tab, item) = self.store.pop_next_queued_message(tab_id)?;
-                let text = item
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or("")
-                    .to_string();
+                let text = item.text.trim().to_string();
                 let override_mode = item
-                    .get("overridePermissionMode")
-                    .and_then(Value::as_str)
+                    .override_permission_mode
+                    .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                let attachments = item
-                    .get("attachments")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                (self.broadcast)(json!({ "type": "tab_updated", "tab": updated_tab }));
-                if text.is_empty() && attachments.is_empty() {
+                (self.broadcast)(WsServerEvent::TabUpdated {
+                    tab: updated_tab.clone(),
+                });
+                if text.is_empty() && item.attachments.is_empty() {
                     continue;
                 }
                 return Some(self.start_turn(
                     &updated_tab,
                     &text,
                     override_mode.as_deref(),
-                    &attachments,
+                    &item.attachments,
                 ));
             }
         }
@@ -532,7 +489,7 @@ impl AgentRunner {
         let (combined_text, combined_override, attachments) =
             Self::combine_queued_messages(&popped);
         if combined_text.is_empty() && attachments.is_empty() {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": updated_tab }));
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
             return None;
         }
         Some(self.start_turn(
@@ -549,7 +506,7 @@ impl AgentRunner {
         process_queue: bool,
         text: Option<&str>,
         override_permission_mode: Option<&str>,
-        attachments: &[Value],
+        attachments: &[MessageAttachment],
     ) -> bool {
         let text = text.map(str::trim).unwrap_or("");
         if !text.is_empty() || !attachments.is_empty() {
@@ -561,11 +518,15 @@ impl AgentRunner {
             if process_queue && self.drain_and_start_queued(tab_id).is_some() {
                 return true;
             }
-            let mut patch = Map::new();
-            patch.insert("status".into(), json!("idle"));
-            patch.insert("statusDetail".into(), Value::Null);
-            if let Some(idle) = self.store.update_tab(tab_id, patch) {
-                (self.broadcast)(json!({ "type": "tab_updated", "tab": idle }));
+            if let Some(idle) = self.store.update_tab(
+                tab_id,
+                TabPatch {
+                    status: Some("idle".to_string()),
+                    status_detail: Some(None),
+                    ..Default::default()
+                },
+            ) {
+                (self.broadcast)(WsServerEvent::TabUpdated { tab: idle });
             }
             return false;
         };
@@ -573,11 +534,7 @@ impl AgentRunner {
         let has_queue = self
             .store
             .get_tab(tab_id)
-            .and_then(|t| {
-                t.get("queuedMessages")
-                    .and_then(Value::as_array)
-                    .map(|a| !a.is_empty())
-            })
+            .map(|t| !t.queued_messages.is_empty())
             .unwrap_or(false);
 
         let drain_queue;
@@ -644,11 +601,15 @@ impl AgentRunner {
         } else {
             "Stopping…"
         };
-        let mut patch = Map::new();
-        patch.insert("status".into(), json!("working"));
-        patch.insert("statusDetail".into(), json!(detail));
-        if let Some(stopping_tab) = self.store.update_tab(tab_id, patch) {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": stopping_tab }));
+        if let Some(stopping_tab) = self.store.update_tab(
+            tab_id,
+            TabPatch {
+                status: Some("working".to_string()),
+                status_detail: Some(Some(detail.to_string())),
+                ..Default::default()
+            },
+        ) {
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: stopping_tab });
         }
         true
     }
@@ -672,81 +633,67 @@ impl AgentRunner {
         self.notify_if_idle();
     }
 
-    fn new_message(tab_id: &str, role: &str, text: &str, status: &str, ts: i64) -> Value {
-        json!({
-            "id": format!("msg_{}", rand_hex(6)),
-            "tabId": tab_id,
-            "role": role,
-            "text": text,
-            "thinking": Value::Null,
-            "toolCalls": [],
-            "segments": [],
-            "deniedActions": [],
-            "status": status,
-            "error": Value::Null,
-            "usage": Value::Null,
-            "createdAt": ts,
-            "updatedAt": ts,
-        })
+    fn new_message(tab_id: &str, role: &str, text: &str, status: &str, ts: i64) -> ChatMessage {
+        ChatMessage {
+            id: format!("msg_{}", rand_hex(6)),
+            tab_id: tab_id.to_string(),
+            role: role.to_string(),
+            text: text.to_string(),
+            thinking: None,
+            tool_calls: Vec::new(),
+            segments: Vec::new(),
+            denied_actions: Vec::new(),
+            permission_mode: None,
+            status: status.to_string(),
+            error: None,
+            usage: None,
+            created_at: ts,
+            updated_at: ts,
+            attachments: Vec::new(),
+            artifacts: Vec::new(),
+            exit_code: None,
+            model: None,
+        }
     }
 
     pub fn start_turn(
         &self,
-        tab: &Value,
+        tab: &TabRecord,
         prompt_text: &str,
         override_permission_mode: Option<&str>,
-        attachments: &[Value],
-    ) -> Value {
-        let tab_id = tab
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let agent = tab
-            .get("agent")
-            .and_then(Value::as_str)
-            .unwrap_or("shell")
-            .to_string();
+        attachments: &[MessageAttachment],
+    ) -> SendMessageResponse {
+        let tab_id = tab.id.clone();
+        let agent = tab.agent.clone();
 
         let has_prior_task = self.store.get_messages(&tab_id).iter().any(|m| {
-            let has_text = m
-                .get("text")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .map(|t| !t.is_empty() && !model_cmd_re().is_match(t))
-                .unwrap_or(false);
-            let has_images = m
-                .get("attachments")
-                .and_then(Value::as_array)
-                .map(|a| !a.is_empty())
-                .unwrap_or(false);
-            m.get("role").and_then(Value::as_str) == Some("user") && (has_text || has_images)
+            let trimmed = m.text.trim();
+            let has_text = !trimmed.is_empty() && !model_cmd_re().is_match(trimmed);
+            let has_images = !m.attachments.is_empty();
+            m.role == "user" && (has_text || has_images)
         });
         let is_first_task_prompt = !has_prior_task;
 
         let effective_mode = override_permission_mode
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .or_else(|| tab.get("permissionMode").and_then(Value::as_str))
+            .or_else(|| (!tab.permission_mode.is_empty()).then_some(tab.permission_mode.as_str()))
             .unwrap_or("full-access")
             .to_string();
 
         let now = now_ms();
         let mut user_message = Self::new_message(&tab_id, "user", prompt_text, "complete", now);
         if !attachments.is_empty() {
-            user_message["attachments"] = Value::Array(attachments.to_vec());
+            user_message.attachments = attachments.to_vec();
         }
         let mut assistant_message =
             Self::new_message(&tab_id, "assistant", "", "streaming", now + 1);
         if agent != "shell" {
-            assistant_message["model"] = tab
-                .get("model")
-                .filter(|v| v.is_string())
-                .cloned()
-                .unwrap_or_else(|| {
-                    crate::models::get_cached_agent_models(&agent)["defaultModel"].clone()
-                });
-            assistant_message["permissionMode"] = json!(effective_mode);
+            assistant_message.model = tab
+                .model
+                .clone()
+                .or_else(|| crate::models::get_cached_agent_models(&agent).default_model);
+            assistant_message.permission_mode = Some(effective_mode.clone());
         }
         self.store.add_message(&tab_id, user_message.clone());
         self.store.add_message(&tab_id, assistant_message.clone());
@@ -758,50 +705,50 @@ impl AgentRunner {
             }
         }
 
-        let mut working_patch = Map::new();
-        working_patch.insert("status".into(), json!("working"));
-        working_patch.insert("statusDetail".into(), json!(format!("Starting {agent}…")));
         let preview = if prompt_text.trim().is_empty() && !attachments.is_empty() {
             attachments_label(attachments.len())
         } else {
             truncate(prompt_text, 120)
         };
-        working_patch.insert("lastMessagePreview".into(), json!(preview));
-        working_patch.insert("unread".into(), json!(false));
         let has_summary = tab
-            .get("taskSummary")
-            .and_then(Value::as_str)
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        if !has_summary {
-            if let Some(fallback) = summarize_task_prompt(prompt_text, 160) {
-                working_patch.insert("taskSummary".into(), json!(fallback));
-            }
-        }
-        let working_tab = self.store.update_tab(&tab_id, working_patch);
-        (self.broadcast)(
-            json!({ "type": "message_created", "tabId": tab_id, "message": user_message }),
+            .task_summary
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let task_summary = if !has_summary {
+            summarize_task_prompt(prompt_text, 160).map(Some)
+        } else {
+            None
+        };
+        let working_tab = self.store.update_tab(
+            &tab_id,
+            TabPatch {
+                status: Some("working".to_string()),
+                status_detail: Some(Some(format!("Starting {agent}…"))),
+                last_message_preview: Some(Some(preview)),
+                unread: Some(false),
+                task_summary,
+                ..Default::default()
+            },
         );
-        (self.broadcast)(
-            json!({ "type": "message_created", "tabId": tab_id, "message": assistant_message }),
-        );
+        (self.broadcast)(WsServerEvent::MessageCreated {
+            tab_id: tab_id.clone(),
+            message: user_message.clone(),
+        });
+        (self.broadcast)(WsServerEvent::MessageCreated {
+            tab_id: tab_id.clone(),
+            message: assistant_message.clone(),
+        });
         if let Some(wt) = working_tab {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": wt }));
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: wt });
         }
 
-        let raw_cwd = tab
-            .get("cwd")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| home_dir().to_string_lossy().to_string());
+        let raw_cwd = if !tab.cwd.trim().is_empty() {
+            tab.cwd.trim().to_string()
+        } else {
+            home_dir().to_string_lossy().to_string()
+        };
 
-        let msg_id = assistant_message
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let msg_id = assistant_message.id.clone();
         let msg_arc = Arc::new(Mutex::new(assistant_message));
 
         let run_cwd = match validate_working_dir(&raw_cwd) {
@@ -809,17 +756,17 @@ impl AgentRunner {
             Err(err_msg) => {
                 self.finish_turn_with_error(&tab_id, &msg_arc, &err_msg);
                 let final_assistant = msg_arc.lock_recovered().clone();
-                return json!({
-                    "userMessage": user_message,
-                    "assistantMessage": final_assistant,
-                });
+                return SendMessageResponse::Immediate {
+                    user_message: Box::new(user_message),
+                    assistant_message: Box::new(final_assistant),
+                };
             }
         };
 
-        let response = json!({
-            "userMessage": user_message,
-            "assistantMessage": msg_arc.lock_recovered().clone(),
-        });
+        let response = SendMessageResponse::Immediate {
+            user_message: Box::new(user_message),
+            assistant_message: Box::new(msg_arc.lock_recovered().clone()),
+        };
 
         let is_coding_agent = harnesses::get(&agent).is_some();
         if is_coding_agent {
@@ -847,7 +794,7 @@ impl AgentRunner {
 
         log_info(&format!(
             "Turn started tab={tab_id} msg={msg_id} agent={agent} model={:?} cwd={run_cwd}",
-            tab.get("model").and_then(Value::as_str)
+            tab.model.as_deref()
         ));
 
         match agent.as_str() {
@@ -875,14 +822,14 @@ impl AgentRunner {
 
     fn handle_model_command(
         &self,
-        tab: &Value,
-        user_message: Value,
-        mut assistant_message: Value,
+        tab: &TabRecord,
+        user_message: ChatMessage,
+        mut assistant_message: ChatMessage,
         arg: &str,
-    ) -> Value {
-        let tab_id = tab.get("id").and_then(Value::as_str).unwrap_or("");
+    ) -> SendMessageResponse {
+        let tab_id = tab.id.as_str();
         let (updated_tab, reply) = if arg.is_empty() {
-            let current = match tab.get("model").and_then(Value::as_str) {
+            let current = match tab.model.as_deref() {
                 Some(m) if !m.is_empty() => format!("`{m}`"),
                 _ => "CLI default".to_string(),
             };
@@ -894,57 +841,67 @@ impl AgentRunner {
                 ),
             )
         } else if model_reset_re().is_match(arg) {
-            let mut patch = Map::new();
-            patch.insert("model".into(), Value::Null);
-            patch.insert("status".into(), json!("idle"));
-            patch.insert("statusDetail".into(), Value::Null);
-            patch.insert("lastMessagePreview".into(), json!("Model reset to default"));
-            patch.insert("unread".into(), json!(false));
             (
-                self.store.update_tab(tab_id, patch),
+                self.store.update_tab(
+                    tab_id,
+                    TabPatch {
+                        model: Some(None),
+                        status: Some("idle".to_string()),
+                        status_detail: Some(None),
+                        last_message_preview: Some(Some("Model reset to default".to_string())),
+                        unread: Some(false),
+                        ..Default::default()
+                    },
+                ),
                 "Model reset to CLI default for this tab.".to_string(),
             )
         } else {
-            let mut patch = Map::new();
-            patch.insert("model".into(), json!(arg));
-            patch.insert("status".into(), json!("idle"));
-            patch.insert("statusDetail".into(), Value::Null);
-            patch.insert("lastMessagePreview".into(), json!(format!("Model: {arg}")));
-            patch.insert("unread".into(), json!(false));
             (
-                self.store.update_tab(tab_id, patch),
-                format!("Model switched to `{arg}` for this tab. Subsequent messages will use this model."),
+                self.store.update_tab(
+                    tab_id,
+                    TabPatch {
+                        model: Some(Some(arg.to_string())),
+                        status: Some("idle".to_string()),
+                        status_detail: Some(None),
+                        last_message_preview: Some(Some(format!("Model: {arg}"))),
+                        unread: Some(false),
+                        ..Default::default()
+                    },
+                ),
+                format!(
+                    "Model switched to `{arg}` for this tab. Subsequent messages will use this model."
+                ),
             )
         };
 
-        if let Some(obj) = assistant_message.as_object_mut() {
-            obj.insert("text".into(), json!(reply));
-            obj.insert(
-                "segments".into(),
-                json!([{ "type": "text", "text": reply }]),
-            );
-            obj.insert("status".into(), json!("complete"));
-            obj.insert("updatedAt".into(), json!(now_ms()));
-        }
+        assistant_message.text = reply.clone();
+        assistant_message.segments = vec![MessageSegment::text(reply)];
+        assistant_message.status = "complete".to_string();
+        assistant_message.updated_at = now_ms();
         self.store
             .replace_message(tab_id, assistant_message.clone());
         self.store.flush_nonblocking();
-        (self.broadcast)(
-            json!({ "type": "message_created", "tabId": tab_id, "message": user_message }),
-        );
-        (self.broadcast)(
-            json!({ "type": "message_created", "tabId": tab_id, "message": assistant_message }),
-        );
+        (self.broadcast)(WsServerEvent::MessageCreated {
+            tab_id: tab_id.to_string(),
+            message: user_message.clone(),
+        });
+        (self.broadcast)(WsServerEvent::MessageCreated {
+            tab_id: tab_id.to_string(),
+            message: assistant_message.clone(),
+        });
         if let Some(ut) = updated_tab {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": ut }));
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: ut });
         }
-        json!({ "userMessage": user_message, "assistantMessage": assistant_message })
+        SendMessageResponse::Immediate {
+            user_message: Box::new(user_message),
+            assistant_message: Box::new(assistant_message),
+        }
     }
 
     pub(crate) fn persist_session_ref(
         &self,
         tab_id: &str,
-        current: &mut Option<Value>,
+        current: &mut Option<AgentSessionRef>,
         kind: &str,
         value: &str,
     ) {
@@ -953,44 +910,40 @@ impl AgentRunner {
         }
         let already_same = current
             .as_ref()
-            .and_then(Value::as_object)
-            .map(|o| {
-                o.get("kind").and_then(Value::as_str) == Some(kind)
-                    && o.get("value").and_then(Value::as_str) == Some(value)
-            })
-            .unwrap_or(false);
+            .is_some_and(|s| s.kind == kind && s.value == value);
         if already_same {
             return;
         }
-        let new_ref = json!({ "kind": kind, "value": value });
+        let new_ref = AgentSessionRef {
+            kind: kind.to_string(),
+            value: value.to_string(),
+        };
         *current = Some(new_ref.clone());
         // Persist sessionRef immediately on discovery so restarts mid-turn 1 never lose context (#62).
-        let mut patch = Map::new();
-        patch.insert("sessionRef".into(), new_ref);
-        if let Some(updated_tab) = self.store.update_tab(tab_id, patch) {
+        if let Some(updated_tab) = self.store.update_tab(
+            tab_id,
+            TabPatch {
+                session_ref: Some(Some(new_ref)),
+                ..Default::default()
+            },
+        ) {
             self.store.flush_nonblocking();
             log_info(&format!(
                 "Persisted sessionRef immediately for tab={tab_id} kind={kind} value={value}"
             ));
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": updated_tab }));
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
         }
     }
 
     pub(crate) fn emit_delta(
         &self,
         tab_id: &str,
-        msg_arc: &Arc<Mutex<Value>>,
+        msg_arc: &Arc<Mutex<ChatMessage>>,
         text_delta: Option<String>,
         thinking_delta: Option<String>,
         bypass_filters: bool,
     ) {
-        let msg_id = {
-            let m = msg_arc.lock_recovered();
-            m.get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
+        let msg_id = msg_arc.lock_recovered().id.clone();
 
         let mut final_text = text_delta;
         if !bypass_filters {
@@ -1002,12 +955,14 @@ impl AgentRunner {
                     };
                     if let Some((vis, extracted)) = filtered {
                         if let Some(summary) = extracted {
-                            let mut patch = Map::new();
-                            patch.insert("taskSummary".into(), json!(summary));
-                            if let Some(updated_tab) = self.store.update_tab(tab_id, patch) {
-                                (self.broadcast)(
-                                    json!({ "type": "tab_updated", "tab": updated_tab }),
-                                );
+                            if let Some(updated_tab) = self.store.update_tab(
+                                tab_id,
+                                TabPatch {
+                                    task_summary: Some(Some(summary)),
+                                    ..Default::default()
+                                },
+                            ) {
+                                (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
                             }
                         }
                         final_text = if vis.is_empty() { None } else { Some(vis) };
@@ -1060,95 +1015,63 @@ impl AgentRunner {
             let snapshot = lock_or_recover(msg_arc).clone();
             self.store.replace_message(tab_id, snapshot);
         }
-        let mut env = Map::new();
-        env.insert("type".into(), json!("message_delta"));
-        env.insert("tabId".into(), json!(tab_id));
-        env.insert("messageId".into(), json!(msg_id));
-        if let Some(td) = final_text.filter(|s| !s.is_empty()) {
-            env.insert("textDelta".into(), json!(td));
-        }
-        if let Some(th) = thinking_delta.filter(|s| !s.is_empty()) {
-            env.insert("thinkingDelta".into(), json!(th));
-        }
-        (self.broadcast)(Value::Object(env));
+        (self.broadcast)(WsServerEvent::MessageDelta {
+            tab_id: tab_id.to_string(),
+            message_id: msg_id,
+            text_delta: final_text.filter(|s| !s.is_empty()),
+            thinking_delta: thinking_delta.filter(|s| !s.is_empty()),
+        });
     }
 
     pub(crate) fn upsert_tool_call(
         &self,
         tab_id: &str,
-        msg_arc: &Arc<Mutex<Value>>,
-        tool_call: Value,
+        msg_arc: &Arc<Mutex<ChatMessage>>,
+        tool_call: ToolCallItem,
     ) {
-        let tool_id = tool_call
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let tool_id = tool_call.id.clone();
         let (msg_id, snapshot) = {
             let mut m = msg_arc.lock_recovered();
-            let obj = m.as_object_mut().unwrap();
-            let msg_id = obj
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            {
-                let calls = obj
-                    .entry("toolCalls")
-                    .or_insert_with(|| Value::Array(Vec::new()))
-                    .as_array_mut()
-                    .unwrap();
-                if let Some(existing) = calls
-                    .iter_mut()
-                    .find(|t| t.get("id").and_then(Value::as_str) == Some(tool_id.as_str()))
-                {
-                    *existing = tool_call.clone();
-                } else {
-                    calls.push(tool_call.clone());
-                }
+            let msg_id = m.id.clone();
+            if let Some(existing) = m.tool_calls.iter_mut().find(|t| t.id == tool_id) {
+                *existing = tool_call.clone();
+            } else {
+                m.tool_calls.push(tool_call.clone());
             }
-            {
-                let segments = obj
-                    .entry("segments")
-                    .or_insert_with(|| Value::Array(Vec::new()))
-                    .as_array_mut()
-                    .unwrap();
-                let exists = segments.iter().any(|s| {
-                    s.get("type").and_then(Value::as_str) == Some("tool")
-                        && s.get("toolCallId").and_then(Value::as_str) == Some(tool_id.as_str())
-                });
-                if !exists {
-                    segments.push(json!({ "type": "tool", "toolCallId": tool_id }));
-                }
+            let exists = m.segments.iter().any(|s| {
+                s.seg_type == "tool" && s.tool_call_id.as_deref() == Some(tool_id.as_str())
+            });
+            if !exists {
+                m.segments.push(MessageSegment::tool(tool_id));
             }
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            m.updated_at = now_ms();
             (msg_id, m.clone())
         };
         self.store.replace_message(tab_id, snapshot);
-        (self.broadcast)(json!({
-            "type": "tool_update",
-            "tabId": tab_id,
-            "messageId": msg_id,
-            "toolCall": tool_call,
-        }));
+        (self.broadcast)(WsServerEvent::ToolUpdate {
+            tab_id: tab_id.to_string(),
+            message_id: msg_id,
+            tool_call,
+        });
     }
 
-    pub(crate) fn find_tool(msg_arc: &Arc<Mutex<Value>>, tool_id: &str) -> Option<Value> {
+    pub(crate) fn find_tool(
+        msg_arc: &Arc<Mutex<ChatMessage>>,
+        tool_id: &str,
+    ) -> Option<ToolCallItem> {
         let m = msg_arc.lock_recovered();
-        m.get("toolCalls")
-            .and_then(Value::as_array)
-            .and_then(|arr| {
-                arr.iter()
-                    .find(|t| t.get("id").and_then(Value::as_str) == Some(tool_id))
-                    .cloned()
-            })
+        m.tool_calls.iter().find(|t| t.id == tool_id).cloned()
     }
 
     pub(crate) fn set_status_detail(&self, tab_id: &str, detail: &str) {
-        let mut patch = Map::new();
-        patch.insert("statusDetail".into(), json!(detail));
-        if let Some(updated) = self.store.update_tab(tab_id, patch) {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": updated }));
+        if let Some(updated) = self.store.update_tab(
+            tab_id,
+            TabPatch {
+                status_detail: Some(Some(detail.to_string())),
+                ..Default::default()
+            },
+        ) {
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: updated });
         }
     }
 
@@ -1161,18 +1084,18 @@ impl AgentRunner {
         self.set_status_detail(tab_id, &detail);
     }
 
-    fn finish_turn_with_error(&self, tab_id: &str, msg_arc: &Arc<Mutex<Value>>, error_text: &str) {
+    fn finish_turn_with_error(
+        &self,
+        tab_id: &str,
+        msg_arc: &Arc<Mutex<ChatMessage>>,
+        error_text: &str,
+    ) {
         let (msg_id, final_msg) = {
             let mut m = msg_arc.lock_recovered();
-            let obj = m.as_object_mut().unwrap();
-            let msg_id = obj
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            obj.insert("status".into(), json!("error"));
-            obj.insert("error".into(), json!(error_text));
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            let msg_id = m.id.clone();
+            m.status = "error".to_string();
+            m.error = Some(error_text.to_string());
+            m.updated_at = now_ms();
             (msg_id, m.clone())
         };
         self.summary_filters.lock_recovered().remove(&msg_id);
@@ -1181,17 +1104,22 @@ impl AgentRunner {
             "Turn error tab={tab_id} msg={msg_id}: {error_text}"
         ));
         self.store.replace_message(tab_id, final_msg.clone());
-        let mut patch = Map::new();
-        patch.insert("status".into(), json!("error"));
-        patch.insert("statusDetail".into(), Value::Null);
-        patch.insert("unread".into(), json!(true));
-        let updated_tab = self.store.update_tab(tab_id, patch);
-        self.store.flush_nonblocking();
-        (self.broadcast)(
-            json!({ "type": "message_updated", "tabId": tab_id, "message": final_msg }),
+        let updated_tab = self.store.update_tab(
+            tab_id,
+            TabPatch {
+                status: Some("error".to_string()),
+                status_detail: Some(None),
+                unread: Some(true),
+                ..Default::default()
+            },
         );
+        self.store.flush_nonblocking();
+        (self.broadcast)(WsServerEvent::MessageUpdated {
+            tab_id: tab_id.to_string(),
+            message: final_msg,
+        });
         if let Some(ut) = updated_tab {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": ut }));
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: ut });
         }
     }
 
@@ -1199,15 +1127,15 @@ impl AgentRunner {
     async fn finalize_turn(
         &self,
         tab_id: &str,
-        msg_arc: &Arc<Mutex<Value>>,
+        msg_arc: &Arc<Mutex<ChatMessage>>,
         interrupted: bool,
         exit_code: Option<i32>,
         stderr_text: &str,
         duration_ms: i64,
-        session_ref: Option<Value>,
+        session_ref: Option<AgentSessionRef>,
         new_cwd: Option<String>,
-        usage: Option<Value>,
-        denied_actions: Vec<Value>,
+        usage: Option<UsageStats>,
+        denied_actions: Vec<DeniedAction>,
         throughput: Option<GenerationSample>,
         session_usage: Option<SessionUsageBaseline>,
     ) {
@@ -1227,13 +1155,7 @@ impl AgentRunner {
             }
         }
 
-        let msg_id = {
-            let m = msg_arc.lock_recovered();
-            m.get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
+        let msg_id = msg_arc.lock_recovered().id.clone();
         let summary_leftover = self
             .summary_filters
             .lock_recovered()
@@ -1262,65 +1184,46 @@ impl AgentRunner {
         }
         if work_done_detected {
             let mut m = msg_arc.lock_recovered();
-            if let Some(obj) = m.as_object_mut() {
-                if let Some(trimmed) = obj
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|s| s.trim_end().to_string())
-                {
-                    obj.insert("text".into(), json!(trimmed));
-                }
-                if let Some(segments) = obj.get_mut("segments").and_then(Value::as_array_mut) {
-                    if let Some(last) = segments.last_mut() {
-                        if last.get("type").and_then(Value::as_str) == Some("text") {
-                            let trimmed = last
-                                .get("text")
-                                .and_then(Value::as_str)
-                                .map(|s| s.trim_end().to_string())
-                                .unwrap_or_default();
-                            if trimmed.is_empty() {
-                                segments.pop();
-                            } else if let Some(lo) = last.as_object_mut() {
-                                lo.insert("text".into(), json!(trimmed));
-                            }
-                        }
+            m.text = m.text.trim_end().to_string();
+            if let Some(last) = m.segments.last_mut() {
+                if last.seg_type == "text" {
+                    let trimmed = last
+                        .text
+                        .as_deref()
+                        .map(|s| s.trim_end().to_string())
+                        .unwrap_or_default();
+                    if trimmed.is_empty() {
+                        m.segments.pop();
+                    } else {
+                        last.text = Some(trimmed);
                     }
                 }
             }
         }
 
-        let final_usage = if let Some(mut u) = usage {
-            if let Some(uo) = u.as_object_mut() {
-                if uo.get("durationMs").map(Value::is_null).unwrap_or(true) {
-                    uo.insert("durationMs".into(), json!(duration_ms));
+        let final_usage = match usage {
+            Some(mut u) => {
+                if u.duration_ms.is_none() {
+                    u.duration_ms = Some(duration_ms);
                 }
+                u
             }
-            u
-        } else {
-            json!({
-                "inputTokens": Value::Null,
-                "outputTokens": Value::Null,
-                "thinkingTokens": Value::Null,
-                "costUsd": Value::Null,
-                "durationMs": duration_ms,
-            })
+            None => UsageStats {
+                input_tokens: None,
+                output_tokens: None,
+                thinking_tokens: None,
+                cost_usd: None,
+                duration_ms: Some(duration_ms),
+            },
         };
 
         let (msg_text, existing_err, existing_denied, msg_permission_mode) = {
             let m = msg_arc.lock_recovered();
             (
-                m.get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                m.get("error").and_then(Value::as_str).map(str::to_string),
-                m.get("deniedActions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
-                m.get("permissionMode")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
+                m.text.clone(),
+                m.error.clone(),
+                m.denied_actions.clone(),
+                m.permission_mode.clone(),
             )
         };
         let denied = if !denied_actions.is_empty() {
@@ -1329,15 +1232,11 @@ impl AgentRunner {
             existing_denied
         };
         let turn_permission_mode = msg_permission_mode
-            .or_else(|| {
-                tab.get("permissionMode")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
+            .or_else(|| (!tab.permission_mode.is_empty()).then(|| tab.permission_mode.clone()))
             .unwrap_or_else(|| "full-access".to_string());
         let denied_under_full_access = turn_permission_mode == "full-access";
 
-        let is_shell = tab.get("agent").and_then(Value::as_str) == Some("shell");
+        let is_shell = tab.is_shell();
         let failed = exit_code.map(|c| c != 0).unwrap_or(false);
         let mut final_status = "complete";
         let mut final_error = existing_err;
@@ -1401,23 +1300,16 @@ impl AgentRunner {
 
         let final_msg = {
             let mut m = msg_arc.lock_recovered();
-            let obj = m.as_object_mut().unwrap();
-            obj.insert("deniedActions".into(), Value::Array(denied));
-            obj.insert("status".into(), json!(final_status));
-            obj.insert(
-                "error".into(),
-                final_error
-                    .clone()
-                    .map(Value::String)
-                    .unwrap_or(Value::Null),
-            );
+            m.denied_actions = denied;
+            m.status = final_status.to_string();
+            m.error = final_error;
             if is_shell && !interrupted {
                 if let Some(code) = exit_code {
-                    obj.insert("exitCode".into(), json!(code));
+                    m.exit_code = Some(code);
                 }
             }
-            obj.insert("usage".into(), final_usage);
-            obj.insert("updatedAt".into(), json!(now_ms()));
+            m.usage = Some(final_usage);
+            m.updated_at = now_ms();
             m.clone()
         };
 
@@ -1426,71 +1318,57 @@ impl AgentRunner {
         ));
 
         if !interrupted && !failed && final_status == "complete" {
-            if let (Some(agent), Some(model), Some(sample)) = (
-                tab["agent"].as_str(),
-                final_msg["model"].as_str(),
-                throughput,
-            ) {
+            if let (Some(model), Some(sample)) = (final_msg.model.as_deref(), throughput) {
                 if let Some(rates) = self.store.record_throughput(
-                    agent,
+                    &tab.agent,
                     model,
                     sample.output_tokens,
                     sample.duration_ms,
                 ) {
-                    (self.broadcast)(json!({"type":"model_throughput", "throughput":rates}));
+                    (self.broadcast)(WsServerEvent::ModelThroughput { throughput: rates });
                 }
             }
         }
         self.store.replace_message(tab_id, final_msg.clone());
-        let mut patch = Map::new();
-        patch.insert("status".into(), json!(tab_status));
-        patch.insert(
-            "statusDetail".into(),
-            status_detail.map(Value::String).unwrap_or(Value::Null),
-        );
-        patch.insert("unread".into(), json!(true));
-        if let Some(sref) = session_ref {
-            patch.insert("sessionRef".into(), sref);
-        }
+        let mut patch = TabPatch {
+            status: Some(tab_status.to_string()),
+            status_detail: Some(status_detail),
+            unread: Some(true),
+            session_ref: session_ref.map(Some),
+            cwd: new_cwd,
+            last_message_preview: (!msg_text.trim().is_empty())
+                .then(|| Some(truncate(&msg_text, 120))),
+            ..Default::default()
+        };
         if let Some(mut su) = session_usage {
             if interrupted || failed || final_status != "complete" {
                 su.valid = false;
             }
-            patch.insert("sessionUsage".into(), su.to_value());
+            patch.session_usage = Some(Some(su));
         } else if (interrupted || failed) && !is_shell {
-            if let Some(mut existing_su) = tab
-                .get("sessionUsage")
-                .and_then(SessionUsageBaseline::from_value)
-            {
+            if let Some(mut existing_su) = tab.session_usage.clone() {
                 if existing_su.valid {
                     existing_su.valid = false;
-                    patch.insert("sessionUsage".into(), existing_su.to_value());
+                    patch.session_usage = Some(Some(existing_su));
                 }
             }
-        }
-        if let Some(cwd) = new_cwd {
-            patch.insert("cwd".into(), json!(cwd));
-        }
-        if !msg_text.trim().is_empty() {
-            patch.insert("lastMessagePreview".into(), json!(truncate(&msg_text, 120)));
         }
         let updated_tab = self.store.update_tab(tab_id, patch);
         if let Err(err) = self.store.save_now_async().await {
             log_error(&format!("Immediate store flush failed: {err}"));
         }
 
-        (self.broadcast)(
-            json!({ "type": "message_updated", "tabId": tab_id, "message": final_msg }),
-        );
+        (self.broadcast)(WsServerEvent::MessageUpdated {
+            tab_id: tab_id.to_string(),
+            message: final_msg,
+        });
         if let Some(ref ut) = updated_tab {
-            (self.broadcast)(json!({ "type": "tab_updated", "tab": ut }));
+            (self.broadcast)(WsServerEvent::TabUpdated { tab: ut.clone() });
         }
 
         let has_queue = updated_tab
             .as_ref()
-            .and_then(|t| t.get("queuedMessages").and_then(Value::as_array))
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
+            .is_some_and(|t| !t.queued_messages.is_empty());
         let should_drain = (!interrupted && matches!(tab_status, "idle" | "done"))
             || (interrupted && drain_queue_on_exit);
         if should_drain && has_queue {
@@ -1503,7 +1381,7 @@ impl AgentRunner {
     fn spawn_process<FOut, FErr, FClose, Fut>(
         &self,
         tab_id: String,
-        msg_arc: Arc<Mutex<Value>>,
+        msg_arc: Arc<Mutex<ChatMessage>>,
         argv: Vec<String>,
         cwd: String,
         label: String,
@@ -1516,12 +1394,7 @@ impl AgentRunner {
         FClose: FnOnce(Option<i32>, bool) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        let msg_id = msg_arc
-            .lock_recovered()
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let msg_id = msg_arc.lock_recovered().id.clone();
         let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
             msg_id.clone(),
             Arc::clone(&msg_arc),
@@ -1656,7 +1529,7 @@ impl AgentRunner {
     fn spawn_json_lines<FLine, FFinish, Fut>(
         &self,
         tab_id: String,
-        msg_arc: Arc<Mutex<Value>>,
+        msg_arc: Arc<Mutex<ChatMessage>>,
         argv: Vec<String>,
         cwd: String,
         label: String,
@@ -1715,21 +1588,18 @@ impl AgentRunner {
 
     // ------------------------------------------------------------------ shell
 
-    fn run_shell_turn(&self, tab: Value, msg_arc: Arc<Mutex<Value>>, command: String, cwd: String) {
-        let tab_id = tab
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+    fn run_shell_turn(
+        &self,
+        tab: TabRecord,
+        msg_arc: Arc<Mutex<ChatMessage>>,
+        command: String,
+        cwd: String,
+    ) {
+        let tab_id = tab.id;
         let start = now_ms();
         self.set_status_detail(&tab_id, &format!("$ {}", truncate(&command, 60)));
 
-        let msg_id = msg_arc
-            .lock_recovered()
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let msg_id = msg_arc.lock_recovered().id.clone();
 
         let (stdin_tx, stdin_rx) = tokio::sync::watch::channel(StdinState::Pending);
         let mut active_turn = ActiveTurn::new(msg_id, Arc::clone(&msg_arc), "shell".to_string());
@@ -1892,12 +1762,7 @@ impl AgentRunner {
             };
 
             if has_fence {
-                let ends_nl = msg_arc
-                    .lock_recovered()
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|s| s.ends_with('\n'))
-                    .unwrap_or(false);
+                let ends_nl = msg_arc.lock_recovered().text.ends_with('\n');
                 runner.emit_delta(
                     &tab_id,
                     &msg_arc,
@@ -1948,7 +1813,7 @@ impl AgentRunner {
     pub(crate) fn tool_use_started(
         &self,
         tab_id: &str,
-        msg_arc: &Arc<Mutex<Value>>,
+        msg_arc: &Arc<Mutex<ChatMessage>>,
         tool_starts: &mut HashMap<String, i64>,
         raw_id: Option<&Value>,
         raw_name: Option<&Value>,
@@ -1956,11 +1821,11 @@ impl AgentRunner {
     ) {
         let tool_id = raw_id
             .filter(|v| !v.is_null())
-            .map(js_str)
+            .map(json_scalar_string)
             .unwrap_or_else(|| format!("tool_{}", rand_hex(4)));
         let name = raw_name
             .filter(|v| !v.is_null())
-            .map(js_str)
+            .map(json_scalar_string)
             .unwrap_or_else(|| "Tool".to_string());
         tool_starts.insert(tool_id.clone(), now_ms());
         let summary = summarize_tool_input(input_obj);
@@ -1968,67 +1833,50 @@ impl AgentRunner {
         self.upsert_tool_call(
             tab_id,
             msg_arc,
-            json!({
-                "id": tool_id,
-                "name": name,
-                "inputSummary": summary,
-                "inputJson": input_obj.filter(|v| !v.is_null()).map(json_pretty),
-                "output": Value::Null,
-                "status": "running",
-                "durationMs": Value::Null,
-            }),
+            ToolCallItem {
+                id: tool_id,
+                name,
+                input_summary: summary,
+                input_json: input_obj.filter(|v| !v.is_null()).map(json_pretty),
+                output: None,
+                status: "running".to_string(),
+                duration_ms: None,
+            },
         );
     }
 
     fn prior_session_usage_for_tab(
         &self,
-        tab: &Value,
+        tab: &TabRecord,
         harness_kind: &str,
         current_msg_id: &str,
     ) -> Option<SessionUsageBaseline> {
-        if let Some(baseline) = tab
-            .get("sessionUsage")
-            .and_then(SessionUsageBaseline::from_value)
-        {
+        if let Some(baseline) = tab.session_usage.clone() {
             return Some(baseline);
         }
         let session_id = tab
-            .get("sessionRef")
-            .and_then(Value::as_object)
-            .filter(|o| o.get("kind").and_then(Value::as_str) == Some(harness_kind))
-            .and_then(|o| o.get("value").and_then(Value::as_str))
-            .filter(|s| !s.is_empty())?
-            .to_string();
-        let tab_id = tab.get("id").and_then(Value::as_str)?;
+            .session_ref
+            .as_ref()
+            .filter(|s| s.kind == harness_kind && !s.value.is_empty())
+            .map(|s| s.value.clone())?;
         // Migrate pre-existing resumed tabs created before `sessionUsage` was persisted:
         // inspect previous assistant messages to recover the last cumulative totals.
-        let messages = self.store.get_messages(tab_id);
+        let messages = self.store.get_messages(&tab.id);
         let mut last_baseline: Option<SessionUsageBaseline> = None;
         for msg in messages {
-            if msg.get("role").and_then(Value::as_str) != Some("assistant") {
+            if msg.role != "assistant" || msg.id == current_msg_id {
                 continue;
             }
-            if msg.get("id").and_then(Value::as_str) == Some(current_msg_id) {
-                continue;
-            }
-            let status = msg.get("status").and_then(Value::as_str).unwrap_or("");
-            let usage = msg.get("usage").and_then(Value::as_object);
-            let out = usage.and_then(|u| value_as_u64(u.get("outputTokens")));
-            if status == "complete" && out.is_some() {
+            let out = msg.usage.as_ref().and_then(|u| u.output_tokens);
+            if msg.status == "complete" && out.is_some() {
                 last_baseline = Some(SessionUsageBaseline {
                     session_id: session_id.clone(),
-                    input_tokens: usage.and_then(|u| value_as_u64(u.get("inputTokens"))),
+                    input_tokens: msg.usage.as_ref().and_then(|u| u.input_tokens),
                     output_tokens: out,
-                    thinking_tokens: usage.and_then(|u| value_as_u64(u.get("thinkingTokens"))),
+                    thinking_tokens: msg.usage.as_ref().and_then(|u| u.thinking_tokens),
                     valid: true,
                 });
-            } else if status != "complete"
-                || msg
-                    .get("toolCalls")
-                    .and_then(Value::as_array)
-                    .map(|a| !a.is_empty())
-                    .unwrap_or(false)
-            {
+            } else if msg.status != "complete" || !msg.tool_calls.is_empty() {
                 // An intervening real turn ended without reporting usage; invalidate any baseline.
                 last_baseline = Some(SessionUsageBaseline {
                     session_id: session_id.clone(),
@@ -2047,17 +1895,13 @@ impl AgentRunner {
     fn run_harness_turn(
         &self,
         harness: &'static dyn Harness,
-        tab: Value,
-        msg_arc: Arc<Mutex<Value>>,
+        tab: TabRecord,
+        msg_arc: Arc<Mutex<ChatMessage>>,
         prompt: String,
         cwd: String,
         permission_mode: String,
     ) {
-        let tab_id = tab
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let tab_id = tab.id.clone();
         let Some(binary) = resolve_binary(harness.binary()) else {
             self.finish_turn_with_error(
                 &tab_id,
@@ -2069,12 +1913,7 @@ impl AgentRunner {
             );
             return;
         };
-        let current_msg_id = msg_arc
-            .lock_recovered()
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let current_msg_id = msg_arc.lock_recovered().id.clone();
         let prior_session_usage =
             self.prior_session_usage_for_tab(&tab, harness.kind(), &current_msg_id);
         let system_prompt_dirty = self.system_prompt_dirty.lock_recovered().remove(&tab_id);
@@ -2182,32 +2021,51 @@ mod tests {
         let env = ScratchRunner::new();
         let tab = env
             .store
-            .create_tab(
-                "codex",
-                None,
-                None,
-                None,
-                Some(&json!("gpt-test")),
-                None,
-                None,
+            .create_tab("codex", None, None, None, Some("gpt-test"), None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+        let tab = env
+            .store
+            .update_tab(
+                &tab_id,
+                TabPatch {
+                    session_ref: Some(Some(AgentSessionRef {
+                        kind: "codex".to_string(),
+                        value: "thread-legacy".to_string(),
+                    })),
+                    ..Default::default()
+                },
             )
             .unwrap();
-        let tab_id = tab["id"].as_str().unwrap().to_string();
-        let mut patch = Map::new();
-        patch.insert(
-            "sessionRef".into(),
-            json!({ "kind": "codex", "value": "thread-legacy" }),
-        );
-        let tab = env.store.update_tab(&tab_id, patch).unwrap();
 
         env.store.add_message(
             &tab_id,
-            json!({
-                "id": "m1",
-                "role": "assistant",
-                "status": "complete",
-                "usage": { "inputTokens": 5000, "outputTokens": 700, "thinkingTokens": 100 },
-            }),
+            ChatMessage {
+                id: "m1".to_string(),
+                tab_id: tab_id.clone(),
+                role: "assistant".to_string(),
+                text: String::new(),
+                thinking: None,
+                tool_calls: Vec::new(),
+                segments: Vec::new(),
+                denied_actions: Vec::new(),
+                permission_mode: None,
+                status: "complete".to_string(),
+                error: None,
+                usage: Some(UsageStats {
+                    input_tokens: Some(5000),
+                    output_tokens: Some(700),
+                    thinking_tokens: Some(100),
+                    cost_usd: None,
+                    duration_ms: None,
+                }),
+                created_at: 1,
+                updated_at: 1,
+                attachments: Vec::new(),
+                artifacts: Vec::new(),
+                exit_code: None,
+                model: None,
+            },
         );
         let inferred = env
             .runner
@@ -2220,12 +2078,32 @@ mod tests {
         // A subsequent interrupted turn invalidates the inferred baseline.
         env.store.add_message(
             &tab_id,
-            json!({
-                "id": "m2",
-                "role": "assistant",
-                "status": "interrupted",
-                "usage": { "durationMs": 12000 },
-            }),
+            ChatMessage {
+                id: "m2".to_string(),
+                tab_id: tab_id.clone(),
+                role: "assistant".to_string(),
+                text: String::new(),
+                thinking: None,
+                tool_calls: Vec::new(),
+                segments: Vec::new(),
+                denied_actions: Vec::new(),
+                permission_mode: None,
+                status: "interrupted".to_string(),
+                error: None,
+                usage: Some(UsageStats {
+                    input_tokens: None,
+                    output_tokens: None,
+                    thinking_tokens: None,
+                    cost_usd: None,
+                    duration_ms: Some(12000),
+                }),
+                created_at: 2,
+                updated_at: 2,
+                attachments: Vec::new(),
+                artifacts: Vec::new(),
+                exit_code: None,
+                model: None,
+            },
         );
         let invalidated = env
             .runner
@@ -2240,33 +2118,29 @@ mod tests {
         let env = ScratchRunner::new();
         let tab = env
             .store
-            .create_tab(
-                "claude",
-                None,
-                None,
-                None,
-                Some(&json!("claude-test")),
-                None,
-                None,
-            )
+            .create_tab("claude", None, None, None, Some("claude-test"), None, None)
             .unwrap();
-        let tab_id = tab["id"].as_str().unwrap().to_string();
-        let msg = json!({
-            "id": "m1",
-            "tabId": tab_id,
-            "role": "assistant",
-            "text": "done",
-            "thinking": "",
-            "segments": [{ "type": "text", "text": "done" }],
-            "toolCalls": [],
-            "deniedActions": [],
-            "status": "streaming",
-            "model": "claude-test",
-            "error": Value::Null,
-            "usage": Value::Null,
-            "createdAt": 1,
-            "updatedAt": 1,
-        });
+        let tab_id = tab.id.clone();
+        let msg = ChatMessage {
+            id: "m1".to_string(),
+            tab_id: tab_id.clone(),
+            role: "assistant".to_string(),
+            text: "done".to_string(),
+            thinking: Some(String::new()),
+            tool_calls: Vec::new(),
+            segments: vec![MessageSegment::text("done")],
+            denied_actions: Vec::new(),
+            permission_mode: None,
+            status: "streaming".to_string(),
+            error: None,
+            usage: None,
+            created_at: 1,
+            updated_at: 1,
+            attachments: Vec::new(),
+            artifacts: Vec::new(),
+            exit_code: None,
+            model: Some("claude-test".to_string()),
+        };
         env.store.add_message(&tab_id, msg.clone());
         let msg_arc = Arc::new(Mutex::new(msg));
 
@@ -2281,13 +2155,13 @@ mod tests {
                 1_200_000,
                 None,
                 None,
-                Some(json!({
-                    "inputTokens": 10,
-                    "outputTokens": 800,
-                    "thinkingTokens": Value::Null,
-                    "costUsd": 0.1,
-                    "durationMs": 1_200_000,
-                })),
+                Some(UsageStats {
+                    input_tokens: Some(10),
+                    output_tokens: Some(800),
+                    thinking_tokens: None,
+                    cost_usd: Some(0.1),
+                    duration_ms: Some(1_200_000),
+                }),
                 Vec::new(),
                 Some(GenerationSample {
                     output_tokens: 800,
@@ -2299,6 +2173,6 @@ mod tests {
 
         let rates = env.store.throughput_rates();
         assert_eq!(rates.len(), 1);
-        assert_eq!(rates[0]["tokensPerSecond"], 80.0);
+        assert_eq!(rates[0].tokens_per_second, 80.0);
     }
 }

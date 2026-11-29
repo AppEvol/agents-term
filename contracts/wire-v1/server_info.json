@@ -1,0 +1,72 @@
+{
+  "agents": [
+    {
+      "available": true,
+      "binary": "claude",
+      "binaryPath": "/usr/local/bin/claude",
+      "defaultModel": "sonnet",
+      "description": "Claude Code CLI",
+      "models": [
+        {
+          "description": "Balanced Claude model alias",
+          "id": "sonnet",
+          "isDefault": true,
+          "name": "Sonnet"
+        }
+      ],
+      "name": "Claude",
+      "type": "claude"
+    },
+    {
+      "available": true,
+      "binary": "bash",
+      "binaryPath": "/bin/bash",
+      "defaultModel": null,
+      "description": "Persistent bash shell",
+      "models": [],
+      "name": "Shell",
+      "type": "shell"
+    }
+  ],
+  "artifacts": {
+    "gistPublishAvailable": true,
+    "maxBytes": 2097152,
+    "maxPerTab": 50,
+    "mimeTypes": [
+      "text/html"
+    ]
+  },
+  "attachments": {
+    "maxBytes": 8388608,
+    "maxPerMessage": 8,
+    "mimeTypes": [
+      "image/png",
+      "image/jpeg",
+      "image/gif",
+      "image/webp",
+      "image/bmp"
+    ]
+  },
+  "buildHash": "0123456789abcdef0123456789abcdef01234567",
+  "commit": "abcdef123456",
+  "defaultCwd": "/home/dev",
+  "defaultSystemPrompt": "Mobile-friendly prompt",
+  "defaultSystemPromptFullAccess": "Mobile-friendly prompt\n\nFull access addendum",
+  "hostname": "dev-vm",
+  "protocolVersion": 2,
+  "pty": {
+    "bufferBytes": 2097152,
+    "maxCols": 512,
+    "maxRows": 256,
+    "version": 1
+  },
+  "runtime": "rust",
+  "selfUpdate": {
+    "lastError": null,
+    "previousBuildHash": "fedcba9876543210fedcba9876543210fedcba98",
+    "rollbackAvailable": true,
+    "supported": true
+  },
+  "tailscaleIp": "100.64.0.10",
+  "version": "0.3.0"
+}

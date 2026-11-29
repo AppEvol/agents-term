@@ -276,6 +276,8 @@ android {
                 test.systemProperty("roborazzi.test.record", record)
                 test.systemProperty("roborazzi.test.verify", !record)
                 test.inputs.dir("src/test/snapshots").withPathSensitivity(PathSensitivity.RELATIVE)
+                test.inputs.dir(rootProject.file("contracts")).withPathSensitivity(PathSensitivity.RELATIVE)
+                test.systemProperty("agentsterm.contractsDir", rootProject.file("contracts/wire-v1").absolutePath)
                 if (record) test.outputs.upToDateWhen { false }
             }
         }

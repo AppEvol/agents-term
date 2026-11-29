@@ -1,0 +1,12 @@
+{
+  "agent": "claude",
+  "defaultModel": "sonnet",
+  "models": [
+    {
+      "description": "Balanced Claude model alias",
+      "id": "sonnet",
+      "isDefault": true,
+      "name": "Sonnet"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "error": {
+    "error": "Tab not found",
+    "type": "error"
+  },
+  "exit": {
+    "exitCode": 0,
+    "signal": null,
+    "type": "exit"
+  },
+  "ready": {
+    "baseSeq": 0,
+    "cols": 120,
+    "exitCode": null,
+    "nextSeq": 512,
+    "replayFrom": 0,
+    "rows": 40,
+    "running": true,
+    "sessionId": "pty_sess_1",
+    "signal": null,
+    "truncated": false,
+    "type": "ready"
+  },
+  "replay_end": {
+    "seq": 512,
+    "type": "replay_end"
+  }
+}

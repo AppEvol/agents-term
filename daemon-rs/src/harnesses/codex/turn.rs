@@ -8,7 +8,10 @@ use crate::harnesses::turn::{
     value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline, TurnOutcome, TurnParser,
     TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
-use crate::util::{js_str, json_pretty, now_ms, rand_hex, summarize_tool_input, truncate};
+use crate::protocol::{AgentSessionRef, ToolCallItem, UsageStats};
+use crate::util::{
+    json_pretty, json_scalar_string, now_ms, rand_hex, summarize_tool_input, truncate,
+};
 
 /// Builds the CLI arguments for one turn and the parser for its output.
 pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
@@ -22,14 +25,11 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         ..
     } = req;
 
-    let session = tab.get("sessionRef").cloned().filter(|v| !v.is_null());
+    let session = tab.session_ref.clone();
     let resume_id = session
         .as_ref()
-        .and_then(Value::as_object)
-        .filter(|o| o.get("kind").and_then(Value::as_str) == Some("codex"))
-        .and_then(|o| o.get("value").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+        .filter(|s| s.kind == "codex" && !s.value.is_empty())
+        .map(|s| s.value.clone());
     let is_resume = resume_id.is_some();
 
     let mut args = if is_resume {
@@ -59,11 +59,7 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
             "workspace-write".to_string()
         });
     }
-    if let Some(model) = tab
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
         args.push("-m".to_string());
         args.push(model.to_string());
     }
@@ -99,7 +95,7 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
 }
 
 struct CodexTurn {
-    session_ref: Option<Value>,
+    session_ref: Option<AgentSessionRef>,
     is_resume: bool,
     prior_session_usage: Option<SessionUsageBaseline>,
     raw_usage: Option<(Option<u64>, Option<u64>, Option<u64>)>,
@@ -136,7 +132,7 @@ impl TurnParser for CodexTurn {
                 let item_id = item
                     .get("id")
                     .filter(|v| !v.is_null())
-                    .map(js_str)
+                    .map(json_scalar_string)
                     .unwrap_or_else(|| format!("item_{}", rand_hex(4)));
                 let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
                 let completed = ev_type == "item.completed";
@@ -155,21 +151,15 @@ impl TurnParser for CodexTurn {
                     if let Some(t) = item.get("text").and_then(Value::as_str) {
                         let has_prev = sink
                             .message()
-                            .get("thinking")
-                            .and_then(Value::as_str)
-                            .map(|s| !s.is_empty())
-                            .unwrap_or(false);
+                            .thinking
+                            .as_deref()
+                            .is_some_and(|s| !s.is_empty());
                         let prefix = if has_prev { "\n" } else { "" };
                         sink.emit_delta(None, Some(format!("{prefix}{t}")), false);
                     }
                 } else if item_type == "agent_message" && completed {
                     if let Some(t) = item.get("text").and_then(Value::as_str) {
-                        let has_prev = sink
-                            .message()
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .map(|s| !s.is_empty())
-                            .unwrap_or(false);
+                        let has_prev = !sink.message().text.is_empty();
                         let prefix = if has_prev { "\n\n" } else { "" };
                         sink.emit_delta(Some(format!("{prefix}{t}")), None, false);
                     }
@@ -177,7 +167,7 @@ impl TurnParser for CodexTurn {
                     let cmd = item
                         .get("command")
                         .filter(|v| !v.is_null())
-                        .map(js_str)
+                        .map(json_scalar_string)
                         .unwrap_or_else(|| "command".to_string());
                     let cmd_summary = summarize_tool_input(Some(&json!({ "command": cmd })));
                     if ev_type == "item.started" {
@@ -190,7 +180,7 @@ impl TurnParser for CodexTurn {
                         .and_then(Value::as_str)
                         .map(|s| truncate_chars(s, MAX_TOOL_OUTPUT));
                     let dur = if completed {
-                        self.tool_starts.get(&item_id).map(|s| json!(now_ms() - s))
+                        self.tool_starts.get(&item_id).map(|s| now_ms() - s)
                     } else {
                         None
                     };
@@ -203,15 +193,15 @@ impl TurnParser for CodexTurn {
                     } else {
                         "running"
                     };
-                    sink.upsert_tool_call(json!({
-                        "id": item_id,
-                        "name": "Bash",
-                        "inputSummary": cmd_summary,
-                        "inputJson": json_pretty(&json!({ "command": cmd })),
-                        "output": agg,
-                        "status": status_str,
-                        "durationMs": dur,
-                    }));
+                    sink.upsert_tool_call(ToolCallItem {
+                        id: item_id,
+                        name: "Bash".to_string(),
+                        input_summary: cmd_summary,
+                        input_json: Some(json_pretty(&json!({ "command": cmd }))),
+                        output: agg,
+                        status: status_str.to_string(),
+                        duration_ms: dur,
+                    });
                 }
             }
         } else if ev_type == "turn.completed" {
@@ -225,10 +215,7 @@ impl TurnParser for CodexTurn {
             }
         } else if ev_type == "error" {
             if let Some(err_msg) = obj.get("message").and_then(Value::as_str) {
-                sink.message()
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("error".into(), json!(err_msg));
+                sink.message().error = Some(err_msg.to_string());
             }
         }
     }
@@ -257,13 +244,13 @@ impl TurnParser for CodexTurn {
                 Some(p) => p.valid,
                 None => !self.is_resume,
             };
-            let usage = Some(json!({
-                "inputTokens": turn_in,
-                "outputTokens": turn_out,
-                "thinkingTokens": turn_think,
-                "costUsd": Value::Null,
-                "durationMs": Value::Null,
-            }));
+            let usage = Some(UsageStats {
+                input_tokens: turn_in,
+                output_tokens: turn_out,
+                thinking_tokens: turn_think,
+                cost_usd: None,
+                duration_ms: None,
+            });
             let throughput = if baseline_clean {
                 turn_out
                     .filter(|&tokens| tokens > 0)
@@ -312,11 +299,11 @@ impl TurnParser for CodexTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harnesses::turn::{test_request, TestTurnEnv};
+    use crate::harnesses::turn::{test_request, test_tab, TestTurnEnv};
 
     #[test]
     fn new_session_arguments() {
-        let turn = prepare_turn(test_request(json!({ "id": "tab_test" }), "plan", false));
+        let turn = prepare_turn(test_request(test_tab(None, None), "plan", false));
         assert_eq!(
             turn.args,
             [
@@ -336,11 +323,7 @@ mod tests {
 
     #[test]
     fn resume_arguments() {
-        let tab = json!({
-            "id": "tab_test",
-            "model": "gpt-x",
-            "sessionRef": { "kind": "codex", "value": "thread-1" },
-        });
+        let tab = test_tab(Some("gpt-x"), Some(("codex", "thread-1")));
         let turn = prepare_turn(test_request(tab, "default", false));
         assert_eq!(
             turn.args,
@@ -363,7 +346,10 @@ mod tests {
     fn subtracts_cumulative_baseline_and_parallel_tool_intervals() {
         let env = TestTurnEnv::new("codex");
         let mut parser = CodexTurn {
-            session_ref: Some(json!({ "kind": "codex", "value": "thread-1" })),
+            session_ref: Some(AgentSessionRef {
+                kind: "codex".to_string(),
+                value: "thread-1".to_string(),
+            }),
             is_resume: true,
             prior_session_usage: Some(SessionUsageBaseline {
                 session_id: "thread-1".to_string(),
@@ -388,9 +374,9 @@ mod tests {
         parser.turn_completed_at = Some(15_000);
         let outcome = Box::new(parser).finish();
         let usage = outcome.usage.expect("usage");
-        assert_eq!(usage["inputTokens"], 5_000);
-        assert_eq!(usage["outputTokens"], 400);
-        assert_eq!(usage["thinkingTokens"], 150);
+        assert_eq!(usage.input_tokens, Some(5_000));
+        assert_eq!(usage.output_tokens, Some(400));
+        assert_eq!(usage.thinking_tokens, Some(150));
         // Window [2000, 15000] = 13000ms minus 8000ms tool union = 5000ms active LLM time.
         assert_eq!(
             outcome.throughput,
@@ -409,7 +395,10 @@ mod tests {
         let env = TestTurnEnv::new("codex");
         // Resumed turn after an interrupted turn (valid=false).
         let mut parser = CodexTurn {
-            session_ref: Some(json!({ "kind": "codex", "value": "thread-1" })),
+            session_ref: Some(AgentSessionRef {
+                kind: "codex".to_string(),
+                value: "thread-1".to_string(),
+            }),
             is_resume: true,
             prior_session_usage: Some(SessionUsageBaseline {
                 session_id: "thread-1".to_string(),
@@ -440,7 +429,10 @@ mod tests {
 
         // Interrupted turn without turn.completed invalidates baseline.
         let aborted = CodexTurn {
-            session_ref: Some(json!({ "kind": "codex", "value": "thread-1" })),
+            session_ref: Some(AgentSessionRef {
+                kind: "codex".to_string(),
+                value: "thread-1".to_string(),
+            }),
             is_resume: true,
             prior_session_usage: Some(baseline),
             raw_usage: None,

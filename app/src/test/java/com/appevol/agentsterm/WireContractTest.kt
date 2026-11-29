@@ -1,0 +1,368 @@
+package com.appevol.agentsterm
+
+import com.appevol.agentsterm.data.AgentModelsResponse
+import com.appevol.agentsterm.data.AgentUsageResponse
+import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.ArtifactsResponse
+import com.appevol.agentsterm.data.ClosedTabsResponse
+import com.appevol.agentsterm.data.CreateTabRequest
+import com.appevol.agentsterm.data.DaemonRollbackRequest
+import com.appevol.agentsterm.data.DaemonUpdateRequest
+import com.appevol.agentsterm.data.DaemonUpdateStatus
+import com.appevol.agentsterm.data.DebugDumpUploadRequest
+import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.ErrorResponse
+import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.PublishArtifactGistRequest
+import com.appevol.agentsterm.data.PublishArtifactGistResponse
+import com.appevol.agentsterm.data.QueueActionResponse
+import com.appevol.agentsterm.data.ReviveTabResponse
+import com.appevol.agentsterm.data.SendMessageRequest
+import com.appevol.agentsterm.data.SendMessageResponse
+import com.appevol.agentsterm.data.SendStdinRequest
+import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.SingleArtifactResponse
+import com.appevol.agentsterm.data.SingleTabResponse
+import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabsResponse
+import com.appevol.agentsterm.data.UpdateTabRequest
+import com.appevol.agentsterm.data.UploadAttachmentResponse
+import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.terminal.PtyResizePayload
+import com.appevol.agentsterm.terminal.PtyRestartPayload
+import com.appevol.agentsterm.terminal.PtyServerControlMessage
+import com.squareup.moshi.Types
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * Bidirectional Rust <-> Kotlin wire-contract tests against `contracts/wire-v1/`.
+ *
+ * Rust unit tests (`daemon-rs/src/protocol.rs`) verify that Rust serializes the server fixtures
+ * and deserializes `client_requests.json`. These tests verify the Kotlin/Moshi half.
+ */
+class WireContractTest {
+    private val mapAdapter = AgentsTermMoshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
+    )
+
+    private fun fixtureFile(name: String): File {
+        val configured = System.getProperty("agentsterm.contractsDir")?.takeIf { it.isNotBlank() }
+        val candidates = listOfNotNull(
+            configured?.let { File(it, name) },
+            File("../contracts/wire-v1", name),
+            File("contracts/wire-v1", name),
+        )
+        return candidates.firstOrNull { it.isFile }
+            ?: error("Missing wire contract fixture '$name' (checked: ${candidates.joinToString()})")
+    }
+
+    private fun readFixture(name: String): String = fixtureFile(name).readText(Charsets.UTF_8)
+
+    private fun readObjectFixture(name: String): Map<String, Any?> = mapAdapter.fromJson(readFixture(name))
+        ?: error("Fixture '$name' is not a JSON object")
+
+    private fun parseJsonObject(raw: String): Map<String, Any?> = mapAdapter.fromJson(raw)
+        ?: error("Encoded JSON is not an object: $raw")
+
+    private fun encodeMapValue(value: Any?): String {
+        val adapter = AgentsTermMoshi.adapter(Any::class.java)
+        return adapter.toJson(value)
+    }
+
+    @Test
+    fun decodesServerInfoUpdateModelsAndUsageFixtures() {
+        val info = decodeAgentsTermJson<ServerInfo>(readFixture("server_info.json"))
+        assertEquals("0.3.0", info.version)
+        assertEquals(2, info.protocolVersion)
+        assertEquals("rust", info.runtime)
+        assertEquals(2, info.agents.size)
+        assertTrue(info.supportsPtyShell)
+        assertTrue(info.supportsSelfUpdate)
+        assertTrue(info.supportsArtifacts)
+        assertTrue(info.supportsGistPublish)
+        assertEquals(8 * 1024 * 1024L, info.attachments?.maxBytes)
+
+        val update = decodeAgentsTermJson<DaemonUpdateStatus>(readFixture("daemon_update_status.json"))
+        assertEquals("pending_restart", update.state)
+        assertEquals(listOf("tab_abc123"), update.activeTabIds)
+        assertEquals(1, update.effectiveActiveTurnCount)
+        assertTrue(update.isPendingRestart)
+
+        val models = decodeAgentsTermJson<AgentModelsResponse>(readFixture("agent_models_response.json"))
+        assertEquals("claude", models.agent)
+        assertEquals("sonnet", models.defaultModel)
+        assertEquals(1, models.models.size)
+
+        val usage = decodeAgentsTermJson<AgentUsageResponse>(readFixture("agent_usage_response.json"))
+        assertEquals("claude", usage.agent)
+        assertEquals("Max", usage.plan)
+        assertEquals(76.5, usage.items.single().remainingPercent, 0.001)
+    }
+
+    @Test
+    fun decodesTabsAndClosedTabsFixtures() {
+        val tabs = decodeAgentsTermJson<TabsResponse>(readFixture("tabs_response.json"))
+        assertEquals(2, tabs.tabs.size)
+        assertEquals("tab_abc123", tabs.activeTabId)
+        assertTrue(tabs.tabs[1].isPtyShell)
+        assertEquals(1, tabs.closedTabs.size)
+        assertEquals(1_699_999_600_000L, tabs.closedTabs.single().closedAt)
+
+        val single = decodeAgentsTermJson<SingleTabResponse>(readFixture("single_tab_response.json"))
+        assertEquals("tab_abc123", single.tab.id)
+        assertEquals("sess-claude-42", single.tab.sessionRef?.value)
+
+        val closed = decodeAgentsTermJson<ClosedTabsResponse>(readFixture("closed_tabs_response.json"))
+        assertEquals("tab_closed1", closed.closedTabs.single().id)
+
+        val deleted = decodeAgentsTermJson<DeleteTabResponse>(readFixture("delete_tab_response.json"))
+        assertTrue(deleted.ok)
+        assertEquals("tab_closed1", deleted.closedTab?.id)
+        assertEquals(1, deleted.closedTabs?.size)
+
+        val revived = decodeAgentsTermJson<ReviveTabResponse>(readFixture("revive_tab_response.json"))
+        assertEquals("tab_abc123", revived.tab.id)
+        assertEquals(2, revived.messages.size)
+        assertTrue(revived.closedTabs.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun decodesMessagesAndSixtyFourBitUsageStatsFixtures() {
+        val transcript = decodeAgentsTermJson<TabMessagesResponse>(readFixture("tab_messages_response.json"))
+        assertEquals("tab_abc123", transcript.tab.id)
+        assertEquals(2, transcript.messages.size)
+
+        val userMsg = transcript.messages[0]
+        assertEquals("att_0123456789abcdef", userMsg.attachments.single().id)
+
+        val assistantMsg = transcript.messages[1]
+        assertEquals("tool", assistantMsg.segments[1].type)
+        assertEquals("tool_1", assistantMsg.segments[1].toolCallId)
+        assertEquals("Bash", assistantMsg.toolCalls.single().name)
+        assertEquals("Write", assistantMsg.deniedActions.single().action)
+        assertEquals("art_0123456789abcdef", assistantMsg.artifacts.single().id)
+        assertEquals("art_0123456789abcdef", transcript.artifacts.single().id)
+        assertEquals(0, assistantMsg.exitCode)
+        assertEquals("sonnet", assistantMsg.model)
+
+        val usage = assistantMsg.usage
+        assertNotNull(usage)
+        assertEquals(2_500_000_000L, usage?.inputTokens)
+        assertEquals(2_200_000_000L, usage?.outputTokens)
+        assertEquals(2_150_000_000L, usage?.thinkingTokens)
+        assertEquals(3_450L, usage?.durationMs)
+    }
+
+    @Test
+    fun decodesSendMessageAttachmentFsDumpAndErrorFixtures() {
+        val immediate = decodeAgentsTermJson<SendMessageResponse>(
+            readFixture("send_message_immediate_response.json"),
+        )
+        assertFalse(immediate.queued)
+        assertEquals("msg_u1", immediate.userMessage?.id)
+        assertEquals("msg_a1", immediate.assistantMessage?.id)
+
+        val queued = decodeAgentsTermJson<SendMessageResponse>(
+            readFixture("send_message_queued_response.json"),
+        )
+        assertTrue(queued.queued)
+        assertEquals("q_001", queued.queuedMessage?.id)
+        assertEquals("tab_abc123", queued.tab?.id)
+
+        val queueAction = decodeAgentsTermJson<QueueActionResponse>(readFixture("queue_action_response.json"))
+        assertTrue(queueAction.ok)
+        assertEquals("tab_abc123", queueAction.tab?.id)
+
+        val upload = decodeAgentsTermJson<UploadAttachmentResponse>(
+            readFixture("upload_attachment_response.json"),
+        )
+        assertEquals("image/png", upload.attachment.mimeType)
+
+        val fsList = decodeAgentsTermJson<FsListResponse>(readFixture("fs_list_response.json"))
+        assertEquals("/home/dev", fsList.path)
+        assertEquals(true, fsList.exists)
+        assertEquals("repo", fsList.directories.single().name)
+
+        val dump = decodeAgentsTermJson<DebugDumpUploadResponse>(
+            readFixture("debug_dump_upload_response.json"),
+        )
+        assertTrue(dump.ok)
+        assertEquals("dump-1", dump.dumpId)
+
+        val err = decodeAgentsTermJson<ErrorResponse>(readFixture("error_response.json"))
+        assertEquals("Custom release URLs are not allowed via HTTP", err.error)
+        assertEquals("custom_url_not_allowed", err.code)
+
+        val artifacts = decodeAgentsTermJson<ArtifactsResponse>(readFixture("artifacts_response.json"))
+        assertEquals("art_0123456789abcdef", artifacts.artifacts.single().id)
+
+        val singleArtifact = decodeAgentsTermJson<SingleArtifactResponse>(
+            readFixture("single_artifact_response.json"),
+        )
+        assertEquals("Build Metrics Dashboard", singleArtifact.artifact.title)
+
+        val published = decodeAgentsTermJson<PublishArtifactGistResponse>(
+            readFixture("publish_artifact_gist_response.json"),
+        )
+        assertEquals("a1b2c3d4e5f60718", published.gistId)
+        assertFalse(published.alreadyPublished)
+    }
+
+    @Test
+    fun decodesAllWsServerEventsAndPtyControlFixtures() {
+        val wsEvents = readObjectFixture("ws_events.json")
+        val expectedTypes = mapOf(
+            "snapshot" to "snapshot",
+            "tab_created" to "tab_created",
+            "tab_created_revive" to "tab_created",
+            "tab_updated" to "tab_updated",
+            "tab_deleted" to "tab_deleted",
+            "message_created" to "message_created",
+            "message_delta" to "message_delta",
+            "tool_update" to "tool_update",
+            "message_updated" to "message_updated",
+            "artifact_created" to "artifact_created",
+            "artifact_updated" to "artifact_updated",
+            "model_throughput" to "model_throughput",
+            "daemon_update_status" to "daemon_update_status",
+            "app_state_request" to "app_state_request",
+        )
+        assertEquals(expectedTypes.keys, wsEvents.keys)
+
+        for ((name, expectedType) in expectedTypes) {
+            val env = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents[name]))
+            assertEquals("event '$name' type mismatch", expectedType, env.type)
+        }
+
+        val snapshot = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["snapshot"]))
+        assertEquals("0.3.0", snapshot.server?.version)
+        assertEquals(84.5, snapshot.throughput?.single()?.tokensPerSecond ?: 0.0, 0.001)
+
+        val delta = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["message_delta"]))
+        assertEquals("All checks ", delta.textDelta)
+        assertEquals("Checking...", delta.thinkingDelta)
+
+        val ptyEvents = readObjectFixture("pty_server_control.json")
+        val ready = decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["ready"]))
+        assertEquals("ready", ready.type)
+        assertEquals("pty_sess_1", ready.sessionId)
+        assertEquals(120, ready.cols)
+        assertEquals(512L, ready.nextSeq)
+        assertTrue(ready.running)
+
+        val replayEnd = decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["replay_end"]))
+        assertEquals("replay_end", replayEnd.type)
+        assertEquals(512L, replayEnd.seq)
+
+        val exit = decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["exit"]))
+        assertEquals("exit", exit.type)
+        assertEquals(0, exit.exitCode)
+        assertNull(exit.signal)
+
+        val ptyErr = decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["error"]))
+        assertEquals("error", ptyErr.type)
+        assertEquals("Tab not found", ptyErr.error)
+    }
+
+    private fun tabAndMessageClientRequests(): Map<String, String> {
+        val updateTabNullsAdapter = AgentsTermMoshi.adapter(UpdateTabRequest::class.java).serializeNulls()
+        return mapOf(
+            "createTab" to encodeAgentsTermJson(
+                CreateTabRequest(
+                    agent = "claude",
+                    title = "Refactor API",
+                    cwd = "/home/dev/repo",
+                    permissionMode = "full-access",
+                    model = "sonnet",
+                    systemPrompt = "Be concise",
+                    shellMode = null,
+                ),
+            ),
+            "createPtyTab" to encodeAgentsTermJson(
+                CreateTabRequest(
+                    agent = "shell",
+                    cwd = "/home/dev/repo",
+                    permissionMode = "full-access",
+                    shellMode = "pty",
+                ),
+            ),
+            "updateTab" to encodeAgentsTermJson(
+                UpdateTabRequest(
+                    title = "Renamed Tab",
+                    cwd = "/home/dev/repo2",
+                    permissionMode = "plan",
+                    model = "opus",
+                    systemPrompt = "Updated prompt",
+                    status = "done",
+                ),
+            ),
+            "updateTabPartial" to encodeAgentsTermJson(UpdateTabRequest(title = "Only Title")),
+            "updateTabClearNulls" to updateTabNullsAdapter.toJson(UpdateTabRequest()),
+            "sendMessage" to encodeAgentsTermJson(
+                SendMessageRequest(
+                    text = "Check this screenshot",
+                    overridePermissionMode = "plan",
+                    attachments = listOf("att_0123456789abcdef"),
+                ),
+            ),
+            "sendStdin" to encodeAgentsTermJson(SendStdinRequest(data = "yes\n", eof = false)),
+            "interruptTab" to encodeAgentsTermJson(
+                InterruptTabRequest(
+                    processQueue = true,
+                    text = "Stop and run tests",
+                    overridePermissionMode = "full-access",
+                    attachments = listOf("att_0123456789abcdef"),
+                ),
+            ),
+        )
+    }
+
+    private fun daemonDumpAndPtyClientRequests(): Map<String, String> = mapOf(
+        "daemonUpdate" to encodeAgentsTermJson(
+            DaemonUpdateRequest(
+                version = "v0.3.42",
+                expectedHash = "0123456789abcdef0123456789abcdef01234567",
+                whenBusy = "defer",
+            ),
+        ),
+        "daemonRollback" to encodeAgentsTermJson(DaemonRollbackRequest(whenBusy = "force")),
+        "publishArtifactGist" to encodeAgentsTermJson(PublishArtifactGistRequest(force = true)),
+        "debugDumpUpload" to encodeAgentsTermJson(
+            DebugDumpUploadRequest(
+                dumpId = "dump-1",
+                createdAt = 1_700_000_001_000L,
+                note = "Repro note",
+                appVersion = "0.3.1",
+                deviceInfo = "Pixel 9",
+                connectionSummary = "100.64.0.10:7501",
+                workspaceStateJson = """{"tabs":[]}""",
+                eventsNdjson = "{\"event\":\"open\"}\n",
+                logcat = "I/App: ok",
+                lastCrash = null,
+                screenshotPngBase64 = "iVBORw0KGgo=",
+            ),
+        ),
+        "ptyResize" to encodeAgentsTermJson(PtyResizePayload(cols = 120, rows = 40)),
+        "ptyRestart" to encodeAgentsTermJson(PtyRestartPayload(cols = 100, rows = 30)),
+    )
+
+    @Test
+    fun encodesClientRequestsMatchingRustFixtures() {
+        val expected = readObjectFixture("client_requests.json")
+        val encoded = tabAndMessageClientRequests() + daemonDumpAndPtyClientRequests()
+        assertEquals(expected.keys, encoded.keys)
+        for ((key, rawJson) in encoded) {
+            assertEquals("client request '$key' drifted", expected[key], parseJsonObject(rawJson))
+        }
+    }
+}

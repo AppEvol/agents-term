@@ -1,0 +1,533 @@
+{
+  "app_state_request": {
+    "args": {
+      "includeLogs": false
+    },
+    "command": "state",
+    "requestId": "req_1234abcd",
+    "type": "app_state_request"
+  },
+  "artifact_created": {
+    "artifact": {
+      "bytes": 12345,
+      "createdAt": 1700000004000,
+      "gistId": "a1b2c3d4e5f60718",
+      "gistUrl": "https://gist.github.com/octocat/a1b2c3d4e5f60718",
+      "id": "art_0123456789abcdef",
+      "messageId": "msg_a1",
+      "mimeType": "text/html",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "tabId": "tab_abc123",
+      "title": "Build Metrics Dashboard"
+    },
+    "tabId": "tab_abc123",
+    "type": "artifact_created"
+  },
+  "artifact_updated": {
+    "artifact": {
+      "bytes": 12345,
+      "createdAt": 1700000004000,
+      "gistId": "a1b2c3d4e5f60718",
+      "gistUrl": "https://gist.github.com/octocat/a1b2c3d4e5f60718",
+      "id": "art_0123456789abcdef",
+      "messageId": "msg_a1",
+      "mimeType": "text/html",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "tabId": "tab_abc123",
+      "title": "Build Metrics Dashboard"
+    },
+    "tabId": "tab_abc123",
+    "type": "artifact_updated"
+  },
+  "daemon_update_status": {
+    "ts": 1700000026000,
+    "type": "daemon_update_status",
+    "update": {
+      "activeTabIds": [
+        "tab_abc123"
+      ],
+      "activeTurnsCount": 1,
+      "currentBuildHash": "0123456789abcdef0123456789abcdef01234567",
+      "detail": "Waiting for 1 active turn",
+      "error": null,
+      "lastError": null,
+      "previousBuildHash": "fedcba9876543210fedcba9876543210fedcba98",
+      "rollbackAvailable": true,
+      "state": "pending_restart",
+      "targetBuildHash": "1111222233334444555566667777888899990000",
+      "targetVersion": "v0.3.42",
+      "updatedAt": 1700000020000,
+      "whenBusy": "defer"
+    }
+  },
+  "message_created": {
+    "message": {
+      "attachments": [
+        {
+          "bytes": 4096,
+          "id": "att_0123456789abcdef",
+          "mimeType": "image/png",
+          "name": "att_0123456789abcdef.png",
+          "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
+        }
+      ],
+      "createdAt": 1700000003000,
+      "deniedActions": [],
+      "error": null,
+      "id": "msg_u1",
+      "permissionMode": "full-access",
+      "role": "user",
+      "segments": [],
+      "status": "complete",
+      "tabId": "tab_abc123",
+      "text": "Please check this screenshot",
+      "thinking": null,
+      "toolCalls": [],
+      "updatedAt": 1700000003000,
+      "usage": null
+    },
+    "tabId": "tab_abc123",
+    "type": "message_created"
+  },
+  "message_delta": {
+    "messageId": "msg_a1",
+    "tabId": "tab_abc123",
+    "textDelta": "All checks ",
+    "thinkingDelta": "Checking...",
+    "type": "message_delta"
+  },
+  "message_updated": {
+    "message": {
+      "artifacts": [
+        {
+          "bytes": 12345,
+          "createdAt": 1700000004000,
+          "gistId": "a1b2c3d4e5f60718",
+          "gistUrl": "https://gist.github.com/octocat/a1b2c3d4e5f60718",
+          "id": "art_0123456789abcdef",
+          "messageId": "msg_a1",
+          "mimeType": "text/html",
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "tabId": "tab_abc123",
+          "title": "Build Metrics Dashboard"
+        }
+      ],
+      "createdAt": 1700000003100,
+      "deniedActions": [
+        {
+          "action": "Write",
+          "detail": "/etc/hosts",
+          "displayName": "Write file"
+        }
+      ],
+      "error": null,
+      "exitCode": 0,
+      "id": "msg_a1",
+      "model": "sonnet",
+      "permissionMode": "full-access",
+      "role": "assistant",
+      "segments": [
+        {
+          "text": "Ran the suite. ",
+          "type": "text"
+        },
+        {
+          "toolCallId": "tool_1",
+          "type": "tool"
+        },
+        {
+          "text": "All checks passed.",
+          "type": "text"
+        }
+      ],
+      "status": "complete",
+      "tabId": "tab_abc123",
+      "text": "Ran the suite. All checks passed.",
+      "thinking": "Let me run cargo test first.",
+      "toolCalls": [
+        {
+          "durationMs": 1420,
+          "id": "tool_1",
+          "inputJson": "{\"command\":\"cargo test\"}",
+          "inputSummary": "cargo test",
+          "name": "Bash",
+          "output": "test result: ok",
+          "status": "complete"
+        }
+      ],
+      "updatedAt": 1700000006550,
+      "usage": {
+        "costUsd": 0.1234,
+        "durationMs": 3450,
+        "inputTokens": 2500000000,
+        "outputTokens": 2200000000,
+        "thinkingTokens": 2150000000
+      }
+    },
+    "tabId": "tab_abc123",
+    "type": "message_updated"
+  },
+  "model_throughput": {
+    "throughput": [
+      {
+        "agent": "claude",
+        "expiresAt": 1700172800000,
+        "model": "sonnet",
+        "tokensPerSecond": 84.5
+      }
+    ],
+    "type": "model_throughput"
+  },
+  "snapshot": {
+    "activeTabId": "tab_abc123",
+    "closedTabs": [
+      {
+        "agent": "codex",
+        "closedAt": 1699999600000,
+        "createdAt": 1699999000000,
+        "cwd": "/home/dev/old",
+        "id": "tab_closed1",
+        "lastMessagePreview": "Done",
+        "model": "gpt-6.2-sol",
+        "permissionMode": "plan",
+        "queuedMessages": [],
+        "sessionRef": {
+          "kind": "codex",
+          "value": "thread-99"
+        },
+        "status": "done",
+        "statusDetail": "Task finished",
+        "systemPrompt": null,
+        "taskSummary": "Clean up build scripts",
+        "title": "Codex · old",
+        "unread": false,
+        "updatedAt": 1699999500000
+      }
+    ],
+    "server": {
+      "agents": [
+        {
+          "available": true,
+          "binary": "claude",
+          "binaryPath": "/usr/local/bin/claude",
+          "defaultModel": "sonnet",
+          "description": "Claude Code CLI",
+          "models": [
+            {
+              "description": "Balanced Claude model alias",
+              "id": "sonnet",
+              "isDefault": true,
+              "name": "Sonnet"
+            }
+          ],
+          "name": "Claude",
+          "type": "claude"
+        },
+        {
+          "available": true,
+          "binary": "bash",
+          "binaryPath": "/bin/bash",
+          "defaultModel": null,
+          "description": "Persistent bash shell",
+          "models": [],
+          "name": "Shell",
+          "type": "shell"
+        }
+      ],
+      "artifacts": {
+        "gistPublishAvailable": true,
+        "maxBytes": 2097152,
+        "maxPerTab": 50,
+        "mimeTypes": [
+          "text/html"
+        ]
+      },
+      "attachments": {
+        "maxBytes": 8388608,
+        "maxPerMessage": 8,
+        "mimeTypes": [
+          "image/png",
+          "image/jpeg",
+          "image/gif",
+          "image/webp",
+          "image/bmp"
+        ]
+      },
+      "buildHash": "0123456789abcdef0123456789abcdef01234567",
+      "commit": "abcdef123456",
+      "defaultCwd": "/home/dev",
+      "defaultSystemPrompt": "Mobile-friendly prompt",
+      "defaultSystemPromptFullAccess": "Mobile-friendly prompt\n\nFull access addendum",
+      "hostname": "dev-vm",
+      "protocolVersion": 2,
+      "pty": {
+        "bufferBytes": 2097152,
+        "maxCols": 512,
+        "maxRows": 256,
+        "version": 1
+      },
+      "runtime": "rust",
+      "selfUpdate": {
+        "lastError": null,
+        "previousBuildHash": "fedcba9876543210fedcba9876543210fedcba98",
+        "rollbackAvailable": true,
+        "supported": true
+      },
+      "tailscaleIp": "100.64.0.10",
+      "version": "0.3.0"
+    },
+    "tabs": [
+      {
+        "agent": "claude",
+        "createdAt": 1700000000000,
+        "cwd": "/home/dev/repo",
+        "id": "tab_abc123",
+        "lastMessagePreview": "All checks passed.",
+        "model": "sonnet",
+        "permissionMode": "full-access",
+        "queuedMessages": [
+          {
+            "attachments": [
+              {
+                "bytes": 4096,
+                "id": "att_0123456789abcdef",
+                "mimeType": "image/png",
+                "name": "att_0123456789abcdef.png",
+                "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
+              }
+            ],
+            "createdAt": 1700000005000,
+            "id": "q_001",
+            "overridePermissionMode": "plan",
+            "text": "Follow up after tests"
+          }
+        ],
+        "sessionRef": {
+          "kind": "claude",
+          "value": "sess-claude-42"
+        },
+        "status": "idle",
+        "statusDetail": null,
+        "systemPrompt": "Keep replies concise",
+        "taskSummary": "Add typed wire models",
+        "title": "Claude · repo",
+        "unread": true,
+        "updatedAt": 1700000010000
+      },
+      {
+        "agent": "shell",
+        "createdAt": 1700000002000,
+        "cwd": "/home/dev/repo",
+        "id": "tab_pty999",
+        "lastMessagePreview": null,
+        "model": null,
+        "permissionMode": "full-access",
+        "queuedMessages": [],
+        "sessionRef": null,
+        "shellMode": "pty",
+        "status": "idle",
+        "statusDetail": null,
+        "systemPrompt": null,
+        "taskSummary": null,
+        "title": "Terminal · repo",
+        "unread": false,
+        "updatedAt": 1700000002000
+      }
+    ],
+    "throughput": [
+      {
+        "agent": "claude",
+        "expiresAt": 1700172800000,
+        "model": "sonnet",
+        "tokensPerSecond": 84.5
+      }
+    ],
+    "ts": 1700000025000,
+    "type": "snapshot"
+  },
+  "tab_created": {
+    "tab": {
+      "agent": "claude",
+      "createdAt": 1700000000000,
+      "cwd": "/home/dev/repo",
+      "id": "tab_abc123",
+      "lastMessagePreview": "All checks passed.",
+      "model": "sonnet",
+      "permissionMode": "full-access",
+      "queuedMessages": [
+        {
+          "attachments": [
+            {
+              "bytes": 4096,
+              "id": "att_0123456789abcdef",
+              "mimeType": "image/png",
+              "name": "att_0123456789abcdef.png",
+              "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
+            }
+          ],
+          "createdAt": 1700000005000,
+          "id": "q_001",
+          "overridePermissionMode": "plan",
+          "text": "Follow up after tests"
+        }
+      ],
+      "sessionRef": {
+        "kind": "claude",
+        "value": "sess-claude-42"
+      },
+      "status": "idle",
+      "statusDetail": null,
+      "systemPrompt": "Keep replies concise",
+      "taskSummary": "Add typed wire models",
+      "title": "Claude · repo",
+      "unread": true,
+      "updatedAt": 1700000010000
+    },
+    "type": "tab_created"
+  },
+  "tab_created_revive": {
+    "closedTabs": [],
+    "tab": {
+      "agent": "claude",
+      "createdAt": 1700000000000,
+      "cwd": "/home/dev/repo",
+      "id": "tab_abc123",
+      "lastMessagePreview": "All checks passed.",
+      "model": "sonnet",
+      "permissionMode": "full-access",
+      "queuedMessages": [
+        {
+          "attachments": [
+            {
+              "bytes": 4096,
+              "id": "att_0123456789abcdef",
+              "mimeType": "image/png",
+              "name": "att_0123456789abcdef.png",
+              "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
+            }
+          ],
+          "createdAt": 1700000005000,
+          "id": "q_001",
+          "overridePermissionMode": "plan",
+          "text": "Follow up after tests"
+        }
+      ],
+      "sessionRef": {
+        "kind": "claude",
+        "value": "sess-claude-42"
+      },
+      "status": "idle",
+      "statusDetail": null,
+      "systemPrompt": "Keep replies concise",
+      "taskSummary": "Add typed wire models",
+      "title": "Claude · repo",
+      "unread": true,
+      "updatedAt": 1700000010000
+    },
+    "type": "tab_created"
+  },
+  "tab_deleted": {
+    "closedTab": {
+      "agent": "codex",
+      "closedAt": 1699999600000,
+      "createdAt": 1699999000000,
+      "cwd": "/home/dev/old",
+      "id": "tab_closed1",
+      "lastMessagePreview": "Done",
+      "model": "gpt-6.2-sol",
+      "permissionMode": "plan",
+      "queuedMessages": [],
+      "sessionRef": {
+        "kind": "codex",
+        "value": "thread-99"
+      },
+      "status": "done",
+      "statusDetail": "Task finished",
+      "systemPrompt": null,
+      "taskSummary": "Clean up build scripts",
+      "title": "Codex · old",
+      "unread": false,
+      "updatedAt": 1699999500000
+    },
+    "closedTabs": [
+      {
+        "agent": "codex",
+        "closedAt": 1699999600000,
+        "createdAt": 1699999000000,
+        "cwd": "/home/dev/old",
+        "id": "tab_closed1",
+        "lastMessagePreview": "Done",
+        "model": "gpt-6.2-sol",
+        "permissionMode": "plan",
+        "queuedMessages": [],
+        "sessionRef": {
+          "kind": "codex",
+          "value": "thread-99"
+        },
+        "status": "done",
+        "statusDetail": "Task finished",
+        "systemPrompt": null,
+        "taskSummary": "Clean up build scripts",
+        "title": "Codex · old",
+        "unread": false,
+        "updatedAt": 1699999500000
+      }
+    ],
+    "tabId": "tab_closed1",
+    "type": "tab_deleted"
+  },
+  "tab_updated": {
+    "tab": {
+      "agent": "claude",
+      "createdAt": 1700000000000,
+      "cwd": "/home/dev/repo",
+      "id": "tab_abc123",
+      "lastMessagePreview": "All checks passed.",
+      "model": "sonnet",
+      "permissionMode": "full-access",
+      "queuedMessages": [
+        {
+          "attachments": [
+            {
+              "bytes": 4096,
+              "id": "att_0123456789abcdef",
+              "mimeType": "image/png",
+              "name": "att_0123456789abcdef.png",
+              "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
+            }
+          ],
+          "createdAt": 1700000005000,
+          "id": "q_001",
+          "overridePermissionMode": "plan",
+          "text": "Follow up after tests"
+        }
+      ],
+      "sessionRef": {
+        "kind": "claude",
+        "value": "sess-claude-42"
+      },
+      "status": "idle",
+      "statusDetail": null,
+      "systemPrompt": "Keep replies concise",
+      "taskSummary": "Add typed wire models",
+      "title": "Claude · repo",
+      "unread": true,
+      "updatedAt": 1700000010000
+    },
+    "type": "tab_updated"
+  },
+  "tool_update": {
+    "messageId": "msg_a1",
+    "tabId": "tab_abc123",
+    "toolCall": {
+      "durationMs": 1420,
+      "id": "tool_1",
+      "inputJson": "{\"command\":\"cargo test\"}",
+      "inputSummary": "cargo test",
+      "name": "Bash",
+      "output": "test result: ok",
+      "status": "complete"
+    },
+    "type": "tool_update"
+  }
+}

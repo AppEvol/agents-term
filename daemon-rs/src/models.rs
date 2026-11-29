@@ -1,25 +1,26 @@
 //! Shared model-list cache and the `/api/agents/{agent}/models` entry points.
 //! Each harness discovers its own models (see `crate::harnesses`).
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::harnesses::{self, ModelList};
+use crate::protocol::{AgentModelOption, AgentModelsResponse};
 use crate::util::now_ms;
 
 const DISK_CACHE_TTL_MS: i64 = 60_000;
 
 /// Reads a harness's default model and model list from its local files (`None` = real home).
-pub(crate) type DiskModelReader = fn(Option<&Path>) -> (Option<String>, Vec<Value>);
+pub(crate) type DiskModelReader = fn(Option<&Path>) -> (Option<String>, Vec<AgentModelOption>);
 
 #[derive(Clone)]
 pub(crate) struct CachedModels {
     pub(crate) fetched_at: i64,
     pub(crate) default_model: Option<String>,
-    pub(crate) models: Vec<Value>,
+    pub(crate) models: Vec<AgentModelOption>,
 }
 
 fn cache() -> &'static Mutex<HashMap<String, CachedModels>> {
@@ -80,23 +81,22 @@ pub(crate) fn refresh_disk_models(kind: &str, read: DiskModelReader) -> ModelLis
     }
 }
 
-pub fn get_cached_agent_models(agent: &str) -> Value {
-    let list = harnesses::get(agent)
+pub fn get_cached_agent_models(agent: &str) -> ModelList {
+    harnesses::get(agent)
         .map(|h| h.cached_models())
-        .unwrap_or_default();
-    json!({ "defaultModel": list.default_model, "models": list.models })
+        .unwrap_or_default()
 }
 
-pub async fn get_agent_models(agent: &str, force_refresh: bool) -> Value {
+pub async fn get_agent_models(agent: &str, force_refresh: bool) -> AgentModelsResponse {
     let list = match harnesses::get(agent) {
         Some(h) => h.models(force_refresh).await,
         None => ModelList::default(),
     };
-    json!({
-        "agent": agent,
-        "defaultModel": list.default_model,
-        "models": list.models,
-    })
+    AgentModelsResponse {
+        agent: agent.to_string(),
+        default_model: list.default_model,
+        models: list.models,
+    }
 }
 
 pub fn warm_agent_models_cache() {

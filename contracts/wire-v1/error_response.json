@@ -1,0 +1,4 @@
+{
+  "code": "custom_url_not_allowed",
+  "error": "Custom release URLs are not allowed via HTTP"
+}

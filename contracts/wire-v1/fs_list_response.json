@@ -1,0 +1,11 @@
+{
+  "directories": [
+    {
+      "name": "repo",
+      "path": "/home/dev/repo"
+    }
+  ],
+  "exists": true,
+  "parent": "/home",
+  "path": "/home/dev"
+}

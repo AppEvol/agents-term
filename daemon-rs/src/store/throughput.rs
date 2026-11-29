@@ -1,5 +1,5 @@
+use crate::protocol::ModelThroughput;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const SCHEMA_VERSION: u32 = 2;
@@ -87,7 +87,7 @@ impl Throughput {
         changed
     }
 
-    pub(super) fn rates(&self, now: i64) -> Vec<Value> {
+    pub(super) fn rates(&self, now: i64) -> Vec<ModelThroughput> {
         let mut rates = Vec::new();
         for (agent, models) in &self.0 {
             for (model, samples) in models {
@@ -101,12 +101,12 @@ impl Throughput {
                 let tokens: f64 = samples.iter().map(|s| s.tokens as f64).sum();
                 let duration: f64 = samples.iter().map(|s| s.duration_ms as f64).sum();
                 if duration > 0.0 {
-                    rates.push(json!({
-                        "agent": agent,
-                        "model": model,
-                        "tokensPerSecond": tokens * 1000.0 / duration,
-                        "expiresAt": expires,
-                    }));
+                    rates.push(ModelThroughput {
+                        agent: agent.clone(),
+                        model: model.clone(),
+                        tokens_per_second: tokens * 1000.0 / duration,
+                        expires_at: expires,
+                    });
                 }
             }
         }
@@ -126,10 +126,10 @@ mod tests {
         t.record("a", "m", WINDOW_MS + 1, 100, 2000);
         t.record("b", "m", WINDOW_MS + 2, 7, 1000);
         let expiry = WINDOW_MS + 1 + RETENTION_MS;
-        assert_eq!(t.rates(expiry - 1)[0]["tokensPerSecond"], 40.0);
+        assert_eq!(t.rates(expiry - 1)[0].tokens_per_second, 40.0);
         assert!(t.prune(expiry));
         assert_eq!(t.rates(expiry).len(), 1);
-        assert_eq!(t.rates(expiry)[0]["agent"], "b");
+        assert_eq!(t.rates(expiry)[0].agent, "b");
     }
 
     #[test]
@@ -139,7 +139,7 @@ mod tests {
         t.record("a", "m", 20, 100, 0);
         assert!(t.rates(30).is_empty());
         t.record("a", "m", 30, 100, 2000);
-        assert_eq!(t.rates(40)[0]["tokensPerSecond"], 50.0);
+        assert_eq!(t.rates(40)[0].tokens_per_second, 50.0);
     }
 
     #[test]
@@ -151,6 +151,6 @@ mod tests {
         t.record("claude", "m", 1000, 100, 2000);
         let encoded = serde_json::to_string(&t).unwrap();
         let decoded: Throughput = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(decoded.rates(1000)[0]["tokensPerSecond"], 50.0);
+        assert_eq!(decoded.rates(1000)[0].tokens_per_second, 50.0);
     }
 }

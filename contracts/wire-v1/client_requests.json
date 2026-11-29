@@ -1,0 +1,87 @@
+{
+  "createTab": {
+    "agent": "claude",
+    "title": "Refactor API",
+    "cwd": "/home/dev/repo",
+    "permissionMode": "full-access",
+    "model": "sonnet",
+    "systemPrompt": "Be concise"
+  },
+  "createPtyTab": {
+    "agent": "shell",
+    "cwd": "/home/dev/repo",
+    "permissionMode": "full-access",
+    "shellMode": "pty"
+  },
+  "updateTab": {
+    "title": "Renamed Tab",
+    "cwd": "/home/dev/repo2",
+    "permissionMode": "plan",
+    "model": "opus",
+    "systemPrompt": "Updated prompt",
+    "status": "done"
+  },
+  "updateTabPartial": {
+    "title": "Only Title"
+  },
+  "updateTabClearNulls": {
+    "title": null,
+    "cwd": null,
+    "permissionMode": null,
+    "model": null,
+    "systemPrompt": null,
+    "status": null
+  },
+  "sendMessage": {
+    "text": "Check this screenshot",
+    "overridePermissionMode": "plan",
+    "attachments": [
+      "att_0123456789abcdef"
+    ]
+  },
+  "sendStdin": {
+    "data": "yes\n",
+    "eof": false
+  },
+  "interruptTab": {
+    "processQueue": true,
+    "text": "Stop and run tests",
+    "overridePermissionMode": "full-access",
+    "attachments": [
+      "att_0123456789abcdef"
+    ]
+  },
+  "daemonUpdate": {
+    "version": "v0.3.42",
+    "expectedHash": "0123456789abcdef0123456789abcdef01234567",
+    "whenBusy": "defer"
+  },
+  "daemonRollback": {
+    "whenBusy": "force"
+  },
+  "publishArtifactGist": {
+    "force": true
+  },
+  "debugDumpUpload": {
+    "dumpId": "dump-1",
+    "createdAt": 1700000001000,
+    "note": "Repro note",
+    "appVersion": "0.3.1",
+    "deviceInfo": "Pixel 9",
+    "connectionSummary": "100.64.0.10:7501",
+    "workspaceStateJson": "{\"tabs\":[]}",
+    "eventsNdjson": "{\"event\":\"open\"}\n",
+    "logcat": "I/App: ok",
+    "screenshotPngBase64": "iVBORw0KGgo="
+  },
+  "ptyResize": {
+    "type": "resize",
+    "cols": 120,
+    "rows": 40
+  },
+  "ptyRestart": {
+    "type": "restart",
+    "cols": 100,
+    "rows": 30
+  }
+}

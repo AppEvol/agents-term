@@ -1,7 +1,7 @@
 //! Shared helpers for agent usage checks; each harness fetches its own limits.
 
 use chrono::{DateTime, TimeZone, Utc};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -13,6 +13,7 @@ use tokio::process::Command;
 
 use crate::config::{enriched_path, home_dir, next_atomic_seq, resolve_binary};
 use crate::harnesses;
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 use crate::util::now_ms;
 
 pub(crate) const HTTP_TIMEOUT_SECS: u64 = 12;
@@ -375,27 +376,31 @@ pub(crate) fn read_json_file(path: &Path) -> Option<Value> {
     serde_json::from_str::<Value>(&raw).ok()
 }
 
-pub(crate) fn ok_response(agent: &str, plan: Option<String>, items: Vec<Value>) -> Value {
-    json!({
-        "agent": agent,
-        "fetchedAt": now_ms(),
-        "plan": plan,
-        "items": items,
-        "error": Value::Null,
-    })
+pub(crate) fn ok_response(
+    agent: &str,
+    plan: Option<String>,
+    items: Vec<AgentUsageItem>,
+) -> AgentUsageResponse {
+    AgentUsageResponse {
+        agent: agent.to_string(),
+        fetched_at: now_ms(),
+        plan,
+        items,
+        error: None,
+    }
 }
 
-pub(crate) fn error_response(agent: &str, message: &str) -> Value {
-    json!({
-        "agent": agent,
-        "fetchedAt": now_ms(),
-        "plan": Value::Null,
-        "items": [],
-        "error": message,
-    })
+pub(crate) fn error_response(agent: &str, message: &str) -> AgentUsageResponse {
+    AgentUsageResponse {
+        agent: agent.to_string(),
+        fetched_at: now_ms(),
+        plan: None,
+        items: Vec::new(),
+        error: Some(message.to_string()),
+    }
 }
 
-pub async fn get_agent_usage(agent: &str) -> Value {
+pub async fn get_agent_usage(agent: &str) -> AgentUsageResponse {
     let home: PathBuf = home_dir();
     match harnesses::get(agent) {
         Some(harness) => harness.usage(&home).await,
