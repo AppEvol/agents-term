@@ -1,0 +1,3 @@
+- **Single-source `VERSION` file & bump to 0.4** ([PR #271](https://github.com/AppEvol/agents-term/pull/271)):
+  - Added a repo-root `VERSION` file (`0.4`) read by CI release scripts, Android Gradle, and the Rust daemon build (`daemon-rs/build.rs`), so future minor/major release bumps are a single-line edit.
+  - Included `VERSION` in the daemon build hash so bumping it automatically triggers fresh daemon builds and releases in CI.
