@@ -117,6 +117,7 @@ import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.isLunaControls
 import com.appevol.agentsterm.ui.theme.lunaTab
 import com.appevol.agentsterm.ui.theme.lunaTabBaseline
+import com.appevol.agentsterm.ui.theme.screenBackdrop
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
@@ -317,7 +318,9 @@ fun ConnectScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.screenBackdrop(),
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             TitleBarBackground {
                 TopAppBar(

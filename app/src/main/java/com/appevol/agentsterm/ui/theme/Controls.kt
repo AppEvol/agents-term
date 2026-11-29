@@ -83,6 +83,9 @@ private val LunaButtonShape = RoundedCornerShape(3.dp)
 private const val DISABLED_ALPHA = 0.5f
 private val LunaFieldShape = RoundedCornerShape(1.dp)
 
+private const val GLOW_RINGS = 4
+private const val GLOW_ALPHA = 0.22f
+
 /** True when the current theme draws Windows XP controls. */
 val isLunaControls: Boolean
     @Composable @ReadOnlyComposable
@@ -208,15 +211,18 @@ fun PrimaryActionButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     if (!isLunaControls) {
+        val glow = AppTheme.chrome.primaryActionGlow?.takeIf { enabled }
+        val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
         Button(
             onClick = onClick,
-            modifier = modifier,
+            modifier = if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
             enabled = enabled,
-            shape = themedCorner(14.dp),
+            shape = RoundedCornerShape(corner),
             colors = ButtonDefaults.buttonColors(
                 containerColor = AppTheme.chrome.primaryAction,
                 contentColor = AppTheme.chrome.onPrimaryAction,
             ),
+            border = glow?.let { BorderStroke(1.5.dp, it) },
             content = content,
         )
         return
@@ -245,6 +251,21 @@ fun PrimaryActionButton(
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             ProvideTextStyle(style) { content() }
         }
+    }
+}
+
+/** A halo around the bounds: rings that widen and fade, which is cheaper than a blurred layer. */
+private fun DrawScope.drawGlow(color: Color, corner: Dp) {
+    val step = 1.5.dp.toPx()
+    for (ring in 1..GLOW_RINGS) {
+        val spread = ring * step
+        drawRoundRect(
+            color = color.copy(alpha = GLOW_ALPHA / ring),
+            topLeft = Offset(-spread, -spread),
+            size = Size(size.width + 2 * spread, size.height + 2 * spread),
+            cornerRadius = CornerRadius(corner.toPx() + spread),
+            style = Stroke(step),
+        )
     }
 }
 

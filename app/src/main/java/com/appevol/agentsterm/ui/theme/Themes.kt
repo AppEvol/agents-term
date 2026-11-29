@@ -107,8 +107,8 @@ private val LunaColors = lightColorScheme(
     onError = Color.White,
 )
 
-// One hue throughout: accents are the bright green, body text a softer one, and the leading-glyph
-// white-green marks what is selected or highlighted.
+// One hue throughout: accents are green, body text a pale mint, and the leading-glyph white-green
+// marks what is selected or highlighted.
 private val MatrixColors = darkColorScheme(
     primary = MatrixGreen,
     onPrimary = MatrixOnGreen,
@@ -117,7 +117,7 @@ private val MatrixColors = darkColorScheme(
     inversePrimary = MatrixGreenDeep,
     secondary = MatrixGreenLight,
     onSecondary = MatrixOnGreen,
-    secondaryContainer = MatrixOutlineVariant,
+    secondaryContainer = MatrixGreenContainerDim,
     onSecondaryContainer = MatrixOnGreenContainer,
     tertiary = MatrixGlint,
     onTertiary = MatrixOnGreen,
@@ -210,12 +210,12 @@ private val LunaShapes = Shapes(
     extraLarge = RoundedCornerShape(8.dp),
 )
 
-// A terminal screen has square corners.
-private val MatrixMaxCorner = 2.dp
+// Panels are cut close to square, like the windows of a terminal UI, with just the edge taken off.
+private val MatrixMaxCorner = 6.dp
 
 private val MatrixShapes = Shapes(
-    extraSmall = RoundedCornerShape(MatrixMaxCorner),
-    small = RoundedCornerShape(MatrixMaxCorner),
+    extraSmall = RoundedCornerShape(3.dp),
+    small = RoundedCornerShape(4.dp),
     medium = RoundedCornerShape(MatrixMaxCorner),
     large = RoundedCornerShape(MatrixMaxCorner),
     extraLarge = RoundedCornerShape(MatrixMaxCorner),
@@ -313,7 +313,11 @@ val MatrixTheme = AppThemeSpec(
             content = MatrixGreen,
             titleShadow = Shadow(color = MatrixGreen.copy(alpha = 0.7f), offset = Offset.Zero, blurRadius = 14f),
         ),
-        panelHeader = MatrixFlatChrome.panelHeader.copy(content = MatrixGreen),
+        panelHeader = MatrixFlatChrome.panelHeader.copy(content = MatrixPhosphor),
+        primaryAction = MatrixActionFace,
+        onPrimaryAction = MatrixGreen,
+        primaryActionGlow = MatrixGreen,
+        codeRain = MatrixGreen,
         maxCorner = MatrixMaxCorner,
     ),
     // The film's falling glyphs are a custom, mirrored katakana face that nobody could read a chat

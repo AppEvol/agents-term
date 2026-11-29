@@ -192,29 +192,33 @@ val LunaTitleDanger = Color(0xFFFFB3A8)
 val LunaTitleAccent = Color(0xFFE0CCFF)
 val LunaTitleIdle = Color(0xFFC9D8F5)
 
-// Matrix: a monochrome green phosphor screen. The film has no published palette; these follow the
-// values its fans settled on (#00FF41 bright, #008F11 mid, #003B00 dark), softened where text is
-// read at length, because fully saturated green on pure black glows and blurs.
-val MatrixGreen = Color(0xFF00FF41)
-val MatrixPhosphor = Color(0xFF3CE86E)
-val MatrixPhosphorMuted = Color(0xFF1FA644)
-val MatrixPhosphorDim = Color(0xFF1F7A3A)
+// Matrix: a green phosphor screen. The film has no published palette; fans settled on #00FF41 for
+// the glyphs, but fully saturated green on pure black glows and blurs when read at length. So the
+// accent is a softer green, text is a pale mint, and secondary text a grey-green.
+val MatrixGreen = Color(0xFF3FE06C)
+val MatrixPhosphor = Color(0xFFD3F5DA)
+val MatrixPhosphorMuted = Color(0xFF86A891)
+val MatrixPhosphorDim = Color(0xFF5C7A66)
 
 // The white-hot leading glyph of a falling column.
-val MatrixGlint = Color(0xFFD7FFE0)
-val MatrixGreenLight = Color(0xFF7DFFA0)
-val MatrixOnGreen = Color(0xFF001A06)
-val MatrixBackground = Color(0xFF030A05)
-val MatrixSurface = Color(0xFF050F08)
-val MatrixSurfaceContainerLow = Color(0xFF061209)
-val MatrixSurfaceContainer = Color(0xFF081A0D)
-val MatrixSurfaceContainerHigh = Color(0xFF0C2413)
-val MatrixSurfaceContainerHighest = Color(0xFF11301A)
-val MatrixOutline = Color(0xFF0F6B2A)
-val MatrixOutlineVariant = Color(0xFF0A3D18)
-val MatrixGreenContainer = Color(0xFF004D12)
-val MatrixOnGreenContainer = Color(0xFFB6FFC8)
-val MatrixGreenDeep = Color(0xFF006E1C)
+val MatrixGlint = Color(0xFFEAFFEF)
+val MatrixGreenLight = Color(0xFF86EFA5)
+val MatrixOnGreen = Color(0xFF00210B)
+val MatrixBackground = Color(0xFF050B07)
+val MatrixSurface = Color(0xFF080F0A)
+val MatrixSurfaceContainerLow = Color(0xFF0A130D)
+val MatrixSurfaceContainer = Color(0xFF0D1811)
+val MatrixSurfaceContainerHigh = Color(0xFF112017)
+val MatrixSurfaceContainerHighest = Color(0xFF162A1D)
+val MatrixOutline = Color(0xFF2C6B40)
+val MatrixOutlineVariant = Color(0xFF1C3A26)
+val MatrixGreenContainer = Color(0xFF0F4423)
+val MatrixGreenContainerDim = Color(0xFF143320)
+val MatrixOnGreenContainer = Color(0xFFC9F7D3)
+val MatrixGreenDeep = Color(0xFF1B8A3E)
+
+// "New tab" is a dark key with a lit green edge rather than a solid green block.
+val MatrixActionFace = Color(0xFF0C2A17)
 
 // Statuses keep their own hues, so a blocked or failed tab still stands out on a green screen.
 val MatrixTeal = Color(0xFF2EE6C8)

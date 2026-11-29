@@ -74,6 +74,10 @@ data class ChromeStyle(
     val maxCorner: Dp,
     /** Whether the status bar icons should be light, to read on [titleBar]. */
     val lightStatusBarIcons: Boolean,
+    /** When set, the main call to action has a border of this color that glows. */
+    val primaryActionGlow: Color? = null,
+    /** When set, screens have faint columns of falling code in this color behind them. See Backdrop.kt. */
+    val codeRain: Color? = null,
 )
 
 /** The fonts a theme sets its text in. Chat Markdown follows this too. */
