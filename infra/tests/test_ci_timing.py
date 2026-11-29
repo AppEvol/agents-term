@@ -7,9 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+from unittest import mock
 
 from infra import REPO_ROOT
 from infra.ci.ci_timing import (
