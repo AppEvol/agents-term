@@ -15,10 +15,11 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
 use crate::app_state::{AppStateBroker, DEFAULT_COMMAND_TIMEOUT_MS};
 use crate::attachments::{
@@ -41,9 +42,10 @@ use crate::store::{
 };
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 use crate::usage::get_agent_usage;
-use crate::util::{now_ms, rand_hex};
+use crate::util::{lock_or_recover, now_ms, rand_hex};
 
 const PING_INTERVAL: Duration = Duration::from_secs(25);
+const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
 const PTY_WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_DEBUG_DUMP_BODY: usize = 10 * 1024 * 1024;
 
@@ -363,6 +365,12 @@ pub fn list_directories(requested: Option<&str>) -> Value {
     })
 }
 
+struct WsClientHandle {
+    tx: mpsc::Sender<String>,
+    evicted: Arc<AtomicBool>,
+    disconnect: Arc<Notify>,
+}
+
 struct AppState {
     host: String,
     token: String,
@@ -372,7 +380,7 @@ struct AppState {
     pty: PtyManager,
     update_manager: Arc<UpdateManager>,
     ws_shutdown: tokio::sync::watch::Receiver<bool>,
-    ws_clients: Mutex<HashMap<u64, mpsc::UnboundedSender<String>>>,
+    ws_clients: Mutex<HashMap<u64, WsClientHandle>>,
 }
 
 fn is_authorized_request(
@@ -403,8 +411,31 @@ impl AppState {
     }
 
     fn broadcast_raw(&self, raw: String) {
-        let mut clients = self.ws_clients.lock().unwrap();
-        clients.retain(|_, tx| tx.send(raw.clone()).is_ok());
+        let mut dropped = Vec::new();
+        {
+            let mut clients = lock_or_recover(&self.ws_clients);
+            clients.retain(|id, client| match client.tx.try_send(raw.clone()) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    log_warn(&format!(
+                        "Disconnecting lagging /ws client c{id} (outbound queue full at {WS_CLIENT_QUEUE_CAPACITY})"
+                    ));
+                    client.evicted.store(true, Ordering::Release);
+                    client.disconnect.notify_one();
+                    dropped.push(*id);
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    client.evicted.store(true, Ordering::Release);
+                    client.disconnect.notify_one();
+                    dropped.push(*id);
+                    false
+                }
+            });
+        }
+        for id in dropped {
+            self.app_state.remove_socket(id);
+        }
     }
 }
 
@@ -435,7 +466,7 @@ async fn get_daemon_update(State(st): State<Arc<AppState>>, headers: HeaderMap) 
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    json_status(StatusCode::OK, st.update_manager.status())
+    json_status(StatusCode::OK, st.update_manager.status_async().await)
 }
 
 async fn post_daemon_update(
@@ -473,6 +504,7 @@ async fn post_daemon_update(
     match st
         .update_manager
         .start_update(version, expected_hash, when_busy, force)
+        .await
     {
         Ok((code, payload)) => {
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::ACCEPTED);
@@ -490,7 +522,7 @@ async fn delete_daemon_update(State(st): State<Arc<AppState>>, headers: HeaderMa
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    match st.update_manager.cancel_update() {
+    match st.update_manager.cancel_update().await {
         Ok(payload) => json_status(StatusCode::OK, payload),
         Err(err) => {
             let status =
@@ -513,7 +545,7 @@ async fn post_daemon_rollback(
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     let when_busy = parsed.get("whenBusy").and_then(Value::as_str);
-    match st.update_manager.start_rollback(when_busy) {
+    match st.update_manager.start_rollback(when_busy).await {
         Ok(payload) => json_status(StatusCode::ACCEPTED, payload),
         Err(err) => {
             let status =
@@ -1195,57 +1227,45 @@ async fn ws_handler(
     ws.on_upgrade(move |socket| handle_ws(st, socket))
 }
 
-async fn handle_ws(st: Arc<AppState>, socket: WebSocket) {
-    let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let client_id = st.app_state.add_socket(tx.clone());
-    st.ws_clients.lock().unwrap().insert(client_id, tx.clone());
+async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
+    let (tx, mut rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
+    let evicted = Arc::new(AtomicBool::new(false));
+    let disconnect = Arc::new(Notify::new());
 
     let listing = st.store.list_tabs();
     let host = st.host.clone();
     let server_info = tokio::task::spawn_blocking(move || build_server_info(Some(&host)))
         .await
         .unwrap_or_else(|_| build_server_info(None));
-    st.store.with_throughput(|rates| {
-        let snapshot = json!({
-            "throughput": rates,
-            "type": "snapshot",
-            "server": server_info,
-            "tabs": listing["tabs"],
-            "activeTabId": listing["activeTabId"],
-            "closedTabs": listing["closedTabs"],
-            "ts": now_ms(),
-        });
-        let _ = tx.send(snapshot.to_string());
+    let rates = st.store.throughput_rates();
+    let snapshot = json!({
+        "throughput": rates,
+        "type": "snapshot",
+        "server": server_info,
+        "tabs": listing["tabs"],
+        "activeTabId": listing["activeTabId"],
+        "closedTabs": listing["closedTabs"],
+        "ts": now_ms(),
     });
+    if tx.try_send(snapshot.to_string()).is_err() {
+        return;
+    }
 
-    let writer_task = tokio::spawn(async move {
-        let mut ping_interval = tokio::time::interval(PING_INTERVAL);
-        ping_interval.tick().await; // skip immediate tick
-        loop {
-            tokio::select! {
-                maybe_msg = rx.recv() => {
-                    match maybe_msg {
-                        Some(text) => {
-                            if sink.send(Message::Text(text.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                }
-                _ = ping_interval.tick() => {
-                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
+    let client_id = st.app_state.add_socket(tx.clone());
+    lock_or_recover(&st.ws_clients).insert(
+        client_id,
+        WsClientHandle {
+            tx,
+            evicted: evicted.clone(),
+            disconnect: disconnect.clone(),
+        },
+    );
 
+    let mut ping_interval = tokio::time::interval(PING_INTERVAL);
+    ping_interval.tick().await; // skip immediate tick
     let mut ws_shutdown = st.ws_shutdown.clone();
     loop {
-        if *ws_shutdown.borrow() {
+        if *ws_shutdown.borrow() || evicted.load(Ordering::Acquire) {
             break;
         }
         tokio::select! {
@@ -1254,7 +1274,25 @@ async fn handle_ws(st: Arc<AppState>, socket: WebSocket) {
                     break;
                 }
             }
-            maybe_msg = stream.next() => {
+            _ = disconnect.notified() => {
+                break;
+            }
+            maybe_out = rx.recv() => {
+                match maybe_out {
+                    Some(text) => {
+                        if ws_send_with_timeout(&mut socket, Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            _ = ping_interval.tick() => {
+                if ws_send_with_timeout(&mut socket, Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
+            maybe_msg = socket.recv() => {
                 match maybe_msg {
                     Some(Ok(Message::Text(text))) => {
                         if !st.app_state.handle_message(client_id, &text) {
@@ -1269,8 +1307,8 @@ async fn handle_ws(st: Arc<AppState>, socket: WebSocket) {
         }
     }
 
-    writer_task.abort();
-    st.ws_clients.lock().unwrap().remove(&client_id);
+    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close()).await;
+    lock_or_recover(&st.ws_clients).remove(&client_id);
     st.app_state.remove_socket(client_id);
 }
 
@@ -1645,9 +1683,7 @@ pub async fn run_daemon(
             }
         });
         let runner = AgentRunner::new(store.clone(), Arc::clone(&broadcast));
-        let tx = restart_tx_cell
-            .lock()
-            .unwrap()
+        let tx = lock_or_recover(&restart_tx_cell)
             .take()
             .expect("restart_tx already taken");
         let update_manager = UpdateManager::new(host.clone(), port, runner.clone(), broadcast, tx);
@@ -1750,7 +1786,7 @@ pub async fn run_daemon(
             } => "SIGTERM",
             res = restart_rx => {
                 if let Ok(plan) = res {
-                    *restart_plan_shutdown.lock().unwrap() = Some(plan);
+                    *lock_or_recover(&restart_plan_shutdown) = Some(plan);
                     "daemon update restart"
                 } else {
                     std::future::pending::<&'static str>().await
@@ -1761,9 +1797,9 @@ pub async fn run_daemon(
             "Received {reason}; shutting down AgentsTerm daemon"
         ));
         let _ = ws_shutdown_tx.send(true);
-        state_shutdown.runner.shutdown_active_turns(reason);
+        state_shutdown.runner.shutdown_active_turns(reason).await;
         state_shutdown.pty.shutdown_all();
-        if let Err(err) = state_shutdown.store.save_now() {
+        if let Err(err) = state_shutdown.store.save_now_async().await {
             log_warn(&format!("Shutdown store flush failed: {err}"));
         }
     };
@@ -1776,9 +1812,10 @@ pub async fn run_daemon(
     // Requests already in flight can still mutate the store during graceful shutdown.
     state
         .store
-        .save_now()
+        .save_now_async()
+        .await
         .map_err(|e| format!("Final store flush failed: {e}"))?;
-    let plan = restart_plan.lock().unwrap().take();
+    let plan = lock_or_recover(&restart_plan).take();
     if plan.is_some() {
         log_info("AgentsTerm daemon stopped for in-place execv restart");
     } else {
@@ -1835,5 +1872,97 @@ mod tests {
             .await
             .expect_err("empty token should be rejected");
         assert!(err.contains("Bearer token"), "unexpected error: {err}");
+    }
+
+    #[tokio::test]
+    async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
+        let tmp = std::env::temp_dir().join(format!(
+            "agentsterm-ws-bound-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let store = StateStore::open_in(tmp.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            runner.clone(),
+            noop_broadcast,
+            restart_tx,
+        );
+        let state = AppState {
+            host: "127.0.0.1".to_string(),
+            token: "secret".to_string(),
+            store,
+            app_state: app_state.clone(),
+            runner,
+            pty: PtyManager::new(),
+            update_manager,
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        };
+
+        // Slow client never reads from `_slow_rx`.
+        let (slow_tx, _slow_rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
+        let slow_evicted = Arc::new(AtomicBool::new(false));
+        let slow_disconnect = Arc::new(Notify::new());
+        let slow_id = app_state.add_socket(slow_tx.clone());
+        lock_or_recover(&state.ws_clients).insert(
+            slow_id,
+            WsClientHandle {
+                tx: slow_tx,
+                evicted: slow_evicted.clone(),
+                disconnect: slow_disconnect.clone(),
+            },
+        );
+
+        // Fast client drains as messages arrive.
+        let (fast_tx, mut fast_rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
+        let fast_evicted = Arc::new(AtomicBool::new(false));
+        let fast_disconnect = Arc::new(Notify::new());
+        let fast_id = app_state.add_socket(fast_tx.clone());
+        lock_or_recover(&state.ws_clients).insert(
+            fast_id,
+            WsClientHandle {
+                tx: fast_tx,
+                evicted: fast_evicted.clone(),
+                disconnect: fast_disconnect,
+            },
+        );
+
+        let drain_task = tokio::spawn(async move {
+            let mut count = 0usize;
+            while fast_rx.recv().await.is_some() {
+                count += 1;
+                if count == WS_CLIENT_QUEUE_CAPACITY + 5 {
+                    break;
+                }
+            }
+            count
+        });
+
+        let notified = slow_disconnect.notified();
+        tokio::pin!(notified);
+        for i in 0..(WS_CLIENT_QUEUE_CAPACITY + 5) {
+            state.broadcast_raw(format!(r#"{{"seq":{i}}}"#));
+            tokio::task::yield_now().await;
+        }
+
+        tokio::time::timeout(Duration::from_secs(2), notified)
+            .await
+            .expect("slow client disconnect notify should fire");
+        assert!(slow_evicted.load(Ordering::Acquire));
+        assert!(!fast_evicted.load(Ordering::Acquire));
+        assert!(!lock_or_recover(&state.ws_clients).contains_key(&slow_id));
+        assert!(lock_or_recover(&state.ws_clients).contains_key(&fast_id));
+        assert_eq!(app_state.status()["connectedClients"], json!(1));
+        assert_eq!(drain_task.await.unwrap(), WS_CLIENT_QUEUE_CAPACITY + 5);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

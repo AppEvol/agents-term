@@ -2,6 +2,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,11 +23,13 @@ use crate::harnesses::turn::{
 use crate::harnesses::{self, Harness};
 use crate::log::{log_error, log_info, log_warn};
 use crate::shell::{signal_process_group, PersistentShell, StdinState};
-use crate::store::{validate_working_dir, StateStore, RESTART_INTERRUPTED_REASON};
+use crate::store::{
+    apply_message_delta, validate_working_dir, StateStore, RESTART_INTERRUPTED_REASON,
+};
 use crate::util::{
-    is_task_finished_response, js_str, json_pretty, now_ms, pad_first_prompt_for_task_summary,
-    rand_hex, summarize_task_prompt, summarize_tool_input, truncate, TaskSummaryStreamFilter,
-    WorkDoneStreamFilter,
+    is_task_finished_response, js_str, json_pretty, lock_or_recover, now_ms,
+    pad_first_prompt_for_task_summary, rand_hex, summarize_task_prompt, summarize_tool_input,
+    truncate, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 
 pub type BroadcastFn = Arc<dyn Fn(Value) + Send + Sync>;
@@ -150,11 +153,11 @@ impl AgentRunner {
     }
 
     pub fn set_on_idle(&self, cb: Arc<dyn Fn() + Send + Sync>) {
-        *self.on_idle.lock().unwrap() = Some(cb);
+        *self.on_idle.lock_recovered() = Some(cb);
     }
 
     pub fn active_tab_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.active.lock().unwrap().keys().cloned().collect();
+        let mut ids: Vec<String> = self.active.lock_recovered().keys().cloned().collect();
         ids.sort();
         ids
     }
@@ -163,23 +166,22 @@ impl AgentRunner {
         if self.shutting_down.load(Ordering::SeqCst) {
             return;
         }
-        if !self.active.lock().unwrap().is_empty() {
+        if !self.active.lock_recovered().is_empty() {
             return;
         }
-        let cb = self.on_idle.lock().unwrap().clone();
+        let cb = self.on_idle.lock_recovered().clone();
         if let Some(cb) = cb {
             cb();
         }
     }
 
     pub fn is_running(&self, tab_id: &str) -> bool {
-        self.active.lock().unwrap().contains_key(tab_id)
+        self.active.lock_recovered().contains_key(tab_id)
     }
 
     pub fn mark_system_prompt_updated(&self, tab_id: &str) {
         self.system_prompt_dirty
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .insert(tab_id.to_string());
     }
 
@@ -190,11 +192,11 @@ impl AgentRunner {
         eof: bool,
     ) -> Result<(), &'static str> {
         let mut rx = {
-            let active = self.active.lock().unwrap();
+            let active = self.active.lock_recovered();
             let Some(turn_arc) = active.get(tab_id) else {
                 return Err("No running shell command accepts stdin");
             };
-            let turn = turn_arc.lock().unwrap();
+            let turn = turn_arc.lock_recovered();
             let Some(ref rx) = turn.stdin_rx else {
                 return Err("No running shell command accepts stdin");
             };
@@ -223,7 +225,7 @@ impl AgentRunner {
     }
 
     pub fn reset_shell_session(&self, tab_id: &str) {
-        let entry = self.shell_sessions.lock().unwrap().remove(tab_id);
+        let entry = self.shell_sessions.lock_recovered().remove(tab_id);
         if let Some(entry) = entry {
             if let Ok(mut shell) = entry.shell.try_lock() {
                 shell.kill_and_cleanup();
@@ -234,10 +236,10 @@ impl AgentRunner {
         }
     }
 
-    pub fn shutdown_active_turns(&self, reason: &str) {
+    pub async fn shutdown_active_turns(&self, reason: &str) {
         self.shutting_down.store(true, Ordering::SeqCst);
         let entries: Vec<(String, Arc<Mutex<ActiveTurn>>)> = {
-            let mut map = self.active.lock().unwrap();
+            let mut map = lock_or_recover(&self.active);
             map.drain().collect()
         };
         if !entries.is_empty() {
@@ -245,22 +247,34 @@ impl AgentRunner {
                 "Stopping {} active turn(s) due to shutdown ({reason})",
                 entries.len()
             ));
+            let mut signalled: Vec<(String, String, Option<u32>)> =
+                Vec::with_capacity(entries.len());
             for (tab_id, turn_arc) in entries {
-                let mut turn = turn_arc.lock().unwrap();
-                turn.cancel_escalation();
-                let msg_id = turn.assistant_msg_id.clone();
-                let pid = turn.pid;
-                log_warn(&format!(
-                    "Stopping active turn tab={tab_id} msg={msg_id} agent={} pid={:?}",
-                    turn.agent, pid
-                ));
-                turn.interrupted = true;
-                turn.interrupt_reason = Some(RESTART_INTERRUPTED_REASON.to_string());
-                turn.send_signal(libc::SIGTERM);
-                if let Some(p) = pid {
-                    std::thread::sleep(Duration::from_millis(100));
-                    signal_process_group(p, libc::SIGKILL);
+                let (msg_id, pid) = {
+                    let mut turn = lock_or_recover(&turn_arc);
+                    turn.cancel_escalation();
+                    let msg_id = turn.assistant_msg_id.clone();
+                    let pid = turn.pid;
+                    log_warn(&format!(
+                        "Stopping active turn tab={tab_id} msg={msg_id} agent={} pid={:?}",
+                        turn.agent, pid
+                    ));
+                    turn.interrupted = true;
+                    turn.interrupt_reason = Some(RESTART_INTERRUPTED_REASON.to_string());
+                    turn.send_signal(libc::SIGTERM);
+                    (msg_id, pid)
+                };
+                signalled.push((tab_id, msg_id, pid));
+            }
+            if signalled.iter().any(|(_, _, pid)| pid.is_some()) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                for (_, _, pid) in &signalled {
+                    if let Some(p) = *pid {
+                        signal_process_group(p, libc::SIGKILL);
+                    }
                 }
+            }
+            for (tab_id, msg_id, _) in signalled {
                 // Persist explicit restart interruption reason before daemon exits (#61).
                 let mut msgs = self.store.get_messages(&tab_id);
                 if let Some(m) = msgs
@@ -287,18 +301,23 @@ impl AgentRunner {
             }
         }
 
-        // Clean up all persistent shell sessions (both active and idle).
+        // Clean up all persistent shell sessions (both active and idle) off Tokio workers.
         let shells: Vec<ShellSessionEntry> = {
-            let mut map = self.shell_sessions.lock().unwrap();
+            let mut map = lock_or_recover(&self.shell_sessions);
             map.drain().map(|(_, entry)| entry).collect()
         };
-        for entry in shells {
-            if let Ok(mut shell) = entry.shell.try_lock() {
-                shell.kill_and_cleanup();
-            } else {
-                signal_process_group(entry.pid, libc::SIGKILL);
-                let _ = fs::remove_dir_all(&entry.session_dir);
-            }
+        if !shells.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                for entry in shells {
+                    if let Ok(mut shell) = entry.shell.try_lock() {
+                        shell.kill_and_cleanup();
+                    } else {
+                        signal_process_group(entry.pid, libc::SIGKILL);
+                        let _ = fs::remove_dir_all(&entry.session_dir);
+                    }
+                }
+            })
+            .await;
         }
     }
 
@@ -467,7 +486,7 @@ impl AgentRunner {
             self.enqueue_message(tab_id, text, override_permission_mode, attachments);
         }
 
-        let turn_arc = self.active.lock().unwrap().get(tab_id).cloned();
+        let turn_arc = self.active.lock_recovered().get(tab_id).cloned();
         let Some(turn_arc) = turn_arc else {
             if process_queue && self.drain_and_start_queued(tab_id).is_some() {
                 return true;
@@ -493,7 +512,7 @@ impl AgentRunner {
 
         let drain_queue;
         {
-            let mut turn = turn_arc.lock().unwrap();
+            let mut turn = turn_arc.lock_recovered();
             turn.interrupted = true;
             if process_queue && has_queue {
                 turn.drain_queue_on_exit = true;
@@ -519,7 +538,7 @@ impl AgentRunner {
                     if !is_shell {
                         tokio::time::sleep(Duration::from_millis(1500)).await;
                         if let Some(t_arc) = weak_turn.upgrade() {
-                            let mut t = t_arc.lock().unwrap();
+                            let mut t = t_arc.lock_recovered();
                             if t.pid.is_some() {
                                 log_warn(&format!(
                                     "Escalating interrupt to SIGTERM for tab={tid_log} pid={:?}",
@@ -535,7 +554,7 @@ impl AgentRunner {
                         tokio::time::sleep(Duration::from_millis(1500)).await;
                     }
                     if let Some(t_arc) = weak_turn.upgrade() {
-                        let mut t = t_arc.lock().unwrap();
+                        let mut t = t_arc.lock_recovered();
                         if t.pid.is_some() {
                             log_warn(&format!(
                                 "Escalating interrupt to SIGKILL for tab={tid_log} pid={:?}",
@@ -565,17 +584,15 @@ impl AgentRunner {
     }
 
     pub fn kill_if_running(&self, tab_id: &str) {
-        self.system_prompt_dirty.lock().unwrap().remove(tab_id);
-        let turn_arc = self.active.lock().unwrap().remove(tab_id);
+        self.system_prompt_dirty.lock_recovered().remove(tab_id);
+        let turn_arc = self.active.lock_recovered().remove(tab_id);
         if let Some(turn_arc) = turn_arc {
-            let mut turn = turn_arc.lock().unwrap();
+            let mut turn = turn_arc.lock_recovered();
             self.summary_filters
-                .lock()
-                .unwrap()
+                .lock_recovered()
                 .remove(&turn.assistant_msg_id);
             self.done_filters
-                .lock()
-                .unwrap()
+                .lock_recovered()
                 .remove(&turn.assistant_msg_id);
             turn.interrupted = true;
             turn.cancel_escalation();
@@ -721,7 +738,7 @@ impl AgentRunner {
             Ok(valid) => valid,
             Err(err_msg) => {
                 self.finish_turn_with_error(&tab_id, &msg_arc, &err_msg);
-                let final_assistant = msg_arc.lock().unwrap().clone();
+                let final_assistant = msg_arc.lock_recovered().clone();
                 return json!({
                     "userMessage": user_message,
                     "assistantMessage": final_assistant,
@@ -731,22 +748,20 @@ impl AgentRunner {
 
         let response = json!({
             "userMessage": user_message,
-            "assistantMessage": msg_arc.lock().unwrap().clone(),
+            "assistantMessage": msg_arc.lock_recovered().clone(),
         });
 
         let is_coding_agent = harnesses::get(&agent).is_some();
         if is_coding_agent {
             self.done_filters
-                .lock()
-                .unwrap()
+                .lock_recovered()
                 .insert(msg_id.clone(), WorkDoneStreamFilter::new());
         }
         // Agents are handed the image file paths in the prompt and open the files themselves.
         let agent_prompt = prompt_with_attachments(prompt_text, attachments);
         let cli_prompt = if is_coding_agent && is_first_task_prompt {
             self.summary_filters
-                .lock()
-                .unwrap()
+                .lock_recovered()
                 .insert(msg_id.clone(), TaskSummaryStreamFilter::new());
             pad_first_prompt_for_task_summary(&agent_prompt)
         } else {
@@ -754,8 +769,7 @@ impl AgentRunner {
                 // The first prompt's summary request stays in the agent's context, so later
                 // replies can repeat the tag; strip it there too.
                 self.summary_filters
-                    .lock()
-                    .unwrap()
+                    .lock_recovered()
                     .insert(msg_id.clone(), TaskSummaryStreamFilter::strip_only());
             }
             agent_prompt
@@ -844,9 +858,7 @@ impl AgentRunner {
         }
         self.store
             .replace_message(tab_id, assistant_message.clone());
-        if let Err(err) = self.store.save_now() {
-            log_error(&format!("Immediate store flush failed: {err}"));
-        }
+        self.store.flush_nonblocking();
         (self.broadcast)(
             json!({ "type": "message_created", "tabId": tab_id, "message": user_message }),
         );
@@ -886,9 +898,7 @@ impl AgentRunner {
         let mut patch = Map::new();
         patch.insert("sessionRef".into(), new_ref);
         if let Some(updated_tab) = self.store.update_tab(tab_id, patch) {
-            if let Err(err) = self.store.save_now() {
-                log_error(&format!("Immediate store flush failed: {err}"));
-            }
+            self.store.flush_nonblocking();
             log_info(&format!(
                 "Persisted sessionRef immediately for tab={tab_id} kind={kind} value={value}"
             ));
@@ -905,7 +915,7 @@ impl AgentRunner {
         bypass_filters: bool,
     ) {
         let msg_id = {
-            let m = msg_arc.lock().unwrap();
+            let m = msg_arc.lock_recovered();
             m.get("id")
                 .and_then(Value::as_str)
                 .unwrap_or("")
@@ -917,7 +927,7 @@ impl AgentRunner {
             if let Some(raw_td) = final_text.as_deref() {
                 if !raw_td.is_empty() {
                     let filtered = {
-                        let mut filters = self.summary_filters.lock().unwrap();
+                        let mut filters = self.summary_filters.lock_recovered();
                         filters.get_mut(&msg_id).map(|f| f.feed(raw_td))
                     };
                     if let Some((vis, extracted)) = filtered {
@@ -937,7 +947,7 @@ impl AgentRunner {
             if let Some(after_summary) = final_text.as_deref() {
                 if !after_summary.is_empty() {
                     let done_filtered = {
-                        let mut filters = self.done_filters.lock().unwrap();
+                        let mut filters = self.done_filters.lock_recovered();
                         filters.get_mut(&msg_id).map(|f| f.feed(after_summary))
                     };
                     if let Some(vis) = done_filtered {
@@ -959,57 +969,27 @@ impl AgentRunner {
             return;
         }
 
-        let snapshot = {
-            let mut m = msg_arc.lock().unwrap();
-            if let Some(obj) = m.as_object_mut() {
-                if let Some(ref td) = final_text {
-                    if !td.is_empty() {
-                        let prev = obj.get("text").and_then(Value::as_str).unwrap_or("");
-                        let new_text = format!("{prev}{td}");
-                        obj.insert("text".into(), json!(new_text));
-                        let segments = obj
-                            .entry("segments")
-                            .or_insert_with(|| Value::Array(Vec::new()))
-                            .as_array_mut()
-                            .unwrap();
-                        let appended = if let Some(last) = segments.last_mut() {
-                            if last.get("type").and_then(Value::as_str) == Some("text") {
-                                if let Some(lo) = last.as_object_mut() {
-                                    let prev_s =
-                                        lo.get("text").and_then(Value::as_str).unwrap_or("");
-                                    lo.insert("text".into(), json!(format!("{prev_s}{td}")));
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        } else {
-                            false
-                        };
-                        if !appended {
-                            let chunk = if !segments.is_empty() {
-                                td.trim_start_matches(['\r', '\n'])
-                            } else {
-                                td.as_str()
-                            };
-                            if !chunk.is_empty() {
-                                segments.push(json!({ "type": "text", "text": chunk }));
-                            }
-                        }
-                    }
-                }
-                if let Some(ref th) = thinking_delta {
-                    if !th.is_empty() {
-                        let prev = obj.get("thinking").and_then(Value::as_str).unwrap_or("");
-                        obj.insert("thinking".into(), json!(format!("{prev}{th}")));
-                    }
-                }
-                obj.insert("updatedAt".into(), json!(now_ms()));
-            }
-            m.clone()
-        };
+        let updated_at = now_ms();
+        {
+            let mut m = lock_or_recover(msg_arc);
+            apply_message_delta(
+                &mut m,
+                final_text.as_deref(),
+                thinking_delta.as_deref(),
+                updated_at,
+            );
+        }
 
-        self.store.replace_message(tab_id, snapshot);
+        if !self.store.append_message_delta(
+            tab_id,
+            &msg_id,
+            final_text.as_deref(),
+            thinking_delta.as_deref(),
+            updated_at,
+        ) {
+            let snapshot = lock_or_recover(msg_arc).clone();
+            self.store.replace_message(tab_id, snapshot);
+        }
         let mut env = Map::new();
         env.insert("type".into(), json!("message_delta"));
         env.insert("tabId".into(), json!(tab_id));
@@ -1035,7 +1015,7 @@ impl AgentRunner {
             .unwrap_or("")
             .to_string();
         let (msg_id, snapshot) = {
-            let mut m = msg_arc.lock().unwrap();
+            let mut m = msg_arc.lock_recovered();
             let obj = m.as_object_mut().unwrap();
             let msg_id = obj
                 .get("id")
@@ -1084,7 +1064,7 @@ impl AgentRunner {
     }
 
     pub(crate) fn find_tool(msg_arc: &Arc<Mutex<Value>>, tool_id: &str) -> Option<Value> {
-        let m = msg_arc.lock().unwrap();
+        let m = msg_arc.lock_recovered();
         m.get("toolCalls")
             .and_then(Value::as_array)
             .and_then(|arr| {
@@ -1113,7 +1093,7 @@ impl AgentRunner {
 
     fn finish_turn_with_error(&self, tab_id: &str, msg_arc: &Arc<Mutex<Value>>, error_text: &str) {
         let (msg_id, final_msg) = {
-            let mut m = msg_arc.lock().unwrap();
+            let mut m = msg_arc.lock_recovered();
             let obj = m.as_object_mut().unwrap();
             let msg_id = obj
                 .get("id")
@@ -1125,8 +1105,8 @@ impl AgentRunner {
             obj.insert("updatedAt".into(), json!(now_ms()));
             (msg_id, m.clone())
         };
-        self.summary_filters.lock().unwrap().remove(&msg_id);
-        self.done_filters.lock().unwrap().remove(&msg_id);
+        self.summary_filters.lock_recovered().remove(&msg_id);
+        self.done_filters.lock_recovered().remove(&msg_id);
         log_error(&format!(
             "Turn error tab={tab_id} msg={msg_id}: {error_text}"
         ));
@@ -1136,9 +1116,7 @@ impl AgentRunner {
         patch.insert("statusDetail".into(), Value::Null);
         patch.insert("unread".into(), json!(true));
         let updated_tab = self.store.update_tab(tab_id, patch);
-        if let Err(err) = self.store.save_now() {
-            log_error(&format!("Immediate store flush failed: {err}"));
-        }
+        self.store.flush_nonblocking();
         (self.broadcast)(
             json!({ "type": "message_updated", "tabId": tab_id, "message": final_msg }),
         );
@@ -1148,7 +1126,7 @@ impl AgentRunner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finalize_turn(
+    async fn finalize_turn(
         &self,
         tab_id: &str,
         msg_arc: &Arc<Mutex<Value>>,
@@ -1163,11 +1141,11 @@ impl AgentRunner {
         throughput: Option<GenerationSample>,
         session_usage: Option<SessionUsageBaseline>,
     ) {
-        let active_arc = self.active.lock().unwrap().remove(tab_id);
+        let active_arc = self.active.lock_recovered().remove(tab_id);
         let mut drain_queue_on_exit = false;
         let mut shutdown_reason: Option<String> = None;
         if let Some(ref a_arc) = active_arc {
-            let mut a = a_arc.lock().unwrap();
+            let mut a = a_arc.lock_recovered();
             a.cancel_escalation();
             drain_queue_on_exit = a.drain_queue_on_exit;
             shutdown_reason = a.interrupt_reason.clone();
@@ -1180,7 +1158,7 @@ impl AgentRunner {
         }
 
         let msg_id = {
-            let m = msg_arc.lock().unwrap();
+            let m = msg_arc.lock_recovered();
             m.get("id")
                 .and_then(Value::as_str)
                 .unwrap_or("")
@@ -1188,13 +1166,12 @@ impl AgentRunner {
         };
         let summary_leftover = self
             .summary_filters
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .remove(&msg_id)
             .map(|mut f| f.flush())
             .unwrap_or_default();
         let (leftover, work_done_detected) = {
-            let done_filter = self.done_filters.lock().unwrap().remove(&msg_id);
+            let done_filter = self.done_filters.lock_recovered().remove(&msg_id);
             if let Some(mut f) = done_filter {
                 let mut out = String::new();
                 if !summary_leftover.is_empty() {
@@ -1214,7 +1191,7 @@ impl AgentRunner {
             self.emit_delta(tab_id, msg_arc, Some(leftover), None, true);
         }
         if work_done_detected {
-            let mut m = msg_arc.lock().unwrap();
+            let mut m = msg_arc.lock_recovered();
             if let Some(obj) = m.as_object_mut() {
                 if let Some(trimmed) = obj
                     .get("text")
@@ -1260,7 +1237,7 @@ impl AgentRunner {
         };
 
         let (msg_text, existing_err, existing_denied, msg_permission_mode) = {
-            let m = msg_arc.lock().unwrap();
+            let m = msg_arc.lock_recovered();
             (
                 m.get("text")
                     .and_then(Value::as_str)
@@ -1353,7 +1330,7 @@ impl AgentRunner {
         }
 
         let final_msg = {
-            let mut m = msg_arc.lock().unwrap();
+            let mut m = msg_arc.lock_recovered();
             let obj = m.as_object_mut().unwrap();
             obj.insert("deniedActions".into(), Value::Array(denied));
             obj.insert("status".into(), json!(final_status));
@@ -1384,15 +1361,14 @@ impl AgentRunner {
                 final_msg["model"].as_str(),
                 throughput,
             ) {
-                self.store.record_throughput(
+                if let Some(rates) = self.store.record_throughput(
                     agent,
                     model,
                     sample.output_tokens,
                     sample.duration_ms,
-                    |rates| {
-                        (self.broadcast)(json!({"type":"model_throughput", "throughput":rates}));
-                    },
-                );
+                ) {
+                    (self.broadcast)(json!({"type":"model_throughput", "throughput":rates}));
+                }
             }
         }
         self.store.replace_message(tab_id, final_msg.clone());
@@ -1429,7 +1405,7 @@ impl AgentRunner {
             patch.insert("lastMessagePreview".into(), json!(truncate(&msg_text, 120)));
         }
         let updated_tab = self.store.update_tab(tab_id, patch);
-        if let Err(err) = self.store.save_now() {
+        if let Err(err) = self.store.save_now_async().await {
             log_error(&format!("Immediate store flush failed: {err}"));
         }
 
@@ -1454,7 +1430,7 @@ impl AgentRunner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn spawn_process<FOut, FErr, FClose>(
+    fn spawn_process<FOut, FErr, FClose, Fut>(
         &self,
         tab_id: String,
         msg_arc: Arc<Mutex<Value>>,
@@ -1467,19 +1443,18 @@ impl AgentRunner {
     ) where
         FOut: FnMut(String) + Send + 'static,
         FErr: FnMut(String) + Send + 'static,
-        FClose: FnOnce(Option<i32>, bool) + Send + 'static,
+        FClose: FnOnce(Option<i32>, bool) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
     {
         let msg_id = msg_arc
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
         let active_arc = Arc::new(Mutex::new(ActiveTurn::new(msg_id, label.clone())));
         self.active
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .insert(tab_id.clone(), active_arc.clone());
 
         let runner = self.clone();
@@ -1512,7 +1487,7 @@ impl AgentRunner {
                 Ok(c) => c,
                 Err(err) => {
                     {
-                        let mut map = runner.active.lock().unwrap();
+                        let mut map = runner.active.lock_recovered();
                         if map
                             .get(&tab_id)
                             .map(|a| Arc::ptr_eq(a, &active_arc))
@@ -1532,7 +1507,7 @@ impl AgentRunner {
 
             let child_pid = child.id();
             {
-                let mut turn = active_arc.lock().unwrap();
+                let mut turn = active_arc.lock_recovered();
                 turn.pid = child_pid;
                 if let Some(sig) = turn.signal_on_spawn.take() {
                     if let Some(pid) = child_pid {
@@ -1596,13 +1571,13 @@ impl AgentRunner {
             );
 
             let code = status.ok().and_then(|s| s.code());
-            let interrupted = active_arc.lock().unwrap().interrupted;
-            on_close(code, interrupted);
+            let interrupted = lock_or_recover(&active_arc).interrupted;
+            on_close(code, interrupted).await;
         });
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn spawn_json_lines<FLine, FFinish>(
+    fn spawn_json_lines<FLine, FFinish, Fut>(
         &self,
         tab_id: String,
         msg_arc: Arc<Mutex<Value>>,
@@ -1613,7 +1588,8 @@ impl AgentRunner {
         finish: FFinish,
     ) where
         FLine: FnMut(&str) + Send + 'static,
-        FFinish: FnOnce(Option<i32>, bool, String, i64) + Send + 'static,
+        FFinish: FnOnce(Option<i32>, bool, String, i64) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
     {
         let start = now_ms();
         let line_buf = Arc::new(Mutex::new(String::new()));
@@ -1623,7 +1599,7 @@ impl AgentRunner {
         let lb_out = line_buf.clone();
         let h_out = handler.clone();
         let on_stdout = move |chunk: String| {
-            let mut lb = lb_out.lock().unwrap();
+            let mut lb = lb_out.lock_recovered();
             lb.push_str(&chunk);
             let mut complete_lines = Vec::new();
             while let Some(idx) = lb.find('\n') {
@@ -1635,7 +1611,7 @@ impl AgentRunner {
                 lb.drain(..=idx);
             }
             drop(lb);
-            let mut h = h_out.lock().unwrap();
+            let mut h = h_out.lock_recovered();
             for line in complete_lines {
                 h(&line);
             }
@@ -1643,17 +1619,17 @@ impl AgentRunner {
 
         let sb_err = stderr_buf.clone();
         let on_stderr = move |chunk: String| {
-            sb_err.lock().unwrap().push_str(&chunk);
+            sb_err.lock_recovered().push_str(&chunk);
         };
 
         let on_close = move |code: Option<i32>, interrupted: bool| {
-            let tail = std::mem::take(&mut *line_buf.lock().unwrap());
+            let tail = std::mem::take(&mut *lock_or_recover(&line_buf));
             if !tail.trim().is_empty() {
-                let mut h = handler.lock().unwrap();
+                let mut h = lock_or_recover(&handler);
                 h(&tail);
             }
-            let stderr = std::mem::take(&mut *stderr_buf.lock().unwrap());
-            finish(code, interrupted, stderr, now_ms() - start);
+            let stderr = std::mem::take(&mut *lock_or_recover(&stderr_buf));
+            finish(code, interrupted, stderr, now_ms() - start)
         };
 
         self.spawn_process(
@@ -1673,8 +1649,7 @@ impl AgentRunner {
         self.set_status_detail(&tab_id, &format!("$ {}", truncate(&command, 60)));
 
         let msg_id = msg_arc
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("")
@@ -1685,13 +1660,12 @@ impl AgentRunner {
         active_turn.stdin_rx = Some(stdin_rx);
         let active_arc = Arc::new(Mutex::new(active_turn));
         self.active
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .insert(tab_id.clone(), active_arc.clone());
 
         let runner = self.clone();
         tokio::spawn(async move {
-            let existing = runner.shell_sessions.lock().unwrap().get(&tab_id).cloned();
+            let existing = runner.shell_sessions.lock_recovered().get(&tab_id).cloned();
             let mut reused_entry: Option<ShellSessionEntry> = None;
             if let Some(entry) = existing {
                 let alive = {
@@ -1701,7 +1675,7 @@ impl AgentRunner {
                 if alive {
                     reused_entry = Some(entry);
                 } else {
-                    let mut map = runner.shell_sessions.lock().unwrap();
+                    let mut map = runner.shell_sessions.lock_recovered();
                     if map
                         .get(&tab_id)
                         .map(|e| Arc::ptr_eq(&e.shell, &entry.shell))
@@ -1723,15 +1697,14 @@ impl AgentRunner {
                         };
                         runner
                             .shell_sessions
-                            .lock()
-                            .unwrap()
+                            .lock_recovered()
                             .insert(tab_id.clone(), entry.clone());
                         entry
                     }
                     Err(err) => {
                         let _ = stdin_tx.send(StdinState::Closed);
                         {
-                            let mut map = runner.active.lock().unwrap();
+                            let mut map = runner.active.lock_recovered();
                             if map
                                 .get(&tab_id)
                                 .map(|a| Arc::ptr_eq(a, &active_arc))
@@ -1747,7 +1720,7 @@ impl AgentRunner {
             };
 
             {
-                let mut turn = active_arc.lock().unwrap();
+                let mut turn = active_arc.lock_recovered();
                 turn.pid = Some(entry.pid);
                 if let Some(sig) = turn.signal_on_spawn.take() {
                     signal_process_group(entry.pid, sig);
@@ -1790,14 +1763,14 @@ impl AgentRunner {
             let st_out = st.clone();
             let append_out = append_text.clone();
             let on_stdout = move |chunk: String| {
-                let mut state = st_out.lock().unwrap();
+                let mut state = st_out.lock_recovered();
                 append_out(&mut state, &chunk);
             };
 
             let st_err = st.clone();
             let append_err = append_text;
             let on_stderr = move |chunk: String| {
-                let mut state = st_err.lock().unwrap();
+                let mut state = st_err.lock_recovered();
                 state.stderr.push_str(&chunk);
                 append_err(&mut state, &chunk);
             };
@@ -1817,14 +1790,14 @@ impl AgentRunner {
                     .await;
                 let _ = stdin_tx.send(StdinState::Closed);
 
-                let interrupted = active_arc.lock().unwrap().interrupted;
+                let interrupted = active_arc.lock_recovered().interrupted;
                 let drop_session = match &res {
                     Ok(o) => !o.shell_alive || interrupted,
                     Err(_) => true,
                 };
                 if drop_session {
                     shell.kill_and_cleanup();
-                    let mut map = runner.shell_sessions.lock().unwrap();
+                    let mut map = runner.shell_sessions.lock_recovered();
                     if map
                         .get(&tab_id)
                         .map(|e| Arc::ptr_eq(&e.shell, &entry.shell))
@@ -1836,16 +1809,15 @@ impl AgentRunner {
                 res
             };
 
-            let interrupted = active_arc.lock().unwrap().interrupted;
+            let interrupted = active_arc.lock_recovered().interrupted;
             let (stderr, has_fence) = {
-                let state = st.lock().unwrap();
+                let state = st.lock_recovered();
                 (state.stderr.clone(), state.fence)
             };
 
             if has_fence {
                 let ends_nl = msg_arc
-                    .lock()
-                    .unwrap()
+                    .lock_recovered()
                     .get("text")
                     .and_then(Value::as_str)
                     .map(|s| s.ends_with('\n'))
@@ -1861,24 +1833,26 @@ impl AgentRunner {
 
             match outcome {
                 Ok(outcome) => {
-                    runner.finalize_turn(
-                        &tab_id,
-                        &msg_arc,
-                        interrupted,
-                        outcome.exit_code,
-                        &stderr,
-                        now_ms() - start,
-                        None,
-                        outcome.new_cwd,
-                        None,
-                        Vec::new(),
-                        None,
-                        None,
-                    );
+                    runner
+                        .finalize_turn(
+                            &tab_id,
+                            &msg_arc,
+                            interrupted,
+                            outcome.exit_code,
+                            &stderr,
+                            now_ms() - start,
+                            None,
+                            outcome.new_cwd,
+                            None,
+                            Vec::new(),
+                            None,
+                            None,
+                        )
+                        .await;
                 }
                 Err(err) => {
                     {
-                        let mut map = runner.active.lock().unwrap();
+                        let mut map = runner.active.lock_recovered();
                         if map
                             .get(&tab_id)
                             .map(|a| Arc::ptr_eq(a, &active_arc))
@@ -2020,15 +1994,14 @@ impl AgentRunner {
             return;
         };
         let current_msg_id = msg_arc
-            .lock()
-            .unwrap()
+            .lock_recovered()
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
         let prior_session_usage =
             self.prior_session_usage_for_tab(&tab, harness.kind(), &current_msg_id);
-        let system_prompt_dirty = self.system_prompt_dirty.lock().unwrap().remove(&tab_id);
+        let system_prompt_dirty = self.system_prompt_dirty.lock_recovered().remove(&tab_id);
         let prepared = harness.prepare_turn(TurnRequest {
             system_prompt: effective_system_prompt(&tab),
             attachments_dir: existing_attachments_dir(&tab_id),
@@ -2045,7 +2018,7 @@ impl AgentRunner {
         let sink = TurnSink::new(self.clone(), tab_id.clone(), msg_arc.clone());
         let parser_line = parser.clone();
         let handle_line = move |line: &str| {
-            if let Some(p) = parser_line.lock().unwrap().as_mut() {
+            if let Some(p) = parser_line.lock_recovered().as_mut() {
                 p.handle_line(line, &sink);
             }
         };
@@ -2054,9 +2027,7 @@ impl AgentRunner {
         let tid_fin = tab_id.clone();
         let msg_fin = msg_arc.clone();
         let finish = move |code: Option<i32>, interrupted: bool, stderr: String, duration: i64| {
-            let outcome = parser
-                .lock()
-                .unwrap()
+            let outcome = lock_or_recover(&parser)
                 .take()
                 .map(TurnParser::finish)
                 .unwrap_or(TurnOutcome {
@@ -2066,20 +2037,24 @@ impl AgentRunner {
                     throughput: None,
                     session_usage: None,
                 });
-            runner_fin.finalize_turn(
-                &tid_fin,
-                &msg_fin,
-                interrupted,
-                code,
-                &stderr,
-                duration,
-                outcome.session_ref,
-                None,
-                outcome.usage,
-                outcome.denied,
-                outcome.throughput,
-                outcome.session_usage,
-            );
+            async move {
+                runner_fin
+                    .finalize_turn(
+                        &tid_fin,
+                        &msg_fin,
+                        interrupted,
+                        code,
+                        &stderr,
+                        duration,
+                        outcome.session_ref,
+                        None,
+                        outcome.usage,
+                        outcome.denied,
+                        outcome.throughput,
+                        outcome.session_usage,
+                    )
+                    .await;
+            }
         };
 
         let mut argv = vec![binary];
@@ -2184,8 +2159,8 @@ mod tests {
         assert!(!invalidated.valid);
     }
 
-    #[test]
-    fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
+    #[tokio::test]
+    async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
         let env = ScratchRunner::new();
         let tab = env
             .store
@@ -2220,33 +2195,34 @@ mod tests {
         let msg_arc = Arc::new(Mutex::new(msg));
 
         // 20 minutes wall time, but only 10 seconds pure LLM generation for 800 tokens = 80 tok/s.
-        env.runner.finalize_turn(
-            &tab_id,
-            &msg_arc,
-            false,
-            Some(0),
-            "",
-            1_200_000,
-            None,
-            None,
-            Some(json!({
-                "inputTokens": 10,
-                "outputTokens": 800,
-                "thinkingTokens": Value::Null,
-                "costUsd": 0.1,
-                "durationMs": 1_200_000,
-            })),
-            Vec::new(),
-            Some(GenerationSample {
-                output_tokens: 800,
-                duration_ms: 10_000,
-            }),
-            None,
-        );
+        env.runner
+            .finalize_turn(
+                &tab_id,
+                &msg_arc,
+                false,
+                Some(0),
+                "",
+                1_200_000,
+                None,
+                None,
+                Some(json!({
+                    "inputTokens": 10,
+                    "outputTokens": 800,
+                    "thinkingTokens": Value::Null,
+                    "costUsd": 0.1,
+                    "durationMs": 1_200_000,
+                })),
+                Vec::new(),
+                Some(GenerationSample {
+                    output_tokens: 800,
+                    duration_ms: 10_000,
+                }),
+                None,
+            )
+            .await;
 
-        env.store.with_throughput(|rates| {
-            assert_eq!(rates.len(), 1);
-            assert_eq!(rates[0]["tokensPerSecond"], 80.0);
-        });
+        let rates = env.store.throughput_rates();
+        assert_eq!(rates.len(), 1);
+        assert_eq!(rates[0]["tokensPerSecond"], 80.0);
     }
 }

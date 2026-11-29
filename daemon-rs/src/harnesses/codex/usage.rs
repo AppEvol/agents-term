@@ -8,7 +8,7 @@ use tokio::process::Command;
 
 use crate::config::{enriched_path, resolve_binary};
 use crate::usage::{
-    clamp_percent, curl_request, epoch_secs_to_iso, error_response, format_window_label,
+    clamp_percent, epoch_secs_to_iso, error_response, format_window_label, https_request,
     ok_response, read_json_file,
 };
 use crate::util::now_ms;
@@ -329,7 +329,7 @@ pub(crate) async fn fetch_usage(home: &Path) -> Value {
                 {
                     headers.push(("ChatGPT-Account-Id", acct.to_string()));
                 }
-                match curl_request(
+                match https_request(
                     "GET",
                     "https://chatgpt.com/backend-api/wham/usage",
                     &headers,
@@ -352,7 +352,7 @@ pub(crate) async fn fetch_usage(home: &Path) -> Value {
                             &format!("Codex usage request failed (HTTP {status})"),
                         );
                     }
-                    Err(err) => return error_response("codex", &err),
+                    Err(err) => return error_response("codex", &err.to_string()),
                 }
             }
         }

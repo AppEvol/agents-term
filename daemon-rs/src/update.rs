@@ -30,11 +30,14 @@ use crate::install::{
 };
 use crate::log::{log_error, log_info, log_warn};
 use crate::runner::AgentRunner;
-use crate::util::now_ms;
+use crate::util::{lock_or_recover, now_ms};
 
 const DEFAULT_GITHUB_RELEASES_BASE: &str = "https://github.com/AppEvol/agents-term/releases";
 const DEFAULT_ROLLBACK_WATCH_TIMEOUT_SECS: u64 = 15;
 const VERIFY_BINARY_TIMEOUT: Duration = Duration::from_secs(10);
+const DOWNLOAD_MAX_TIMEOUT: Duration = Duration::from_secs(180);
+const WGET_IO_TIMEOUT_SECS: &str = "30";
+const COMMAND_CAPTURE_MAX_BYTES: u64 = 256 * 1024;
 const RESTART_FLUSH_DELAY: Duration = Duration::from_millis(150);
 const ALLOW_INSECURE_HTTP_ENV: &str = "AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE";
 const TEST_SIGNING_PUBKEY_ENV: &str = "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY";
@@ -152,7 +155,8 @@ impl UpdatePhase {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct ApiError {
     pub http_status: u16,
     pub code: &'static str,
@@ -643,57 +647,67 @@ pub fn self_update_info() -> Value {
 }
 
 fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
-    let (tool, output) = if cmd_exists("curl") {
+    let (tool, ok, stderr) = if cmd_exists("curl") {
         let allowed_protos = if url.starts_with("https://") {
             "=https"
         } else {
             "=http,https"
         };
-        let out = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--proto",
-                allowed_protos,
-                "--proto-redir",
-                allowed_protos,
-                "--retry",
-                "3",
-                "--connect-timeout",
-                "15",
-                "--max-time",
-                "180",
-                "-o",
-            ])
-            .arg(dest)
-            .arg("--")
-            .arg(url)
-            .output()
-            .map_err(|e| format!("Failed to invoke curl: {e}"))?;
-        ("curl", out)
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "-fsSL",
+            "--proto",
+            allowed_protos,
+            "--proto-redir",
+            allowed_protos,
+            "--retry",
+            "3",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            &DOWNLOAD_MAX_TIMEOUT.as_secs().to_string(),
+            "-o",
+        ])
+        .arg(dest)
+        .arg("--")
+        .arg(url);
+        let (ok, _stdout, stderr) = run_command_with_timeout(
+            cmd,
+            DOWNLOAD_MAX_TIMEOUT + Duration::from_secs(5),
+            "downloading release with curl",
+        )?;
+        ("curl", ok, stderr)
     } else if cmd_exists("wget") {
         // BusyBox/Alpine compatible flags only (no GNU-only flags).
-        let out = Command::new("wget")
-            .args(["-q", "-O"])
+        // `-T` caps socket connect/read stalls; the parent wall-clock timeout caps slow transfers.
+        let mut cmd = Command::new("wget");
+        cmd.args(["-q", "-T", WGET_IO_TIMEOUT_SECS, "-O"])
             .arg(dest)
             .arg("--")
-            .arg(url)
-            .output()
-            .map_err(|e| format!("Failed to invoke wget: {e}"))?;
-        ("wget", out)
+            .arg(url);
+        let (ok, _stdout, stderr) =
+            run_command_with_timeout(cmd, DOWNLOAD_MAX_TIMEOUT, "downloading release with wget")?;
+        ("wget", ok, stderr)
     } else {
         return Err("Neither curl nor wget is available on PATH".to_string());
     };
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let detail = if stderr.is_empty() {
-            format!("exit status {}", output.status)
+    if !ok {
+        let detail = stderr.trim();
+        let detail = if detail.is_empty() {
+            "non-zero exit status".to_string()
         } else {
-            stderr
+            detail.to_string()
         };
         return Err(format!("{tool} failed to download {url}: {detail}"));
     }
     Ok(())
+}
+
+fn read_bounded_string(stream: impl Read, max_bytes: u64) -> String {
+    let mut buf = Vec::new();
+    let _ = stream.take(max_bytes).read_to_end(&mut buf);
+    String::from_utf8_lossy(&buf).to_string()
 }
 
 fn spawn_retry_etxtbsy(cmd: &mut Command) -> std::io::Result<std::process::Child> {
@@ -712,40 +726,60 @@ fn spawn_retry_etxtbsy(cmd: &mut Command) -> std::io::Result<std::process::Child
 fn run_command_with_timeout(
     mut cmd: Command,
     timeout: Duration,
+    action: &str,
 ) -> Result<(bool, String, String), String> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Isolate the child in its own process group so timeout cleanup kills any grandchildren
+    // that inherited stdout/stderr pipes.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child =
         spawn_retry_etxtbsy(&mut cmd).map_err(|e| format!("Failed to spawn command: {e}"))?;
+    let stdout_reader = child
+        .stdout
+        .take()
+        .map(|out| thread::spawn(move || read_bounded_string(out, COMMAND_CAPTURE_MAX_BYTES)));
+    let stderr_reader = child
+        .stderr
+        .take()
+        .map(|err| thread::spawn(move || read_bounded_string(err, COMMAND_CAPTURE_MAX_BYTES)));
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                let output = child
-                    .wait_with_output()
-                    .map_err(|e| format!("Failed to collect command output: {e}"))?;
-                return Ok((
-                    output.status.success(),
-                    String::from_utf8_lossy(&output.stdout).to_string(),
-                    String::from_utf8_lossy(&output.stderr).to_string(),
-                ));
+            Ok(Some(status)) => {
+                let stdout = stdout_reader
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                let stderr = stderr_reader
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                return Ok((status.success(), stdout, stderr));
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
+                    crate::shell::signal_process_group(child.id(), libc::SIGKILL);
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(format!(
-                        "Timed out after {}s while verifying binary",
+                        "Timed out after {}s while {action}",
                         timeout.as_secs()
                     ));
                 }
                 thread::sleep(Duration::from_millis(25));
             }
             Err(e) => {
+                crate::shell::signal_process_group(child.id(), libc::SIGKILL);
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("Failed while waiting for binary verification: {e}"));
+                return Err(format!("Failed while {action}: {e}"));
             }
         }
     }
@@ -755,7 +789,8 @@ fn query_binary_hash(path: &Path) -> Result<String, String> {
     let mut cmd = Command::new(path);
     cmd.args(["version", "--hash-only"])
         .env_remove("AGENTSTERM_DAEMON_COMMIT");
-    let (ok, stdout, stderr) = run_command_with_timeout(cmd, VERIFY_BINARY_TIMEOUT)?;
+    let (ok, stdout, stderr) =
+        run_command_with_timeout(cmd, VERIFY_BINARY_TIMEOUT, "verifying binary")?;
     if !ok {
         let err_detail = stderr.trim();
         return Err(format!(
@@ -774,7 +809,9 @@ fn query_binary_hash(path: &Path) -> Result<String, String> {
 fn query_binary_version(path: &Path) -> String {
     let mut cmd = Command::new(path);
     cmd.arg("version").env_remove("AGENTSTERM_DAEMON_COMMIT");
-    if let Ok((true, stdout, _)) = run_command_with_timeout(cmd, VERIFY_BINARY_TIMEOUT) {
+    if let Ok((true, stdout, _)) =
+        run_command_with_timeout(cmd, VERIFY_BINARY_TIMEOUT, "querying binary version")
+    {
         if let Some(first) = stdout.split_whitespace().next() {
             if !first.is_empty() {
                 return first.to_string();
@@ -1767,6 +1804,17 @@ pub struct UpdateManager {
     inner: Mutex<UpdateStateInner>,
 }
 
+#[derive(Clone)]
+struct UpdateStateSnapshot {
+    phase: UpdatePhase,
+    target_version: Option<String>,
+    target_build_hash: Option<String>,
+    when_busy: Option<WhenBusy>,
+    detail: Option<String>,
+    error: Option<String>,
+    updated_at: i64,
+}
+
 impl UpdateManager {
     pub fn new(
         host: String,
@@ -1795,29 +1843,70 @@ impl UpdateManager {
         ]
     }
 
-    fn status_from_locked(&self, inner: &UpdateStateInner) -> Value {
+    fn snapshot_locked(inner: &UpdateStateInner) -> UpdateStateSnapshot {
+        UpdateStateSnapshot {
+            phase: inner.phase,
+            target_version: inner.target_version.clone(),
+            target_build_hash: inner.target_build_hash.clone(),
+            when_busy: inner.when_busy,
+            detail: inner.detail.clone(),
+            error: inner.error.clone(),
+            updated_at: inner.updated_at,
+        }
+    }
+
+    fn build_status_blocking(&self, snap: UpdateStateSnapshot) -> Value {
         let active_tabs = self.runner.active_tab_ids();
         let (rollback_available, previous_build_hash) = rollback_status_snapshot();
+        let last_error = read_last_error();
         json!({
-            "state": inner.phase.as_str(),
-            "targetVersion": inner.target_version,
-            "targetBuildHash": inner.target_build_hash,
+            "state": snap.phase.as_str(),
+            "targetVersion": snap.target_version,
+            "targetBuildHash": snap.target_build_hash,
             "currentBuildHash": current_running_hash(),
             "activeTabIds": active_tabs,
             "activeTurnsCount": active_tabs.len(),
-            "whenBusy": inner.when_busy.map(WhenBusy::as_str),
-            "detail": inner.detail,
-            "error": inner.error,
+            "whenBusy": snap.when_busy.map(WhenBusy::as_str),
+            "detail": snap.detail,
+            "error": snap.error,
             "rollbackAvailable": rollback_available,
             "previousBuildHash": previous_build_hash,
-            "lastError": read_last_error(),
-            "updatedAt": inner.updated_at,
+            "lastError": last_error,
+            "updatedAt": snap.updated_at,
         })
     }
 
-    pub fn status(&self) -> Value {
-        let inner = self.inner.lock().unwrap();
-        self.status_from_locked(&inner)
+    async fn build_status_async(self: &Arc<Self>, snap: UpdateStateSnapshot) -> Value {
+        let mgr = Arc::clone(self);
+        let fallback_snap = snap.clone();
+        tokio::task::spawn_blocking(move || mgr.build_status_blocking(snap))
+            .await
+            .unwrap_or_else(|_| {
+                let active_tabs = self.runner.active_tab_ids();
+                json!({
+                    "state": fallback_snap.phase.as_str(),
+                    "targetVersion": fallback_snap.target_version,
+                    "targetBuildHash": fallback_snap.target_build_hash,
+                    "currentBuildHash": current_running_hash(),
+                    "activeTabIds": active_tabs,
+                    "activeTurnsCount": active_tabs.len(),
+                    "whenBusy": fallback_snap.when_busy.map(WhenBusy::as_str),
+                    "detail": fallback_snap.detail,
+                    "error": fallback_snap.error,
+                    "rollbackAvailable": false,
+                    "previousBuildHash": Value::Null,
+                    "lastError": Value::Null,
+                    "updatedAt": fallback_snap.updated_at,
+                })
+            })
+    }
+
+    pub async fn status_async(self: &Arc<Self>) -> Value {
+        let snap = {
+            let inner = lock_or_recover(&self.inner);
+            Self::snapshot_locked(&inner)
+        };
+        self.build_status_async(snap).await
     }
 
     fn broadcast_status(&self, status: Value) {
@@ -1866,7 +1955,7 @@ impl UpdateManager {
                 binary_path: installed,
                 serve_args: mgr.serve_args(),
             };
-            if let Some(tx) = mgr.restart_tx.lock().unwrap().take() {
+            if let Some(tx) = lock_or_recover(&mgr.restart_tx).take() {
                 let _ = tx.send(plan);
             }
         });
@@ -1889,7 +1978,7 @@ impl UpdateManager {
                 binary_path: restored,
                 serve_args: mgr.serve_args(),
             };
-            if let Some(tx) = mgr.restart_tx.lock().unwrap().take() {
+            if let Some(tx) = lock_or_recover(&mgr.restart_tx).take() {
                 let _ = tx.send(plan);
             }
         });
@@ -1897,57 +1986,130 @@ impl UpdateManager {
 
     fn fail_restart(&self, message: String) {
         log_error(&format!("Self-update restart aborted: {message}"));
-        let status = {
-            let mut inner = self.inner.lock().unwrap();
+        let snap = {
+            let mut inner = lock_or_recover(&self.inner);
             inner.phase = UpdatePhase::Error;
             inner.detail = None;
             inner.error = Some(message);
             inner.updated_at = now_ms();
-            self.status_from_locked(&inner)
+            Self::snapshot_locked(&inner)
         };
+        let status = self.build_status_blocking(snap);
         self.broadcast_status(status);
     }
 
     /// Triggered by `AgentRunner` whenever active turns drain to 0.
     pub fn on_runner_idle(self: &Arc<Self>) {
-        enum IdleAction {
+        let pending = {
+            let inner = lock_or_recover(&self.inner);
+            inner.phase == UpdatePhase::PendingRestart
+        };
+        if !pending || !self.runner.active_tab_ids().is_empty() {
+            return;
+        }
+        let mgr = Arc::clone(self);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(move || mgr.complete_idle_transition_blocking());
+        } else {
+            thread::spawn(move || mgr.complete_idle_transition_blocking());
+        }
+    }
+
+    fn complete_idle_transition_blocking(self: &Arc<Self>) {
+        enum IdleCandidate {
             None,
-            BroadcastError(Value),
-            RestartUpdate(PathBuf, String, Value),
-            RestartRollback(Value),
+            Rollback {
+                generation: u64,
+            },
+            Update {
+                generation: u64,
+                staged_path: PathBuf,
+                target_hash: String,
+            },
         }
 
-        let action = {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.phase != UpdatePhase::PendingRestart
-                || !self.runner.active_tab_ids().is_empty()
-            {
-                IdleAction::None
+        enum IdleAction {
+            None,
+            BroadcastError(UpdateStateSnapshot),
+            RestartUpdate(PathBuf, String, UpdateStateSnapshot),
+            RestartRollback(UpdateStateSnapshot),
+        }
+
+        if !self.runner.active_tab_ids().is_empty() {
+            return;
+        }
+
+        let candidate = {
+            let inner = lock_or_recover(&self.inner);
+            if inner.phase != UpdatePhase::PendingRestart {
+                IdleCandidate::None
             } else if inner.pending_is_rollback {
-                if !is_executable_file(&prev_daemon_path()) {
+                IdleCandidate::Rollback {
+                    generation: inner.generation,
+                }
+            } else if let (Some(staged_path), Some(target_hash)) =
+                (inner.staged_path.clone(), inner.target_build_hash.clone())
+            {
+                IdleCandidate::Update {
+                    generation: inner.generation,
+                    staged_path,
+                    target_hash,
+                }
+            } else {
+                IdleCandidate::None
+            }
+        };
+
+        let action = match candidate {
+            IdleCandidate::None => IdleAction::None,
+            IdleCandidate::Rollback { generation } => {
+                let prev_ready = is_executable_file(&prev_daemon_path());
+                if !self.runner.active_tab_ids().is_empty() {
+                    return;
+                }
+                let mut inner = lock_or_recover(&self.inner);
+                if inner.phase != UpdatePhase::PendingRestart
+                    || inner.generation != generation
+                    || !inner.pending_is_rollback
+                {
+                    IdleAction::None
+                } else if !prev_ready {
                     inner.phase = UpdatePhase::Error;
                     inner.pending_is_rollback = false;
                     inner.detail = None;
                     inner.error = Some("Previous daemon backup is missing".to_string());
                     inner.updated_at = now_ms();
-                    IdleAction::BroadcastError(self.status_from_locked(&inner))
+                    IdleAction::BroadcastError(Self::snapshot_locked(&inner))
                 } else {
                     inner.phase = UpdatePhase::Restarting;
                     inner.pending_is_rollback = false;
                     inner.detail = Some("Reverting to previous daemon...".to_string());
                     inner.error = None;
                     inner.updated_at = now_ms();
-                    IdleAction::RestartRollback(self.status_from_locked(&inner))
+                    IdleAction::RestartRollback(Self::snapshot_locked(&inner))
                 }
-            } else if let (Some(staged_path), Some(target_hash)) =
-                (inner.staged_path.clone(), inner.target_build_hash.clone())
-            {
-                if !staged_path.is_file() {
+            }
+            IdleCandidate::Update {
+                generation,
+                staged_path,
+                target_hash,
+            } => {
+                let staged_ready = staged_path.is_file();
+                if !self.runner.active_tab_ids().is_empty() {
+                    return;
+                }
+                let mut inner = lock_or_recover(&self.inner);
+                if inner.phase != UpdatePhase::PendingRestart
+                    || inner.generation != generation
+                    || inner.pending_is_rollback
+                {
+                    IdleAction::None
+                } else if !staged_ready {
                     inner.phase = UpdatePhase::Error;
                     inner.detail = None;
                     inner.error = Some("Staged daemon binary is missing".to_string());
                     inner.updated_at = now_ms();
-                    IdleAction::BroadcastError(self.status_from_locked(&inner))
+                    IdleAction::BroadcastError(Self::snapshot_locked(&inner))
                 } else {
                     inner.phase = UpdatePhase::Restarting;
                     inner.detail = Some("Restarting daemon to apply update...".to_string());
@@ -1956,24 +2118,27 @@ impl UpdateManager {
                     IdleAction::RestartUpdate(
                         staged_path,
                         target_hash,
-                        self.status_from_locked(&inner),
+                        Self::snapshot_locked(&inner),
                     )
                 }
-            } else {
-                IdleAction::None
             }
         };
 
         match action {
             IdleAction::None => {}
-            IdleAction::BroadcastError(st) => self.broadcast_status(st),
-            IdleAction::RestartUpdate(staged_path, target_hash, st) => {
+            IdleAction::BroadcastError(snap) => {
+                let st = self.build_status_blocking(snap);
+                self.broadcast_status(st);
+            }
+            IdleAction::RestartUpdate(staged_path, target_hash, snap) => {
                 log_info("All active turns completed; applying deferred daemon update");
+                let st = self.build_status_blocking(snap);
                 self.broadcast_status(st);
                 self.trigger_restart_async(staged_path, target_hash);
             }
-            IdleAction::RestartRollback(st) => {
+            IdleAction::RestartRollback(snap) => {
                 log_info("All active turns completed; applying deferred daemon rollback");
+                let st = self.build_status_blocking(snap);
                 self.broadcast_status(st);
                 self.trigger_rollback_restart_async();
             }
@@ -1982,7 +2147,7 @@ impl UpdateManager {
 
     /// Handles `POST /api/daemon/update`.
     /// Returns `(http_status, status_json)` on success.
-    pub fn start_update(
+    pub async fn start_update(
         self: &Arc<Self>,
         raw_version: Option<&str>,
         raw_expected_hash: Option<&str>,
@@ -2015,22 +2180,12 @@ impl UpdateManager {
         let when_busy = WhenBusy::parse(raw_when_busy)
             .map_err(|e| ApiError::new(400, "invalid_when_busy", e))?;
 
-        // Check state and handle force-restart of an already-staged pending update.
-        let (immediate_status, apply_existing_staged) = {
-            let mut inner = self.inner.lock().unwrap();
+        // Check in-flight state and look for an already-staged pending update to force-apply.
+        let (in_flight_snap, staged_candidate) = {
+            let inner = lock_or_recover(&self.inner);
             if inner.phase.is_in_flight() {
-                let st = self.status_from_locked(&inner);
-                return Err(ApiError::new(
-                    409,
-                    "update_in_progress",
-                    "A daemon update is already in progress",
-                )
-                .with_extra(json!({ "status": st })));
-            }
-
-            // If we already have a verified staged binary in `pending_restart` and the caller
-            // explicitly requests `whenBusy: "force"`, apply it immediately without re-downloading.
-            if inner.phase == UpdatePhase::PendingRestart
+                (Some(Self::snapshot_locked(&inner)), None)
+            } else if inner.phase == UpdatePhase::PendingRestart
                 && !inner.pending_is_rollback
                 && when_busy == WhenBusy::Force
             {
@@ -2048,40 +2203,65 @@ impl UpdateManager {
                     if let (Some(staged_path), Some(target_hash)) =
                         (inner.staged_path.clone(), inner.target_build_hash.clone())
                     {
-                        if staged_path.is_file() {
-                            clear_last_error();
-                            inner.phase = UpdatePhase::Restarting;
-                            inner.when_busy = Some(WhenBusy::Force);
-                            inner.detail =
-                                Some("Restarting daemon to apply staged update...".to_string());
-                            inner.error = None;
-                            inner.updated_at = now_ms();
-                            let st = self.status_from_locked(&inner);
-                            (st, Some((staged_path, target_hash)))
-                        } else {
-                            (Value::Null, None)
-                        }
+                        (None, Some((inner.generation, staged_path, target_hash)))
                     } else {
-                        (Value::Null, None)
+                        (None, None)
                     }
                 } else {
-                    (Value::Null, None)
+                    (None, None)
                 }
             } else {
-                (Value::Null, None)
+                (None, None)
             }
         };
 
-        if let Some((staged_path, target_hash)) = apply_existing_staged {
-            self.broadcast_status(immediate_status.clone());
-            self.trigger_restart_async(staged_path, target_hash);
-            return Ok((202, immediate_status));
+        if let Some(snap) = in_flight_snap {
+            let st = self.build_status_async(snap).await;
+            return Err(ApiError::new(
+                409,
+                "update_in_progress",
+                "A daemon update is already in progress",
+            )
+            .with_extra(json!({ "status": st })));
+        }
+
+        if let Some((expected_gen, staged_path, target_hash)) = staged_candidate {
+            let check_path = staged_path.clone();
+            let exists = tokio::task::spawn_blocking(move || check_path.is_file())
+                .await
+                .unwrap_or(false);
+            if exists {
+                let committed = {
+                    let mut inner = lock_or_recover(&self.inner);
+                    if inner.phase == UpdatePhase::PendingRestart
+                        && !inner.pending_is_rollback
+                        && inner.generation == expected_gen
+                    {
+                        inner.phase = UpdatePhase::Restarting;
+                        inner.when_busy = Some(WhenBusy::Force);
+                        inner.detail =
+                            Some("Restarting daemon to apply staged update...".to_string());
+                        inner.error = None;
+                        inner.updated_at = now_ms();
+                        Some(Self::snapshot_locked(&inner))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(snap) = committed {
+                    let _ = tokio::task::spawn_blocking(clear_last_error).await;
+                    let immediate_status = self.build_status_async(snap).await;
+                    self.broadcast_status(immediate_status.clone());
+                    self.trigger_restart_async(staged_path, target_hash);
+                    return Ok((202, immediate_status));
+                }
+            }
         }
 
         // Busy guard for `whenBusy == "reject"`.
         let active_tabs = self.runner.active_tab_ids();
         if when_busy == WhenBusy::Reject && !active_tabs.is_empty() {
-            let st = self.status();
+            let st = self.status_async().await;
             return Err(ApiError::new(
                 409,
                 "busy",
@@ -2101,12 +2281,9 @@ impl UpdateManager {
         if !force {
             if let Some(ref exp) = expected_hash {
                 if exp.eq_ignore_ascii_case(&current_running_hash()) {
-                    let st = {
-                        let mut inner = self.inner.lock().unwrap();
-                        if let Some(old_staged) = inner.staged_path.take() {
-                            let _ = fs::remove_file(old_staged);
-                        }
-                        clear_last_error();
+                    let (old_staged, snap) = {
+                        let mut inner = lock_or_recover(&self.inner);
+                        let old_staged = inner.staged_path.take();
                         inner.generation += 1;
                         inner.phase = UpdatePhase::UpToDate;
                         inner.target_version = Some(version);
@@ -2116,8 +2293,16 @@ impl UpdateManager {
                         inner.detail = Some("Daemon is already up to date".to_string());
                         inner.error = None;
                         inner.updated_at = now_ms();
-                        self.status_from_locked(&inner)
+                        (old_staged, Self::snapshot_locked(&inner))
                     };
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Some(old) = old_staged {
+                            let _ = fs::remove_file(old);
+                        }
+                        clear_last_error();
+                    })
+                    .await;
+                    let st = self.build_status_async(snap).await;
                     self.broadcast_status(st.clone());
                     return Ok((200, st));
                 }
@@ -2125,10 +2310,30 @@ impl UpdateManager {
         }
 
         // Start background download/verify task.
-        let (job_gen, checking_status) = {
-            let mut inner = self.inner.lock().unwrap();
+        let transition = {
+            let mut inner = lock_or_recover(&self.inner);
             if inner.phase.is_in_flight() {
-                let st = self.status_from_locked(&inner);
+                Err(Self::snapshot_locked(&inner))
+            } else {
+                let old_staged = inner.staged_path.take();
+                inner.generation += 1;
+                let gen = inner.generation;
+                inner.phase = UpdatePhase::Checking;
+                inner.target_version = Some(version.clone());
+                inner.target_build_hash = expected_hash.clone();
+                inner.when_busy = Some(when_busy);
+                inner.pending_is_rollback = false;
+                inner.detail = Some("Checking release checksum...".to_string());
+                inner.error = None;
+                inner.updated_at = now_ms();
+                Ok((gen, old_staged, Self::snapshot_locked(&inner)))
+            }
+        };
+
+        let (job_gen, old_staged, checking_snap) = match transition {
+            Ok(v) => v,
+            Err(snap) => {
+                let st = self.build_status_async(snap).await;
                 return Err(ApiError::new(
                     409,
                     "update_in_progress",
@@ -2136,24 +2341,17 @@ impl UpdateManager {
                 )
                 .with_extra(json!({ "status": st })));
             }
-            if let Some(old_staged) = inner.staged_path.take() {
-                let _ = fs::remove_file(old_staged);
-            }
-            clear_last_error();
-            inner.generation += 1;
-            let gen = inner.generation;
-            inner.phase = UpdatePhase::Checking;
-            inner.target_version = Some(version.clone());
-            inner.target_build_hash = expected_hash.clone();
-            inner.when_busy = Some(when_busy);
-            inner.pending_is_rollback = false;
-            inner.detail = Some("Checking release checksum...".to_string());
-            inner.error = None;
-            inner.updated_at = now_ms();
-            let st = self.status_from_locked(&inner);
-            (gen, st)
         };
 
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(old) = old_staged {
+                let _ = fs::remove_file(old);
+            }
+            clear_last_error();
+        })
+        .await;
+
+        let checking_status = self.build_status_async(checking_snap).await;
         self.broadcast_status(checking_status.clone());
 
         let mgr = Arc::clone(self);
@@ -2184,37 +2382,38 @@ impl UpdateManager {
                     ),
                     _ => return,
                 };
-                let maybe_status = {
-                    let mut inner = mgr_phase.inner.lock().unwrap();
-                    if inner.generation != job_gen {
-                        return;
+                let maybe_snap = {
+                    let mut inner = lock_or_recover(&mgr_phase.inner);
+                    if inner.generation != job_gen || inner.phase == phase {
+                        None
+                    } else {
+                        inner.phase = phase;
+                        inner.detail = Some(detail.to_string());
+                        inner.updated_at = now_ms();
+                        Some(Self::snapshot_locked(&inner))
                     }
-                    if inner.phase == phase {
-                        return;
-                    }
-                    inner.phase = phase;
-                    inner.detail = Some(detail.to_string());
-                    inner.updated_at = now_ms();
-                    Some(mgr_phase.status_from_locked(&inner))
                 };
-                if let Some(st) = maybe_status {
+                if let Some(snap) = maybe_snap {
+                    let st = mgr_phase.build_status_blocking(snap);
                     mgr_phase.broadcast_status(st);
                 }
             }) {
                 Ok(s) => s,
                 Err(err) => {
-                    let maybe_status = {
-                        let mut inner = self.inner.lock().unwrap();
+                    let maybe_snap = {
+                        let mut inner = lock_or_recover(&self.inner);
                         if inner.generation != job_gen {
-                            return;
+                            None
+                        } else {
+                            inner.phase = UpdatePhase::Error;
+                            inner.detail = None;
+                            inner.error = Some(err);
+                            inner.updated_at = now_ms();
+                            Some(Self::snapshot_locked(&inner))
                         }
-                        inner.phase = UpdatePhase::Error;
-                        inner.detail = None;
-                        inner.error = Some(err);
-                        inner.updated_at = now_ms();
-                        Some(self.status_from_locked(&inner))
                     };
-                    if let Some(st) = maybe_status {
+                    if let Some(snap) = maybe_snap {
+                        let st = self.build_status_blocking(snap);
                         self.broadcast_status(st);
                     }
                     return;
@@ -2222,12 +2421,13 @@ impl UpdateManager {
             };
 
         // Check if cancelled while downloading.
-        {
-            let inner = self.inner.lock().unwrap();
-            if inner.generation != job_gen {
-                let _ = fs::remove_file(&staged.staged_path);
-                return;
-            }
+        let cancelled = {
+            let inner = lock_or_recover(&self.inner);
+            inner.generation != job_gen
+        };
+        if cancelled {
+            let _ = fs::remove_file(&staged.staged_path);
+            return;
         }
 
         // Check if already running the downloaded build hash.
@@ -2237,20 +2437,22 @@ impl UpdateManager {
                 .eq_ignore_ascii_case(&current_running_hash())
         {
             let _ = fs::remove_file(&staged.staged_path);
-            let maybe_status = {
-                let mut inner = self.inner.lock().unwrap();
+            let maybe_snap = {
+                let mut inner = lock_or_recover(&self.inner);
                 if inner.generation != job_gen {
-                    return;
+                    None
+                } else {
+                    inner.phase = UpdatePhase::UpToDate;
+                    inner.target_build_hash = Some(staged.build_hash);
+                    inner.staged_path = None;
+                    inner.detail = Some("Daemon is already up to date".to_string());
+                    inner.error = None;
+                    inner.updated_at = now_ms();
+                    Some(Self::snapshot_locked(&inner))
                 }
-                inner.phase = UpdatePhase::UpToDate;
-                inner.target_build_hash = Some(staged.build_hash);
-                inner.staged_path = None;
-                inner.detail = Some("Daemon is already up to date".to_string());
-                inner.error = None;
-                inner.updated_at = now_ms();
-                Some(self.status_from_locked(&inner))
             };
-            if let Some(st) = maybe_status {
+            if let Some(snap) = maybe_snap {
+                let st = self.build_status_blocking(snap);
                 self.broadcast_status(st);
             }
             return;
@@ -2258,19 +2460,18 @@ impl UpdateManager {
 
         // Decide whether to restart immediately, defer, or reject.
         enum NextAction {
-            None,
-            BroadcastOnly(Value),
-            RestartNow(PathBuf, String, Value),
-            DeferredCheckIdle(Value),
+            RemoveOnly(PathBuf),
+            BroadcastAfterRemove(PathBuf, UpdateStateSnapshot),
+            RestartNow(PathBuf, String, UpdateStateSnapshot),
+            DeferredCheckIdle(UpdateStateSnapshot),
         }
 
+        let active_tabs = self.runner.active_tab_ids();
         let action = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             if inner.generation != job_gen {
-                let _ = fs::remove_file(&staged.staged_path);
-                NextAction::None
+                NextAction::RemoveOnly(staged.staged_path)
             } else {
-                let active_tabs = self.runner.active_tab_ids();
                 inner.target_build_hash = Some(staged.build_hash.clone());
                 if active_tabs.is_empty() || when_busy == WhenBusy::Force {
                     inner.phase = UpdatePhase::Restarting;
@@ -2279,10 +2480,9 @@ impl UpdateManager {
                     inner.detail = Some("Restarting daemon to apply update...".to_string());
                     inner.error = None;
                     inner.updated_at = now_ms();
-                    let st = self.status_from_locked(&inner);
-                    NextAction::RestartNow(staged.staged_path, staged.build_hash, st)
+                    let snap = Self::snapshot_locked(&inner);
+                    NextAction::RestartNow(staged.staged_path, staged.build_hash, snap)
                 } else if when_busy == WhenBusy::Reject {
-                    let _ = fs::remove_file(&staged.staged_path);
                     inner.phase = UpdatePhase::Error;
                     inner.staged_path = None;
                     inner.pending_is_rollback = false;
@@ -2292,8 +2492,8 @@ impl UpdateManager {
                         active_tabs.len()
                     ));
                     inner.updated_at = now_ms();
-                    let st = self.status_from_locked(&inner);
-                    NextAction::BroadcastOnly(st)
+                    let snap = Self::snapshot_locked(&inner);
+                    NextAction::BroadcastAfterRemove(staged.staged_path, snap)
                 } else {
                     inner.phase = UpdatePhase::PendingRestart;
                     inner.staged_path = Some(staged.staged_path);
@@ -2304,22 +2504,28 @@ impl UpdateManager {
                     ));
                     inner.error = None;
                     inner.updated_at = now_ms();
-                    let st = self.status_from_locked(&inner);
-                    NextAction::DeferredCheckIdle(st)
+                    let snap = Self::snapshot_locked(&inner);
+                    NextAction::DeferredCheckIdle(snap)
                 }
             }
         };
 
         match action {
-            NextAction::None => {}
-            NextAction::BroadcastOnly(st) => {
+            NextAction::RemoveOnly(path) => {
+                let _ = fs::remove_file(path);
+            }
+            NextAction::BroadcastAfterRemove(path, snap) => {
+                let _ = fs::remove_file(path);
+                let st = self.build_status_blocking(snap);
                 self.broadcast_status(st);
             }
-            NextAction::RestartNow(staged_path, target_hash, st) => {
+            NextAction::RestartNow(staged_path, target_hash, snap) => {
+                let st = self.build_status_blocking(snap);
                 self.broadcast_status(st);
                 self.trigger_restart_async(staged_path, target_hash);
             }
-            NextAction::DeferredCheckIdle(st) => {
+            NextAction::DeferredCheckIdle(snap) => {
+                let st = self.build_status_blocking(snap);
                 self.broadcast_status(st);
                 // Close any race where the last active turn finished right as we transitioned.
                 if self.runner.active_tab_ids().is_empty() {
@@ -2330,9 +2536,9 @@ impl UpdateManager {
     }
 
     /// Handles `DELETE /api/daemon/update`.
-    pub fn cancel_update(&self) -> Result<Value, ApiError> {
-        let status = {
-            let mut inner = self.inner.lock().unwrap();
+    pub async fn cancel_update(self: &Arc<Self>) -> Result<Value, ApiError> {
+        let (old_staged, snap) = {
+            let mut inner = lock_or_recover(&self.inner);
             if inner.phase == UpdatePhase::Restarting {
                 return Err(ApiError::new(
                     409,
@@ -2341,10 +2547,7 @@ impl UpdateManager {
                 ));
             }
             inner.generation += 1;
-            if let Some(staged) = inner.staged_path.take() {
-                let _ = fs::remove_file(staged);
-            }
-            let _ = fs::remove_file(staged_daemon_path());
+            let old_staged = inner.staged_path.take();
             inner.phase = UpdatePhase::Idle;
             inner.target_version = None;
             inner.target_build_hash = None;
@@ -2353,14 +2556,22 @@ impl UpdateManager {
             inner.detail = None;
             inner.error = None;
             inner.updated_at = now_ms();
-            self.status_from_locked(&inner)
+            (old_staged, Self::snapshot_locked(&inner))
         };
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Some(staged) = old_staged {
+                let _ = fs::remove_file(staged);
+            }
+            let _ = fs::remove_file(staged_daemon_path());
+        })
+        .await;
+        let status = self.build_status_async(snap).await;
         self.broadcast_status(status.clone());
         Ok(status)
     }
 
     /// Handles `POST /api/daemon/rollback`.
-    pub fn start_rollback(
+    pub async fn start_rollback(
         self: &Arc<Self>,
         raw_when_busy: Option<&str>,
     ) -> Result<Value, ApiError> {
@@ -2371,7 +2582,9 @@ impl UpdateManager {
             }
         };
 
-        let (rollback_available, prev_hash) = rollback_status_snapshot();
+        let (rollback_available, prev_hash) = tokio::task::spawn_blocking(rollback_status_snapshot)
+            .await
+            .unwrap_or((false, None));
         if !rollback_available {
             return Err(ApiError::new(
                 409,
@@ -2382,7 +2595,7 @@ impl UpdateManager {
 
         let active_tabs = self.runner.active_tab_ids();
         if when_busy == WhenBusy::Reject && !active_tabs.is_empty() {
-            let st = self.status();
+            let st = self.status_async().await;
             return Err(ApiError::new(
                 409,
                 "busy",
@@ -2398,10 +2611,41 @@ impl UpdateManager {
             })));
         }
 
-        let (status, should_defer) = {
-            let mut inner = self.inner.lock().unwrap();
+        let active_now = self.runner.active_tab_ids();
+        let transition = {
+            let mut inner = lock_or_recover(&self.inner);
             if inner.phase.is_in_flight() {
-                let st = self.status_from_locked(&inner);
+                Err(Self::snapshot_locked(&inner))
+            } else {
+                let old_staged = inner.staged_path.take();
+                inner.generation += 1;
+                inner.target_version = Some("rollback".to_string());
+                inner.target_build_hash = prev_hash;
+                inner.when_busy = Some(when_busy);
+                inner.error = None;
+                inner.updated_at = now_ms();
+
+                if when_busy == WhenBusy::Defer && !active_now.is_empty() {
+                    inner.phase = UpdatePhase::PendingRestart;
+                    inner.pending_is_rollback = true;
+                    inner.detail = Some(format!(
+                        "Rollback queued; waiting for {} active turn(s) to finish",
+                        active_now.len()
+                    ));
+                    Ok((old_staged, Self::snapshot_locked(&inner), true))
+                } else {
+                    inner.phase = UpdatePhase::Restarting;
+                    inner.pending_is_rollback = false;
+                    inner.detail = Some("Reverting to previous daemon...".to_string());
+                    Ok((old_staged, Self::snapshot_locked(&inner), false))
+                }
+            }
+        };
+
+        let (old_staged, snap, should_defer) = match transition {
+            Ok(v) => v,
+            Err(snap) => {
+                let st = self.build_status_async(snap).await;
                 return Err(ApiError::new(
                     409,
                     "update_in_progress",
@@ -2409,35 +2653,18 @@ impl UpdateManager {
                 )
                 .with_extra(json!({ "status": st })));
             }
+        };
+
+        let _ = tokio::task::spawn_blocking(move || {
             clear_last_error();
-            if let Some(staged) = inner.staged_path.take() {
+            if let Some(staged) = old_staged {
                 let _ = fs::remove_file(staged);
             }
             let _ = fs::remove_file(staged_daemon_path());
-            inner.generation += 1;
-            inner.target_version = Some("rollback".to_string());
-            inner.target_build_hash = prev_hash;
-            inner.when_busy = Some(when_busy);
-            inner.error = None;
-            inner.updated_at = now_ms();
+        })
+        .await;
 
-            let active_now = self.runner.active_tab_ids();
-            if when_busy == WhenBusy::Defer && !active_now.is_empty() {
-                inner.phase = UpdatePhase::PendingRestart;
-                inner.pending_is_rollback = true;
-                inner.detail = Some(format!(
-                    "Rollback queued; waiting for {} active turn(s) to finish",
-                    active_now.len()
-                ));
-                (self.status_from_locked(&inner), true)
-            } else {
-                inner.phase = UpdatePhase::Restarting;
-                inner.pending_is_rollback = false;
-                inner.detail = Some("Reverting to previous daemon...".to_string());
-                (self.status_from_locked(&inner), false)
-            }
-        };
-
+        let status = self.build_status_async(snap).await;
         self.broadcast_status(status.clone());
 
         if should_defer {
@@ -2851,5 +3078,20 @@ mod tests {
             "unexpected leaked temp files: {entries:?}"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_command_with_timeout_enforces_timeout_without_pipe_deadlock() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "head -c 131072 /dev/zero | tr '\\0' 'x'; sleep 30"]);
+        let started = Instant::now();
+        let err = run_command_with_timeout(cmd, Duration::from_millis(250), "testing timeout")
+            .unwrap_err();
+        assert!(err.contains("Timed out"), "unexpected error: {err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout took too long: {:?}",
+            started.elapsed()
+        );
     }
 }

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::config::{ensure_dir_0700, tab_dir_under};
 use crate::log::log_error;
-use crate::util::now_ms;
+use crate::util::{lock_or_recover, now_ms};
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
@@ -92,7 +92,7 @@ impl StoreFiles {
         write: &impl Fn(&Path, &[u8], u32) -> io::Result<()>,
     ) -> io::Result<()> {
         let (index, throughput, messages, deletions) = {
-            let mut inner = state.lock().unwrap();
+            let mut inner = lock_or_recover(state);
             prune_closed_tabs_locked(&mut inner, now_ms());
             let index = inner.index_revision.map(|revision| {
                 (
@@ -130,7 +130,7 @@ impl StoreFiles {
         if let Some((revision, samples)) = throughput {
             match write_json(&self.throughput_path(), &json!(samples)) {
                 Ok(()) => {
-                    let mut inner = state.lock().unwrap();
+                    let mut inner = lock_or_recover(state);
                     if inner.throughput_revision == Some(revision) {
                         inner.throughput_revision = None;
                     }
@@ -149,7 +149,7 @@ impl StoreFiles {
                 .and_then(|()| write_json(&dir.join("messages.json"), &Value::Array(history)))
             {
                 Ok(()) => {
-                    let mut inner = state.lock().unwrap();
+                    let mut inner = lock_or_recover(state);
                     if inner.dirty_message_tabs.get(&id) == Some(&revision) {
                         inner.dirty_message_tabs.remove(&id);
                     }
@@ -173,7 +173,7 @@ impl StoreFiles {
                 }
             }
             write_file(&self.index_path(), &lines)?;
-            let mut inner = state.lock().unwrap();
+            let mut inner = lock_or_recover(state);
             if inner.index_revision == Some(revision) {
                 inner.index_revision = None;
             }
@@ -188,7 +188,7 @@ impl StoreFiles {
                     }
                 }
             }
-            state.lock().unwrap().deleted_tab_dirs.remove(&id);
+            lock_or_recover(state).deleted_tab_dirs.remove(&id);
         }
         first_error.map_or(Ok(()), Err)
     }

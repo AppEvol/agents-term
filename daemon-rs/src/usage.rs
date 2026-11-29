@@ -2,17 +2,48 @@
 
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use thiserror::Error;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use crate::config::{enriched_path, home_dir, resolve_binary};
+use crate::config::{enriched_path, home_dir, next_atomic_seq, resolve_binary};
 use crate::harnesses;
 use crate::util::now_ms;
 
 pub(crate) const HTTP_TIMEOUT_SECS: u64 = 12;
+
+#[derive(Debug, Error)]
+pub(crate) enum UsageHttpError {
+    #[error("Neither curl nor wget is available on PATH")]
+    NoHttpClient,
+    #[error("Failed to create temporary wget config: {0}")]
+    TempConfig(#[source] std::io::Error),
+    #[error("Failed to launch {tool}: {source}")]
+    Spawn {
+        tool: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("Usage request timed out")]
+    Timeout,
+    #[error("Failed waiting for {tool}: {source}")]
+    Wait {
+        tool: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("Network request failed")]
+    NetworkEmpty,
+    #[error("Network request failed: {0}")]
+    Network(String),
+    #[error("Malformed HTTP status from {tool}: '{raw}'")]
+    MalformedStatus { tool: &'static str, raw: String },
+}
 
 pub(crate) fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
@@ -69,18 +100,91 @@ pub(crate) fn strip_thinking_suffix(name: &str) -> String {
 }
 
 pub(crate) fn escape_curl_config_value(val: &str) -> String {
-    val.replace('\\', "\\\\").replace('"', "\\\"")
+    val.replace(['\r', '\n'], " ")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
 }
 
-/// Runs `curl` passing all headers (including Bearer tokens) via stdin config (`-K -`) so
-/// credentials are never exposed in process command-line arguments.
-pub(crate) async fn curl_request(
+fn sanitize_header_line(key: &str, val: &str) -> String {
+    let clean_key = key.replace(['\r', '\n'], "");
+    let clean_val = val.replace(['\r', '\n'], " ");
+    format!("{clean_key}: {clean_val}")
+}
+
+struct TempFileGuard(PathBuf);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Parses the final `HTTP/x.y NNN` status code emitted by `wget -S` on stderr.
+pub(crate) fn parse_http_status_from_stderr(stderr: &str) -> Option<u16> {
+    let mut last_status = None;
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("HTTP/") {
+            if let Some(code_str) = rest.split_whitespace().nth(1) {
+                if let Ok(code) = code_str.parse::<u16>() {
+                    if (100..600).contains(&code) {
+                        last_status = Some(code);
+                    }
+                }
+            }
+        }
+    }
+    last_status
+}
+
+async fn is_gnu_wget(wget_bin: &str) -> bool {
+    let mut cmd = Command::new(wget_bin);
+    cmd.arg("--version")
+        .env("PATH", enriched_path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let Ok(child) = cmd.spawn() else {
+        return false;
+    };
+    let Ok(Ok(output)) =
+        tokio::time::timeout(Duration::from_secs(3), child.wait_with_output()).await
+    else {
+        return false;
+    };
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    combined.contains("GNU Wget")
+}
+
+/// Runs an HTTPS request via `curl` (preferred, passing headers over stdin `-K -` so credentials
+/// never appear in argv), falling back to `wget` on `wget`-only Linux VMs.
+pub(crate) async fn https_request(
     method: &str,
     url: &str,
     headers: &[(&str, String)],
     body: Option<&str>,
-) -> Result<(u16, String), String> {
-    let curl_bin = resolve_binary("curl").unwrap_or_else(|| "curl".to_string());
+) -> Result<(u16, String), UsageHttpError> {
+    if let Some(curl_bin) = resolve_binary("curl") {
+        return run_curl(&curl_bin, method, url, headers, body).await;
+    }
+    if let Some(wget_bin) = resolve_binary("wget") {
+        return run_wget(&wget_bin, method, url, headers, body).await;
+    }
+    Err(UsageHttpError::NoHttpClient)
+}
+
+async fn run_curl(
+    curl_bin: &str,
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Option<&str>,
+) -> Result<(u16, String), UsageHttpError> {
     let mut cmd = Command::new(curl_bin);
     cmd.args([
         "-sS",
@@ -92,20 +196,23 @@ pub(crate) async fn curl_request(
         "\n%{http_code}",
         "-K",
         "-",
+        "--",
         url,
     ])
     .env("PATH", enriched_path())
     .stdin(std::process::Stdio::piped())
     .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::piped());
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true);
 
     if let Some(payload) = body {
         cmd.args(["--data-binary", payload]);
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to launch curl: {e}"))?;
+    let mut child = cmd.spawn().map_err(|source| UsageHttpError::Spawn {
+        tool: "curl",
+        source,
+    })?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let mut cfg = String::new();
@@ -122,15 +229,18 @@ pub(crate) async fn curl_request(
         child.wait_with_output(),
     )
     .await
-    .map_err(|_| "Usage request timed out".to_string())?
-    .map_err(|e| format!("Failed waiting for curl: {e}"))?;
+    .map_err(|_| UsageHttpError::Timeout)?
+    .map_err(|source| UsageHttpError::Wait {
+        tool: "curl",
+        source,
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            "Network request failed".to_string()
+            UsageHttpError::NetworkEmpty
         } else {
-            format!("Network request failed: {stderr}")
+            UsageHttpError::Network(stderr)
         });
     }
 
@@ -139,8 +249,125 @@ pub(crate) async fn curl_request(
     let status: u16 = code_str
         .trim()
         .parse()
-        .map_err(|_| format!("Malformed HTTP status from curl: '{}'", code_str.trim()))?;
+        .map_err(|_| UsageHttpError::MalformedStatus {
+            tool: "curl",
+            raw: code_str.trim().to_string(),
+        })?;
     Ok((status, resp_body.to_string()))
+}
+
+async fn run_wget(
+    wget_bin: &str,
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Option<&str>,
+) -> Result<(u16, String), UsageHttpError> {
+    let gnu = is_gnu_wget(wget_bin).await;
+    let mut cmd = Command::new(wget_bin);
+    let _cfg_guard: Option<TempFileGuard>;
+
+    if gnu {
+        // Keep OAuth headers off argv by storing them in a 0600 temp config file.
+        let cfg_path = std::env::temp_dir().join(format!(
+            "agentsterm-wget-{}-{}.rc",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        let mut cfg_contents = String::new();
+        for (k, v) in headers {
+            cfg_contents.push_str(&format!("header = {}\n", sanitize_header_line(k, v)));
+        }
+        let write_path = cfg_path.clone();
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&write_path)?;
+            file.write_all(cfg_contents.as_bytes())?;
+            file.flush()?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| UsageHttpError::TempConfig(std::io::Error::other(e)))?
+        .map_err(UsageHttpError::TempConfig)?;
+
+        _cfg_guard = Some(TempFileGuard(cfg_path.clone()));
+        let mut cfg_arg = std::ffi::OsString::from("--config=");
+        cfg_arg.push(&cfg_path);
+        cmd.arg(cfg_arg).args([
+            "-q",
+            "-S",
+            "--content-on-error",
+            "--tries=1",
+            "--timeout",
+            &HTTP_TIMEOUT_SECS.to_string(),
+            "--method",
+            method,
+            "-O",
+            "-",
+        ]);
+        if let Some(payload) = body {
+            cmd.args(["--body-data", payload]);
+        }
+        cmd.arg("--").arg(url);
+    } else {
+        // BusyBox/Alpine wget fallback: does not support `--config`, `--method`, or `--content-on-error`.
+        _cfg_guard = None;
+        cmd.args(["-S", "-T", &HTTP_TIMEOUT_SECS.to_string(), "-O", "-"]);
+        for (k, v) in headers {
+            cmd.args(["--header", &sanitize_header_line(k, v)]);
+        }
+        if let Some(payload) = body {
+            cmd.args(["--post-data", payload]);
+        } else if method.eq_ignore_ascii_case("POST") {
+            cmd.args(["--post-data", ""]);
+        }
+        cmd.arg("--").arg(url);
+    }
+
+    cmd.env("PATH", enriched_path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+
+    let child = cmd.spawn().map_err(|source| UsageHttpError::Spawn {
+        tool: "wget",
+        source,
+    })?;
+
+    let output = tokio::time::timeout(
+        Duration::from_secs(HTTP_TIMEOUT_SECS + 3),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| UsageHttpError::Timeout)?
+    .map_err(|source| UsageHttpError::Wait {
+        tool: "wget",
+        source,
+    })?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(status) = parse_http_status_from_stderr(&stderr) {
+        return Ok((status, stdout));
+    }
+
+    if !output.status.success() {
+        let trimmed = stderr.trim().to_string();
+        return Err(if trimmed.is_empty() {
+            UsageHttpError::NetworkEmpty
+        } else {
+            UsageHttpError::Network(trimmed)
+        });
+    }
+
+    Err(UsageHttpError::MalformedStatus {
+        tool: "wget",
+        raw: stderr.trim().to_string(),
+    })
 }
 
 pub(crate) fn read_json_file(path: &Path) -> Option<Value> {
@@ -173,5 +400,104 @@ pub async fn get_agent_usage(agent: &str) -> Value {
     match harnesses::get(agent) {
         Some(harness) => harness.usage(&home).await,
         None => error_response(agent, "Usage check is not supported for this agent"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn parses_final_http_status_from_wget_stderr() {
+        let redirect =
+            "  HTTP/1.1 302 Found\n  Location: https://example.com/v2\n  HTTP/1.1 200 OK\n";
+        assert_eq!(parse_http_status_from_stderr(redirect), Some(200));
+
+        let unauth = "  HTTP/2 401 Unauthorized\n";
+        assert_eq!(parse_http_status_from_stderr(unauth), Some(401));
+
+        assert_eq!(
+            parse_http_status_from_stderr("wget: connection refused"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn run_wget_supports_gnu_config_and_busybox_fallback() {
+        let dir = std::env::temp_dir().join(format!(
+            "agentsterm-wget-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Fake GNU wget script verifying `--config` file contains Authorization header.
+        let gnu_script = dir.join("fake-gnu-wget");
+        fs::write(
+            &gnu_script,
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "GNU Wget 1.21.4 built on linux-gnu."
+  exit 0
+fi
+cfg=""
+for a in "$@"; do
+  case "$a" in
+    --config=*) cfg="${a#--config=}" ;;
+  esac
+done
+if [ -z "$cfg" ] || ! grep -q "Authorization: Bearer secret-tok" "$cfg"; then
+  echo "missing auth header in config" >&2
+  exit 1
+fi
+echo "  HTTP/1.1 200 OK" >&2
+printf '{"ok":true}'
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&gnu_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let headers = [("Authorization", "Bearer secret-tok".to_string())];
+        let (status, body) = run_wget(
+            gnu_script.to_str().unwrap(),
+            "GET",
+            "https://example.invalid/usage",
+            &headers,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(body, r#"{"ok":true}"#);
+
+        // Fake BusyBox wget script exiting non-zero on 401 while printing HTTP status to stderr.
+        let bb_script = dir.join("fake-bb-wget");
+        fs::write(
+            &bb_script,
+            r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "BusyBox v1.36.1" >&2
+  exit 1
+fi
+echo "  HTTP/1.1 401 Unauthorized" >&2
+exit 1
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&bb_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (status, _body) = run_wget(
+            bb_script.to_str().unwrap(),
+            "POST",
+            "https://example.invalid/usage",
+            &headers,
+            Some("{}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 401);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

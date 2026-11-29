@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::models::discover_agy_models;
 use crate::usage::{
-    clamp_percent, curl_request, error_response, ok_response, parse_rfc3339_ms, read_json_file,
+    clamp_percent, error_response, https_request, ok_response, parse_rfc3339_ms, read_json_file,
     strip_thinking_suffix,
 };
 
@@ -298,7 +298,7 @@ pub(crate) async fn fetch_usage(home: &Path) -> Value {
             ("Content-Type", "application/json".to_string()),
             ("User-Agent", "antigravity".to_string()),
         ];
-        match curl_request("POST", url, &headers, Some("{}")).await {
+        match https_request("POST", url, &headers, Some("{}")).await {
             Ok((200, body)) => {
                 let Ok(parsed) = serde_json::from_str::<Value>(&body) else {
                     return error_response("agy", "Failed to parse Antigravity usage response");
@@ -324,7 +324,7 @@ pub(crate) async fn fetch_usage(home: &Path) -> Value {
                     &format!("Antigravity usage request failed (HTTP {status})"),
                 );
             }
-            Err(err) => return error_response("agy", &err),
+            Err(err) => return error_response("agy", &err.to_string()),
         }
     }
     error_response("agy", "Antigravity usage request failed")

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::usage::{
-    clamp_percent, curl_request, error_response, ok_response, parse_rfc3339_ms, read_json_file,
+    clamp_percent, error_response, https_request, ok_response, parse_rfc3339_ms, read_json_file,
 };
 
 pub fn parse_claude_usage(data: &Value) -> Vec<Value> {
@@ -202,7 +202,7 @@ pub(crate) async fn fetch_usage(home: &Path) -> Value {
         ("anthropic-beta", "oauth-2025-04-20".to_string()),
         ("User-Agent", "claude-code/2.0".to_string()),
     ];
-    match curl_request(
+    match https_request(
         "GET",
         "https://api.anthropic.com/api/oauth/usage",
         &headers,
@@ -225,7 +225,7 @@ pub(crate) async fn fetch_usage(home: &Path) -> Value {
             "claude",
             &format!("Claude usage request failed (HTTP {status})"),
         ),
-        Err(err) => error_response("claude", &err),
+        Err(err) => error_response("claude", &err.to_string()),
     }
 }
 

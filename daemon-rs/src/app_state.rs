@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use crate::util::{now_ms, rand_hex};
+use crate::util::{lock_or_recover, now_ms, rand_hex};
 
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 15_000;
 pub const MAX_COMMAND_TIMEOUT_MS: u64 = 120_000;
@@ -19,7 +19,8 @@ fn command_name_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^[a-z][a-z0-9_.-]{0,63}$").unwrap())
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct AppStateError {
     pub code: &'static str,
     pub message: String,
@@ -95,7 +96,7 @@ fn parse_hello(raw: Option<&Value>) -> HelloInfo {
 struct ClientEntry {
     seq: u64,
     client_id: String,
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::Sender<String>,
     connected_at: i64,
     hello: Option<HelloInfo>,
     hello_at: Option<i64>,
@@ -163,8 +164,8 @@ impl AppStateBroker {
         }
     }
 
-    pub fn add_socket(&self, tx: mpsc::UnboundedSender<String>) -> u64 {
-        let mut inner = self.inner.lock().unwrap();
+    pub fn add_socket(&self, tx: mpsc::Sender<String>) -> u64 {
+        let mut inner = lock_or_recover(&self.inner);
         let seq = inner.next_seq;
         inner.next_seq += 1;
         inner.clients.insert(
@@ -184,7 +185,7 @@ impl AppStateBroker {
     pub fn remove_socket(&self, id: u64) {
         let mut to_fail = Vec::new();
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let Some(client) = inner.clients.remove(&id) else {
                 return;
             };
@@ -215,7 +216,7 @@ impl AppStateBroker {
         };
         let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
         if msg_type == "app_hello" {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             if let Some(client) = inner.clients.get_mut(&id) {
                 client.hello = Some(parse_hello(msg.get("reporter")));
                 client.hello_at = Some(now_ms());
@@ -227,7 +228,7 @@ impl AppStateBroker {
         if msg_type == "app_state_response" {
             let request_id = msg.get("requestId").and_then(Value::as_str).unwrap_or("");
             let pending = {
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = lock_or_recover(&self.inner);
                 let client_id = inner.clients.get(&id).map(|c| c.client_id.clone());
                 let Some(cid) = client_id else {
                     return false;
@@ -288,7 +289,7 @@ impl AppStateBroker {
             // Register before looking, so a hello that lands in between is not missed.
             changed.as_mut().enable();
             let remaining_ms = {
-                let inner = self.inner.lock().unwrap();
+                let inner = lock_or_recover(&self.inner);
                 if inner.clients.values().any(|c| c.hello.is_some()) {
                     return;
                 }
@@ -309,7 +310,7 @@ impl AppStateBroker {
     }
 
     pub fn status(&self) -> Value {
-        let inner = self.inner.lock().unwrap();
+        let inner = lock_or_recover(&self.inner);
         let mut clients: Vec<&ClientEntry> = inner.clients.values().collect();
         clients.sort_by_key(|c| c.seq);
 
@@ -381,7 +382,7 @@ impl AppStateBroker {
         self.wait_for_hello().await;
 
         let (rx, tx_ws) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = lock_or_recover(&self.inner);
             let mut clients: Vec<&ClientEntry> = inner.clients.values().collect();
             clients.sort_by_key(|c| c.seq);
 
@@ -445,8 +446,8 @@ impl AppStateBroker {
             "command": command,
             "args": args,
         });
-        if tx_ws.send(frame.to_string()).is_err() {
-            let mut inner = self.inner.lock().unwrap();
+        if tx_ws.try_send(frame.to_string()).is_err() {
+            let mut inner = lock_or_recover(&self.inner);
             inner.pending.remove(&request_id);
             return Err(AppStateError::new(
                 "app_disconnected",
@@ -461,7 +462,7 @@ impl AppStateBroker {
                 format!("App disconnected before answering '{command}'"),
             )),
             Err(_) => {
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = lock_or_recover(&self.inner);
                 inner.pending.remove(&request_id);
                 Err(AppStateError::new(
                     "timeout",
@@ -482,11 +483,7 @@ mod tests {
     const HELLO: &str = r#"{"type":"app_hello","reporter":{"enabled":true,"commands":["state"]}}"#;
 
     /// Answers the next request the daemon sends down `rx`, as the app would.
-    async fn answer_next(
-        broker: &AppStateBroker,
-        id: u64,
-        rx: &mut mpsc::UnboundedReceiver<String>,
-    ) {
+    async fn answer_next(broker: &AppStateBroker, id: u64, rx: &mut mpsc::Receiver<String>) {
         let frame: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
         let reply = json!({
             "type": "app_state_response",
@@ -500,7 +497,7 @@ mod tests {
     #[tokio::test]
     async fn request_waits_for_the_hello_of_a_client_that_just_connected() {
         let broker = AppStateBroker::with_hello_grace(5_000);
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
 
         let app = broker.clone();
@@ -521,7 +518,7 @@ mod tests {
     #[tokio::test]
     async fn the_app_can_refuse_a_command_because_recording_is_off() {
         let broker = AppStateBroker::with_hello_grace(5_000);
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
         assert!(broker.handle_message(id, HELLO));
         assert_eq!(
@@ -560,7 +557,7 @@ mod tests {
     #[tokio::test]
     async fn status_is_ready_after_waiting_for_the_hello() {
         let broker = AppStateBroker::with_hello_grace(5_000);
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
         // Before the hello the client is indistinguishable from an old app.
         assert_eq!(broker.status()["reason"], json!("unsupported_app"));
@@ -579,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn a_client_that_never_says_hello_is_unsupported_once_the_grace_period_ends() {
         let broker = AppStateBroker::with_hello_grace(150);
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(32);
         broker.add_socket(tx);
 
         let started = Instant::now();
@@ -599,7 +596,7 @@ mod tests {
     #[tokio::test]
     async fn waiting_ends_when_the_connecting_client_disconnects() {
         let broker = AppStateBroker::with_hello_grace(5_000);
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
 
         let app = broker.clone();
@@ -622,10 +619,10 @@ mod tests {
 
         // A client with inspection off has said hello; a second one still connecting
         // does not hold the answer back.
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(32);
         let id = broker.add_socket(tx);
         broker.handle_message(id, r#"{"type":"app_hello","reporter":{"enabled":false}}"#);
-        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::channel(32);
         broker.add_socket(tx2);
         let err = broker.request("state", json!({}), 5_000).await.unwrap_err();
         assert_eq!(err.code, "inspection_disabled");

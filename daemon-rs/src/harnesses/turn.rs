@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::runner::AgentRunner as Runner;
 use crate::util::{
     is_finite_number, js_round, js_str, js_truthy, json_compact, json_pretty, summarize_tool_input,
+    MutexExt,
 };
 
 /// Tool output longer than this many characters is truncated in the chat.
@@ -125,7 +126,7 @@ impl TurnSink {
 
     /// The assistant message being built.
     pub(crate) fn message(&self) -> MutexGuard<'_, Value> {
-        self.message.lock().unwrap()
+        self.message.lock_recovered()
     }
 
     pub(crate) fn emit_delta(
