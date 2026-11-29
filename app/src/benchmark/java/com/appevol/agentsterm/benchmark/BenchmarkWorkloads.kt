@@ -48,18 +48,20 @@ internal object BenchmarkWorkloads {
     private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
     private const val STREAM_TIMESTAMP_MS = BASE_TIMESTAMP_MS + 120_000L
 
+    private fun scrollAuditTab(): TabRecord = TabRecord(
+        id = TAB_SCROLL_AUDIT_ID,
+        title = "Scroll Audit",
+        agent = "agy",
+        cwd = "/workspace/agents-term",
+        model = "gemini-4-neon-high",
+        status = "idle",
+        createdAt = BASE_TIMESTAMP_MS,
+        updatedAt = BASE_TIMESTAMP_MS + 60_000L,
+    )
+
     fun heavyWorkspace(): WorkspaceState {
         val tabs = listOf(
-            TabRecord(
-                id = TAB_SCROLL_AUDIT_ID,
-                title = "Scroll Audit",
-                agent = "agy",
-                cwd = "/workspace/agents-term",
-                model = "gemini-4-neon-high",
-                status = "idle",
-                createdAt = BASE_TIMESTAMP_MS,
-                updatedAt = BASE_TIMESTAMP_MS + 60_000L,
-            ),
+            scrollAuditTab(),
             TabRecord(
                 id = TAB_DAEMON_REFACTOR_ID,
                 title = "Daemon Refactor",
@@ -136,7 +138,7 @@ internal object BenchmarkWorkloads {
      * complete -> `tab_updated` idle).
      */
     fun streamingReplyPlan(): StreamingReplyPlan {
-        val baseTab = heavyWorkspace().tabs.first { it.id == TAB_SCROLL_AUDIT_ID }
+        val baseTab = scrollAuditTab()
         val thinkingChunks = listOf(
             "Collecting frame timeline across seeded history (`buildChatFeedItems`, `ChatMarkdownCache`, `LazyColumn`). ",
             "Tracing 60 ms delta flushes through `AsyncMarkdownSession` and `ChatAutoScrollState`.",

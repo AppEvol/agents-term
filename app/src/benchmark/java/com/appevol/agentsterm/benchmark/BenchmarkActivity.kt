@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -51,6 +52,7 @@ class BenchmarkActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val streamStarted = MutableStateFlow(false)
     private val streamDispatchedComplete = MutableStateFlow(false)
+    private var streamingPlan: StreamingReplyPlan? = null
     private var streamJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,6 +65,9 @@ class BenchmarkActivity : ComponentActivity() {
         streamJob?.cancel()
         streamStarted.value = false
         streamDispatchedComplete.value = false
+        // Pre-build the streaming plan during activity setup (outside Macrobenchmark measureBlock)
+        // so starting the stream does zero fixture allocation on the UI thread.
+        streamingPlan = if (isStreamingMode) BenchmarkWorkloads.streamingReplyPlan() else null
         viewModel.loadOfflineBenchmarkState(
             if (isStreamingMode) {
                 BenchmarkWorkloads.streamingWorkspace()
@@ -82,18 +87,11 @@ class BenchmarkActivity : ComponentActivity() {
                     ) {
                         AgentsTermApp(viewModel = viewModel)
                         if (isStreamingMode) {
-                            val started by streamStarted.collectAsStateWithLifecycle()
-                            val dispatchedComplete by streamDispatchedComplete.collectAsStateWithLifecycle()
-                            val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
-                            val renderedComplete = dispatchedComplete && activeMessages.any {
-                                it.id == BenchmarkWorkloads.STREAMING_MESSAGE_ID && it.status == "complete"
-                            }
-                            if (autoStart) {
-                                LaunchedEffect(Unit) { startStreamingReplay() }
-                            }
-                            StreamingBenchmarkOverlay(
-                                started = started,
-                                completed = renderedComplete,
+                            StreamingBenchmarkOverlayHost(
+                                viewModel = viewModel,
+                                streamStarted = streamStarted,
+                                streamDispatchedComplete = streamDispatchedComplete,
+                                autoStart = autoStart,
                                 onStart = ::startStreamingReplay,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
@@ -114,8 +112,8 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     private fun startStreamingReplay() {
+        val plan = streamingPlan ?: return
         if (!streamStarted.compareAndSet(false, true)) return
-        val plan = BenchmarkWorkloads.streamingReplyPlan()
         streamJob = lifecycleScope.launch(Dispatchers.Default) {
             viewModel.applyOfflineBenchmarkEvent(plan.tabWorkingEvent)
             viewModel.applyOfflineBenchmarkEvent(plan.messageCreatedEvent)
@@ -139,6 +137,41 @@ class BenchmarkActivity : ComponentActivity() {
         const val EXTRA_MODE = "mode"
         const val EXTRA_AUTO_START = "auto_start"
     }
+}
+
+/**
+ * Isolated recomposition scope for the streaming benchmark status pill.
+ *
+ * Keeps [MainViewModel.activeMessages] collection out of the root `Box` lambda and gated behind
+ * [streamDispatchedComplete] so the overlay does zero state collection or recomposition while
+ * streaming deltas are actively being measured.
+ */
+@Composable
+private fun StreamingBenchmarkOverlayHost(
+    viewModel: MainViewModel,
+    streamStarted: StateFlow<Boolean>,
+    streamDispatchedComplete: StateFlow<Boolean>,
+    autoStart: Boolean,
+    onStart: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val started by streamStarted.collectAsStateWithLifecycle()
+    val dispatchedComplete by streamDispatchedComplete.collectAsStateWithLifecycle()
+    if (autoStart) {
+        LaunchedEffect(Unit) { onStart() }
+    }
+    val renderedComplete = if (dispatchedComplete) {
+        val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
+        activeMessages.any { it.id == BenchmarkWorkloads.STREAMING_MESSAGE_ID && it.status == "complete" }
+    } else {
+        false
+    }
+    StreamingBenchmarkOverlay(
+        started = started,
+        completed = renderedComplete,
+        onStart = onStart,
+        modifier = modifier,
+    )
 }
 
 @Composable
