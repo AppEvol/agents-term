@@ -29,7 +29,8 @@ import kotlin.random.Random
 
 /*
  * What a screen is painted on: the theme's background color and, for a theme with
- * `ChromeStyle.codeRain`, faint columns of falling code. Put it on a screen's `Scaffold` and make
+ * `ChromeStyle.codeRain`, faint columns of falling code, or for one with `ChromeStyle.paper`, an
+ * aged comic page. Put it on a screen's `Scaffold` and make
  * the scaffold's own container transparent.
  */
 
@@ -58,6 +59,9 @@ private class RainStream(val layout: TextLayoutResult, val topLeft: Offset)
 @Composable
 fun Modifier.screenBackdrop(): Modifier {
     val background = MaterialTheme.colorScheme.background
+    AppTheme.chrome.paper?.let {
+        return paperTexture(background, it)
+    }
     val rain = AppTheme.chrome.codeRain ?: return background(background)
     val measurer = rememberTextMeasurer()
     // Each stream fades from nothing at its tail to its brightest at the head, lowest glyph.

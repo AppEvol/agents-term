@@ -60,6 +60,12 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.ComicBlue
+import com.appevol.agentsterm.ui.theme.ComicGutter
+import com.appevol.agentsterm.ui.theme.ComicInk
+import com.appevol.agentsterm.ui.theme.ComicOnGutter
+import com.appevol.agentsterm.ui.theme.ComicPaperLight
+import com.appevol.agentsterm.ui.theme.ComicRed
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PrimaryActionButton
 import com.appevol.agentsterm.ui.theme.RetroBeige
@@ -75,6 +81,9 @@ import com.appevol.agentsterm.ui.theme.RetroWindowFrameEdge
 import com.appevol.agentsterm.ui.theme.RetroWorkingChip
 import com.appevol.agentsterm.ui.theme.background
 import com.appevol.agentsterm.ui.theme.barBackground
+import com.appevol.agentsterm.ui.theme.halftoneEdges
+import com.appevol.agentsterm.ui.theme.inkPanel
+import com.appevol.agentsterm.ui.theme.isComicControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
@@ -113,25 +122,50 @@ fun TabDrawerContent(
 }
 
 /**
- * The background of the tab list. In the retro look it is the beige of a window, under white cards.
+ * The background of the tab list. In the retro look it is the beige of a window, under white cards;
+ * in the comic look, the dark gutter between inked panels.
  */
 internal val sidebarColor: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (isRetroControls) RetroBeige else MaterialTheme.colorScheme.surfaceContainerLow
+    get() =
+        when {
+            isRetroControls -> RetroBeige
+            isComicControls -> ComicGutter
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        }
+
+/** Text and rules drawn straight on [sidebarColor], between the cards. */
+private val sidebarMutedColor: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isComicControls) ComicOnGutter else MaterialTheme.colorScheme.onSurfaceVariant
+
+private val sidebarDividerColor: Color
+    @Composable
+    @ReadOnlyComposable
+    get() =
+        if (isComicControls) ComicOnGutter.copy(alpha = 0.3f)
+        else MaterialTheme.colorScheme.outlineVariant
+
+/** Halftone shading on the edges of a comic card. */
+private val ComicCardDots = ComicInk.copy(alpha = 0.22f)
 
 // Retro cards and buttons are rounder than the theme's 4dp cap on everything else.
 private val RetroHeaderShape = RoundedCornerShape(8.dp)
 private val RetroCardShape = RoundedCornerShape(6.dp)
 private val RetroChipShape = RoundedCornerShape(3.dp)
 
-/** The bevelled, button-faced look of the drawer's bottom rows in the retro theme. */
+/**
+ * The bevelled, button-faced look of the drawer's bottom rows in the retro theme, or an inked panel
+ * in the comic one.
+ */
 @Composable
 private fun Modifier.drawerButtonFace(shape: Shape): Modifier =
-    if (isRetroControls) {
-        shadow(1.dp, shape).clip(shape).background(RetroButtonFaceBands)
-    } else {
-        clip(shape)
+    when {
+        isRetroControls -> shadow(1.dp, shape).clip(shape).background(RetroButtonFaceBands)
+        isComicControls -> inkPanel(shape, ComicPaperLight).clip(shape)
+        else -> clip(shape)
     }
 
 @Composable
@@ -159,19 +193,31 @@ fun TabSidebarBody(
         // VM connection status card
         val header = AppTheme.chrome.panelHeader
         val retro = isRetroControls
+        val comic = isComicControls
         val headerShape = if (retro) RetroHeaderShape else themedCorner(16.dp)
         Surface(
             shape = headerShape,
             color = Color.Transparent,
             contentColor = header.content,
             border =
-                BorderStroke(
-                    1.dp,
-                    if (retro) RetroWindowFrameEdge else MaterialTheme.colorScheme.outlineVariant,
-                ),
+                if (comic) {
+                    null
+                } else {
+                    BorderStroke(
+                        1.dp,
+                        if (retro) RetroWindowFrameEdge
+                        else MaterialTheme.colorScheme.outlineVariant,
+                    )
+                },
             modifier =
                 Modifier.fillMaxWidth()
-                    .then(if (retro) Modifier.shadow(3.dp, headerShape) else Modifier)
+                    .then(
+                        when {
+                            retro -> Modifier.shadow(3.dp, headerShape)
+                            comic -> Modifier.inkPanel(headerShape, Color.Transparent)
+                            else -> Modifier
+                        },
+                    )
                     .clip(headerShape)
                     .barBackground(header),
         ) {
@@ -266,8 +312,9 @@ fun TabSidebarBody(
             Text(
                 text = stringResource(R.string.drawer_persistent_tabs, state.tabs.size),
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = if (retro) null else MonoFontFamily,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontFamily = if (retro || comic) null else MonoFontFamily,
+                fontWeight = if (comic) FontWeight.Bold else null,
+                color = sidebarMutedColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 // The title gives way first: wide (monospace) themes leave too little room, and
@@ -279,10 +326,19 @@ fun TabSidebarBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    // The comic look letters it in a blue caption box.
+                    val badgeInk = if (comic) ComicPaperLight else AppTheme.colors.success
                     Surface(
                         shape = themedCorner(8.dp),
-                        color = AppTheme.colors.success.copy(alpha = 0.16f),
-                        border = if (retro) BorderStroke(1.dp, RetroCardFinishedBorder) else null,
+                        color =
+                            if (comic) AppTheme.colors.success
+                            else AppTheme.colors.success.copy(alpha = 0.16f),
+                        border =
+                            when {
+                                retro -> BorderStroke(1.dp, RetroCardFinishedBorder)
+                                comic -> BorderStroke(1.5.dp, ComicInk)
+                                else -> null
+                            },
                         modifier =
                             Modifier.semantics(mergeDescendants = true) {}
                                 .testTag("drawer_finished_count_badge"),
@@ -295,7 +351,7 @@ fun TabSidebarBody(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
-                                tint = AppTheme.colors.success,
+                                tint = badgeInk,
                                 modifier = Modifier.size(11.dp),
                             )
                             Text(
@@ -307,23 +363,29 @@ fun TabSidebarBody(
                                     ),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = AppTheme.colors.success,
+                                color = badgeInk,
                                 maxLines = 1,
                                 softWrap = false,
                             )
                         }
                     }
-                    // In the retro look it is a push button.
+                    // In the retro look it is a push button; in the comic look, a red panel.
                     Surface(
                         shape = themedCorner(8.dp),
                         color =
-                            if (retro) Color.Transparent
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            when {
+                                retro -> Color.Transparent
+                                comic -> ComicRed
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                         border =
                             BorderStroke(
-                                1.dp,
-                                if (retro) RetroButtonBorder
-                                else AppTheme.colors.success.copy(alpha = 0.4f),
+                                if (comic) 1.5.dp else 1.dp,
+                                when {
+                                    retro -> RetroButtonBorder
+                                    comic -> ComicInk
+                                    else -> AppTheme.colors.success.copy(alpha = 0.4f)
+                                },
                             ),
                         modifier =
                             Modifier.clip(themedCorner(8.dp))
@@ -337,8 +399,13 @@ fun TabSidebarBody(
                         Text(
                             text = stringResource(R.string.drawer_close_finished),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = if (retro) RetroInk else AppTheme.colors.success,
+                            fontWeight = if (comic) FontWeight.Bold else FontWeight.Medium,
+                            color =
+                                when {
+                                    retro -> RetroInk
+                                    comic -> ComicPaperLight
+                                    else -> AppTheme.colors.success
+                                },
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
@@ -347,7 +414,7 @@ fun TabSidebarBody(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(color = sidebarDividerColor)
         Spacer(Modifier.height(8.dp))
 
         if (state.tabs.isEmpty()) {
@@ -358,7 +425,7 @@ fun TabSidebarBody(
                 Text(
                     text = stringResource(R.string.drawer_empty_tabs),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = sidebarMutedColor,
                     modifier = Modifier.padding(16.dp),
                 )
             }
@@ -380,17 +447,22 @@ fun TabSidebarBody(
         }
 
         Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(color = sidebarDividerColor)
         Spacer(Modifier.height(8.dp))
 
         val bottomShape = if (retro) RetroCardShape else themedCorner(14.dp)
         val bottomColor =
-            if (retro) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
+            if (retro || comic) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
+        // The comic panel draws its own ink outline.
         val bottomBorder =
-            BorderStroke(
-                1.dp,
-                if (retro) RetroBeigeShadow else MaterialTheme.colorScheme.outlineVariant,
-            )
+            if (comic) {
+                null
+            } else {
+                BorderStroke(
+                    1.dp,
+                    if (retro) RetroBeigeShadow else MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
 
         Surface(
             shape = bottomShape,
@@ -511,9 +583,12 @@ private fun DrawerTabRow(
     // pane. Only
     // colors, borders and shadows differ: the rows keep the same size in every theme.
     val retro = isRetroControls
+    // The comic look prints every tab on an inked panel with halftone edges.
+    val comic = isComicControls
     val bg =
         when {
             selection != null -> Color.Transparent
+            comic -> Color.Transparent
             selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
             retro && isFinished -> RetroCardFinished
             isFinished -> semantic.success.copy(alpha = 0.08f)
@@ -523,6 +598,7 @@ private fun DrawerTabRow(
     val border =
         when {
             retro && selection != null -> BorderStroke(1.dp, RetroWindowFrameEdge)
+            comic -> null
             selection != null -> null
             selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
             retro && isFinished -> BorderStroke(1.dp, RetroCardFinishedBorder)
@@ -538,9 +614,16 @@ private fun DrawerTabRow(
         border = border,
         modifier =
             Modifier.fillMaxWidth()
-                .then(if (retro) Modifier.shadow(1.dp, shape) else Modifier)
+                .then(
+                    when {
+                        retro -> Modifier.shadow(1.dp, shape)
+                        comic -> Modifier.inkPanel(shape, ComicPaperLight)
+                        else -> Modifier
+                    },
+                )
                 .clip(shape)
                 .then(if (selection != null) Modifier.barBackground(selection) else Modifier)
+                .then(if (comic) Modifier.halftoneEdges(ComicCardDots) else Modifier)
                 .clickable(onClick = onClick)
                 .testTag("drawer_tab_${tab.id}"),
     ) {
@@ -582,14 +665,16 @@ private fun DrawerTabRow(
                         UnreadDot(modifier = Modifier.testTag("drawer_tab_unread_${tab.id}"))
                     }
                     if (isFinished) {
+                        val badgeInk = if (comic) ComicPaperLight else semantic.success
                         Surface(
                             shape = themedCorner(6.dp),
-                            color = semantic.success.copy(alpha = 0.18f),
+                            color = if (comic) ComicBlue else semantic.success.copy(alpha = 0.18f),
                             border =
-                                if (retro && selection == null) {
-                                    BorderStroke(1.dp, RetroCardFinishedBorder)
-                                } else {
-                                    null
+                                when {
+                                    retro && selection == null ->
+                                        BorderStroke(1.dp, RetroCardFinishedBorder)
+                                    comic -> BorderStroke(1.5.dp, ComicInk)
+                                    else -> null
                                 },
                             modifier = Modifier.testTag("drawer_tab_done_badge_${tab.id}"),
                         ) {
@@ -601,14 +686,14 @@ private fun DrawerTabRow(
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = semantic.success,
+                                    tint = badgeInk,
                                     modifier = Modifier.size(11.dp),
                                 )
                                 Text(
                                     text = statusLabel("done"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = semantic.success,
+                                    color = badgeInk,
                                 )
                             }
                         }

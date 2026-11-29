@@ -39,6 +39,11 @@ import com.appevol.agentsterm.ui.ThemePickerCard
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.ComicFontFamily
+import com.appevol.agentsterm.ui.theme.ComicPaperDeeper
+import com.appevol.agentsterm.ui.theme.ComicTeal
+import com.appevol.agentsterm.ui.theme.ComicTheme
+import com.appevol.agentsterm.ui.theme.ControlStyle
 import com.appevol.agentsterm.ui.theme.DaylightTheme
 import com.appevol.agentsterm.ui.theme.Hacking90sTheme
 import com.appevol.agentsterm.ui.theme.MidnightTheme
@@ -136,6 +141,7 @@ class AppThemeTest {
             assertSame(MidnightTheme, appThemeSpec(AppThemeId.MIDNIGHT, dark))
             assertSame(DaylightTheme, appThemeSpec(AppThemeId.DAYLIGHT, dark))
             assertSame(Hacking90sTheme, appThemeSpec(AppThemeId.HACKING_90S, dark))
+            assertSame(ComicTheme, appThemeSpec(AppThemeId.COMIC, dark))
         }
     }
 
@@ -173,6 +179,36 @@ class AppThemeTest {
         composeRule.runOnIdle { assertEquals(TerminalThemePalette.Light, palette) }
         ptyTheme = PtyTheme.DARK
         composeRule.runOnIdle { assertEquals(TerminalThemePalette.Dark, palette) }
+    }
+
+    @Test
+    fun comicThemeIsInkOnPaperInAHandLetteredFont() {
+        var bodyFont: FontFamily? = null
+        var corner: Shape? = null
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.COMIC) {
+                bodyFont = MaterialTheme.typography.bodyLarge.fontFamily
+                corner = themedCorner(14.dp)
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertEquals(ComicFontFamily, bodyFont)
+            assertEquals(RoundedCornerShape(6.dp), corner)
+        }
+        val scheme = ComicTheme.colorScheme
+        for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        val chrome = ComicTheme.chrome
+        assertEquals(ControlStyle.COMIC, chrome.controls)
+        assertTrue(chrome.paper != null)
+        assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
+        assertTrue(contrast(chrome.titleBar.content, ComicPaperDeeper) >= 7f)
+        val selected = checkNotNull(chrome.selectedRow)
+        assertTrue(contrast(selected.content, ComicTeal) >= 4.5f)
     }
 
     private fun contrast(a: Color, b: Color): Float {
@@ -267,7 +303,13 @@ class AppThemeTest {
         }
 
         // The same taps do the same things whichever theme draws the controls.
-        for (id in listOf(AppThemeId.RETRO_DESKTOP, AppThemeId.MIDNIGHT, AppThemeId.HACKING_90S)) {
+        for (id in
+            listOf(
+                AppThemeId.RETRO_DESKTOP,
+                AppThemeId.MIDNIGHT,
+                AppThemeId.HACKING_90S,
+                AppThemeId.COMIC,
+            )) {
             theme = id
             checked = false
             chip = false

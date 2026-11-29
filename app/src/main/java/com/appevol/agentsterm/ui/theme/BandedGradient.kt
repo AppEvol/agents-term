@@ -43,6 +43,12 @@ class BandedGradient(private vararg val stops: Pair<Float, Color>) {
 
 fun Modifier.background(gradient: BandedGradient): Modifier = drawBehind { gradient.draw(this) }
 
-/** Paints a bar's background: its banded gradient if it has one, otherwise its brush. */
-fun Modifier.barBackground(style: BarStyle): Modifier =
-    if (style.bands != null) background(style.bands) else background(style.background)
+/**
+ * Paints a bar's background: its banded gradient if it has one, otherwise its brush, and then its
+ * metal trim if it has some.
+ */
+fun Modifier.barBackground(style: BarStyle): Modifier {
+    val base = if (style.bands != null) background(style.bands) else background(style.background)
+    val metal = style.metal ?: return base
+    return base.drawBehind { drawMetalTrim(metal) }
+}

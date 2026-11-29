@@ -48,6 +48,7 @@ private fun AppThemeId.nameRes(): Int =
         AppThemeId.MIDNIGHT -> R.string.theme_midnight_name
         AppThemeId.DAYLIGHT -> R.string.theme_daylight_name
         AppThemeId.HACKING_90S -> R.string.theme_hacking_90s_name
+        AppThemeId.COMIC -> R.string.theme_comic_name
         AppThemeId.SYSTEM -> R.string.theme_system_name
     }
 
@@ -58,6 +59,7 @@ private fun AppThemeId.descriptionRes(): Int =
         AppThemeId.MIDNIGHT -> R.string.theme_midnight_description
         AppThemeId.DAYLIGHT -> R.string.theme_daylight_description
         AppThemeId.HACKING_90S -> R.string.theme_hacking_90s_description
+        AppThemeId.COMIC -> R.string.theme_comic_description
         AppThemeId.SYSTEM -> R.string.theme_system_description
     }
 

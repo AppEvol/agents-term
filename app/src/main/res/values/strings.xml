@@ -159,6 +159,8 @@
     <string name="theme_daylight_description">Clean white with cobalt accents.</string>
     <string name="theme_hacking_90s_name">The 90s Hacking</string>
     <string name="theme_hacking_90s_description">Green phosphor on black, in a monospaced font.</string>
+    <string name="theme_comic_name">Comic</string>
+    <string name="theme_comic_description">An inked comic page: aged paper, bold outlines and halftone dots.</string>
     <string name="theme_system_name">Match system</string>
     <string name="theme_system_description">Daylight or Midnight, following your phone\'s dark mode.</string>
     <string name="settings_vm_section_title">VM Connection</string>

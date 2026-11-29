@@ -1,0 +1,6 @@
+- **Comic theme** (PR link pending):
+  - New theme in Settings: an inked comic page, with cream paper, halftone dots at the corners, ink splatters and aged stains, all drawn in code.
+  - Text is set in hand-lettered Comic Neue (bundled, OFL), chat Markdown included.
+  - Buttons, chips and the "New Tab" action are flat inks (mustard, paper, pale teal) in bold black outlines with a hard drop shadow. Switches and text boxes are outlined in ink.
+  - Title bars and the drawer header are riveted steel rusting at the ends.
+  - The tab drawer is a dark slate gutter of inked cards with halftone edges. The selected tab is teal, "Finished" chips are blue caption boxes and "Close finished" is red.

@@ -41,6 +41,15 @@ val MonoTextFontFamily =
         Font(R.font.jetbrains_mono_bold, FontWeight.Bold),
     )
 
+/** Comic Neue: hand-lettered, like the captions of a comic. */
+val ComicFontFamily =
+    FontFamily(
+        Font(R.font.comic_neue, FontWeight.Normal),
+        Font(R.font.comic_neue, FontWeight.Medium),
+        Font(R.font.comic_neue_bold, FontWeight.SemiBold),
+        Font(R.font.comic_neue_bold, FontWeight.Bold),
+    )
+
 val AgentsTermTypography = appTypography(display = DisplayFontFamily, body = BodyFontFamily)
 
 private fun style(
