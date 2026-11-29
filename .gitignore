@@ -28,6 +28,7 @@ debug-dumps/
 allure-results/
 allure-report/
 .allure-history/
+benchmark-results/
 .tmp/
 /tmp/
 /screenshot*.png

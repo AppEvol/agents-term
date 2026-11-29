@@ -286,8 +286,9 @@ private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth
     Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
         list.items.forEachIndexed { index, item ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.task != null) {
-                    TaskMarker(checked = item.task, style = style, lineHeight = lineHeight)
+                val task = item.task
+                if (task != null) {
+                    TaskMarker(checked = task, style = style, lineHeight = lineHeight)
                 } else {
                     Text(
                         text = if (list.ordered) "${list.start + index}." else bullets[listDepth.coerceAtMost(bullets.lastIndex)],

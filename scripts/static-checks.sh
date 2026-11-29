@@ -117,7 +117,14 @@ run() { # run <name> <command...>
   fi
 }
 
-kotlin_sources=('app/src/**/*.kt' '*.kts' 'app/*.kts')
+kotlin_sources=(
+  'app/src/**/*.kt'
+  'core-markdown/src/**/*.kt'
+  '*.kts'
+  'app/*.kts'
+  'core-markdown/*.kts'
+  'microbenchmark/*.kts'
+)
 mapfile -t shell_scripts < <(git ls-files '*.sh')
 
 if $fix; then
@@ -136,7 +143,7 @@ run "ty (Python type checking)" "$venv/bin/ty" check --error-on-warning
 run "vulture (Python dead code)" "$venv/bin/vulture"
 run "ktlint (Kotlin formatting, import order)" "$ktlint" "${kotlin_sources[@]}"
 run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
-  --input app/src \
+  --input app/src,core-markdown/src \
   --build-upon-default-config \
   --config config/detekt/detekt.yml \
   --baseline config/detekt/baseline.xml

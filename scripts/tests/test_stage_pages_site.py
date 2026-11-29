@@ -14,13 +14,22 @@ CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 
 class StagePagesSiteTest(unittest.TestCase):
-    def _run_stage(self, allure_dir: Path, viewer_dir: Path, out_dir: Path) -> subprocess.CompletedProcess:
+    def _run_stage(
+        self,
+        allure_dir: Path,
+        viewer_dir: Path,
+        out_dir: Path,
+        *,
+        benchmark_dir: Path | None = None,
+    ) -> subprocess.CompletedProcess:
         env = {
             **os.environ,
             "ALLURE_REPORT_DIR": str(allure_dir),
             "VIEWER_DIR": str(viewer_dir),
             "PAGES_OUT_DIR": str(out_dir),
         }
+        if benchmark_dir is not None:
+            env["BENCHMARK_RESULTS_DIR"] = str(benchmark_dir)
         return subprocess.run([str(STAGE_SCRIPT)], env=env, capture_output=True, text=True)
 
     def test_stages_allure_root_and_viewer_subpath_without_tests(self) -> None:
@@ -89,12 +98,36 @@ class StagePagesSiteTest(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("HTML artifact viewer not found", proc.stderr)
 
+    def test_stages_optional_benchmark_outputs_when_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allure_dir = root / "allure-report"
+            viewer_dir = root / "viewer"
+            bench_dir = root / "benchmark-results"
+            out_dir = root / "pages-site"
+
+            allure_dir.mkdir()
+            (allure_dir / "index.html").write_text("<html>Allure</html>", encoding="utf-8")
+            viewer_dir.mkdir()
+            (viewer_dir / "index.html").write_text("<html>Viewer</html>", encoding="utf-8")
+            bench_dir.mkdir()
+            (bench_dir / "benchmarks.json").write_text('{"schema_version":1}\n', encoding="utf-8")
+            (bench_dir / "benchmark-history.jsonl").write_text('{"commit":"abc"}\n', encoding="utf-8")
+
+            proc = self._run_stage(allure_dir, viewer_dir, out_dir, benchmark_dir=bench_dir)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertEqual((out_dir / "benchmarks.json").read_text(encoding="utf-8"), '{"schema_version":1}\n')
+            self.assertEqual((out_dir / "benchmark-history.jsonl").read_text(encoding="utf-8"), '{"commit":"abc"}\n')
+
     def test_ci_workflow_wires_viewer_tests_and_pages_staging(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("--start-dir viewer/tests", workflow)
         self.assertIn("name: allure-results-viewer", workflow)
         self.assertIn("scripts/ci/stage_pages_site.sh", workflow)
         self.assertIn("path: pages-site", workflow)
+        self.assertIn("scripts/ci/run_android_microbenchmark.py", workflow)
+        self.assertIn("scripts/ci/process_benchmarks.py", workflow)
+        self.assertIn("name: microbenchmark-results", workflow)
 
 
 if __name__ == "__main__":

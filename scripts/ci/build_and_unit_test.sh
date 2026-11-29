@@ -21,5 +21,5 @@ if [ "$PUBLISH_RELEASE" = "true" ]; then
 fi
 
 echo "Building AgentsTerm ${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE})"
-gradle :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+gradle :app:lintDebug :core-markdown:lintDebug :microbenchmark:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :microbenchmark:assembleReleaseAndroidTest --stacktrace
 python3 "$(dirname "$0")/../android_test_retries.py" android-unit

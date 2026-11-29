@@ -6,6 +6,7 @@ set -euo pipefail
 
 ALLURE_REPORT_DIR="${ALLURE_REPORT_DIR:-allure-report}"
 VIEWER_DIR="${VIEWER_DIR:-viewer}"
+BENCHMARK_RESULTS_DIR="${BENCHMARK_RESULTS_DIR:-}"
 PAGES_OUT_DIR="${PAGES_OUT_DIR:-pages-site}"
 
 if [ ! -f "${ALLURE_REPORT_DIR}/index.html" ]; then
@@ -26,6 +27,13 @@ cp -R "${ALLURE_REPORT_DIR}/." "${PAGES_OUT_DIR}/"
 rm -rf "${PAGES_OUT_DIR}/view"
 mkdir -p "${PAGES_OUT_DIR}/view"
 cp "${VIEWER_DIR}/index.html" "${PAGES_OUT_DIR}/view/index.html"
+
+if [ -n "${BENCHMARK_RESULTS_DIR}" ] && [ -f "${BENCHMARK_RESULTS_DIR}/benchmarks.json" ]; then
+  cp "${BENCHMARK_RESULTS_DIR}/benchmarks.json" "${PAGES_OUT_DIR}/benchmarks.json"
+  if [ -f "${BENCHMARK_RESULTS_DIR}/benchmark-history.jsonl" ]; then
+    cp "${BENCHMARK_RESULTS_DIR}/benchmark-history.jsonl" "${PAGES_OUT_DIR}/benchmark-history.jsonl"
+  fi
+fi
 
 touch "${PAGES_OUT_DIR}/.nojekyll"
 

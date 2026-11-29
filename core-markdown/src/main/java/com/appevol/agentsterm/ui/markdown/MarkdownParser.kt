@@ -35,7 +35,7 @@ import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 
 /** Metadata for a trailing unclosed top-level [FencedCodeBlock] used by the O(1) append fast path. */
-internal data class OpenFenceInfo(
+data class OpenFenceInfo(
     val fenceChar: Char,
     val openingLength: Int,
     val indent: Int,
@@ -47,14 +47,14 @@ internal data class OpenFenceInfo(
 )
 
 /** A top-level parsed [MdBlock] paired with its parser-provided line-start offset in the input string. */
-internal data class TopLevelBlock(
+data class TopLevelBlock(
     val block: MdBlock,
     /** Line-start char offset in the parsed input string, or `-1` if no source span was attached. */
     val startOffset: Int,
 )
 
 /** Result of parsing a Markdown document with top-level source spans and structural metadata. */
-internal data class ParsedDocument(
+data class ParsedDocument(
     val blocks: List<TopLevelBlock>,
     val hasLinkReferenceDefinition: Boolean,
     val trailingOpenFence: OpenFenceInfo?,
@@ -72,7 +72,7 @@ internal data class ParsedDocument(
  * - Raw HTML is shown as text; nothing is interpreted except `<br>`.
  * - `•` starts a list item like `-` does, because agents print it.
  */
-internal object MarkdownParser {
+object MarkdownParser {
     // Thread-safe and reusable, per the commonmark-java docs.
     private val parser: Parser = Parser.builder()
         .includeSourceSpans(IncludeSourceSpans.BLOCKS)

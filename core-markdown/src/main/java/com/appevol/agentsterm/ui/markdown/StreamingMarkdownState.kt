@@ -11,7 +11,7 @@ package com.appevol.agentsterm.ui.markdown
  * When [isStreaming] transitions to `false` (or for non-streaming renders), runs a single
  * authoritative [MarkdownParser.parse] pass unless the exact same text was already parsed in full.
  */
-internal class StreamingMarkdownState {
+class StreamingMarkdownState {
     private var lastMarkdown: String = ""
     private var wasStreaming: Boolean = false
     private var frozenOffset: Int = 0
@@ -21,28 +21,28 @@ internal class StreamingMarkdownState {
     private var activeOpenFence: ActiveOpenFence? = null
 
     /** Number of characters currently locked into [frozenBlocks]; exposed for tests. */
-    internal val frozenLength: Int
+    val frozenLength: Int
         get() = frozenOffset
 
     /** Number of blocks currently cached in the frozen prefix; exposed for tests. */
-    internal val frozenBlockCount: Int
+    val frozenBlockCount: Int
         get() = frozenBlocks.size
 
     /** Number of streaming updates satisfied by the O(1) open-fence fast path; exposed for tests. */
-    internal var openFenceFastPathHits: Int = 0
+    var openFenceFastPathHits: Int = 0
         private set
 
-    internal val currentBlocks: List<MdBlock>
+    val currentBlocks: List<MdBlock>
         get() = cachedBlocks
 
-    internal fun isUpToDate(markdown: String, isStreaming: Boolean): Boolean = markdown == lastMarkdown && isStreaming == wasStreaming
+    fun isUpToDate(markdown: String, isStreaming: Boolean): Boolean = markdown == lastMarkdown && isStreaming == wasStreaming
 
     /**
      * Estimates how many characters will be parsed by [update], so callers can decide whether to
      * run synchronously (small initial renders / small tails / O(1) open-fence appends) or dispatch
      * off the UI thread.
      */
-    internal fun estimatedWorkChars(markdown: String, isStreaming: Boolean): Int {
+    fun estimatedWorkChars(markdown: String, isStreaming: Boolean): Int {
         if (markdown.isEmpty() || isUpToDate(markdown, isStreaming)) return 0
         if (!isStreaming) {
             return if (markdown == lastMarkdown && frozenOffset == 0) 0 else markdown.length

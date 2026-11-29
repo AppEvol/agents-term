@@ -532,6 +532,75 @@ jobs:
           path: allure-results/android-e2e/
           if-no-files-found: ignore
 
+  android-microbenchmark:
+    name: Android Microbenchmarks
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check, build-and-unit-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.daemon-change-check.result == 'success' &&
+      needs.build-and-unit-test.result == 'success'
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Android SDK components
+        run: scripts/install-android-sdk.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+
+      - name: Enable KVM group permissions
+        run: scripts/ci/enable_kvm.sh
+
+      - name: Run Jetpack Microbenchmarks on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_9a
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 -W error::ResourceWarning scripts/ci/run_android_microbenchmark.py
+
+      - name: Process benchmark results and write step summary
+        env:
+          BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
+        run: python3 -W error::ResourceWarning scripts/ci/process_benchmarks.py
+
+      - name: Upload microbenchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: microbenchmark-results
+          path: benchmark-results/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload Allure results (Android Microbenchmarks)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results-android-microbenchmark
+          path: allure-results/android-microbenchmark/
+          if-no-files-found: ignore
+
   allure-report:
     name: Allure 3 Test Report
     runs-on: ubuntu-latest
@@ -543,6 +612,7 @@ jobs:
       - installer-tests
       - docker-vm-e2e
       - e2e-tests
+      - android-microbenchmark
     if: always() && !cancelled()
     timeout-minutes: 10
     outputs:
@@ -594,12 +664,13 @@ jobs:
   publish-allure-pages:
     name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
     runs-on: ubuntu-latest
-    needs: [allure-report]
+    needs: [allure-report, android-microbenchmark]
     if: >-
       always() &&
       !cancelled() &&
       needs.allure-report.result == 'success' &&
       needs.allure-report.outputs.has_report == 'true' &&
+      (needs.android-microbenchmark.result == 'success' || needs.android-microbenchmark.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
@@ -625,7 +696,16 @@ jobs:
           name: allure-report
           path: allure-report
 
-      - name: Stage GitHub Pages site (Allure 3 at / and HTML Artifact Viewer at /view/)
+      - name: Download microbenchmark results
+        if: needs.android-microbenchmark.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: microbenchmark-results
+          path: benchmark-results
+
+      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks JSON, and HTML Artifact Viewer at /view/)
+        env:
+          BENCHMARK_RESULTS_DIR: benchmark-results
         run: scripts/ci/stage_pages_site.sh
 
       - name: Configure GitHub Pages
@@ -662,6 +742,7 @@ jobs:
       - installer-tests
       - docker-vm-e2e
       - e2e-tests
+      - android-microbenchmark
       - allure-report
     if: always()
     timeout-minutes: 5
@@ -680,6 +761,7 @@ jobs:
           INSTALLER_TESTS: ${{ needs.installer-tests.result }}
           DOCKER_VM_E2E: ${{ needs.docker-vm-e2e.result }}
           E2E_TESTS: ${{ needs.e2e-tests.result }}
+          ANDROID_MICROBENCHMARK: ${{ needs.android-microbenchmark.result }}
           ALLURE_REPORT: ${{ needs.allure-report.result }}
           RUN_ANDROID_BUILD: ${{ needs.daemon-change-check.outputs.run_android_build }}
         run: scripts/ci/ci_gate.sh
@@ -687,7 +769,7 @@ jobs:
   publish-apk:
     name: Publish Verified APK & Static Daemon Release
     runs-on: ubuntu-latest
-    needs: [static-checks, script-tests, daemon-change-check, rust-daemon-build-and-test, build-and-unit-test, e2e-tests, installer-tests, docker-vm-e2e, allure-report]
+    needs: [static-checks, script-tests, daemon-change-check, rust-daemon-build-and-test, build-and-unit-test, e2e-tests, android-microbenchmark, installer-tests, docker-vm-e2e, allure-report]
     if: >-
       always() &&
       !cancelled() &&
@@ -699,6 +781,7 @@ jobs:
       needs.installer-tests.result == 'success' &&
       needs.docker-vm-e2e.result == 'success' &&
       needs.e2e-tests.result == 'success' &&
+      needs.android-microbenchmark.result == 'success' &&
       needs.allure-report.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
