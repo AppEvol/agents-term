@@ -102,6 +102,7 @@ import com.appevol.agentsterm.data.tailscaleStatusFlow
 import com.appevol.agentsterm.ui.theme.AgentsTermBlue
 import com.appevol.agentsterm.ui.theme.AgentsTermEmerald
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.CodeRain
 import com.appevol.agentsterm.ui.theme.DarkBackground
 import com.appevol.agentsterm.ui.theme.DarkOnSurface
 import com.appevol.agentsterm.ui.theme.LunaHillBackdrop
@@ -382,19 +383,29 @@ fun ConnectScreen(
                     modifier = Modifier.fillMaxWidth().height(156.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
+                        val codeRain = AppTheme.chrome.codeRain
                         if (isLunaControls) {
                             // The XP look swaps the dark photo for a blue sky over a green hill.
                             LunaHillBackdrop(modifier = Modifier.fillMaxSize())
                         } else {
-                            Image(
-                                painter =
-                                    painterResource(
-                                        id = R.drawable.img_agentsterm_hero_1795442350136,
-                                    ),
-                                contentDescription = stringResource(R.string.connect_title),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            if (codeRain != null) {
+                                // Green-screen themes swap the photo for live falling code.
+                                CodeRain(
+                                    color = codeRain,
+                                    headColor = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.fillMaxSize().testTag("connect_hero_rain"),
+                                )
+                            } else {
+                                Image(
+                                    painter =
+                                        painterResource(
+                                            id = R.drawable.img_agentsterm_hero_1795442350136,
+                                        ),
+                                    contentDescription = stringResource(R.string.connect_title),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                             Box(
                                 modifier =
                                     Modifier.fillMaxSize()

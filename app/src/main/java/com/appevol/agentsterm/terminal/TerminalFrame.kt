@@ -190,10 +190,10 @@ data class TerminalThemePalette(
             )
 
         /**
-         * Green phosphor for the Matrix app theme. The ANSI colors lean green but keep their hues,
-         * so diffs, errors and prompts that rely on color still read.
+         * Green phosphor for the 90s Hacking app theme. The ANSI colors lean green but keep their
+         * hues, so diffs, errors and prompts that rely on color still read.
          */
-        val Matrix =
+        val Hacking90s =
             TerminalThemePalette(
                 foregroundRgb = 0x3FE06C,
                 backgroundRgb = 0x050B07,

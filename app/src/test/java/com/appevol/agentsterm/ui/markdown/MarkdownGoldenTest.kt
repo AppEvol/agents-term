@@ -66,8 +66,8 @@ class MarkdownGoldenTest(private val sample: String, private val viewport: Viewp
         PIXEL_412(widthDp = 412, dpi = 420),
         PIXEL_412_LIGHT(widthDp = 412, dpi = 420, theme = AppThemeId.DAYLIGHT),
 
-        /** The Matrix theme: everything monospaced, green on black. */
-        PIXEL_412_MATRIX(widthDp = 412, dpi = 420, theme = AppThemeId.MATRIX),
+        /** The 90s Hacking theme: everything monospaced, green on black. */
+        PIXEL_412_HACKING_90S(widthDp = 412, dpi = 420, theme = AppThemeId.HACKING_90S),
 
         /** Android's "Font size" setting two steps up, on the Pixel. */
         PIXEL_412_LARGE_FONT(widthDp = 412, dpi = 420, fontScale = 1.3f),

@@ -1,4 +1,4 @@
-- **Matrix theme restyle** ([PR #261](https://github.com/AppEvol/agents-term/pull/261)):
+- **90s Hacking theme restyle** ([PR #261](https://github.com/AppEvol/agents-term/pull/261)):
   - Text is now a pale mint with grey-green secondary text and a softer green accent, on darker green-tinted surfaces.
   - Corners are slightly rounded (up to 6dp) instead of square.
   - The "New Tab" button is a dark key with a glowing green border.

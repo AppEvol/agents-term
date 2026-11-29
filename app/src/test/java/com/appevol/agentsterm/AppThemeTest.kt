@@ -40,7 +40,7 @@ import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.DaylightTheme
-import com.appevol.agentsterm.ui.theme.MatrixTheme
+import com.appevol.agentsterm.ui.theme.Hacking90sTheme
 import com.appevol.agentsterm.ui.theme.MidnightTheme
 import com.appevol.agentsterm.ui.theme.MonoTextFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
@@ -132,18 +132,18 @@ class AppThemeTest {
             assertSame(XpLunaTheme, appThemeSpec(AppThemeId.XP_LUNA, dark))
             assertSame(MidnightTheme, appThemeSpec(AppThemeId.MIDNIGHT, dark))
             assertSame(DaylightTheme, appThemeSpec(AppThemeId.DAYLIGHT, dark))
-            assertSame(MatrixTheme, appThemeSpec(AppThemeId.MATRIX, dark))
+            assertSame(Hacking90sTheme, appThemeSpec(AppThemeId.HACKING_90S, dark))
         }
     }
 
     @Test
-    fun matrixThemeIsGreenOnBlackInAMonospacedFontWithItsOwnTerminalColors() {
+    fun hacking90sThemeIsGreenOnBlackInAMonospacedFontWithItsOwnTerminalColors() {
         var ptyTheme by mutableStateOf(PtyTheme.FOLLOW_APP)
         var palette = TerminalThemePalette.Light
         var bodyFont: FontFamily? = null
         var corner: Shape? = null
         composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.MATRIX) {
+            AgentsTermTheme(theme = AppThemeId.HACKING_90S) {
                 palette = terminalThemePalette(ptyTheme)
                 bodyFont = MaterialTheme.typography.bodyLarge.fontFamily
                 corner = themedCorner(14.dp)
@@ -151,18 +151,18 @@ class AppThemeTest {
         }
 
         composeRule.runOnIdle {
-            assertEquals(TerminalThemePalette.Matrix, palette)
+            assertEquals(TerminalThemePalette.Hacking90s, palette)
             assertEquals(MonoTextFontFamily, bodyFont)
             assertEquals(RoundedCornerShape(6.dp), corner)
         }
         // Text has to stay readable on every surface it can sit on.
-        val scheme = MatrixTheme.colorScheme
+        val scheme = Hacking90sTheme.colorScheme
         for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
             assertTrue(contrast(scheme.onSurface, surface) >= 7f)
             assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
-        val chrome = MatrixTheme.chrome
+        val chrome = Hacking90sTheme.chrome
         assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
 
         // An explicit terminal choice still wins over the app theme.
@@ -264,7 +264,7 @@ class AppThemeTest {
         }
 
         // The same taps do the same things whichever theme draws the controls.
-        for (id in listOf(AppThemeId.XP_LUNA, AppThemeId.MIDNIGHT, AppThemeId.MATRIX)) {
+        for (id in listOf(AppThemeId.XP_LUNA, AppThemeId.MIDNIGHT, AppThemeId.HACKING_90S)) {
             theme = id
             checked = false
             chip = false
