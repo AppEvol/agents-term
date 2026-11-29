@@ -25,7 +25,12 @@ class MarkdownTableLayoutTest {
     fun columnsAtExactAvailableWidthKeepMaxWidths() {
         assertArrayEquals(
             intArrayOf(100, 200),
-            tableColumnWidths(intArrayOf(50, 80), intArrayOf(100, 200), available = 300, scrollColumn = 180),
+            tableColumnWidths(
+                intArrayOf(50, 80),
+                intArrayOf(100, 200),
+                available = 300,
+                scrollColumn = 180,
+            ),
         )
     }
 
@@ -68,12 +73,13 @@ class MarkdownTableLayoutTest {
 
     @Test
     fun rowMetricsAlignDifferentBaselinesWithinEachRow() {
-        val metrics = tableRowMetrics(
-            rowCount = 2,
-            columnCount = 2,
-            cellHeights = intArrayOf(40, 38, 60, 40),
-            cellBaselines = intArrayOf(30, 26, 28, 32),
-        )
+        val metrics =
+            tableRowMetrics(
+                rowCount = 2,
+                columnCount = 2,
+                cellHeights = intArrayOf(40, 38, 60, 40),
+                cellBaselines = intArrayOf(30, 26, 28, 32),
+            )
         // Row 0 max baseline is 30 -> col 1 shifts down by 4 (38 + 4 = 42 > 40).
         // Row 1 max baseline is 32 -> col 0 shifts down by 4 (60 + 4 = 64 > 40).
         assertArrayEquals(intArrayOf(0, 4, 4, 0), metrics.cellTopOffsets)
@@ -82,17 +88,19 @@ class MarkdownTableLayoutTest {
 
     @Test
     fun rowMetricsKeepUnspecifiedBaselineCellsTopAlignedWithoutInflatingRow() {
-        val metrics = tableRowMetrics(
-            rowCount = 2,
-            columnCount = 2,
-            cellHeights = intArrayOf(40, 24, 40, 56),
-            cellBaselines = intArrayOf(
-                30,
-                AlignmentLine.Unspecified,
-                30,
-                AlignmentLine.Unspecified,
-            ),
-        )
+        val metrics =
+            tableRowMetrics(
+                rowCount = 2,
+                columnCount = 2,
+                cellHeights = intArrayOf(40, 24, 40, 56),
+                cellBaselines =
+                    intArrayOf(
+                        30,
+                        AlignmentLine.Unspecified,
+                        30,
+                        AlignmentLine.Unspecified,
+                    ),
+            )
         // Row 0: short custom cell without baseline stays at top (0), row height stays 40.
         // Row 1: taller custom cell without baseline stays at top (0), row height grows only to 56.
         assertArrayEquals(intArrayOf(0, 0, 0, 0), metrics.cellTopOffsets)
@@ -101,16 +109,18 @@ class MarkdownTableLayoutTest {
 
     @Test
     fun rowMetricsHandleRowsWhereNoCellHasBaseline() {
-        val metrics = tableRowMetrics(
-            rowCount = 1,
-            columnCount = 3,
-            cellHeights = intArrayOf(20, 36, 28),
-            cellBaselines = intArrayOf(
-                AlignmentLine.Unspecified,
-                AlignmentLine.Unspecified,
-                AlignmentLine.Unspecified,
-            ),
-        )
+        val metrics =
+            tableRowMetrics(
+                rowCount = 1,
+                columnCount = 3,
+                cellHeights = intArrayOf(20, 36, 28),
+                cellBaselines =
+                    intArrayOf(
+                        AlignmentLine.Unspecified,
+                        AlignmentLine.Unspecified,
+                        AlignmentLine.Unspecified,
+                    ),
+            )
         assertArrayEquals(intArrayOf(0, 0, 0), metrics.cellTopOffsets)
         assertArrayEquals(intArrayOf(36), metrics.rowHeights)
     }

@@ -32,7 +32,8 @@ import com.appevol.agentsterm.ui.theme.themedCorner
 
 private val DefaultCellPaddingHorizontal = 10.dp
 private val DefaultCellPaddingVertical = 7.dp
-private val DefaultCellPadding = PaddingValues(horizontal = DefaultCellPaddingHorizontal, vertical = DefaultCellPaddingVertical)
+private val DefaultCellPadding =
+    PaddingValues(horizontal = DefaultCellPaddingHorizontal, vertical = DefaultCellPaddingVertical)
 private val DefaultMinColumnWidth = 56.dp
 private val DefaultMaxColumnWidth = 260.dp
 private val DefaultScrollColumnWidth = 180.dp
@@ -96,42 +97,46 @@ internal fun rememberMarkdownTableStyle(
     borderWidth: Dp = DefaultBorderWidth,
     cornerRadius: Dp = DefaultCornerRadius,
     layoutConfig: MarkdownTableLayoutConfig = DefaultLayoutConfig,
-): MarkdownTableStyle = remember(
-    style.body,
-    style.headerBackground,
-    style.outlineColor,
-    cellPadding,
-    borderWidth,
-    cornerRadius,
-    layoutConfig,
-) {
-    val bodyTextStyle = style.body.copy(fontSize = DefaultCellFontSize, lineHeight = DefaultCellLineHeight)
-    val headerTextStyle = bodyTextStyle.copy(fontWeight = FontWeight.SemiBold)
-    MarkdownTableStyle(
-        headerTextStyle = headerTextStyle,
-        bodyTextStyle = bodyTextStyle,
-        headerBackground = style.headerBackground,
-        borderColor = style.outlineColor,
-        cellPadding = cellPadding,
-        borderWidth = borderWidth,
-        cornerRadius = cornerRadius,
-        layoutConfig = layoutConfig,
-    )
-}
+): MarkdownTableStyle =
+    remember(
+        style.body,
+        style.headerBackground,
+        style.outlineColor,
+        cellPadding,
+        borderWidth,
+        cornerRadius,
+        layoutConfig,
+    ) {
+        val bodyTextStyle =
+            style.body.copy(fontSize = DefaultCellFontSize, lineHeight = DefaultCellLineHeight)
+        val headerTextStyle = bodyTextStyle.copy(fontWeight = FontWeight.SemiBold)
+        MarkdownTableStyle(
+            headerTextStyle = headerTextStyle,
+            bodyTextStyle = bodyTextStyle,
+            headerBackground = style.headerBackground,
+            borderColor = style.outlineColor,
+            cellPadding = cellPadding,
+            borderWidth = borderWidth,
+            cornerRadius = cornerRadius,
+            layoutConfig = layoutConfig,
+        )
+    }
 
 /** Maps a Markdown column alignment to Compose [TextAlign]. */
-internal fun MdAlign.toTextAlign(): TextAlign = when (this) {
-    MdAlign.Center -> TextAlign.Center
-    MdAlign.End -> TextAlign.End
-    MdAlign.Start -> TextAlign.Start
-}
+internal fun MdAlign.toTextAlign(): TextAlign =
+    when (this) {
+        MdAlign.Center -> TextAlign.Center
+        MdAlign.End -> TextAlign.End
+        MdAlign.Start -> TextAlign.Start
+    }
 
 /** Maps a Markdown column alignment to Compose [Alignment.Horizontal] for custom non-text cells. */
-internal fun MdAlign.toHorizontalAlignment(): Alignment.Horizontal = when (this) {
-    MdAlign.Center -> Alignment.CenterHorizontally
-    MdAlign.End -> Alignment.End
-    MdAlign.Start -> Alignment.Start
-}
+internal fun MdAlign.toHorizontalAlignment(): Alignment.Horizontal =
+    when (this) {
+        MdAlign.Center -> Alignment.CenterHorizontally
+        MdAlign.End -> Alignment.End
+        MdAlign.Start -> Alignment.Start
+    }
 
 /**
  * Column widths for a table that has [available] pixels, the way browsers size an HTML table (CSS
@@ -143,7 +148,12 @@ internal fun MdAlign.toHorizontalAlignment(): Alignment.Horizontal = when (this)
  * - Not even the narrowest layout fits: the caller scrolls sideways. Width is then no longer
  *   scarce, so a column is as wide as its content up to [scrollColumn], instead of squeezed.
  */
-internal fun tableColumnWidths(min: IntArray, max: IntArray, available: Int, scrollColumn: Int): IntArray {
+internal fun tableColumnWidths(
+    min: IntArray,
+    max: IntArray,
+    available: Int,
+    scrollColumn: Int,
+): IntArray {
     require(min.size == max.size) { "min and max must have the same column count" }
     if (min.isEmpty()) return IntArray(0)
     val minTotal = min.sum()
@@ -183,38 +193,42 @@ internal fun tableRowMetrics(
     require(cellHeights.size == cellCount && cellBaselines.size == cellCount) {
         "cellHeights and cellBaselines must have $cellCount entries"
     }
-    val rowBaselines = IntArray(rowCount) { row ->
-        var maxBaseline = 0
-        for (column in 0 until columnCount) {
-            val baseline = cellBaselines[row * columnCount + column]
-            if (baseline != AlignmentLine.Unspecified && baseline > maxBaseline) {
-                maxBaseline = baseline
+    val rowBaselines =
+        IntArray(rowCount) { row ->
+            var maxBaseline = 0
+            for (column in 0 until columnCount) {
+                val baseline = cellBaselines[row * columnCount + column]
+                if (baseline != AlignmentLine.Unspecified && baseline > maxBaseline) {
+                    maxBaseline = baseline
+                }
+            }
+            maxBaseline
+        }
+    val cellTopOffsets =
+        IntArray(cellCount) { cell ->
+            val baseline = cellBaselines[cell]
+            if (baseline == AlignmentLine.Unspecified) {
+                0
+            } else {
+                rowBaselines[cell / columnCount] - baseline
             }
         }
-        maxBaseline
-    }
-    val cellTopOffsets = IntArray(cellCount) { cell ->
-        val baseline = cellBaselines[cell]
-        if (baseline == AlignmentLine.Unspecified) {
-            0
-        } else {
-            rowBaselines[cell / columnCount] - baseline
+    val rowHeights =
+        IntArray(rowCount) { row ->
+            var maxHeight = 0
+            for (column in 0 until columnCount) {
+                val cell = row * columnCount + column
+                val cellBottom = cellTopOffsets[cell] + cellHeights[cell]
+                if (cellBottom > maxHeight) maxHeight = cellBottom
+            }
+            maxHeight
         }
-    }
-    val rowHeights = IntArray(rowCount) { row ->
-        var maxHeight = 0
-        for (column in 0 until columnCount) {
-            val cell = row * columnCount + column
-            val cellBottom = cellTopOffsets[cell] + cellHeights[cell]
-            if (cellBottom > maxHeight) maxHeight = cellBottom
-        }
-        maxHeight
-    }
     return TableRowMetrics(cellTopOffsets = cellTopOffsets, rowHeights = rowHeights)
 }
 
 private val DefaultMarkdownTableHeaderCell:
-    @Composable MarkdownTableCellScope.(columnIndex: Int, content: List<MdInline>, alignment: MdAlign) -> Unit =
+    @Composable
+    MarkdownTableCellScope.(columnIndex: Int, content: List<MdInline>, alignment: MdAlign) -> Unit =
     { _, content, alignment ->
         MarkdownTableHeaderCell(
             content = content,
@@ -225,7 +239,13 @@ private val DefaultMarkdownTableHeaderCell:
     }
 
 private val DefaultMarkdownTableBodyCell:
-    @Composable MarkdownTableCellScope.(rowIndex: Int, columnIndex: Int, content: List<MdInline>, alignment: MdAlign) -> Unit =
+    @Composable
+    MarkdownTableCellScope.(
+        rowIndex: Int,
+        columnIndex: Int,
+        content: List<MdInline>,
+        alignment: MdAlign,
+    ) -> Unit =
     { _, _, content, alignment ->
         MarkdownTableBodyCell(
             content = content,
@@ -246,21 +266,30 @@ internal fun MarkdownTable(
     style: MarkdownStyle,
     modifier: Modifier = Modifier,
     tableStyle: MarkdownTableStyle = rememberMarkdownTableStyle(style),
-    headerCell: @Composable MarkdownTableCellScope.(
-        columnIndex: Int,
-        content: List<MdInline>,
-        alignment: MdAlign,
-    ) -> Unit = DefaultMarkdownTableHeaderCell,
-    bodyCell: @Composable MarkdownTableCellScope.(
-        rowIndex: Int,
-        columnIndex: Int,
-        content: List<MdInline>,
-        alignment: MdAlign,
-    ) -> Unit = DefaultMarkdownTableBodyCell,
+    headerCell:
+        @Composable
+        MarkdownTableCellScope.(
+            columnIndex: Int,
+            content: List<MdInline>,
+            alignment: MdAlign,
+        ) -> Unit =
+        DefaultMarkdownTableHeaderCell,
+    bodyCell:
+        @Composable
+        MarkdownTableCellScope.(
+            rowIndex: Int,
+            columnIndex: Int,
+            content: List<MdInline>,
+            alignment: MdAlign,
+        ) -> Unit =
+        DefaultMarkdownTableBodyCell,
 ) {
     val columnCount = table.header.cells.size
     if (columnCount == 0) return
-    val cellScope = remember(style, tableStyle) { MarkdownTableCellScope(style = style, tableStyle = tableStyle) }
+    val cellScope =
+        remember(style, tableStyle) {
+            MarkdownTableCellScope(style = style, tableStyle = tableStyle)
+        }
     MarkdownTableLayout(
         columnCount = columnCount,
         bodyRowCount = table.rows.size,
@@ -327,7 +356,9 @@ internal fun MarkdownTableBodyCell(
     )
 }
 
-/** Renders a single table cell with inline Markdown formatting, alignment, wrapping, and padding. */
+/**
+ * Renders a single table cell with inline Markdown formatting, alignment, wrapping, and padding.
+ */
 @Composable
 internal fun MarkdownTableCell(
     content: List<MdInline>,
@@ -373,29 +404,33 @@ internal fun MarkdownTableLayout(
     // using BoxWithConstraints (whose layout-phase subcomposition blocks LazyColumn prefetching).
     // Backing this with snapshot state invalidates inner Layout measurement on width resizes.
     val availableWidthState = remember { mutableIntStateOf(0) }
-    val contents = remember(columnCount, bodyRowCount, headerCell, bodyCell, headerBackground, borderColor) {
-        buildList<@Composable () -> Unit>(cellCount + 3) {
-            for (column in 0 until columnCount) {
-                add { headerCell(column) }
-            }
-            for (row in 0 until bodyRowCount) {
+    val contents =
+        remember(columnCount, bodyRowCount, headerCell, bodyCell, headerBackground, borderColor) {
+            buildList<@Composable () -> Unit>(cellCount + 3) {
                 for (column in 0 until columnCount) {
-                    add { bodyCell(row, column) }
+                    add { headerCell(column) }
                 }
+                for (row in 0 until bodyRowCount) {
+                    for (column in 0 until columnCount) {
+                        add { bodyCell(row, column) }
+                    }
+                }
+                add { Box(Modifier.background(headerBackground)) }
+                add { repeat(totalRows - 1) { Box(Modifier.background(borderColor)) } }
+                add { repeat(columnCount - 1) { Box(Modifier.background(borderColor)) } }
             }
-            add { Box(Modifier.background(headerBackground)) }
-            add { repeat(totalRows - 1) { Box(Modifier.background(borderColor)) } }
-            add { repeat(columnCount - 1) { Box(Modifier.background(borderColor)) } }
         }
-    }
     Layout(
         modifier = modifier,
         content = {
             Box(
-                modifier = Modifier
-                    .clip(shape)
-                    .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
-                    .horizontalScroll(rememberScrollState()),
+                modifier =
+                    Modifier.clip(shape)
+                        .then(
+                            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape)
+                            else Modifier,
+                        )
+                        .horizontalScroll(rememberScrollState()),
             ) {
                 Layout(contents = contents) { measurables, _ ->
                     val available = availableWidthState.intValue
@@ -404,30 +439,41 @@ internal fun MarkdownTableLayout(
                     val rowLines = measurables[cellCount + 1]
                     val columnLines = measurables[cellCount + 2]
 
-                    val widths = measureColumnWidths(cellGroups, columnCount, available, layoutConfig)
-                    val cellPlaceables = Array(cellCount) { index ->
-                        val cellConstraints = Constraints.fixedWidth(widths[index % columnCount])
-                        cellGroups[index].map { it.measure(cellConstraints) }
-                    }
-                    val cellHeights = IntArray(cellCount) { index ->
-                        cellPlaceables[index].maxOfOrNull { it.height } ?: 0
-                    }
-                    val cellBaselines = IntArray(cellCount) { index ->
-                        var baseline = AlignmentLine.Unspecified
-                        for (placeable in cellPlaceables[index]) {
-                            val line = placeable[FirstBaseline]
-                            if (line != AlignmentLine.Unspecified) {
-                                baseline = if (baseline == AlignmentLine.Unspecified) line else minOf(baseline, line)
-                            }
+                    val widths =
+                        measureColumnWidths(cellGroups, columnCount, available, layoutConfig)
+                    val cellPlaceables =
+                        Array(cellCount) { index ->
+                            val cellConstraints =
+                                Constraints.fixedWidth(widths[index % columnCount])
+                            cellGroups[index].map { it.measure(cellConstraints) }
                         }
-                        baseline
-                    }
-                    val rowMetrics = tableRowMetrics(totalRows, columnCount, cellHeights, cellBaselines)
+                    val cellHeights =
+                        IntArray(cellCount) { index ->
+                            cellPlaceables[index].maxOfOrNull { it.height } ?: 0
+                        }
+                    val cellBaselines =
+                        IntArray(cellCount) { index ->
+                            var baseline = AlignmentLine.Unspecified
+                            for (placeable in cellPlaceables[index]) {
+                                val line = placeable[FirstBaseline]
+                                if (line != AlignmentLine.Unspecified) {
+                                    baseline =
+                                        if (baseline == AlignmentLine.Unspecified) line
+                                        else minOf(baseline, line)
+                                }
+                            }
+                            baseline
+                        }
+                    val rowMetrics =
+                        tableRowMetrics(totalRows, columnCount, cellHeights, cellBaselines)
                     val width = widths.sum()
                     val height = rowMetrics.rowHeights.sum()
                     val line = borderWidth.roundToPx()
 
-                    val header = headerBackgroundMeasurable.measure(Constraints.fixed(width, rowMetrics.rowHeights[0]))
+                    val header =
+                        headerBackgroundMeasurable.measure(
+                            Constraints.fixed(width, rowMetrics.rowHeights[0]),
+                        )
                     val horizontal = rowLines.map { it.measure(Constraints.fixed(width, line)) }
                     val vertical = columnLines.map { it.measure(Constraints.fixed(line, height)) }
 

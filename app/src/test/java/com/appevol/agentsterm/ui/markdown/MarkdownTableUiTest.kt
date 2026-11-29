@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,7 +34,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -86,19 +86,22 @@ class MarkdownTableUiTest {
 
     @Test
     fun customHeaderAndBodyCellRenderersRespectContentAwareColumnWidthsAndAlignments() {
-        val table = MdBlock.Table(
-            alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
-            header = textRow("ID", "Status", "Description"),
-            rows = listOf(
-                MdTableRow(
-                    cells = listOf(
-                        listOf(MdInline.Text("1")),
-                        listOf(MdInline.Code("ok")),
-                        listOf(MdInline.Text("Wide column content here")),
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
+                header = textRow("ID", "Status", "Description"),
+                rows =
+                    listOf(
+                        MdTableRow(
+                            cells =
+                                listOf(
+                                    listOf(MdInline.Text("1")),
+                                    listOf(MdInline.Code("ok")),
+                                    listOf(MdInline.Text("Wide column content here")),
+                                ),
+                        ),
                     ),
-                ),
-            ),
-        )
+            )
         val seenHeaderAlignments = mutableMapOf<Int, MdAlign>()
         val seenBodyAlignments = mutableMapOf<Int, MdAlign>()
 
@@ -112,9 +115,8 @@ class MarkdownTableUiTest {
                         text = "H$columnIndex:" + content.plainText(),
                         style = tableStyle.headerTextStyle,
                         textAlign = alignment.toTextAlign(),
-                        modifier = Modifier
-                            .testTag("header_$columnIndex")
-                            .padding(tableStyle.cellPadding),
+                        modifier =
+                            Modifier.testTag("header_$columnIndex").padding(tableStyle.cellPadding),
                     )
                 },
                 bodyCell = { rowIndex, columnIndex, content, alignment ->
@@ -133,8 +135,14 @@ class MarkdownTableUiTest {
         composeRule.onNodeWithText("H0:ID").assertIsDisplayed()
         composeRule.onNodeWithText("H1:Status").assertIsDisplayed()
         composeRule.onNodeWithText("H2:Description").assertIsDisplayed()
-        assertEquals(mapOf(0 to MdAlign.Start, 1 to MdAlign.Center, 2 to MdAlign.End), seenHeaderAlignments)
-        assertEquals(mapOf(0 to MdAlign.Start, 1 to MdAlign.Center, 2 to MdAlign.End), seenBodyAlignments)
+        assertEquals(
+            mapOf(0 to MdAlign.Start, 1 to MdAlign.Center, 2 to MdAlign.End),
+            seenHeaderAlignments,
+        )
+        assertEquals(
+            mapOf(0 to MdAlign.Start, 1 to MdAlign.Center, 2 to MdAlign.End),
+            seenBodyAlignments,
+        )
 
         val header0 = boundsForTag("header_0")
         val header2 = boundsForTag("header_2")
@@ -148,11 +156,12 @@ class MarkdownTableUiTest {
 
     @Test
     fun customCellRenderersAlignBaselinesAndKeepNonBaselineCellsTopAligned() {
-        val table = MdBlock.Table(
-            alignments = listOf(MdAlign.Start, MdAlign.Start),
-            header = textRow("Left", "Right"),
-            rows = listOf(textRow("Large", "Small"), textRow("Text", "Swatch")),
-        )
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Start),
+                header = textRow("Left", "Right"),
+                rows = listOf(textRow("Large", "Small"), textRow("Text", "Swatch")),
+            )
         var largeBaseline = 0f
         var smallBaseline = 0f
 
@@ -175,20 +184,25 @@ class MarkdownTableUiTest {
 
         val largeBounds = boundsForTag("large_text")
         val smallBounds = boundsForTag("small_text")
-        assertTrue("Expected large baseline ($largeBaseline) > small baseline ($smallBaseline)", largeBaseline > smallBaseline)
+        assertTrue(
+            "Expected large baseline ($largeBaseline) > small baseline ($smallBaseline)",
+            largeBaseline > smallBaseline,
+        )
         assertEquals(largeBounds.top + largeBaseline, smallBounds.top + smallBaseline, 2f)
 
-        // A custom cell with no FirstBaseline stays top-aligned with the row instead of shifting below the baseline.
+        // A custom cell with no FirstBaseline stays top-aligned with the row instead of shifting
+        // below the baseline.
         assertEquals(boundsForTag("row1_text").top, boundsForTag("row1_box").top, 1f)
     }
 
     @Test
     fun raggedRowsWithFewerCellsThanHeaderRenderAllColumnsCleanly() {
-        val table = MdBlock.Table(
-            alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
-            header = textRow("Col A", "Col B", "Col C"),
-            rows = listOf(textRow("Only A"), textRow("A2", "B2"), MdTableRow(emptyList())),
-        )
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
+                header = textRow("Col A", "Col B", "Col C"),
+                rows = listOf(textRow("Only A"), textRow("A2", "B2"), MdTableRow(emptyList())),
+            )
         val receivedEmpty = mutableSetOf<Pair<Int, Int>>()
 
         setTableContent(width = 400.dp) { style ->
@@ -222,20 +236,35 @@ class MarkdownTableUiTest {
             val headerBounds = boundsForTag("ragged_h_$column")
             for (row in 0 until 3) {
                 val cellBounds = boundsForTag("ragged_${row}_$column")
-                assertEquals("Column $column left mismatch on row $row", headerBounds.left, cellBounds.left, 1f)
-                assertEquals("Column $column width mismatch on row $row", headerBounds.width, cellBounds.width, 1f)
-                assertTrue("Expected positive height for row $row col $column", cellBounds.height > 0f)
+                assertEquals(
+                    "Column $column left mismatch on row $row",
+                    headerBounds.left,
+                    cellBounds.left,
+                    1f,
+                )
+                assertEquals(
+                    "Column $column width mismatch on row $row",
+                    headerBounds.width,
+                    cellBounds.width,
+                    1f,
+                )
+                assertTrue(
+                    "Expected positive height for row $row col $column",
+                    cellBounds.height > 0f,
+                )
             }
         }
     }
 
     @Test
     fun columnAlignmentsPositionRenderedTextAtStartCenterAndEnd() {
-        val table = MdBlock.Table(
-            alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
-            header = textRow("Left Aligned Header", "Center Aligned Header", "Right Aligned Header"),
-            rows = listOf(textRow("L", "C", "R")),
-        )
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
+                header =
+                    textRow("Left Aligned Header", "Center Aligned Header", "Right Aligned Header"),
+                rows = listOf(textRow("L", "C", "R")),
+            )
 
         setTableContent(width = 440.dp) { style ->
             MarkdownTable(
@@ -257,7 +286,10 @@ class MarkdownTableUiTest {
         val centerLayout = textLayoutForTag("aligned_col_1")
         val endLayout = textLayoutForTag("aligned_col_2")
 
-        assertTrue("Expected Start glyph near left edge (left=${startLayout.getLineLeft(0)})", startLayout.getLineLeft(0) < 2f)
+        assertTrue(
+            "Expected Start glyph near left edge (left=${startLayout.getLineLeft(0)})",
+            startLayout.getLineLeft(0) < 2f,
+        )
         val centerMid = (centerLayout.getLineLeft(0) + centerLayout.getLineRight(0)) / 2f
         assertTrue(
             "Expected Center glyph centered (glyphMid=$centerMid, boxMid=${centerLayout.size.width / 2f})",
@@ -272,24 +304,30 @@ class MarkdownTableUiTest {
 
     @Test
     fun narrowColumnWrapsLongUnbrokenTokenWithinMaxColumnWidth() {
-        val table = MdBlock.Table(
-            alignments = listOf(MdAlign.Start, MdAlign.Start),
-            header = textRow("Key", "Token"),
-            rows = listOf(textRow("id", "supercalifragilisticexpialidocious_unbroken_token_123456")),
-        )
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Start),
+                header = textRow("Key", "Token"),
+                rows =
+                    listOf(
+                        textRow("id", "supercalifragilisticexpialidocious_unbroken_token_123456"),
+                    ),
+            )
         var maxColumnWidthPx = 0f
 
         setTableContent(width = 360.dp) { style ->
             val maxWidthDp = 110.dp
             maxColumnWidthPx = with(LocalDensity.current) { maxWidthDp.toPx() }
-            val tableStyle = rememberMarkdownTableStyle(
-                style = style,
-                layoutConfig = MarkdownTableLayoutConfig(
-                    minColumnWidth = 48.dp,
-                    maxColumnWidth = maxWidthDp,
-                    scrollColumnWidth = maxWidthDp,
-                ),
-            )
+            val tableStyle =
+                rememberMarkdownTableStyle(
+                    style = style,
+                    layoutConfig =
+                        MarkdownTableLayoutConfig(
+                            minColumnWidth = 48.dp,
+                            maxColumnWidth = maxWidthDp,
+                            scrollColumnWidth = maxWidthDp,
+                        ),
+                )
             MarkdownTable(
                 table = table,
                 style = style,
@@ -321,7 +359,10 @@ class MarkdownTableUiTest {
 
         assertEquals(maxColumnWidthPx, longCellBounds.width, 2f)
         assertEquals(headerBounds.width, longCellBounds.width, 1f)
-        assertTrue("Expected long token to wrap onto multiple lines (lineCount=${longLayout.lineCount})", longLayout.lineCount > 1)
+        assertTrue(
+            "Expected long token to wrap onto multiple lines (lineCount=${longLayout.lineCount})",
+            longLayout.lineCount > 1,
+        )
         assertTrue(
             "Expected wrapped cell (${longCellBounds.height}) taller than header (${headerBounds.height})",
             longCellBounds.height > headerBounds.height,
@@ -330,11 +371,15 @@ class MarkdownTableUiTest {
 
     @Test
     fun emptyCellRendererEmittingNoNodesDoesNotCrashOrShiftAdjacentColumns() {
-        val table = MdBlock.Table(
-            alignments = listOf(MdAlign.Start, MdAlign.Start),
-            header = textRow("First", "Second"),
-            rows = listOf(MdTableRow(cells = listOf(emptyList(), listOf(MdInline.Text("Present"))))),
-        )
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Start),
+                header = textRow("First", "Second"),
+                rows =
+                    listOf(
+                        MdTableRow(cells = listOf(emptyList(), listOf(MdInline.Text("Present")))),
+                    ),
+            )
 
         setTableContent(width = 360.dp) { style ->
             MarkdownTable(
@@ -380,7 +425,8 @@ class MarkdownTableUiTest {
         composeRule.waitForIdle()
     }
 
-    private fun boundsForTag(tag: String) = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+    private fun boundsForTag(tag: String) =
+        composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
     private fun textLayoutForTag(tag: String): TextLayoutResult {
         val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
@@ -391,17 +437,19 @@ class MarkdownTableUiTest {
         return results.single()
     }
 
-    private fun textRow(vararg cells: String): MdTableRow = MdTableRow(cells = cells.map { listOf(MdInline.Text(it)) })
+    private fun textRow(vararg cells: String): MdTableRow =
+        MdTableRow(cells = cells.map { listOf(MdInline.Text(it)) })
 
-    private fun List<MdInline>.plainText(): String = joinToString(separator = "") { inline ->
-        when (inline) {
-            is MdInline.Text -> inline.text
-            is MdInline.Code -> inline.code
-            is MdInline.Styled -> inline.children.plainText()
-            is MdInline.Link -> inline.children.plainText()
-            MdInline.LineBreak -> "\n"
+    private fun List<MdInline>.plainText(): String =
+        joinToString(separator = "") { inline ->
+            when (inline) {
+                is MdInline.Text -> inline.text
+                is MdInline.Code -> inline.code
+                is MdInline.Styled -> inline.children.plainText()
+                is MdInline.Link -> inline.children.plainText()
+                MdInline.LineBreak -> "\n"
+            }
         }
-    }
 }
 
 @Composable
@@ -414,37 +462,32 @@ private fun MixedBaselineTestCell(
     onSmallBaseline: (Float) -> Unit,
 ) {
     when {
-        rowIndex == 0 && columnIndex == 0 -> Text(
-            text = text,
-            style = tableStyle.bodyTextStyle.copy(fontSize = 24.sp, lineHeight = 30.sp),
-            onTextLayout = { onLargeBaseline(it.firstBaseline) },
-            modifier = Modifier
-                .testTag("large_text")
-                .padding(tableStyle.cellPadding),
-        )
+        rowIndex == 0 && columnIndex == 0 ->
+            Text(
+                text = text,
+                style = tableStyle.bodyTextStyle.copy(fontSize = 24.sp, lineHeight = 30.sp),
+                onTextLayout = { onLargeBaseline(it.firstBaseline) },
+                modifier = Modifier.testTag("large_text").padding(tableStyle.cellPadding),
+            )
 
-        rowIndex == 0 && columnIndex == 1 -> Text(
-            text = text,
-            style = tableStyle.bodyTextStyle.copy(fontSize = 12.sp, lineHeight = 16.sp),
-            onTextLayout = { onSmallBaseline(it.firstBaseline) },
-            modifier = Modifier
-                .testTag("small_text")
-                .padding(tableStyle.cellPadding),
-        )
+        rowIndex == 0 && columnIndex == 1 ->
+            Text(
+                text = text,
+                style = tableStyle.bodyTextStyle.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                onTextLayout = { onSmallBaseline(it.firstBaseline) },
+                modifier = Modifier.testTag("small_text").padding(tableStyle.cellPadding),
+            )
 
-        rowIndex == 1 && columnIndex == 0 -> Text(
-            text = text,
-            style = tableStyle.bodyTextStyle,
-            modifier = Modifier
-                .testTag("row1_text")
-                .padding(tableStyle.cellPadding),
-        )
+        rowIndex == 1 && columnIndex == 0 ->
+            Text(
+                text = text,
+                style = tableStyle.bodyTextStyle,
+                modifier = Modifier.testTag("row1_text").padding(tableStyle.cellPadding),
+            )
 
-        else -> Box(
-            modifier = Modifier
-                .testTag("row1_box")
-                .size(16.dp)
-                .background(Color.Magenta),
-        )
+        else ->
+            Box(
+                modifier = Modifier.testTag("row1_box").size(16.dp).background(Color.Magenta),
+            )
     }
 }
