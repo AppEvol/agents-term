@@ -587,6 +587,7 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     concurrency:
@@ -598,6 +599,9 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download Allure 3 report bundle
         uses: actions/download-artifact@v4
         with:
@@ -608,9 +612,19 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Upload GitHub Pages artifact
+        id: upload_pages
         uses: actions/upload-pages-artifact@v3
         with:
           path: allure-report
+
+      - name: Wait for GitHub Pages artifact metadata to propagate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          ARTIFACT_NAME: github-pages
+          EXPECTED_ARTIFACT_ID: ${{ steps.upload_pages.outputs.artifact_id }}
+        run: scripts/ci/wait_for_run_artifact.sh
 
       - name: Deploy Allure 3 dashboard to GitHub Pages
         id: deployment
