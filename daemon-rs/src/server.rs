@@ -44,16 +44,17 @@ use crate::protocol::{
     ClosedTabsResponse, CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest,
     DaemonUpdateRequest, DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse,
     DebugDumpsListResponse, DeleteTabResponse, ErrorResponse, FsDirectoryEntry, FsListResponse,
-    InterruptTabRequest, MessageAttachment, OkResponse, PatchOption, PtyClientCommand,
-    PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
-    ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
-    SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord, UpdateTabRequest,
-    UploadAttachmentResponse, WsClientMessage, WsServerEvent,
+    InterruptTabRequest, MessageAttachment, MessageSkillInput, OkResponse, PatchOption,
+    PtyClientCommand, PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse,
+    QueueActionResponse, ReviveTabResponse, SendMessageRequest, SendStdinRequest,
+    SingleArtifactResponse, SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord,
+    UpdateTabRequest, UploadAttachmentResponse, WsClientMessage, WsServerEvent,
 };
 use crate::pty::{
     encode_output_frame, PtyManager, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS,
 };
 use crate::runner::{AgentRunner, BroadcastFn};
+use crate::skills::validate_skills;
 use crate::store::{
     resolve_abs_path, validate_working_dir, CreateTabError, ReviveTabError, StateStore,
     MAX_OPEN_TABS,
@@ -992,6 +993,10 @@ async fn post_tab_messages(
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };
+    let skills = match message_skills(&tab, req.skills.as_deref().unwrap_or(&[])) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
     if text.is_empty() && attachments.is_empty() {
         return error_status(StatusCode::BAD_REQUEST, "Message text cannot be empty");
     }
@@ -1000,6 +1005,7 @@ async fn post_tab_messages(
         text,
         req.override_permission_mode.as_deref(),
         &attachments,
+        &skills,
     );
     json_status(StatusCode::OK, result)
 }
@@ -1014,6 +1020,18 @@ fn message_attachments(
         return Err("Shell tabs cannot receive images".to_string());
     }
     Ok(attachments)
+}
+
+/// Validates per-message skills and rejects them on shell tabs.
+fn message_skills(
+    tab: &TabRecord,
+    items: &[MessageSkillInput],
+) -> Result<Vec<MessageSkillInput>, String> {
+    let skills = validate_skills(items)?;
+    if !skills.is_empty() && tab.is_shell() {
+        return Err("Shell tabs cannot use skills".to_string());
+    }
+    Ok(skills)
 }
 
 async fn post_tab_attachment(
@@ -1386,14 +1404,25 @@ async fn post_tab_interrupt(
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };
+    let skills = match message_skills(&tab, req.skills.as_deref().unwrap_or(&[])) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
     let process_queue = req.process_queue.unwrap_or(false);
     let text = req.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if !skills.is_empty() && text.is_none() && attachments.is_empty() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Skills require message text or an image attachment",
+        );
+    }
     st.runner.interrupt(
         &tab_id,
         process_queue,
         text,
         req.override_permission_mode.as_deref(),
         &attachments,
+        &skills,
     );
     json_status(
         StatusCode::OK,

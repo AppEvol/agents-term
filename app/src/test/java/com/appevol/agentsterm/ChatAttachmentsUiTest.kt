@@ -114,7 +114,7 @@ class ChatAttachmentsUiTest {
     fun attachButtonIsHiddenWhenTheTabCannotTakeImages() {
         setChat { null }
 
-        composeRule.onAllNodesWithTag("attach_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("composer_plus_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("pending_attachments_row").assertCountEquals(0)
         // The composer still works as a plain text box.
         composeRule.onNodeWithTag("composer_input").performTextInput("hello")
@@ -126,12 +126,12 @@ class ChatAttachmentsUiTest {
     fun attachButtonOffersTheCameraAndThePhotoPicker() {
         setChat { composerAttachments() }
 
-        composeRule.onNodeWithTag("attach_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("composer_plus_button").assertIsDisplayed().performClick()
 
         composeRule.onNodeWithTag("attach_camera").assertIsDisplayed()
-        composeRule.onNodeWithText("Take photo").assertIsDisplayed()
+        composeRule.onNodeWithText("Camera").assertIsDisplayed()
         composeRule.onNodeWithTag("attach_photos").assertIsDisplayed()
-        composeRule.onNodeWithText("Choose photos").assertIsDisplayed()
+        composeRule.onNodeWithText("Photos").assertIsDisplayed()
     }
 
     @Test

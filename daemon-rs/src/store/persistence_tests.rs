@@ -47,6 +47,7 @@ fn sample_msg(id: &str, text: &str) -> ChatMessage {
         created_at: 0,
         updated_at: 0,
         attachments: Vec::new(),
+        skills: Vec::new(),
         artifacts: Vec::new(),
         exit_code: None,
         model: None,
@@ -129,20 +130,26 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
     let tab_id = create_tab(&store);
     assert!(store.pop_next_queued_message(&tab_id).is_none());
 
-    store.enqueue_message(&tab_id, "first", None, &[]).unwrap();
-    store.enqueue_message(&tab_id, "second", None, &[]).unwrap();
-    store.enqueue_message(&tab_id, "third", None, &[]).unwrap();
+    store
+        .enqueue_message(&tab_id, "first", None, &[], &[])
+        .unwrap();
+    store
+        .enqueue_message(&tab_id, "second", None, &[], &[])
+        .unwrap();
+    store
+        .enqueue_message(&tab_id, "third", None, &[], &[])
+        .unwrap();
 
-    let (tab1, item1) = store.pop_next_queued_message(&tab_id).unwrap();
+    let (tab1, item1, _) = store.pop_next_queued_message(&tab_id).unwrap();
     assert_eq!(item1.text, "first");
     assert_eq!(tab1.queued_messages.len(), 2);
     assert_eq!(tab1.queued_messages[0].text, "second");
 
-    let (tab2, item2) = store.pop_next_queued_message(&tab_id).unwrap();
+    let (tab2, item2, _) = store.pop_next_queued_message(&tab_id).unwrap();
     assert_eq!(item2.text, "second");
     assert_eq!(tab2.queued_messages.len(), 1);
 
-    let (tab3, item3) = store.pop_next_queued_message(&tab_id).unwrap();
+    let (tab3, item3, _) = store.pop_next_queued_message(&tab_id).unwrap();
     assert_eq!(item3.text, "third");
     assert!(tab3.queued_messages.is_empty());
     assert!(store.pop_next_queued_message(&tab_id).is_none());
@@ -199,7 +206,7 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
                 for i in 0..20 {
                     let msg = format!("w{worker}-m{i}");
                     store
-                        .enqueue_message(&tab_id, &msg, None, &[])
+                        .enqueue_message(&tab_id, &msg, None, &[], &[])
                         .expect("enqueue_message failed");
                 }
             })
@@ -255,6 +262,7 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
         created_at: 1,
         updated_at: 1,
         attachments: Vec::new(),
+        skills: Vec::new(),
         artifacts: Vec::new(),
         exit_code: None,
         model: None,

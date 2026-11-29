@@ -93,6 +93,7 @@ import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveTabLatestDetail
 import com.appevol.agentsterm.data.resolveTabTaskSummary
+import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.AppUpdateUiState
@@ -288,6 +289,7 @@ internal fun WorkspaceScaffold(
     activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
     activeArtifacts: List<HtmlArtifact> = emptyList(),
     composerAttachments: ComposerAttachments? = null,
+    composerSkills: ComposerSkills? = null,
     activeDraft: TextFieldState? = rememberActiveDraft(state),
 ) {
     val activeTab = state.activeTab
@@ -814,6 +816,7 @@ internal fun WorkspaceScaffold(
                 onOpenModelPicker = if (activeTab.agent != "shell") actions.onChangeModel else null,
                 chatActions = chatActions,
                 attachments = composerAttachments,
+                skills = composerSkills,
                 modifier = Modifier.padding(innerPadding),
             )
         }
@@ -955,6 +958,7 @@ private fun ActiveTabChatContent(
     chatActions: WorkspaceChatActions,
     modifier: Modifier = Modifier,
     attachments: ComposerAttachments? = null,
+    skills: ComposerSkills? = null,
 ) {
     val messages = if (activeMessagesFlow != null) {
         activeMessagesFlow.collectAsStateWithLifecycle().value
@@ -992,6 +996,7 @@ private fun ActiveTabChatContent(
         modelLabel = modelLabel,
         hasCustomModel = hasCustomModel,
         attachments = attachments,
+        skills = skills,
     )
 }
 

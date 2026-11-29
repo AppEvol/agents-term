@@ -2822,7 +2822,8 @@ fn html_artifacts_rest_security_headers_and_ws_events() {
     let home = make_temp_dir("agentsterm-rs-artifacts-rest");
     let daemon = TestDaemon::start(&home, None);
 
-    // /api/info advertises the artifacts capability and default system prompt guidance.
+    // /api/info advertises the artifacts and skills capabilities, and keeps defaultSystemPrompt
+    // lean (HTML Artifacts guidance now lives in the per-message Built-in Skill).
     let (st, info) = daemon.api("GET", "/api/info", None);
     assert_eq!(st, 200);
     assert_eq!(
@@ -2832,7 +2833,9 @@ fn html_artifacts_rest_security_headers_and_ws_events() {
     assert_eq!(info["artifacts"]["maxPerTab"].as_u64(), Some(50));
     assert_eq!(info["artifacts"]["mimeTypes"], json!(["text/html"]));
     assert!(info["artifacts"]["gistPublishAvailable"].is_boolean());
-    assert!(info["defaultSystemPrompt"]
+    assert_eq!(info["skills"]["maxPerMessage"].as_u64(), Some(5));
+    assert_eq!(info["skills"]["maxInstructionBytes"].as_u64(), Some(16384));
+    assert!(!info["defaultSystemPrompt"]
         .as_str()
         .unwrap_or("")
         .contains("agentsterm-daemon artifact create"));
@@ -3264,6 +3267,489 @@ exit 2
     assert_eq!(fs::read_to_string(&count_file).unwrap(), "2");
 
     drop(ws);
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+fn wait_for_tab_idle(daemon: &TestDaemon, tab_id: &str, timeout: Duration) -> Value {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let (st, resp) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+        assert_eq!(st, 200);
+        let status = resp["tab"]["status"].as_str().unwrap_or("");
+        if status == "idle" || status == "done" || status == "error" {
+            return resp;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    panic!("Timed out waiting for tab {tab_id} to become idle");
+}
+
+#[test]
+fn skills_validation_and_immediate_next_message_only_prompt_injection() {
+    let home = make_temp_dir("agentsterm-rs-skills-immediate");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let count_file = home.join("turn-count.txt");
+    fs::write(&count_file, "0").unwrap();
+
+    write_exec(
+        &fake_bin.join("claude"),
+        &format!(
+            r#"#!/usr/bin/env sh
+set -eu
+prompt=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-p" ]; then
+    shift
+    prompt="$1"
+  fi
+  shift || true
+done
+c=$(cat "{count}")
+c=$((c + 1))
+printf '%s' "$c" > "{count}"
+printf '%s' "$prompt" > "{home}/prompt-$c.txt"
+printf '{{"type":"stream_event","session_id":"sess-skill","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Reply %s"}}}}}}\n' "$c"
+printf '{{"type":"result","session_id":"sess-skill"}}\n'
+"#,
+            count = count_file.display(),
+            home = home.display(),
+        ),
+    );
+
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+
+    // /api/info and WS snapshot advertise skills limits.
+    let (st, info) = daemon.api("GET", "/api/info", None);
+    assert_eq!(st, 200);
+    assert_eq!(
+        info["skills"],
+        json!({ "maxPerMessage": 5, "maxInstructionBytes": 16384 })
+    );
+
+    let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let snapshot = read_ws_event_of_type(&mut ws, "snapshot");
+    assert_eq!(
+        snapshot["server"]["skills"],
+        json!({ "maxPerMessage": 5, "maxInstructionBytes": 16384 })
+    );
+
+    let tab_id = daemon.create_tab("claude", &home);
+    let shell_tab_id = daemon.create_tab("shell", &home);
+
+    let valid_skill = json!({
+        "id": "html-artifacts",
+        "name": "HTML Artifacts",
+        "instructions": "Create a self-contained mobile HTML page and register it."
+    });
+
+    // Validation bounds: all invalid payloads must return 400.
+    let too_many: Vec<Value> = (0..6)
+        .map(|i| json!({ "id": format!("skill-{i}"), "name": format!("S{i}"), "instructions": "do" }))
+        .collect();
+    for bad_body in [
+        json!({ "text": "hi", "skills": too_many }),
+        json!({ "text": "hi", "skills": [{ "id": "BadUpper", "name": "Ok", "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [{ "id": "-bad-lead", "name": "Ok", "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [{ "id": "", "name": "Ok", "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [{ "id": "a".repeat(65), "name": "Ok", "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [valid_skill, valid_skill] }),
+        json!({ "text": "hi", "skills": [{ "id": "ok", "name": "   ", "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [{ "id": "ok", "name": "n".repeat(81), "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [{ "id": "ok", "name": "Line1\nLine2", "instructions": "do" }] }),
+        json!({ "text": "hi", "skills": [{ "id": "ok", "name": "Ok", "instructions": "   " }] }),
+        json!({ "text": "hi", "skills": [{ "id": "ok", "name": "Ok", "instructions": "x".repeat(16385) }] }),
+        // Skill alone without text or attachments must not send an empty prompt.
+        json!({ "text": "   ", "skills": [valid_skill] }),
+    ] {
+        let (st, resp) = daemon.api(
+            "POST",
+            &format!("/api/tabs/{tab_id}/messages"),
+            Some(bad_body),
+        );
+        assert_eq!(st, 400, "Expected 400, got {st}: {resp}");
+    }
+
+    // Skills alone on /interrupt without text or attachments must also return 400.
+    let (st, resp) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/interrupt"),
+        Some(json!({ "processQueue": true, "skills": [valid_skill] })),
+    );
+    assert_eq!(
+        st, 400,
+        "Expected 400 on interrupt with skills only: {resp}"
+    );
+
+    // Shell tabs reject skills.
+    let (st, resp) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{shell_tab_id}/messages"),
+        Some(json!({ "text": "echo hi", "skills": [valid_skill] })),
+    );
+    assert_eq!(st, 400, "Expected 400 on shell tab with skills: {resp}");
+
+    // Turn 1: send message with HTML Artifacts skill.
+    let (st, sent1) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({
+            "text": "Create a sales chart",
+            "skills": [valid_skill],
+        })),
+    );
+    assert_eq!(st, 200, "send turn 1 failed: {sent1}");
+    assert_eq!(sent1["userMessage"]["text"], json!("Create a sales chart"));
+    assert_eq!(
+        sent1["userMessage"]["skills"],
+        json!([{ "id": "html-artifacts", "name": "HTML Artifacts" }])
+    );
+    assert!(
+        sent1["userMessage"]["skills"][0]
+            .get("instructions")
+            .is_none(),
+        "wire userMessage.skills must not include instructions"
+    );
+
+    // WS message_created for user message carries lightweight skills without instructions.
+    let ws_user_created = read_ws_event_of_type(&mut ws, "message_created");
+    assert_eq!(ws_user_created["message"]["role"], json!("user"));
+    assert_eq!(
+        ws_user_created["message"]["text"],
+        json!("Create a sales chart")
+    );
+    assert_eq!(
+        ws_user_created["message"]["skills"],
+        json!([{ "id": "html-artifacts", "name": "HTML Artifacts" }])
+    );
+    assert!(ws_user_created["message"]["skills"][0]
+        .get("instructions")
+        .is_none());
+
+    let _ = wait_for_tab_idle(&daemon, &tab_id, Duration::from_secs(10));
+    let prompt1 = fs::read_to_string(home.join("prompt-1.txt")).unwrap();
+    assert!(prompt1.contains("Create a sales chart"), "{prompt1}");
+    assert!(prompt1.contains("<active_skills>"), "{prompt1}");
+    assert!(
+        prompt1.contains("<skill id=\"html-artifacts\" name=\"HTML Artifacts\">"),
+        "{prompt1}"
+    );
+    assert!(
+        prompt1.contains("Create a self-contained mobile HTML page and register it."),
+        "{prompt1}"
+    );
+    assert!(prompt1.contains("</active_skills>"), "{prompt1}");
+
+    // Turn 2: follow-up WITHOUT skills must NOT receive <active_skills> and omits `skills` field.
+    let (st, sent2) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "Summarize the key numbers" })),
+    );
+    assert_eq!(st, 200, "send turn 2 failed: {sent2}");
+    assert!(
+        sent2["userMessage"].get("skills").is_none(),
+        "empty skills must be omitted from JSON: {}",
+        sent2["userMessage"]
+    );
+    let _ = wait_for_tab_idle(&daemon, &tab_id, Duration::from_secs(10));
+    let prompt2 = fs::read_to_string(home.join("prompt-2.txt")).unwrap();
+    assert!(prompt2.contains("Summarize the key numbers"), "{prompt2}");
+    assert!(
+        !prompt2.contains("<active_skills>"),
+        "next-message-only skills leaked to turn 2: {prompt2}"
+    );
+    assert!(
+        !prompt2.contains("Create a self-contained mobile HTML page"),
+        "skill instructions leaked to turn 2: {prompt2}"
+    );
+
+    // Persisted messages.json keeps lightweight skills on turn 1, no instructions, and omits skills on turn 2.
+    let raw_messages_json =
+        fs::read_to_string(home.join(format!(".agents-term/agents_tabs/{tab_id}/messages.json")))
+            .unwrap();
+    assert!(
+        !raw_messages_json.contains("Create a self-contained mobile HTML page"),
+        "stored messages.json must not persist skill instructions"
+    );
+
+    drop(ws);
+    drop(daemon);
+
+    // Restart daemon and verify transcript metadata persists cleanly.
+    let daemon2 = TestDaemon::start(&home, Some(&fake_bin));
+    let (st, transcript) = daemon2.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+    assert_eq!(st, 200);
+    let user_msgs: Vec<&Value> = transcript["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .collect();
+    assert_eq!(user_msgs.len(), 2);
+    assert_eq!(user_msgs[0]["text"], json!("Create a sales chart"));
+    assert_eq!(
+        user_msgs[0]["skills"],
+        json!([{ "id": "html-artifacts", "name": "HTML Artifacts" }])
+    );
+    assert_eq!(user_msgs[1]["text"], json!("Summarize the key numbers"));
+    assert!(user_msgs[1].get("skills").is_none());
+
+    drop(daemon2);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn skills_queued_messages_merge_delete_and_interrupt_run() {
+    let home = make_temp_dir("agentsterm-rs-skills-queue");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let count_file = home.join("turn-count.txt");
+    fs::write(&count_file, "0").unwrap();
+    let gate1 = home.join("gate-1");
+    let ready1 = home.join("ready-1");
+    let gate3 = home.join("gate-3");
+    let ready3 = home.join("ready-3");
+
+    write_exec(
+        &fake_bin.join("claude"),
+        &format!(
+            r#"#!/usr/bin/env sh
+set -eu
+prompt=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-p" ]; then
+    shift
+    prompt="$1"
+  fi
+  shift || true
+done
+c=$(cat "{count}")
+c=$((c + 1))
+printf '%s' "$c" > "{count}"
+printf '%s' "$prompt" > "{home}/prompt-$c.txt"
+if [ "$c" -eq 1 ]; then
+  touch "{ready1}"
+  while [ ! -f "{gate1}" ]; do
+    sleep 0.05
+  done
+elif [ "$c" -eq 3 ]; then
+  trap 'exit 130' INT TERM
+  touch "{ready3}"
+  while [ ! -f "{gate3}" ]; do
+    sleep 0.05
+  done
+fi
+printf '{{"type":"stream_event","session_id":"sess-q","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Done %s"}}}}}}\n' "$c"
+printf '{{"type":"result","session_id":"sess-q"}}\n'
+"#,
+            count = count_file.display(),
+            home = home.display(),
+            ready1 = ready1.display(),
+            gate1 = gate1.display(),
+            ready3 = ready3.display(),
+            gate3 = gate3.display(),
+        ),
+    );
+
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let tab_id = daemon.create_tab("claude", &home);
+
+    // Start turn 1 and wait until fake claude is running.
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "Long running turn 1" })),
+    );
+    assert_eq!(st, 200);
+    let wait_ready = |path: &Path| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && !path.exists() {
+            thread::sleep(Duration::from_millis(30));
+        }
+        assert!(path.exists(), "Timed out waiting for {}", path.display());
+    };
+    wait_ready(&ready1);
+
+    // Enqueue 3 messages while turn 1 is running: Q1 (html-artifacts), Q2 (cancelled-skill), Q3 (dup html-artifacts + code-review).
+    let (st, q1) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({
+            "text": "First queued task",
+            "skills": [{
+                "id": "html-artifacts",
+                "name": "HTML Artifacts",
+                "instructions": "Build an interactive chart artifact."
+            }]
+        })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(q1["queued"], json!(true));
+    assert_eq!(
+        q1["queuedMessage"]["skills"],
+        json!([{ "id": "html-artifacts", "name": "HTML Artifacts" }])
+    );
+    assert!(
+        q1["queuedMessage"]["skills"][0]
+            .get("instructions")
+            .is_none(),
+        "queuedMessage.skills must not expose instructions"
+    );
+
+    let (st, q2) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({
+            "text": "Cancel this queued task",
+            "skills": [{
+                "id": "cancelled-skill",
+                "name": "Cancelled Skill",
+                "instructions": "THIS MUST NEVER RUN"
+            }]
+        })),
+    );
+    assert_eq!(st, 200);
+    let q2_id = q2["queuedMessage"]["id"].as_str().unwrap().to_string();
+
+    let (st, q3) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({
+            "text": "Second queued task",
+            "skills": [
+                {
+                    "id": "html-artifacts",
+                    "name": "HTML Artifacts",
+                    "instructions": "Duplicate instructions should not repeat."
+                },
+                {
+                    "id": "code-review",
+                    "name": "Code Review",
+                    "instructions": "Audit edge cases carefully."
+                }
+            ]
+        })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(q3["queued"], json!(true));
+
+    // Delete Q2 before turn 1 completes.
+    let (st, del) = daemon.api("DELETE", &format!("/api/tabs/{tab_id}/queue/{q2_id}"), None);
+    assert_eq!(st, 200);
+    assert_eq!(del["ok"], json!(true));
+
+    // Release turn 1; turn 2 should auto-drain Q1 + Q3 with merged, deduplicated skills.
+    fs::write(&gate1, "go").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !home.join("prompt-2.txt").exists() {
+        thread::sleep(Duration::from_millis(40));
+    }
+    let transcript = wait_for_tab_idle(&daemon, &tab_id, Duration::from_secs(10));
+
+    let prompt2 = fs::read_to_string(home.join("prompt-2.txt")).unwrap();
+    assert!(
+        prompt2.contains("First queued task\n\nSecond queued task"),
+        "{prompt2}"
+    );
+    assert_eq!(
+        prompt2.matches("<skill id=\"html-artifacts\"").count(),
+        1,
+        "duplicate queued skill must be deduplicated: {prompt2}"
+    );
+    assert!(
+        prompt2.contains("Build an interactive chart artifact."),
+        "{prompt2}"
+    );
+    assert!(
+        prompt2.contains("<skill id=\"code-review\" name=\"Code Review\">"),
+        "{prompt2}"
+    );
+    assert!(prompt2.contains("Audit edge cases carefully."), "{prompt2}");
+    assert!(
+        !prompt2.contains("cancelled-skill") && !prompt2.contains("THIS MUST NEVER RUN"),
+        "deleted queued message's skill leaked into turn 2: {prompt2}"
+    );
+
+    let user_msgs: Vec<&Value> = transcript["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .collect();
+    assert_eq!(user_msgs.len(), 2);
+    assert_eq!(
+        user_msgs[1]["text"],
+        json!("First queued task\n\nSecond queued task")
+    );
+    assert_eq!(
+        user_msgs[1]["skills"],
+        json!([
+            { "id": "html-artifacts", "name": "HTML Artifacts" },
+            { "id": "code-review", "name": "Code Review" }
+        ])
+    );
+
+    // Verify tabs.jsonl never persisted raw instructions.
+    let raw_tabs = fs::read_to_string(home.join(".agents-term/agents_tabs/tabs.jsonl")).unwrap();
+    assert!(!raw_tabs.contains("Build an interactive chart artifact."));
+    assert!(!raw_tabs.contains("Audit edge cases carefully."));
+
+    // Now test POST /api/tabs/:id/interrupt with processQueue=true + text + skills.
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "Interruptible turn 3" })),
+    );
+    assert_eq!(st, 200);
+    wait_ready(&ready3);
+
+    let (st, intr) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/interrupt"),
+        Some(json!({
+            "processQueue": true,
+            "text": "Pivot to SVG diagram",
+            "skills": [{
+                "id": "html-artifacts",
+                "name": "HTML Artifacts",
+                "instructions": "Render a responsive SVG diagram artifact."
+            }]
+        })),
+    );
+    assert_eq!(st, 200, "interrupt failed: {intr}");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !home.join("prompt-4.txt").exists() {
+        thread::sleep(Duration::from_millis(40));
+    }
+    let final_transcript = wait_for_tab_idle(&daemon, &tab_id, Duration::from_secs(10));
+
+    let prompt4 = fs::read_to_string(home.join("prompt-4.txt")).unwrap();
+    assert!(prompt4.contains("Pivot to SVG diagram"), "{prompt4}");
+    assert!(
+        prompt4.contains("<skill id=\"html-artifacts\" name=\"HTML Artifacts\">"),
+        "{prompt4}"
+    );
+    assert!(
+        prompt4.contains("Render a responsive SVG diagram artifact."),
+        "{prompt4}"
+    );
+
+    let final_user_msgs: Vec<&Value> = final_transcript["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .collect();
+    let last_user = final_user_msgs.last().unwrap();
+    assert_eq!(last_user["text"], json!("Pivot to SVG diagram"));
+    assert_eq!(
+        last_user["skills"],
+        json!([{ "id": "html-artifacts", "name": "HTML Artifacts" }])
+    );
+
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }

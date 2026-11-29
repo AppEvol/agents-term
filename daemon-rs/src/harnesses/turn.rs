@@ -380,6 +380,7 @@ impl TestTurnEnv {
             created_at: 1,
             updated_at: 1,
             attachments: Vec::new(),
+            skills: Vec::new(),
             artifacts: Vec::new(),
             exit_code: None,
             model: None,

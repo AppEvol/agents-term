@@ -83,6 +83,12 @@
     "permissionMode": "full-access",
     "role": "user",
     "segments": [],
+    "skills": [
+      {
+        "id": "html-artifacts",
+        "name": "HTML Artifacts"
+      }
+    ],
     "status": "complete",
     "tabId": "tab_abc123",
     "text": "Please check this screenshot",

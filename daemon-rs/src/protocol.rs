@@ -188,6 +188,29 @@ pub struct ArtifactCapabilities {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SkillsCapabilities {
+    pub max_per_message: usize,
+    pub max_instruction_bytes: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSkill {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSkillInput {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HtmlArtifact {
     pub id: String,
     #[serde(default)]
@@ -274,6 +297,7 @@ pub struct ServerInfo {
     pub agents: Vec<AvailableAgentInfo>,
     pub attachments: AttachmentLimits,
     pub artifacts: ArtifactCapabilities,
+    pub skills: SkillsCapabilities,
     pub pty: PtyCapabilities,
     pub self_update: DaemonSelfUpdateInfo,
 }
@@ -312,6 +336,8 @@ pub struct QueuedMessage {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MessageAttachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<MessageSkill>,
 }
 
 /// Persisted cumulative token counters for harnesses whose CLI reports session-cumulative
@@ -520,6 +546,8 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<MessageAttachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<MessageSkill>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<HtmlArtifact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
@@ -664,6 +692,8 @@ pub struct SendMessageRequest {
     pub override_permission_mode: Option<String>,
     #[serde(default)]
     pub attachments: Option<Vec<AttachmentRef>>,
+    #[serde(default)]
+    pub skills: Option<Vec<MessageSkillInput>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -697,6 +727,8 @@ pub struct InterruptTabRequest {
     pub override_permission_mode: Option<String>,
     #[serde(default)]
     pub attachments: Option<Vec<AttachmentRef>>,
+    #[serde(default)]
+    pub skills: Option<Vec<MessageSkillInput>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -1249,6 +1281,10 @@ mod contract_tests {
                 mime_types: vec!["text/html".to_string()],
                 gist_publish_available: true,
             },
+            skills: SkillsCapabilities {
+                max_per_message: 5,
+                max_instruction_bytes: 16 * 1024,
+            },
             pty: PtyCapabilities {
                 version: 1,
                 max_cols: 512,
@@ -1274,6 +1310,13 @@ mod contract_tests {
         }
     }
 
+    fn sample_skill() -> MessageSkill {
+        MessageSkill {
+            id: "html-artifacts".to_string(),
+            name: "HTML Artifacts".to_string(),
+        }
+    }
+
     fn sample_queued_message() -> QueuedMessage {
         QueuedMessage {
             id: "q_001".to_string(),
@@ -1281,6 +1324,7 @@ mod contract_tests {
             override_permission_mode: Some("plan".to_string()),
             created_at: 1_700_000_005_000,
             attachments: vec![sample_attachment()],
+            skills: vec![sample_skill()],
         }
     }
 
@@ -1408,6 +1452,7 @@ mod contract_tests {
             created_at: 1_700_000_003_000,
             updated_at: 1_700_000_003_000,
             attachments: vec![sample_attachment()],
+            skills: vec![sample_skill()],
             artifacts: Vec::new(),
             exit_code: None,
             model: None,
@@ -1446,6 +1491,7 @@ mod contract_tests {
             created_at: 1_700_000_003_100,
             updated_at: 1_700_000_006_550,
             attachments: Vec::new(),
+            skills: Vec::new(),
             artifacts: vec![sample_artifact()],
             exit_code: Some(0),
             model: Some("sonnet".to_string()),
@@ -1853,6 +1899,30 @@ mod contract_tests {
             send_msg.attachments,
             Some(vec![AttachmentRef::Id("att_0123456789abcdef".to_string())])
         );
+        assert_eq!(send_msg.skills, None);
+
+        let send_msg_skills: SendMessageRequest =
+            serde_json::from_value(root["sendMessageWithSkills"].clone())
+                .expect("sendMessageWithSkills");
+        assert_eq!(
+            send_msg_skills.text.as_deref(),
+            Some("Build a metrics dashboard")
+        );
+        assert_eq!(
+            send_msg_skills.override_permission_mode.as_deref(),
+            Some("plan")
+        );
+        assert_eq!(send_msg_skills.attachments, None);
+        assert_eq!(
+            send_msg_skills.skills,
+            Some(vec![MessageSkillInput {
+                id: "html-artifacts".to_string(),
+                name: "HTML Artifacts".to_string(),
+                instructions:
+                    "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
+                        .to_string(),
+            }])
+        );
 
         let send_stdin: SendStdinRequest =
             serde_json::from_value(root["sendStdin"].clone()).expect("sendStdin");
@@ -1870,6 +1940,31 @@ mod contract_tests {
         assert_eq!(
             interrupt.attachments,
             Some(vec![AttachmentRef::Id("att_0123456789abcdef".to_string())])
+        );
+        assert_eq!(interrupt.skills, None);
+
+        let interrupt_skills: InterruptTabRequest =
+            serde_json::from_value(root["interruptTabWithSkills"].clone())
+                .expect("interruptTabWithSkills");
+        assert_eq!(interrupt_skills.process_queue, Some(false));
+        assert_eq!(
+            interrupt_skills.text.as_deref(),
+            Some("Switch to an interactive chart")
+        );
+        assert_eq!(
+            interrupt_skills.override_permission_mode.as_deref(),
+            Some("full-access")
+        );
+        assert_eq!(interrupt_skills.attachments, None);
+        assert_eq!(
+            interrupt_skills.skills,
+            Some(vec![MessageSkillInput {
+                id: "html-artifacts".to_string(),
+                name: "HTML Artifacts".to_string(),
+                instructions:
+                    "Create a self-contained HTML artifact via agentsterm-daemon artifact create."
+                        .to_string(),
+            }])
         );
 
         let daemon_update: DaemonUpdateRequest =
@@ -1936,5 +2031,47 @@ mod contract_tests {
                 rows: Some(30),
             }
         );
+    }
+
+    #[test]
+    fn skills_field_omitted_when_empty_and_defaults_on_legacy_json() {
+        let mut msg = sample_user_message();
+        msg.skills.clear();
+        let val = serde_json::to_value(&msg).expect("serialize message without skills");
+        assert!(val.get("skills").is_none(), "empty skills must be omitted");
+
+        let legacy_msg: ChatMessage = serde_json::from_value(val).expect("deserialize legacy msg");
+        assert!(legacy_msg.skills.is_empty());
+
+        let mut queued = sample_queued_message();
+        queued.skills.clear();
+        let qval = serde_json::to_value(&queued).expect("serialize queued without skills");
+        assert!(
+            qval.get("skills").is_none(),
+            "empty queued skills must be omitted"
+        );
+
+        let legacy_q: QueuedMessage =
+            serde_json::from_value(qval).expect("deserialize legacy queued");
+        assert!(legacy_q.skills.is_empty());
+
+        let req: SendMessageRequest = serde_json::from_value(json!({
+            "text": "Build a page",
+            "skills": [
+                { "id": "html-artifacts", "name": "HTML Artifacts", "instructions": "Build HTML" }
+            ]
+        }))
+        .expect("deserialize SendMessageRequest with skills");
+        assert_eq!(req.skills.as_ref().map(Vec::len), Some(1));
+
+        let interrupt: InterruptTabRequest = serde_json::from_value(json!({
+            "processQueue": true,
+            "text": "Switch to chart",
+            "skills": [
+                { "id": "html-artifacts", "name": "HTML Artifacts", "instructions": "Build HTML" }
+            ]
+        }))
+        .expect("deserialize InterruptTabRequest with skills");
+        assert_eq!(interrupt.skills.as_ref().map(Vec::len), Some(1));
     }
 }

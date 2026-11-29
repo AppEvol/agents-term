@@ -354,12 +354,14 @@ open class AgentsTermApiClient(
         text: String,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
+        skills: List<MessageSkillPayload> = emptyList(),
     ): SendMessageResponse {
         val json = encodeAgentsTermJson(
             SendMessageRequest(
                 text = text,
                 overridePermissionMode = overridePermissionMode,
                 attachments = attachmentIds.takeIf { it.isNotEmpty() },
+                skills = skills.takeIf { it.isNotEmpty() },
             ),
         )
         val req = Request.Builder()
@@ -559,6 +561,7 @@ open class AgentsTermApiClient(
         text: String? = null,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
+        skills: List<MessageSkillPayload> = emptyList(),
     ): TabRecord? {
         val json = encodeAgentsTermJson(
             InterruptTabRequest(
@@ -566,6 +569,7 @@ open class AgentsTermApiClient(
                 text = text?.trim()?.takeIf { it.isNotEmpty() },
                 overridePermissionMode = overridePermissionMode,
                 attachments = attachmentIds.takeIf { it.isNotEmpty() },
+                skills = skills.takeIf { it.isNotEmpty() },
             ),
         )
         val req = Request.Builder()

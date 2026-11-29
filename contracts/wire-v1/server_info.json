@@ -67,6 +67,10 @@
     "rollbackAvailable": true,
     "supported": true
   },
+  "skills": {
+    "maxInstructionBytes": 16384,
+    "maxPerMessage": 5
+  },
   "tailscaleIp": "100.64.0.10",
   "version": "0.3.0"
 }

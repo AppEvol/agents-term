@@ -21,6 +21,7 @@ use crate::artifacts::{
 use crate::attachments::{supported_mime_types, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_BYTES};
 use crate::models::get_cached_agent_models;
 use crate::pty::{PTY_BUFFER_BYTES, PTY_MAX_COLS, PTY_MAX_ROWS, PTY_PROTOCOL_VERSION};
+use crate::skills::{MAX_SKILLS_PER_MESSAGE, MAX_SKILL_INSTRUCTION_BYTES};
 
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Monotonically increasing API protocol version advertised in `/api/info` and WS `snapshot`.
@@ -279,11 +280,6 @@ pub fn default_system_prompt(permission_mode: Option<&str>) -> String {
     let base = format!(
         "You are responding inside AgentsTerm, a mobile app terminal/chat view on a phone or tablet. \
 Keep formatting mobile-friendly (concise paragraphs, short lists, avoid overly wide tables or ASCII art).\n\n\
-HTML artifacts: when the user asks for an interactive visual, chart, dashboard, diagram, demo, or \
-standalone HTML page, create a self-contained mobile-friendly `.html` file (inline CSS/JS, responsive \
-viewport) and register it via `agentsterm-daemon artifact create --title \"<Title>\" --file <path.html>` \
-(or pipe HTML with `--stdin`). `$AGENTSTERM_TAB_ID` and `$AGENTSTERM_MESSAGE_ID` are set automatically \
-so the artifact attaches to your reply as an interactive card in the app.\n\n\
 Live app debugging: when troubleshooting AgentsTerm itself, you can inspect or drive the live phone app \
 (state, logs, logcat, crash traces, screenshots, UI tree/control) via `agents_term_app_cli` \
 (run `agents_term_app_cli --help` for usage, or `agentsterm-daemon app`) or check uploaded dumps in \
@@ -582,6 +578,10 @@ pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo
             max_per_tab: MAX_ARTIFACTS_PER_TAB,
             mime_types: vec![ARTIFACT_MIME_TYPE.to_string()],
             gist_publish_available: gist_publish_available(true),
+        },
+        skills: crate::protocol::SkillsCapabilities {
+            max_per_message: MAX_SKILLS_PER_MESSAGE,
+            max_instruction_bytes: MAX_SKILL_INSTRUCTION_BYTES,
         },
         pty: crate::protocol::PtyCapabilities {
             version: PTY_PROTOCOL_VERSION,

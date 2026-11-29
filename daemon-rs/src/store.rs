@@ -14,9 +14,10 @@ use crate::attachments::normalize_attachments;
 use crate::config::{agents_term_home, home_dir, write_atomic_file};
 use crate::log::{log_error, log_warn};
 use crate::protocol::{
-    ChatMessage, MessageAttachment, MessageSegment, ModelThroughput, QueuedMessage, TabPatch,
-    TabRecord, TabsResponse,
+    ChatMessage, MessageAttachment, MessageSegment, MessageSkillInput, ModelThroughput,
+    QueuedMessage, TabPatch, TabRecord, TabsResponse,
 };
+use crate::skills::{normalize_persisted_skills, skill_summaries};
 use crate::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
@@ -70,6 +71,7 @@ fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
             continue;
         }
         item.attachments = normalize_attachments(item.attachments);
+        item.skills = normalize_persisted_skills(item.skills);
         item.text = item.text.trim().to_string();
         if item.text.is_empty() && item.attachments.is_empty() {
             continue;
@@ -132,6 +134,9 @@ struct StoreInner {
     closed_tabs: Vec<TabRecord>,
     active_tab_id: Option<String>,
     messages_by_tab: HashMap<String, Vec<ChatMessage>>,
+    /// In-memory full skill instructions for currently queued messages, keyed by `QueuedMessage.id`.
+    /// Persisted `QueuedMessage` records keep only lightweight `{id, name}` badges.
+    queued_skill_instructions: HashMap<String, Vec<MessageSkillInput>>,
     revision: u64,
     index_revision: Option<u64>,
     throughput_revision: Option<u64>,
@@ -740,6 +745,7 @@ impl StateStore {
         text: &str,
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
     ) -> Option<(TabRecord, QueuedMessage)> {
         let item = QueuedMessage {
             id: format!("q_{}", rand_hex(6)),
@@ -747,6 +753,7 @@ impl StateStore {
             override_permission_mode: trim_non_empty(override_permission_mode),
             created_at: now_ms(),
             attachments: attachments.to_vec(),
+            skills: skill_summaries(skills),
         };
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
@@ -754,6 +761,11 @@ impl StateStore {
             tab.queued_messages.push(item.clone());
             tab.updated_at = now_ms();
             let cloned = tab.clone();
+            if !skills.is_empty() {
+                inner
+                    .queued_skill_instructions
+                    .insert(item.id.clone(), skills.to_vec());
+            }
             inner.mark_index_dirty();
             cloned
         };
@@ -768,6 +780,7 @@ impl StateStore {
             tab.queued_messages.retain(|m| m.id != queued_id);
             tab.updated_at = now_ms();
             let cloned = tab.clone();
+            inner.queued_skill_instructions.remove(queued_id);
             inner.mark_index_dirty();
             cloned
         };
@@ -775,7 +788,10 @@ impl StateStore {
         Some(updated)
     }
 
-    pub fn pop_next_queued_message(&self, tab_id: &str) -> Option<(TabRecord, QueuedMessage)> {
+    pub fn pop_next_queued_message(
+        &self,
+        tab_id: &str,
+    ) -> Option<(TabRecord, QueuedMessage, Vec<MessageSkillInput>)> {
         let result = {
             let mut inner = lock_or_recover(&self.inner);
             let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
@@ -785,25 +801,41 @@ impl StateStore {
             let item = tab.queued_messages.remove(0);
             tab.updated_at = now_ms();
             let updated_tab = tab.clone();
+            let item_skills = inner
+                .queued_skill_instructions
+                .remove(&item.id)
+                .unwrap_or_default();
             inner.mark_index_dirty();
-            (updated_tab, item)
+            (updated_tab, item, item_skills)
         };
         self.schedule_save();
         Some(result)
     }
 
-    pub fn pop_queued_messages(&self, tab_id: &str) -> Option<(TabRecord, Vec<QueuedMessage>)> {
+    #[allow(clippy::type_complexity)]
+    pub fn pop_queued_messages(
+        &self,
+        tab_id: &str,
+    ) -> Option<(TabRecord, Vec<(QueuedMessage, Vec<MessageSkillInput>)>)> {
         let (updated, popped, mutated) = {
             let mut inner = lock_or_recover(&self.inner);
             let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
             if tab.queued_messages.is_empty() {
                 (tab.clone(), Vec::new(), false)
             } else {
-                let popped = std::mem::take(&mut tab.queued_messages);
+                let raw_popped = std::mem::take(&mut tab.queued_messages);
                 tab.updated_at = now_ms();
                 let cloned = tab.clone();
+                let mut popped_with_skills = Vec::with_capacity(raw_popped.len());
+                for item in raw_popped {
+                    let item_skills = inner
+                        .queued_skill_instructions
+                        .remove(&item.id)
+                        .unwrap_or_default();
+                    popped_with_skills.push((item, item_skills));
+                }
                 inner.mark_index_dirty();
-                (cloned, popped, true)
+                (cloned, popped_with_skills, true)
             }
         };
         if mutated {
@@ -847,7 +879,9 @@ impl StateStore {
                 tab.status_detail = None;
             }
             tab.unread = false;
-            tab.queued_messages.clear();
+            for q in tab.queued_messages.drain(..) {
+                inner.queued_skill_instructions.remove(&q.id);
+            }
             tab.closed_at = Some(now);
             inner.closed_tabs.retain(|t| t.id != tab_id);
             inner.closed_tabs.insert(0, tab.clone());
@@ -885,7 +919,9 @@ impl StateStore {
                 tab.status_detail = None;
             }
             tab.unread = false;
-            tab.queued_messages.clear();
+            for q in tab.queued_messages.drain(..) {
+                inner.queued_skill_instructions.remove(&q.id);
+            }
             tab.updated_at = now;
             inner.tabs.push(tab.clone());
             inner.active_tab_id = Some(tab_id.to_string());
