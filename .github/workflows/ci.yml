@@ -45,9 +45,7 @@ jobs:
           java-version: '21'
 
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+        uses: ./.github/actions/setup-python
 
       - name: Cache pinned static-check tools
         uses: actions/cache@v4
@@ -56,15 +54,9 @@ jobs:
           key: static-checks-${{ runner.os }}-${{ hashFiles('scripts/static-checks.sh') }}
 
       - name: Cache Cargo registry and Clippy build artifacts
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache-cargo
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            daemon-rs/target
-          key: cargo-static-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'daemon-rs/Cargo.toml', 'daemon-rs/Cargo.lock') }}
-          restore-keys: |
-            cargo-static-${{ runner.os }}-
+          key-prefix: cargo-static
 
       - name: Run static checks (ruff, ty, vulture, ktlint, detekt, rustfmt, clippy, shellcheck, actionlint)
         run: scripts/static-checks.sh
@@ -79,9 +71,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+        uses: ./.github/actions/setup-python
 
       - name: Run CI and utility script unit tests
         run: >-
@@ -151,9 +141,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+        uses: ./.github/actions/setup-python
 
       - name: Check whether daemon binaries or daemon tests changed
         id: detect
@@ -191,15 +179,9 @@ jobs:
         run: scripts/ci/setup_rust_toolchain.sh
 
       - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache-cargo
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            daemon-rs/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'daemon-rs/Cargo.toml', 'daemon-rs/Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-
+          key-prefix: cargo
 
       - name: Check formatting and Clippy
         working-directory: daemon-rs
@@ -247,40 +229,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
         with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Ensure debug.keystore exists
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-        run: scripts/ensure-debug-keystore.sh
-
-      - name: Install Android SDK components
-        run: scripts/install-android-sdk.sh
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.3.1
-
-      - name: Cache Robolectric android-all jars
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: |
-            robolectric-${{ runner.os }}-
-
-      - name: Cache libghostty-vt 1.0.2 toolchain and static libraries
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/agentsterm-ghostty-vt
-          key: ghostty-vt-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
-          restore-keys: |
-            ghostty-vt-${{ runner.os }}-
+          debug-keystore: 'true'
+          debug-keystore-base64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          cache-robolectric: 'true'
+          cache-ghostty-vt: 'true'
 
       - name: Run Android Lint, unit tests and build debug & test APKs
         env:
@@ -345,7 +300,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@v5
+        uses: ./.github/actions/setup-python
         with:
           python-version: ${{ matrix.python }}
 
@@ -414,9 +369,7 @@ jobs:
         run: scripts/ci/stage_daemon_binary.sh
 
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+        uses: ./.github/actions/setup-python
 
       - name: Run headless Rust daemon E2E suite on ${{ matrix.vm.target }}
         env:
@@ -462,35 +415,12 @@ jobs:
           name: daemon-binaries
           path: dist-daemon
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
         with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Ensure debug.keystore exists
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-        run: scripts/ensure-debug-keystore.sh
-
-      - name: Install Android SDK components
-        run: scripts/install-android-sdk.sh
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.3.1
-
-      - name: Cache libghostty-vt 1.0.2 toolchain and static libraries
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/agentsterm-ghostty-vt
-          key: ghostty-vt-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
-          restore-keys: |
-            ghostty-vt-${{ runner.os }}-
-
-      - name: Enable KVM group permissions
-        run: scripts/ci/enable_kvm.sh
+          debug-keystore: 'true'
+          debug-keystore-base64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          cache-ghostty-vt: 'true'
 
       - name: Set build version environment
         run: scripts/ci/set_build_version_env.sh
@@ -500,14 +430,8 @@ jobs:
         run: scripts/ci/start_docker_vm.sh
 
       - name: Run E2E instrumented tests on Android Emulator (mock + real zero-dep Docker VM)
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ./.github/actions/run-android-emulator
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_9a
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: scripts/ci/run_android_e2e.py
 
       - name: Stop Docker E2E VM container
@@ -547,37 +471,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+        uses: ./.github/actions/setup-python
 
-      - name: Install Android SDK components
-        run: scripts/install-android-sdk.sh
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.3.1
-
-      - name: Enable KVM group permissions
-        run: scripts/ci/enable_kvm.sh
+      - name: Set up JDK, Android SDK and Gradle
+        uses: ./.github/actions/setup-android
 
       - name: Run Jetpack Microbenchmarks on Android Emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ./.github/actions/run-android-emulator
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_9a
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: python3 -W error::ResourceWarning scripts/ci/run_android_microbenchmark.py
 
       - name: Process benchmark results and write step summary
@@ -623,9 +525,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+        uses: ./.github/actions/setup-python
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -816,3 +716,50 @@ jobs:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: scripts/ci/publish_versioned_releases.sh
+
+  # Runs last so it sees every other job. Reporting only: not part of ci-gate,
+  # so an API hiccup here never blocks a merge.
+  ci-timing-report:
+    name: CI Timing Report (where the time went)
+    runs-on: ubuntu-latest
+    needs:
+      - static-checks
+      - script-tests
+      - daemon-change-check
+      - rust-daemon-build-and-test
+      - build-and-unit-test
+      - installer-tests
+      - docker-vm-e2e
+      - e2e-tests
+      - android-microbenchmark
+      - allure-report
+      - publish-allure-pages
+      - ci-gate
+      - publish-apk
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Collect job and step timings, write Gantt chart to the step summary
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 -W error::ResourceWarning scripts/ci/ci_timing_report.py --output-dir ci-timing
+
+      - name: Upload CI timing data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-timing
+          path: ci-timing/
+          retention-days: 90
+          if-no-files-found: ignore

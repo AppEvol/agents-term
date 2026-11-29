@@ -1,0 +1,27 @@
+name: Run on Android emulator
+description: >-
+  Enable KVM, boot the CI emulator profile (API 35, Pixel 9a, x86_64) and run
+  a script against it.
+
+inputs:
+  script:
+    description: Command to run once the emulator has booted.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Enable KVM group permissions
+      shell: bash
+      run: scripts/ci/enable_kvm.sh
+
+    - name: Run on Android emulator
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 35
+        target: google_apis
+        arch: x86_64
+        profile: pixel_9a
+        disable-animations: true
+        emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+        script: ${{ inputs.script }}

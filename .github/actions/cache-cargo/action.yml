@@ -1,0 +1,24 @@
+name: Cache Cargo
+description: Cache the Cargo registry and daemon-rs build artifacts.
+
+inputs:
+  key-prefix:
+    description: >-
+      Cache key prefix. Jobs that build different profiles (clippy only vs.
+      tests and release binaries) use separate prefixes so they do not evict
+      each other's artifacts.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Cargo registry and build artifacts
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          daemon-rs/target
+        key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'daemon-rs/Cargo.toml', 'daemon-rs/Cargo.lock') }}
+        restore-keys: |
+          ${{ inputs.key-prefix }}-${{ runner.os }}-
