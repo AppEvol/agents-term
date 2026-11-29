@@ -31,6 +31,12 @@
       "permissionMode": "full-access",
       "role": "user",
       "segments": [],
+      "skills": [
+        {
+          "id": "html-artifacts",
+          "name": "HTML Artifacts"
+        }
+      ],
       "status": "complete",
       "tabId": "tab_abc123",
       "text": "Please check this screenshot",
@@ -129,6 +135,12 @@
         "createdAt": 1700000005000,
         "id": "q_001",
         "overridePermissionMode": "plan",
+        "skills": [
+          {
+            "id": "html-artifacts",
+            "name": "HTML Artifacts"
+          }
+        ],
         "text": "Follow up after tests"
       }
     ],

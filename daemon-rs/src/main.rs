@@ -13,6 +13,7 @@ mod pty;
 mod runner;
 mod server;
 mod shell;
+mod skills;
 mod store;
 mod update;
 mod usage;

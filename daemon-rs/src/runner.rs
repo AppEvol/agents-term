@@ -22,10 +22,12 @@ use crate::harnesses::turn::{
 use crate::harnesses::{self, Harness};
 use crate::log::{log_error, log_info, log_warn};
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageSegment, QueuedMessage,
-    SendMessageResponse, TabPatch, TabRecord, ToolCallItem, UsageStats, WsServerEvent,
+    AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageSegment,
+    MessageSkillInput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord, ToolCallItem,
+    UsageStats, WsServerEvent,
 };
 use crate::shell::{signal_process_group, PersistentShell, StdinState};
+use crate::skills::{merge_queued_skills, prompt_with_skills, skill_summaries};
 use crate::store::{
     apply_message_delta, validate_working_dir, StateStore, RESTART_INTERRUPTED_REASON,
 };
@@ -378,20 +380,39 @@ impl AgentRunner {
         prompt_text: &str,
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
     ) -> SendMessageResponse {
         let tab_id = tab.id.as_str();
         if self.is_running(tab_id) {
             return self
-                .enqueue_message(tab_id, prompt_text, override_permission_mode, attachments)
+                .enqueue_message(
+                    tab_id,
+                    prompt_text,
+                    override_permission_mode,
+                    attachments,
+                    skills,
+                )
                 .unwrap_or(SendMessageResponse::NotQueued { queued: false });
         }
         if !tab.queued_messages.is_empty() {
-            self.enqueue_message(tab_id, prompt_text, override_permission_mode, attachments);
+            self.enqueue_message(
+                tab_id,
+                prompt_text,
+                override_permission_mode,
+                attachments,
+                skills,
+            );
             if let Some(res) = self.drain_and_start_queued(tab_id) {
                 return res;
             }
         }
-        self.start_turn(tab, prompt_text, override_permission_mode, attachments)
+        self.start_turn(
+            tab,
+            prompt_text,
+            override_permission_mode,
+            attachments,
+            skills,
+        )
     }
 
     pub fn enqueue_message(
@@ -400,12 +421,14 @@ impl AgentRunner {
         prompt_text: &str,
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
     ) -> Option<SendMessageResponse> {
         let (updated_tab, queued_item) = self.store.enqueue_message(
             tab_id,
             prompt_text,
             override_permission_mode,
             attachments,
+            skills,
         )?;
         (self.broadcast)(WsServerEvent::TabUpdated {
             tab: updated_tab.clone(),
@@ -431,21 +454,27 @@ impl AgentRunner {
         Some(updated)
     }
 
+    #[allow(clippy::type_complexity)]
     fn combine_queued_messages(
-        items: &[QueuedMessage],
-    ) -> (String, Option<String>, Vec<MessageAttachment>) {
+        items: &[(QueuedMessage, Vec<MessageSkillInput>)],
+    ) -> (
+        String,
+        Option<String>,
+        Vec<MessageAttachment>,
+        Vec<MessageSkillInput>,
+    ) {
         let attachments: Vec<MessageAttachment> = items
             .iter()
-            .flat_map(|m| m.attachments.iter().cloned())
+            .flat_map(|(m, _)| m.attachments.iter().cloned())
             .collect();
         let texts: Vec<&str> = items
             .iter()
-            .map(|m| m.text.trim())
+            .map(|(m, _)| m.text.trim())
             .filter(|s| !s.is_empty())
             .collect();
         let overrides: Vec<&str> = items
             .iter()
-            .filter_map(|m| m.override_permission_mode.as_deref().map(str::trim))
+            .filter_map(|(m, _)| m.override_permission_mode.as_deref().map(str::trim))
             .filter(|s| !s.is_empty())
             .collect();
         let combined_override = if overrides.contains(&"full-access") {
@@ -453,14 +482,21 @@ impl AgentRunner {
         } else {
             overrides.last().map(|s| (*s).to_string())
         };
-        (texts.join("\n\n"), combined_override, attachments)
+        let combined_skills = merge_queued_skills(items.iter().map(|(_, s)| s.clone()));
+        (
+            texts.join("\n\n"),
+            combined_override,
+            attachments,
+            combined_skills,
+        )
     }
 
     pub fn drain_and_start_queued(&self, tab_id: &str) -> Option<SendMessageResponse> {
         let is_shell = self.store.get_tab(tab_id)?.is_shell();
         if is_shell {
             loop {
-                let (updated_tab, item) = self.store.pop_next_queued_message(tab_id)?;
+                let (updated_tab, item, item_skills) =
+                    self.store.pop_next_queued_message(tab_id)?;
                 let text = item.text.trim().to_string();
                 let override_mode = item
                     .override_permission_mode
@@ -479,6 +515,7 @@ impl AgentRunner {
                     &text,
                     override_mode.as_deref(),
                     &item.attachments,
+                    &item_skills,
                 ));
             }
         }
@@ -486,7 +523,7 @@ impl AgentRunner {
         if popped.is_empty() {
             return None;
         }
-        let (combined_text, combined_override, attachments) =
+        let (combined_text, combined_override, attachments, skills) =
             Self::combine_queued_messages(&popped);
         if combined_text.is_empty() && attachments.is_empty() {
             (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
@@ -497,6 +534,7 @@ impl AgentRunner {
             &combined_text,
             combined_override.as_deref(),
             &attachments,
+            &skills,
         ))
     }
 
@@ -507,10 +545,11 @@ impl AgentRunner {
         text: Option<&str>,
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
     ) -> bool {
         let text = text.map(str::trim).unwrap_or("");
         if !text.is_empty() || !attachments.is_empty() {
-            self.enqueue_message(tab_id, text, override_permission_mode, attachments);
+            self.enqueue_message(tab_id, text, override_permission_mode, attachments, skills);
         }
 
         let turn_arc = self.active.lock_recovered().get(tab_id).cloned();
@@ -650,6 +689,7 @@ impl AgentRunner {
             created_at: ts,
             updated_at: ts,
             attachments: Vec::new(),
+            skills: Vec::new(),
             artifacts: Vec::new(),
             exit_code: None,
             model: None,
@@ -662,6 +702,7 @@ impl AgentRunner {
         prompt_text: &str,
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
     ) -> SendMessageResponse {
         let tab_id = tab.id.clone();
         let agent = tab.agent.clone();
@@ -685,6 +726,9 @@ impl AgentRunner {
         let mut user_message = Self::new_message(&tab_id, "user", prompt_text, "complete", now);
         if !attachments.is_empty() {
             user_message.attachments = attachments.to_vec();
+        }
+        if !skills.is_empty() {
+            user_message.skills = skill_summaries(skills);
         }
         let mut assistant_message =
             Self::new_message(&tab_id, "assistant", "", "streaming", now + 1);
@@ -774,8 +818,10 @@ impl AgentRunner {
                 .lock_recovered()
                 .insert(msg_id.clone(), WorkDoneStreamFilter::new());
         }
-        // Agents are handed the image file paths in the prompt and open the files themselves.
+        // Agents are handed the image file paths and any active per-message skill instructions in
+        // the prompt sent to the CLI while keeping the saved user message transcript clean.
         let agent_prompt = prompt_with_attachments(prompt_text, attachments);
+        let agent_prompt = prompt_with_skills(&agent_prompt, skills);
         let cli_prompt = if is_coding_agent && is_first_task_prompt {
             self.summary_filters
                 .lock_recovered()
@@ -2062,6 +2108,7 @@ mod tests {
                 created_at: 1,
                 updated_at: 1,
                 attachments: Vec::new(),
+                skills: Vec::new(),
                 artifacts: Vec::new(),
                 exit_code: None,
                 model: None,
@@ -2100,6 +2147,7 @@ mod tests {
                 created_at: 2,
                 updated_at: 2,
                 attachments: Vec::new(),
+                skills: Vec::new(),
                 artifacts: Vec::new(),
                 exit_code: None,
                 model: None,
@@ -2137,6 +2185,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             attachments: Vec::new(),
+            skills: Vec::new(),
             artifacts: Vec::new(),
             exit_code: None,
             model: Some("claude-test".to_string()),

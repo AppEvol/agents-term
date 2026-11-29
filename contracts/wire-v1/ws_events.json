@@ -78,6 +78,12 @@
       "permissionMode": "full-access",
       "role": "user",
       "segments": [],
+      "skills": [
+        {
+          "id": "html-artifacts",
+          "name": "HTML Artifacts"
+        }
+      ],
       "status": "complete",
       "tabId": "tab_abc123",
       "text": "Please check this screenshot",
@@ -273,6 +279,10 @@
         "rollbackAvailable": true,
         "supported": true
       },
+      "skills": {
+        "maxInstructionBytes": 16384,
+        "maxPerMessage": 5
+      },
       "tailscaleIp": "100.64.0.10",
       "version": "0.3.0"
     },
@@ -299,6 +309,12 @@
             "createdAt": 1700000005000,
             "id": "q_001",
             "overridePermissionMode": "plan",
+            "skills": [
+              {
+                "id": "html-artifacts",
+                "name": "HTML Artifacts"
+              }
+            ],
             "text": "Follow up after tests"
           }
         ],
@@ -368,6 +384,12 @@
           "createdAt": 1700000005000,
           "id": "q_001",
           "overridePermissionMode": "plan",
+          "skills": [
+            {
+              "id": "html-artifacts",
+              "name": "HTML Artifacts"
+            }
+          ],
           "text": "Follow up after tests"
         }
       ],
@@ -409,6 +431,12 @@
           "createdAt": 1700000005000,
           "id": "q_001",
           "overridePermissionMode": "plan",
+          "skills": [
+            {
+              "id": "html-artifacts",
+              "name": "HTML Artifacts"
+            }
+          ],
           "text": "Follow up after tests"
         }
       ],
@@ -499,6 +527,12 @@
           "createdAt": 1700000005000,
           "id": "q_001",
           "overridePermissionMode": "plan",
+          "skills": [
+            {
+              "id": "html-artifacts",
+              "name": "HTML Artifacts"
+            }
+          ],
           "text": "Follow up after tests"
         }
       ],
