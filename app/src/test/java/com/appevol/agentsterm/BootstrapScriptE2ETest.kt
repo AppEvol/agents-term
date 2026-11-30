@@ -119,7 +119,7 @@ class BootstrapScriptE2ETest {
               echo "ERROR: daemon failed health check" >&2
               exit $exitCode
             fi
-            echo "herdr://connect?host=127.0.0.1&port=$port&token=tok_$versionLabel"
+            echo "agentsterm://connect?host=127.0.0.1&port=$port&token=tok_$versionLabel"
             exit 0
         """
                 .trimIndent() + "\n"

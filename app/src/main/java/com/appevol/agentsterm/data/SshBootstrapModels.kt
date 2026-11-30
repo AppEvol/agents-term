@@ -126,7 +126,7 @@ private val hostAllowedRegex = Regex("^[A-Za-z0-9._:\\-]+$")
 private val usernameAllowedRegex = Regex("^[A-Za-z0-9._\\-]+$")
 private val ansiEscapeRegex = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
 private val pairingUriRegex =
-    Regex("""(?:agentsterm|herdr)://connect\?[^\s"'`<>)\]]+""", RegexOption.IGNORE_CASE)
+    Regex("""agentsterm://connect\?[^\s"'`<>)\]]+""", RegexOption.IGNORE_CASE)
 
 fun isValidHost(raw: String): Boolean {
     val clean = raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
@@ -468,7 +468,7 @@ private val shellSafeRegex = Regex("^[A-Za-z0-9._:/\\[\\]+=-]+$")
 private val buildHashRegex = Regex("^[0-9a-f]{40}$")
 private val spkiPubkeyRegex = Regex("^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$")
 
-/** Extracts the latest valid `herdr://connect?...` pairing URI from raw terminal output. */
+/** Extracts the latest valid `agentsterm://connect?...` pairing URI from raw terminal output. */
 fun extractPairingUriFromOutput(output: String): Pair<String, ConnectionConfig>? {
     val clean = stripAnsiCodes(output)
     val matches = pairingUriRegex.findAll(clean).toList()
@@ -482,13 +482,10 @@ fun extractPairingUriFromOutput(output: String): Pair<String, ConnectionConfig>?
     return null
 }
 
-/** Parses an `agentsterm://ssh?...` or `herdr://ssh?...` deep link for autofilling SSH setup. */
+/** Parses an `agentsterm://ssh?...` deep link for autofilling SSH setup. */
 fun parseSshSetupUri(raw: String): SshSetupAutofill? {
     val trimmed = raw.trim()
-    val validPrefix =
-        trimmed.startsWith("agentsterm://ssh?", ignoreCase = true) ||
-            trimmed.startsWith("herdr://ssh?", ignoreCase = true)
-    if (!validPrefix) return null
+    if (!trimmed.startsWith("agentsterm://ssh?", ignoreCase = true)) return null
     val queryIdx = trimmed.indexOf('?')
     if (queryIdx < 0) return null
 
@@ -532,7 +529,6 @@ fun parseSshSetupUri(raw: String): SshSetupAutofill? {
 /**
  * Parses common SSH setup inputs for one-tap clipboard autofill or smart host-field paste:
  * - `agentsterm://ssh?host=...&user=...&sshPort=22&daemonPort=7501&auth=tailscale_ssh`
- * - `herdr://ssh?...`
  * - `ssh://user@host:2222`
  * - `ssh [-p 2222] [-l user] [user@]host`
  * - `user@host` or `user@host:2222`

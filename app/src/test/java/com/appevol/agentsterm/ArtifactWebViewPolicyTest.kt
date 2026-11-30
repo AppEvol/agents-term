@@ -109,12 +109,6 @@ class ArtifactWebViewPolicyTest {
                 daemonHost,
             ),
         )
-        assertFalse(
-            ArtifactWebViewPolicy.shouldAllowSubresourceRequest(
-                "herdr://connect?host=evil",
-                daemonHost,
-            ),
-        )
 
         // Public HTTPS CDN resources and safe internal schemes are permitted.
         assertTrue(ArtifactWebViewPolicy.shouldAllowSubresourceRequest("about:blank", daemonHost))

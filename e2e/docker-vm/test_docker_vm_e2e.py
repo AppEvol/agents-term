@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 START_VM_SCRIPT = SCRIPT_DIR / "start_vm.sh"
-PAIRING_URI_RE = re.compile(r"(?:agentsterm|herdr)://connect\?[^\s\"'`<>)\]]+", re.IGNORECASE)
+PAIRING_URI_RE = re.compile(r"agentsterm://connect\?[^\s\"'`<>)\]]+", re.IGNORECASE)
 ISO_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[(?:INFO|WARN|ERROR)\]")
 
 # Minimal valid 1x1 transparent PNG for screenshot / debug-dump tests.

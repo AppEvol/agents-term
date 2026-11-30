@@ -364,8 +364,7 @@ class FakeAgentsTermDaemon(
         server.start(InetAddress.getByName(host), 0)
     }
 
-    fun pairingUri(scheme: String = "agentsterm"): String =
-        "$scheme://connect?host=$host&port=$port&token=$token"
+    fun pairingUri(): String = "agentsterm://connect?host=$host&port=$port&token=$token"
 
     private fun handleRequest(request: RecordedRequest): MockResponse {
         val path = request.requestUrl?.encodedPath.orEmpty()

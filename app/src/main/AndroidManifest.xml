@@ -35,7 +35,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Support agentsterm://connect, herdr://connect, agentsterm://ssh, and herdr://ssh links -->
+            <!-- Support agentsterm://connect and agentsterm://ssh links -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
 
@@ -46,14 +46,8 @@
                     android:host="connect"
                     android:scheme="agentsterm" />
                 <data
-                    android:host="connect"
-                    android:scheme="herdr" />
-                <data
                     android:host="ssh"
                     android:scheme="agentsterm" />
-                <data
-                    android:host="ssh"
-                    android:scheme="herdr" />
             </intent-filter>
         </activity>
 

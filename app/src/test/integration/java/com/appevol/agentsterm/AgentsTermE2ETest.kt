@@ -493,7 +493,7 @@ class AgentsTermE2ETest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -663,7 +663,7 @@ class AgentsTermE2ETest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("herdr"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -734,7 +734,7 @@ class AgentsTermE2ETest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -798,7 +798,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -894,7 +894,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1072,7 +1072,7 @@ class AgentsTermE2ETest {
                     context = context,
                     expectedUsername = "ned",
                     allowNoneAuth = true,
-                    pairingUri = activeDaemon.pairingUri("herdr"),
+                    pairingUri = activeDaemon.pairingUri(),
                     daemonPort = activeDaemon.port,
                 )
                 .also {
@@ -1145,7 +1145,7 @@ class AgentsTermE2ETest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1229,7 +1229,7 @@ class AgentsTermE2ETest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1272,7 +1272,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1371,7 +1371,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1452,7 +1452,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1483,7 +1483,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1610,7 +1610,7 @@ class AgentsTermE2ETest {
         val activeDaemon = startDaemon(initialTabs = listOf(activeTab, finishedTab))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1677,7 +1677,7 @@ class AgentsTermE2ETest {
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         launchMainActivity(deepLink)
@@ -1742,7 +1742,7 @@ class AgentsTermE2ETest {
         val fakeSsh =
             FakeSshVmServer(
                     context = context,
-                    pairingUri = activeDaemon.pairingUri("agentsterm"),
+                    pairingUri = activeDaemon.pairingUri(),
                     daemonPort = activeDaemon.port,
                 )
                 .also {

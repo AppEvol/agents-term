@@ -100,10 +100,7 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
 
     private fun handleIntent(intent: Intent?) {
         val data = intent?.dataString ?: return
-        if (
-            data.startsWith("agentsterm://", ignoreCase = true) ||
-                data.startsWith("herdr://", ignoreCase = true)
-        ) {
+        if (data.startsWith("agentsterm://", ignoreCase = true)) {
             viewModel.handleIncomingPairingUri(data)
         }
     }
