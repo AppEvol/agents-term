@@ -215,7 +215,10 @@
     <string name="settings_debug_copy_path">Copy VM path</string>
     <string name="settings_debug_agent_tip">Point an agent on your VM to this folder to diagnose and patch the APK.</string>
     <string name="settings_debug_buffer_title">Diagnostics buffer</string>
-    <string name="settings_debug_buffer_events">%1$d buffered events</string>
+    <plurals name="settings_debug_buffer_events">
+        <item quantity="one">%1$d buffered event</item>
+        <item quantity="other">%1$d buffered events</item>
+    </plurals>
     <string name="settings_debug_crash_detected">Previous crash trace captured</string>
     <string name="settings_debug_view_events">Recent events</string>
     <string name="settings_debug_clear_buffer">Clear buffer</string>

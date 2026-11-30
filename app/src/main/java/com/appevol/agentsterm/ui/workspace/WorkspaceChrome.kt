@@ -976,19 +976,23 @@ internal fun WorkspaceScaffold(
         } else {
             CompositionLocalProvider(LocalChatMarkdownCacheStore provides markdownCacheStore) {
                 ActiveTabChatContent(
-                    throughput = rememberThroughputLabels(state.throughput, activeTab.agent),
-                    tab = activeTab,
-                    draft = requireNotNull(activeDraft),
-                    activeMessagesFlow = activeMessagesFlow,
-                    fallbackMessages = activeMessages,
-                    activeArtifactsFlow = activeArtifactsFlow,
-                    fallbackArtifacts = activeArtifacts,
-                    isLoading = activeTab.id in state.loadingTabIds,
-                    isConnected = state.connectionState == ConnectionState.CONNECTED,
-                    modelLabel = activeModelInfo,
-                    hasCustomModel = !activeTab.model.isNullOrBlank(),
-                    onOpenModelPicker =
-                        if (activeTab.agent != "shell") actions.onChangeModel else null,
+                    bindings =
+                        ActiveTabChatBindings(
+                            throughput =
+                                rememberThroughputLabels(state.throughput, activeTab.agent),
+                            tab = activeTab,
+                            draft = requireNotNull(activeDraft),
+                            activeMessagesFlow = activeMessagesFlow,
+                            fallbackMessages = activeMessages,
+                            activeArtifactsFlow = activeArtifactsFlow,
+                            fallbackArtifacts = activeArtifacts,
+                            isLoading = activeTab.id in state.loadingTabIds,
+                            isConnected = state.connectionState == ConnectionState.CONNECTED,
+                            modelLabel = activeModelInfo,
+                            hasCustomModel = !activeTab.model.isNullOrBlank(),
+                            onOpenModelPicker =
+                                if (activeTab.agent != "shell") actions.onChangeModel else null,
+                        ),
                     chatActions = chatActions,
                     attachments = composerAttachments,
                     skills = composerSkills,
@@ -1123,43 +1127,47 @@ private fun ActiveTabSummaryBanner(
     }
 }
 
+private data class ActiveTabChatBindings(
+    val throughput: Map<String, String>,
+    val tab: TabRecord,
+    val draft: TextFieldState,
+    val activeMessagesFlow: StateFlow<List<ChatMessage>>?,
+    val fallbackMessages: List<ChatMessage>,
+    val activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
+    val fallbackArtifacts: List<HtmlArtifact>,
+    val isLoading: Boolean,
+    val isConnected: Boolean,
+    val modelLabel: String?,
+    val hasCustomModel: Boolean,
+    val onOpenModelPicker: (() -> Unit)?,
+)
+
 @Composable
 private fun ActiveTabChatContent(
-    throughput: Map<String, String>,
-    tab: TabRecord,
-    draft: TextFieldState,
-    activeMessagesFlow: StateFlow<List<ChatMessage>>?,
-    fallbackMessages: List<ChatMessage>,
-    activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
-    fallbackArtifacts: List<HtmlArtifact>,
-    isLoading: Boolean,
-    isConnected: Boolean,
-    modelLabel: String?,
-    hasCustomModel: Boolean,
-    onOpenModelPicker: (() -> Unit)?,
+    bindings: ActiveTabChatBindings,
     chatActions: WorkspaceChatActions,
     modifier: Modifier = Modifier,
     attachments: ComposerAttachments? = null,
     skills: ComposerSkills? = null,
 ) {
     val messages =
-        if (activeMessagesFlow != null) {
-            activeMessagesFlow.collectAsStateWithLifecycle().value
+        if (bindings.activeMessagesFlow != null) {
+            bindings.activeMessagesFlow.collectAsStateWithLifecycle().value
         } else {
-            fallbackMessages
+            bindings.fallbackMessages
         }
     val artifacts =
-        if (activeArtifactsFlow != null) {
-            activeArtifactsFlow.collectAsStateWithLifecycle().value
+        if (bindings.activeArtifactsFlow != null) {
+            bindings.activeArtifactsFlow.collectAsStateWithLifecycle().value
         } else {
-            fallbackArtifacts
+            bindings.fallbackArtifacts
         }
     val workspaceChatActions =
-        remember(tab.agent, onOpenModelPicker, chatActions) {
+        remember(bindings.tab.agent, bindings.onOpenModelPicker, chatActions) {
             ChatWorkspaceActions(
-                onOpenModelPicker = onOpenModelPicker,
+                onOpenModelPicker = bindings.onOpenModelPicker,
                 onSendMessage = chatActions.onSendMessage,
-                onSendStdin = if (tab.agent == "shell") chatActions.onSendStdin else null,
+                onSendStdin = if (bindings.tab.agent == "shell") chatActions.onSendStdin else null,
                 onInterrupt = chatActions.onInterrupt,
                 onForceInterrupt = chatActions.onForceInterrupt,
                 onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
@@ -1171,17 +1179,17 @@ private fun ActiveTabChatContent(
             )
         }
     ChatWorkspace(
-        throughput = throughput,
-        tab = tab,
-        draft = draft,
+        throughput = bindings.throughput,
+        tab = bindings.tab,
+        draft = bindings.draft,
         messages = messages,
         artifacts = artifacts,
-        isLoading = isLoading,
-        isConnected = isConnected,
+        isLoading = bindings.isLoading,
+        isConnected = bindings.isConnected,
         modifier = modifier,
         actions = workspaceChatActions,
-        modelLabel = modelLabel,
-        hasCustomModel = hasCustomModel,
+        modelLabel = bindings.modelLabel,
+        hasCustomModel = bindings.hasCustomModel,
         attachments = attachments,
         skills = skills,
     )

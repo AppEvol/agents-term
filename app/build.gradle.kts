@@ -1,4 +1,3 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import java.security.MessageDigest
 import org.gradle.api.file.DirectoryProperty
@@ -9,8 +8,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.devtools.ksp)
-    alias(libs.plugins.secrets)
-    alias(libs.plugins.google.services)
 }
 
 /**
@@ -27,22 +24,27 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
         val manifestDir = parameters.daemonDir.get().asFile.canonicalFile
         if (!manifestDir.isDirectory) return ""
 
-        val entries = mutableListOf<Pair<List<String>, File>>()
-        for (relParts in STATIC_FILES) {
-            val file = File(manifestDir, relParts.joinToString(File.separator))
+        val inputsFile = File(manifestDir, BUILD_HASH_INPUTS_FILE)
+        require(inputsFile.isFile) { "Missing ${inputsFile.path}" }
+
+        val entries = mutableListOf(BUILD_HASH_INPUTS_FILE to inputsFile)
+        for (rawLine in inputsFile.readLines(Charsets.UTF_8)) {
+            val rel = rawLine.trim()
+            if (rel.isEmpty() || rel.startsWith("#")) continue
+            val file = File(manifestDir, rel.replace('/', File.separatorChar))
             if (file.isFile) {
-                entries += relParts to file
+                entries += rel to file
             }
         }
         val srcDir = File(manifestDir, "src")
         if (srcDir.isDirectory) {
-            collectFiles(srcDir, listOf("src"), entries)
+            collectFiles(srcDir, "src", entries)
         }
-        entries.sortWith { a, b -> compareRustPathComponents(a.first, b.first) }
+        entries.sortBy { it.first }
 
         val digest = MessageDigest.getInstance("SHA-256")
-        for ((relParts, file) in entries) {
-            digest.update(relParts.joinToString("/").toByteArray(Charsets.UTF_8))
+        for ((rel, file) in entries) {
+            digest.update(rel.toByteArray(Charsets.UTF_8))
             digest.update(0.toByte())
             digest.update(file.readBytes())
             digest.update(0.toByte())
@@ -51,66 +53,22 @@ abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashV
     }
 
     companion object {
-        private val STATIC_FILES =
-            listOf(
-                listOf("Cargo.toml"),
-                listOf("Cargo.lock"),
-                listOf("build.rs"),
-                listOf("..", "VERSION"),
-                listOf("..", "rust-toolchain.toml"),
-                listOf("..", "scripts", "ci", "build_rust_daemon.sh"),
-                listOf("..", "docs", "live-debugging.md"),
-                listOf("..", "docs", "agents_debugging_tips.md"),
-            )
+        private const val BUILD_HASH_INPUTS_FILE = "build-hash-inputs.txt"
 
         private fun collectFiles(
             dir: File,
-            prefix: List<String>,
-            out: MutableList<Pair<List<String>, File>>,
+            prefix: String,
+            out: MutableList<Pair<String, File>>,
         ) {
             val children = dir.listFiles()?.sortedBy { it.name }.orEmpty()
             for (child in children) {
-                val parts = prefix + child.name
+                val rel = "$prefix/${child.name}"
                 if (child.isDirectory) {
-                    collectFiles(child, parts, out)
+                    collectFiles(child, rel, out)
                 } else if (child.isFile) {
-                    out += parts to child
+                    out += rel to child
                 }
             }
-        }
-
-        private fun componentRank(part: String): Int =
-            when (part) {
-                "." -> 0
-                ".." -> 1
-                else -> 2
-            }
-
-        private fun compareUnsignedBytes(a: ByteArray, b: ByteArray): Int {
-            val len = minOf(a.size, b.size)
-            for (i in 0 until len) {
-                val cmp = (a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF)
-                if (cmp != 0) return cmp
-            }
-            return a.size - b.size
-        }
-
-        private fun compareRustPathComponents(a: List<String>, b: List<String>): Int {
-            val len = minOf(a.size, b.size)
-            for (i in 0 until len) {
-                val rankA = componentRank(a[i])
-                val rankB = componentRank(b[i])
-                if (rankA != rankB) return rankA - rankB
-                if (rankA == 2) {
-                    val byteCmp =
-                        compareUnsignedBytes(
-                            a[i].toByteArray(Charsets.UTF_8),
-                            b[i].toByteArray(Charsets.UTF_8),
-                        )
-                    if (byteCmp != 0) return byteCmp
-                }
-            }
-            return a.size - b.size
         }
     }
 }
@@ -400,27 +358,9 @@ android {
     }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-    propertiesFileName = ".env"
-    defaultPropertiesFileName = ".env.example"
-    ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
-
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
-
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
-    // implementation(platform(libs.firebase.bom))
-    // implementation(libs.accompanist.permissions)
     implementation(libs.androidx.activity.compose)
-    // implementation(libs.androidx.camera.camera2)
-    // implementation(libs.androidx.camera.core)
-    // implementation(libs.androidx.camera.lifecycle)
-    // implementation(libs.androidx.camera.view)
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.material3)
@@ -429,36 +369,15 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.exifinterface)
-    // implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(project(":core-markdown"))
-    // implementation(libs.androidx.navigation.compose)
-    // implementation(libs.androidx.room.ktx)
-    // implementation(libs.androidx.room.runtime)
-    // implementation(libs.coil.compose)
-    // implementation(libs.converter.moshi)
-    // implementation(libs.firebase.ai)
-    // Uncomment to use Firestore:
-    // implementation(libs.firebase.firestore)
-
-    // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-    // Sign-In via Credential Manager:
-    // implementation(libs.firebase.auth)
-    // implementation(libs.androidx.credentials)
-    // implementation(libs.androidx.credentials.play.services)
-    // implementation(libs.googleid)
-    // implementation(libs.firebase.appcheck.recaptcha)
-    // implementation(libs.firebase.appcheck.debug)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
-    // implementation(libs.logging.interceptor)
     implementation(libs.moshi.kotlin)
     implementation(libs.mwiede.jsch)
     implementation(libs.okhttp)
-    // implementation(libs.play.services.location)
-    // implementation(libs.retrofit)
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.core)
     testImplementation(libs.androidx.junit)
@@ -478,7 +397,6 @@ dependencies {
     androidTestImplementation(libs.slf4j.simple)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    // "ksp"(libs.androidx.room.compiler)
     "ksp"(libs.moshi.kotlin.codegen)
 }
 

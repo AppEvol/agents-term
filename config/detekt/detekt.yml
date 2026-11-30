@@ -39,13 +39,15 @@ complexity:
     ignoreAnnotated: ['Composable']
     excludes: ['**/test/**']
   LongParameterList:
-    ignoreAnnotated: ['Composable']
+    # Enforce on @Composable functions as well so screens group state/callbacks into holders.
+    functionThreshold: 10
+    constructorThreshold: 10
     ignoreDefaultParameters: true
   CyclomaticComplexMethod:
     ignoreAnnotated: ['Composable']
     ignoreSimpleWhenEntries: true
   TooManyFunctions:
-    thresholdInFiles: 40
+    thresholdInFiles: 20
     thresholdInClasses: 40
-    thresholdInObjects: 40
+    thresholdInObjects: 20
     ignorePrivate: true

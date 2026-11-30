@@ -3,17 +3,37 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+const BUILD_HASH_INPUTS_FILE: &str = "build-hash-inputs.txt";
+
+fn read_build_hash_inputs(manifest_dir: &Path) -> Vec<String> {
+    let list_path = manifest_dir.join(BUILD_HASH_INPUTS_FILE);
+    let raw = fs::read_to_string(&list_path)
+        .unwrap_or_else(|e| panic!("Failed to read {}: {e}", list_path.display()));
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+fn collect_files(dir: &Path, rel_prefix: &str, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    paths.sort();
-    for path in paths {
+    let mut children: Vec<(String, PathBuf)> = entries
+        .filter_map(|e| {
+            let entry = e.ok()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Some((name, entry.path()))
+        })
+        .collect();
+    children.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path) in children {
+        let rel = format!("{rel_prefix}/{name}");
         if path.is_dir() {
-            collect_files(&path, out);
+            collect_files(&path, &rel, out);
         } else if path.is_file() {
-            out.push(path);
+            out.push((rel, path));
         }
     }
 }
@@ -54,18 +74,16 @@ fn read_repo_major_minor(manifest_dir: &Path) -> String {
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=AGENTSTERM_DAEMON_BUILD_HASH");
-    println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=Cargo.lock");
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed=../VERSION");
-    println!("cargo:rerun-if-changed=../rust-toolchain.toml");
-    println!("cargo:rerun-if-changed=../scripts/ci/build_rust_daemon.sh");
-    println!("cargo:rerun-if-changed=../docs/live-debugging.md");
-    println!("cargo:rerun-if-changed=../docs/agents_debugging_tips.md");
-
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
+    let static_inputs = read_build_hash_inputs(&manifest_dir);
+
+    println!("cargo:rerun-if-env-changed=AGENTSTERM_DAEMON_BUILD_HASH");
+    println!("cargo:rerun-if-changed={BUILD_HASH_INPUTS_FILE}");
+    println!("cargo:rerun-if-changed=src");
+    for rel in &static_inputs {
+        println!("cargo:rerun-if-changed={rel}");
+    }
+
     let major_minor = read_repo_major_minor(&manifest_dir);
     println!("cargo:rustc-env=AGENTSTERM_VERSION={major_minor}.0");
 
@@ -77,32 +95,22 @@ fn main() {
         }
     }
 
-    let mut files = Vec::new();
-    for rel in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "build.rs",
-        "../VERSION",
-        "../rust-toolchain.toml",
-        "../scripts/ci/build_rust_daemon.sh",
-        "../docs/live-debugging.md",
-        "../docs/agents_debugging_tips.md",
-    ] {
+    let mut files = vec![(
+        BUILD_HASH_INPUTS_FILE.to_string(),
+        manifest_dir.join(BUILD_HASH_INPUTS_FILE),
+    )];
+    for rel in &static_inputs {
         let p = manifest_dir.join(rel);
         if p.is_file() {
-            files.push(p);
+            files.push((rel.clone(), p));
         }
     }
-    collect_files(&manifest_dir.join("src"), &mut files);
-    files.sort();
+    collect_files(&manifest_dir.join("src"), "src", &mut files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut hasher = Sha256::new();
-    for path in &files {
-        if let Ok(rel) = path.strip_prefix(&manifest_dir) {
-            hasher.update(rel.to_string_lossy().as_bytes());
-        } else if let Some(name) = path.file_name() {
-            hasher.update(name.to_string_lossy().as_bytes());
-        }
+    for (rel, path) in &files {
+        hasher.update(rel.as_bytes());
         hasher.update(b"\0");
         if let Ok(bytes) = fs::read(path) {
             hasher.update(&bytes);

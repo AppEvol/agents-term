@@ -14,6 +14,8 @@ import android.util.Base64
 import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.core.content.FileProvider
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -158,7 +160,7 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
     if (width <= 0 || height <= 0) return null
 
     return runCatching {
-        val rawBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val rawBitmap = createBitmap(width, height)
         val copied =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 withTimeoutOrNull(2_000L) {
@@ -198,9 +200,7 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
                         (rawBitmap.height.toFloat() * maxWidth / rawBitmap.width)
                             .toInt()
                             .coerceAtLeast(1)
-                    Bitmap.createScaledBitmap(rawBitmap, maxWidth, scaledHeight, true).also {
-                        rawBitmap.recycle()
-                    }
+                    rawBitmap.scale(maxWidth, scaledHeight).also { rawBitmap.recycle() }
                 } else {
                     rawBitmap
                 }

@@ -66,8 +66,8 @@ fun UnreadDot(modifier: Modifier = Modifier) {
 @Composable
 fun TabStatusDot(
     status: String,
-    dotSize: Dp = 8.dp,
     modifier: Modifier = Modifier,
+    dotSize: Dp = 8.dp,
     colors: SemanticColors = AppTheme.colors,
 ) {
     val color = statusColor(status, colors)
@@ -114,9 +114,9 @@ fun TabStatusDot(
 /** Three-dot wave animation showing live agent activity. */
 @Composable
 fun WorkingPulseDots(
+    modifier: Modifier = Modifier,
     color: Color = AppTheme.colors.info,
     dotSize: Dp = 5.dp,
-    modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "working_pulse_dots")
     val phase by

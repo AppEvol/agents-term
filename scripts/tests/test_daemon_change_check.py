@@ -355,6 +355,9 @@ class DaemonChangeCheckTest(unittest.TestCase):
 
         files = {
             "VERSION": "version=0.4\nofficial_release=0.4\n",
+            "daemon-rs/build-hash-inputs.txt": (REPO_ROOT / "daemon-rs" / "build-hash-inputs.txt").read_text(
+                encoding="utf-8"
+            ),
             "daemon-rs/Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
             "daemon-rs/Cargo.lock": "# lock\n",
             "daemon-rs/build.rs": "fn main() {}\n",
@@ -379,7 +382,13 @@ class DaemonChangeCheckTest(unittest.TestCase):
         baseline = compute()
         self.assertEqual(len(baseline), 40)
 
-        for rel in ("VERSION", "daemon-rs/build.rs", "rust-toolchain.toml", "scripts/ci/build_rust_daemon.sh"):
+        for rel in (
+            "VERSION",
+            "daemon-rs/build-hash-inputs.txt",
+            "daemon-rs/build.rs",
+            "rust-toolchain.toml",
+            "scripts/ci/build_rust_daemon.sh",
+        ):
             with self.subTest(changed=rel):
                 target = fixture_root / rel
                 original = target.read_text(encoding="utf-8")
@@ -388,6 +397,43 @@ class DaemonChangeCheckTest(unittest.TestCase):
                     self.assertNotEqual(compute(), baseline, f"changing {rel} must change daemon build hash")
                 finally:
                     target.write_text(original, encoding="utf-8")
+
+    def test_build_hash_uses_plain_utf8_relative_path_order(self) -> None:
+        import hashlib
+
+        hash_script = REPO_ROOT / "scripts" / "daemon-build-hash.py"
+        fixture_root = self.tmp / "utf8-order-fixture"
+        daemon_dir = fixture_root / "daemon-rs"
+        (daemon_dir / "src" / "a").mkdir(parents=True)
+
+        # In plain UTF-8 byte order, "src/a-b.rs" ('-' = 0x2D) sorts BEFORE "src/a/c.rs" ('/' = 0x2F),
+        # unlike Rust's Path::Component::Ord where component "a" sorts before "a-b.rs".
+        inputs_manifest = "../VERSION\nCargo.toml\n"
+        rel_contents = {
+            "../VERSION": "0.4\n",
+            "Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
+            "build-hash-inputs.txt": inputs_manifest,
+            "src/a-b.rs": "// hyphen\n",
+            "src/a/c.rs": "// nested\n",
+        }
+        for rel, content in rel_contents.items():
+            path = (daemon_dir / rel).resolve()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+        proc = subprocess.run(
+            ["python3", str(hash_script), str(daemon_dir)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        hasher = hashlib.sha256()
+        for rel in sorted(rel_contents.keys(), key=lambda s: s.encode("utf-8")):
+            hasher.update(rel.encode("utf-8"))
+            hasher.update(b"\0")
+            hasher.update(rel_contents[rel].encode("utf-8"))
+            hasher.update(b"\0")
+        self.assertEqual(proc.stdout.strip(), hasher.hexdigest()[:40])
 
     def test_docs_only_push_and_dispatch_still_run_android_build(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)

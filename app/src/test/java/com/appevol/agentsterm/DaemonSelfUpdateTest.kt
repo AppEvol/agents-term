@@ -26,8 +26,6 @@ import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
-import com.appevol.agentsterm.data.DebugDumpUploadState
-import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.EXPECTED_DAEMON_PROTOCOL_VERSION
 import com.appevol.agentsterm.data.HttpStatusException
 import com.appevol.agentsterm.data.ServerInfo
@@ -579,11 +577,6 @@ class DaemonSelfUpdateTest {
             AgentsTermTheme {
                 SettingsScreen(
                     workspaceState = workspaceState,
-                    debugSettings = DebugSharingSettings(),
-                    uploadState = DebugDumpUploadState(),
-                    eventCount = 0,
-                    hasLastCrash = false,
-                    recentEventsProvider = { emptyList() },
                     onBack = {},
                     onOpenVmConnection = {},
                     daemonUpdateActions =
@@ -591,12 +584,6 @@ class DaemonSelfUpdateTest {
                             onStartSelfUpdate = { manualUpdateClicks++ },
                             onRollbackDaemon = { rollbackCalls++ },
                         ),
-                    onUpdateDebugSettings = {},
-                    onUploadDumpToVm = { _, _ -> },
-                    onExportOfflineZip = { _, _ ->
-                        Result.failure(IllegalStateException("unused"))
-                    },
-                    onClearDebugBuffer = {},
                 )
             }
         }

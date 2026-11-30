@@ -20,8 +20,6 @@ import com.appevol.agentsterm.data.AgentsTermRepository
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonCompatibilityStatus
-import com.appevol.agentsterm.data.DebugDumpUploadState
-import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.EXPECTED_DAEMON_PROTOCOL_VERSION
 import com.appevol.agentsterm.data.HTTP_NOT_FOUND
 import com.appevol.agentsterm.data.HttpStatusException
@@ -289,20 +287,9 @@ class DaemonCompatibilityTest {
             AgentsTermTheme {
                 SettingsScreen(
                     workspaceState = workspaceState,
-                    debugSettings = DebugSharingSettings(),
-                    uploadState = DebugDumpUploadState(),
-                    eventCount = 0,
-                    hasLastCrash = false,
-                    recentEventsProvider = { emptyList() },
                     onBack = {},
                     onOpenVmConnection = {},
                     onUpdateDaemon = { updateClicks++ },
-                    onUpdateDebugSettings = {},
-                    onUploadDumpToVm = { _, _ -> },
-                    onExportOfflineZip = { _, _ ->
-                        Result.failure(IllegalStateException("unused"))
-                    },
-                    onClearDebugBuffer = {},
                 )
             }
         }
