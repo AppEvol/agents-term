@@ -139,6 +139,11 @@ pub fn debug_dumps_root() -> PathBuf {
     agents_term_home().join("debug-dumps")
 }
 
+/// Where `agentsterm-daemon trace start` saves traces when it is given no folder.
+pub fn traces_dir() -> PathBuf {
+    agents_term_home().join("traces")
+}
+
 pub fn tmp_dir() -> PathBuf {
     agents_term_home().join("tmp")
 }

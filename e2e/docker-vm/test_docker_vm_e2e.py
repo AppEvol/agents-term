@@ -69,6 +69,8 @@ DISTRO_PROFILES: Dict[str, DistroProfile] = {
 }
 
 SELECTED_TARGET = os.environ.get("E2E_VM_TARGET", "").strip()
+# Host folder that receives Perfetto traces of the daemons under test (set in CI).
+TRACE_DIR = os.environ.get("E2E_TRACE_DIR", "").strip()
 
 
 def free_port() -> int:
@@ -385,6 +387,7 @@ class BaseDockerVmTest(unittest.TestCase):
                 cls.docker_target,
                 "--pubkey",
                 str(cls.key_path) + ".pub",
+                *(["--trace-dir", TRACE_DIR] if TRACE_DIR else []),
             ],
             capture_output=True,
             text=True,
@@ -410,6 +413,12 @@ class BaseDockerVmTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         if cls.container_name:
+            if TRACE_DIR:
+                # The daemon writes its traces as vmuser with mode 0600; let the host read them.
+                subprocess.run(
+                    ["docker", "exec", "-u", "root", cls.container_name, "chmod", "-R", "a+rX", "/mnt/traces"],
+                    capture_output=True,
+                )
             subprocess.run(["docker", "rm", "-f", cls.container_name], capture_output=True)
         if cls.snapshot_dir and cls.snapshot_dir.exists():
             shutil.rmtree(cls.snapshot_dir, ignore_errors=True)

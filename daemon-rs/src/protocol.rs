@@ -2064,3 +2064,12 @@ mod contract_tests {
         assert_eq!(interrupt.skills.as_ref().map(Vec::len), Some(1));
     }
 }
+
+/// Body of `POST /api/debug/trace`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartTraceRequest {
+    /// Absolute folder for the trace file. Defaults to the daemon's `traces` folder.
+    #[serde(default)]
+    pub dir: Option<String>,
+}

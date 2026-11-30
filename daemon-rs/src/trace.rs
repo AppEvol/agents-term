@@ -1,11 +1,13 @@
 //! In-process tracing that produces a Perfetto trace (`.pftrace`, open it at
 //! <https://ui.perfetto.dev>).
 //!
-//! Tracing is off until a session starts (`POST /api/debug/trace`, or
-//! `agentsterm-daemon trace`). While it is off, every probe costs one atomic load. While it is
-//! on, probes append to a bounded in-memory buffer, and [`Session::finish`] encodes the buffer
-//! as Perfetto `TrackEvent` protobuf. Timestamps use `CLOCK_BOOTTIME`, Perfetto's default trace
-//! clock, so a daemon trace lines up with a system trace recorded on the same machine.
+//! Tracing is off until a recording starts: at startup with `serve --trace-dir <dir>`, or on a
+//! running daemon with `agentsterm-daemon trace start`. While it is off, every probe costs one
+//! atomic load. While it is on, probes append to a bounded in-memory buffer, and a writer
+//! thread appends the buffer to the trace file as Perfetto `TrackEvent` protobuf about once a
+//! second, so a daemon that is killed leaves a usable trace behind. Timestamps use
+//! `CLOCK_BOOTTIME`, Perfetto's default trace clock, so a daemon trace lines up with a system
+//! trace recorded on the same machine.
 //!
 //! Probes:
 //! - [`span`]: work that starts and ends on one thread without an `.await` in between. Drawn on
@@ -18,29 +20,38 @@
 //! is meant to be shared.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
+
+use serde_json::json;
 
 use crate::config::{is_wildcard_host, load_config_if_exists};
 use crate::http_client::http_request;
-use crate::server::{
-    TRACE_DROPPED_HEADER, TRACE_EVENTS_HEADER, TRACE_MAX_DURATION_MS, TRACE_ROUTE,
-};
+use crate::log::log_warn;
+use crate::server::TRACE_ROUTE;
 use crate::util::lock_or_recover;
 
-/// Events kept per session. New events are counted as dropped once the buffer is full.
-const MAX_EVENTS: usize = 250_000;
+/// Events held in memory between two writes. Further events are counted as dropped.
+const MAX_PENDING_EVENTS: usize = 250_000;
+/// The recording keeps running past this size, but stops adding events to the file.
+const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// How often the writer thread appends pending events to the file.
+const WRITE_INTERVAL: Duration = Duration::from_secs(1);
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static NEXT_SPAN_ID: AtomicU64 = AtomicU64::new(1);
-static BUFFER: Mutex<Buffer> = Mutex::new(Buffer::new());
+static STATE: Mutex<State> = Mutex::new(State::new());
 
-/// Serializes tests that start a session: there is one global buffer per process.
+/// Serializes tests that record: there is one global recording per process.
 #[cfg(test)]
-pub(crate) static TEST_SESSION_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static TEST_RECORDING_LOCK: Mutex<()> = Mutex::new(());
 
 enum ArgValue {
     Int(i64),
@@ -77,23 +88,34 @@ struct Event {
     payload: Payload,
 }
 
-struct Buffer {
-    /// Bumped by every session, so a span from an earlier session cannot end in a later one.
-    generation: u64,
-    active: bool,
-    events: Vec<Event>,
-    threads: BTreeMap<i32, String>,
-    dropped: u64,
+struct Recording {
+    path: PathBuf,
+    /// Dropping the sender tells the writer thread to write what is left and finish.
+    stop: mpsc::Sender<()>,
+    writer: JoinHandle<WriterTotals>,
 }
 
-impl Buffer {
+struct State {
+    /// Bumped by every recording, so a span from an earlier one cannot end in a later one.
+    generation: u64,
+    recording: Option<Recording>,
+    pending: Vec<Event>,
+    /// Names of the threads seen by this recording.
+    threads: BTreeMap<i32, String>,
+    dropped: u64,
+    /// The file reached [`MAX_FILE_BYTES`]; events are dropped from here on.
+    file_full: bool,
+}
+
+impl State {
     const fn new() -> Self {
         Self {
             generation: 0,
-            active: false,
-            events: Vec::new(),
+            recording: None,
+            pending: Vec::new(),
             threads: BTreeMap::new(),
             dropped: 0,
+            file_full: false,
         }
     }
 }
@@ -118,31 +140,31 @@ fn current_tid() -> i32 {
     TID.with(|tid| *tid)
 }
 
-/// Appends an event if a session is recording. `generation` limits the event to the session
-/// its span began in. Returns that session's generation when the event was accepted.
+/// Appends an event if a recording is running. `generation` limits the event to the recording
+/// its span began in. Returns that recording's generation when the event was accepted.
 fn record(generation: Option<u64>, payload: Payload) -> Option<u64> {
     let ts_ns = boottime_ns();
     let tid = current_tid();
-    let mut buf = lock_or_recover(&BUFFER);
-    if !buf.active || generation.is_some_and(|g| g != buf.generation) {
+    let mut state = lock_or_recover(&STATE);
+    if state.recording.is_none() || generation.is_some_and(|g| g != state.generation) {
         return None;
     }
-    if buf.events.len() >= MAX_EVENTS {
-        buf.dropped += 1;
+    if state.file_full || state.pending.len() >= MAX_PENDING_EVENTS {
+        state.dropped += 1;
         return None;
     }
-    buf.threads.entry(tid).or_insert_with(|| {
+    state.threads.entry(tid).or_insert_with(|| {
         std::thread::current()
             .name()
             .unwrap_or("thread")
             .to_string()
     });
-    buf.events.push(Event {
+    state.pending.push(Event {
         ts_ns,
         tid,
         payload,
     });
-    Some(buf.generation)
+    Some(state.generation)
 }
 
 enum SpanKind {
@@ -156,7 +178,7 @@ struct LiveSpan {
     args: Args,
 }
 
-/// A running span. It ends when dropped. Inert when no session was recording at its start.
+/// A running span. It ends when dropped. Inert when nothing was recording at its start.
 #[must_use = "a span ends when it is dropped"]
 pub struct Span(Option<LiveSpan>);
 
@@ -200,7 +222,7 @@ fn live_span(generation: Option<u64>, kind: SpanKind) -> Span {
     }))
 }
 
-/// Whether a session is recording. Check it before building a costly span name.
+/// Whether a recording is running. Check it before building a costly span name.
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
@@ -208,7 +230,7 @@ pub fn enabled() -> bool {
 /// Starts a span on the current thread's track. Do not hold it across an `.await`: the task may
 /// resume on another thread and the slice would end on the wrong track.
 pub fn span(name: &'static str) -> Span {
-    if !ENABLED.load(Ordering::Relaxed) {
+    if !enabled() {
         return Span(None);
     }
     live_span(record(None, Payload::Begin { name }), SpanKind::Thread)
@@ -216,7 +238,7 @@ pub fn span(name: &'static str) -> Span {
 
 /// Starts a span that may cross `.await` points and overlap others of its `category`.
 pub fn async_span(category: &'static str, name: impl Into<Cow<'static, str>>) -> Span {
-    if !ENABLED.load(Ordering::Relaxed) {
+    if !enabled() {
         return Span(None);
     }
     let id = NEXT_SPAN_ID.fetch_add(1, Ordering::Relaxed);
@@ -230,117 +252,228 @@ pub fn async_span(category: &'static str, name: impl Into<Cow<'static, str>>) ->
 
 /// Records the current value of a named counter.
 pub fn counter(name: &'static str, value: i64) {
-    if ENABLED.load(Ordering::Relaxed) {
+    if enabled() {
         record(None, Payload::Counter { name, value });
     }
 }
 
-/// A finished trace.
-pub struct Capture {
-    /// The serialized Perfetto trace.
-    pub bytes: Vec<u8>,
-    /// Events in the trace.
-    pub events: usize,
-    /// Events left out because the buffer was full.
+// --- Recording to a file ----------------------------------------------------------------------
+
+/// Why a recording could not start.
+#[derive(Debug)]
+pub enum StartError {
+    /// A recording is already running and writes to this file.
+    AlreadyRecording(PathBuf),
+    Io(String),
+}
+
+/// A finished recording.
+#[derive(Debug)]
+pub struct Summary {
+    pub path: PathBuf,
+    /// Events written to the file.
+    pub events: u64,
+    /// Events left out because the buffer or the file was full.
     pub dropped: u64,
+    /// Size of the file.
+    pub bytes: u64,
 }
 
-/// A recording session. Recording stops when it is finished or dropped.
-pub struct Session {
-    generation: u64,
+#[derive(Default)]
+struct WriterTotals {
+    events: u64,
+    bytes: u64,
 }
 
-impl Session {
-    /// Starts recording, or returns `None` when a session is already recording.
-    pub fn start() -> Option<Self> {
-        let mut buf = lock_or_recover(&BUFFER);
-        if buf.active {
-            return None;
-        }
-        buf.generation += 1;
-        buf.active = true;
-        buf.events.clear();
-        buf.threads.clear();
-        buf.dropped = 0;
-        ENABLED.store(true, Ordering::Relaxed);
-        Some(Self {
-            generation: buf.generation,
-        })
+/// Starts recording into a new file in `dir` (created if missing) and returns the file's path.
+pub fn start(dir: &Path) -> Result<PathBuf, StartError> {
+    let mut state = lock_or_recover(&STATE);
+    if let Some(recording) = &state.recording {
+        return Err(StartError::AlreadyRecording(recording.path.clone()));
     }
-
-    /// Stops recording and encodes what was recorded.
-    pub fn finish(self) -> Capture {
-        let (events, threads, dropped) = self.stop();
-        Capture {
-            bytes: encode(&events, &threads, std::process::id() as i32, rand::random()),
-            events: events.len(),
-            dropped,
+    let io_error = |what: &str, target: &Path, err: std::io::Error| {
+        StartError::Io(format!("Cannot {what} {}: {err}", target.display()))
+    };
+    fs::create_dir_all(dir).map_err(|e| io_error("create", dir, e))?;
+    let pid = std::process::id();
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ").to_string();
+    // Two recordings can start within the same millisecond; the second gets a numbered name.
+    let mut attempt = 1;
+    let (path, file) = loop {
+        let suffix = if attempt == 1 {
+            String::new()
+        } else {
+            format!("-{attempt}")
+        };
+        let path = dir.join(format!("agentsterm-daemon-{stamp}-{pid}{suffix}.pftrace"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(file) => break (path, file),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(err) => return Err(io_error("create", &path, err)),
         }
-    }
+    };
 
-    fn stop(&self) -> (Vec<Event>, BTreeMap<i32, String>, u64) {
-        let mut buf = lock_or_recover(&BUFFER);
-        if !buf.active || buf.generation != self.generation {
-            return (Vec::new(), BTreeMap::new(), 0);
-        }
+    state.generation += 1;
+    state.pending.clear();
+    state.threads.clear();
+    state.dropped = 0;
+    state.file_full = false;
+    let generation = state.generation;
+    let (stop, stopped) = mpsc::channel::<()>();
+    let encoder = Encoder::new(pid as i32, rand::random());
+    let writer = std::thread::Builder::new()
+        .name("trace-writer".to_string())
+        .spawn(move || run_writer(file, encoder, generation, &stopped))
+        .map_err(|e| StartError::Io(format!("Cannot start the trace writer thread: {e}")))?;
+    state.recording = Some(Recording {
+        path: path.clone(),
+        stop,
+        writer,
+    });
+    ENABLED.store(true, Ordering::Relaxed);
+    Ok(path)
+}
+
+/// Stops the recording, writes what is left, and reports what was recorded. `None` when
+/// nothing was recording.
+pub fn stop() -> Option<Summary> {
+    let (recording, dropped) = {
+        let mut state = lock_or_recover(&STATE);
+        let recording = state.recording.take()?;
         ENABLED.store(false, Ordering::Relaxed);
-        buf.active = false;
-        (
-            std::mem::take(&mut buf.events),
-            std::mem::take(&mut buf.threads),
-            buf.dropped,
-        )
+        (recording, state.dropped)
+    };
+    drop(recording.stop);
+    let totals = recording.writer.join().unwrap_or_default();
+    Some(Summary {
+        path: recording.path,
+        events: totals.events,
+        dropped,
+        bytes: totals.bytes,
+    })
+}
+
+/// Identifies the running recording, so a helper task can end when its recording does.
+pub fn recording_id() -> Option<u64> {
+    let state = lock_or_recover(&STATE);
+    state.recording.as_ref().map(|_| state.generation)
+}
+
+fn run_writer(
+    mut file: File,
+    mut encoder: Encoder,
+    generation: u64,
+    stopped: &mpsc::Receiver<()>,
+) -> WriterTotals {
+    let mut totals = WriterTotals::default();
+    let mut out = Vec::new();
+    // The first write happens at once, so that even a daemon killed right after startup
+    // leaves a valid trace.
+    let mut wait = Duration::ZERO;
+    loop {
+        // A timeout is the regular tick; anything else means the recording was stopped.
+        let last = !matches!(
+            stopped.recv_timeout(wait),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        wait = WRITE_INTERVAL;
+        let (events, threads) = {
+            let mut state = lock_or_recover(&STATE);
+            if state.generation != generation {
+                return totals;
+            }
+            (std::mem::take(&mut state.pending), state.threads.clone())
+        };
+        out.clear();
+        encoder.encode(&events, &threads, &mut out);
+        if let Err(err) = file.write_all(&out).and_then(|()| file.flush()) {
+            log_warn(&format!("Trace recording stopped writing: {err}"));
+            mark_file_full(generation);
+            return totals;
+        }
+        totals.events += events.len() as u64;
+        totals.bytes += out.len() as u64;
+        if totals.bytes >= MAX_FILE_BYTES {
+            mark_file_full(generation);
+        }
+        if last {
+            return totals;
+        }
     }
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.stop();
+fn mark_file_full(generation: u64) {
+    let mut state = lock_or_recover(&STATE);
+    if state.generation == generation {
+        state.file_full = true;
     }
 }
 
 // --- `agentsterm-daemon trace` ----------------------------------------------------------------
 
 const TRACE_CLI_USAGE: &str =
-    "usage: agentsterm-daemon trace [--duration SECONDS] [-o FILE] [--host HOST] [--port PORT]\n\
+    "usage: agentsterm-daemon trace start [--dir DIR] [--host HOST] [--port PORT]\n\
+       agentsterm-daemon trace stop [--host HOST] [--port PORT]\n\
 \n\
-Records a Perfetto trace of the running daemon and saves it to FILE.\n\
-Open the file at https://ui.perfetto.dev.\n\
+Records a Perfetto trace of the running daemon. Open the file at https://ui.perfetto.dev.\n\
+To trace a daemon from its startup, run it with 'serve --trace-dir DIR' instead.\n\
 \n\
-  --duration SECONDS  how long to record (default 10, at most 300)\n\
-  -o, --output FILE   where to save the trace (default ./agentsterm-daemon-<time>.pftrace)\n\
-  --host HOST         daemon address (default: the configured host)\n\
-  --port PORT         daemon port (default: the configured port)\n";
+  start        start recording; prints the path of the trace file\n\
+  stop         stop recording; prints the path of the finished trace file\n\
+  --dir DIR    folder for the trace file (default: ~/.agents-term/traces)\n\
+  --host HOST  daemon address (default: the configured host)\n\
+  --port PORT  daemon port (default: the configured port)\n";
 
-/// Extra time allowed for the daemon to encode and send the trace after recording ends.
-const TRACE_CLI_GRACE: Duration = Duration::from_secs(30);
+#[derive(Debug, PartialEq)]
+enum TraceAction {
+    Start,
+    Stop,
+}
 
+#[derive(Debug, PartialEq)]
 struct TraceCliArgs {
-    duration_s: u64,
-    output: Option<PathBuf>,
+    action: TraceAction,
+    dir: Option<PathBuf>,
     host: Option<String>,
     port: Option<u16>,
 }
 
 /// Parses the `trace` arguments. `Ok(None)` means help was asked for.
 fn parse_trace_cli_args(args: &[String]) -> Result<Option<TraceCliArgs>, String> {
-    let max_s = TRACE_MAX_DURATION_MS / 1000;
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        return Ok(None);
+    }
+    let action = match args.first().map(String::as_str) {
+        Some("start") => TraceAction::Start,
+        Some("stop") => TraceAction::Stop,
+        Some(other) => return Err(format!("Unknown trace command: {other}")),
+        None => return Err("trace needs a command: start or stop".to_string()),
+    };
     let mut parsed = TraceCliArgs {
-        duration_s: 10,
-        output: None,
+        action,
+        dir: None,
         host: None,
         port: None,
     };
-    let mut iter = args.iter();
+    let mut iter = args[1..].iter();
     while let Some(arg) = iter.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
             _ => (arg.as_str(), None),
         };
-        if flag == "-h" || flag == "--help" {
-            return Ok(None);
-        }
-        if !matches!(flag, "--duration" | "-o" | "--output" | "--host" | "--port") {
+        let known = match flag {
+            "--host" | "--port" => true,
+            "--dir" => parsed.action == TraceAction::Start,
+            _ => false,
+        };
+        if !known {
             return Err(format!("Unknown argument for trace: {arg}"));
         }
         let value = inline
@@ -348,15 +481,6 @@ fn parse_trace_cli_args(args: &[String]) -> Result<Option<TraceCliArgs>, String>
             .filter(|v| !v.is_empty())
             .ok_or_else(|| format!("{flag} requires a value"))?;
         match flag {
-            "--duration" => {
-                parsed.duration_s = value
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|s| (1..=max_s).contains(s))
-                    .ok_or_else(|| {
-                        format!("--duration must be a whole number of seconds from 1 to {max_s}")
-                    })?;
-            }
             "--port" => {
                 parsed.port = Some(
                     value
@@ -367,7 +491,7 @@ fn parse_trace_cli_args(args: &[String]) -> Result<Option<TraceCliArgs>, String>
                 );
             }
             "--host" => parsed.host = Some(value),
-            _ => parsed.output = Some(PathBuf::from(value)),
+            _ => parsed.dir = Some(PathBuf::from(value)),
         }
     }
     Ok(Some(parsed))
@@ -396,25 +520,29 @@ pub fn run_trace_cli(args: &[String], default_port: u16) -> i32 {
         .filter(|h| !is_wildcard_host(h))
         .unwrap_or_else(|| "127.0.0.1".to_string());
     let port = parsed.port.or(cfg.port).unwrap_or(default_port);
-    let output = parsed.output.unwrap_or_else(|| {
-        PathBuf::from(format!(
-            "agentsterm-daemon-{}.pftrace",
-            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
-        ))
-    });
 
-    eprintln!(
-        "Recording the daemon at {host}:{port} for {} s...",
-        parsed.duration_s
-    );
+    // The daemon writes the file, so it needs a path that does not depend on this
+    // command's working directory.
+    let dir = match parsed.dir.as_deref().map(std::path::absolute) {
+        None => None,
+        Some(Ok(dir)) => Some(dir),
+        Some(Err(err)) => {
+            eprintln!("ERROR: Invalid --dir: {err}");
+            return 2;
+        }
+    };
+    let (method, body) = match parsed.action {
+        TraceAction::Start => ("POST", Some(json!({ "dir": dir }).to_string())),
+        TraceAction::Stop => ("DELETE", None),
+    };
     let response = match http_request(
-        "POST",
+        method,
         &host,
         port,
-        &format!("{TRACE_ROUTE}?durationMs={}", parsed.duration_s * 1000),
+        TRACE_ROUTE,
         Some(&cfg.token),
-        None,
-        Duration::from_secs(parsed.duration_s) + TRACE_CLI_GRACE,
+        body.as_deref().map(str::as_bytes),
+        Duration::from_secs(30),
     ) {
         Ok(response) => response,
         Err(err) => {
@@ -422,38 +550,36 @@ pub fn run_trace_cli(args: &[String], default_port: u16) -> i32 {
             return 1;
         }
     };
+    let reply = response.json().unwrap_or_default();
+    let text = |key: &str| reply.get(key).and_then(|v| v.as_str()).unwrap_or_default();
     if response.status != 200 {
-        let message = response
-            .json()
-            .ok()
-            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
-            .unwrap_or_else(|| "unexpected response".to_string());
-        eprintln!("ERROR: The daemon answered {}: {message}", response.status);
-        return 1;
-    }
-    if let Err(err) = std::fs::write(&output, &response.body) {
-        eprintln!("ERROR: Cannot write {}: {err}", output.display());
-        return 1;
-    }
-    let header = |name: &str| {
-        response
-            .headers
-            .get(name)
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    eprintln!(
-        "Saved {} events ({} bytes). Open the file at https://ui.perfetto.dev",
-        header(TRACE_EVENTS_HEADER),
-        response.body.len()
-    );
-    let dropped = header(TRACE_DROPPED_HEADER);
-    if dropped > 0 {
         eprintln!(
-            "WARNING: {dropped} events were left out because the trace buffer filled up; record a shorter trace."
+            "ERROR: The daemon answered {}: {}",
+            response.status,
+            text("error")
         );
+        return 1;
     }
-    println!("{}", output.display());
+    let number = |key: &str| reply.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
+    match parsed.action {
+        TraceAction::Start => {
+            eprintln!("Recording. Run 'agentsterm-daemon trace stop' to finish.");
+        }
+        TraceAction::Stop => {
+            eprintln!(
+                "Saved {} events ({} bytes). Open the file at https://ui.perfetto.dev",
+                number("events"),
+                number("bytes")
+            );
+            let dropped = number("dropped");
+            if dropped > 0 {
+                eprintln!(
+                    "WARNING: {dropped} events were left out because the trace buffer or file filled up."
+                );
+            }
+        }
+    }
+    println!("{}", text("path"));
     0
 }
 
@@ -530,29 +656,69 @@ fn track_uuid(pid: i32, kind: &str, key: &str) -> u64 {
     hash
 }
 
+/// Encodes events as they arrive. It remembers which tracks it has described and which async
+/// lanes are busy, so each call appends to the same trace.
 struct Encoder {
-    out: Vec<u8>,
+    pid: i32,
     sequence_id: u32,
+    process_track: u64,
+    /// Tracks whose descriptor has been written.
+    described: HashSet<u64>,
+    /// Per category, whether each lane holds a running span. Spans sharing a lane never
+    /// overlap. Perfetto draws one track per lane and shows tracks of one name together.
+    lanes: HashMap<&'static str, Vec<bool>>,
+    /// Running async spans: ID -> (category, lane, track).
+    open_async: HashMap<u64, (&'static str, usize, u64)>,
 }
 
 impl Encoder {
-    fn packet(&mut self, timestamp: Option<u64>, field: u32, message: &[u8]) {
+    fn new(pid: i32, sequence_seed: u32) -> Self {
+        Self {
+            pid,
+            // Zero is not a valid sequence ID.
+            sequence_id: sequence_seed | 1,
+            process_track: track_uuid(pid, "process", ""),
+            described: HashSet::new(),
+            lanes: HashMap::new(),
+            open_async: HashMap::new(),
+        }
+    }
+
+    fn packet(&self, out: &mut Vec<u8>, timestamp: Option<u64>, field: u32, message: &[u8]) {
         let mut packet = Vec::with_capacity(message.len() + 24);
         if let Some(ts) = timestamp {
             put_uint(&mut packet, PACKET_TIMESTAMP, ts);
         }
         put_uint(&mut packet, PACKET_SEQUENCE_ID, u64::from(self.sequence_id));
         put_bytes(&mut packet, field, message);
-        put_bytes(&mut self.out, TRACE_PACKET, &packet);
+        put_bytes(out, TRACE_PACKET, &packet);
     }
 
-    fn descriptor(&mut self, message: &[u8]) {
-        self.packet(None, PACKET_TRACK_DESCRIPTOR, message);
+    /// Writes the descriptor of `track` the first time the track is used.
+    fn describe(&mut self, out: &mut Vec<u8>, track: u64, fill: impl FnOnce(&mut Vec<u8>)) {
+        if self.described.insert(track) {
+            let mut descriptor = Vec::new();
+            put_uint(&mut descriptor, DESCRIPTOR_UUID, track);
+            fill(&mut descriptor);
+            self.packet(out, None, PACKET_TRACK_DESCRIPTOR, &descriptor);
+        }
+    }
+
+    fn describe_child(&mut self, out: &mut Vec<u8>, track: u64, name: &str, counter: bool) {
+        let parent = self.process_track;
+        self.describe(out, track, |descriptor| {
+            put_uint(descriptor, DESCRIPTOR_PARENT_UUID, parent);
+            put_bytes(descriptor, DESCRIPTOR_NAME, name.as_bytes());
+            if counter {
+                put_bytes(descriptor, DESCRIPTOR_COUNTER, &[]);
+            }
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
     fn event(
-        &mut self,
+        &self,
+        out: &mut Vec<u8>,
         ts_ns: u64,
         kind: u64,
         track: u64,
@@ -579,169 +745,101 @@ impl Encoder {
             match value {
                 ArgValue::Int(v) => put_uint(&mut annotation, ANNOTATION_INT_VALUE, *v as u64),
                 ArgValue::Str(v) => {
-                    put_bytes(&mut annotation, ANNOTATION_STRING_VALUE, v.as_bytes())
+                    put_bytes(&mut annotation, ANNOTATION_STRING_VALUE, v.as_bytes());
                 }
             }
             put_bytes(&mut event, EVENT_DEBUG_ANNOTATIONS, &annotation);
         }
-        self.packet(Some(ts_ns), PACKET_TRACK_EVENT, &event);
+        self.packet(out, Some(ts_ns), PACKET_TRACK_EVENT, &event);
     }
-}
 
-/// Gives every async span of a category a lane, so that spans sharing a lane never overlap.
-/// Perfetto draws one track per lane, and tracks of one name are shown together.
-fn assign_lanes(events: &[Event]) -> HashMap<u64, usize> {
-    let mut ends: HashMap<u64, u64> = HashMap::new();
-    for event in events {
-        if let Payload::AsyncEnd { id, .. } = &event.payload {
-            ends.insert(*id, event.ts_ns);
-        }
+    fn thread_track(
+        &mut self,
+        out: &mut Vec<u8>,
+        tid: i32,
+        threads: &BTreeMap<i32, String>,
+    ) -> u64 {
+        let pid = self.pid;
+        let track = track_uuid(pid, "thread", &tid.to_string());
+        self.describe(out, track, |descriptor| {
+            let mut thread = Vec::new();
+            put_uint(&mut thread, THREAD_PID, pid as u64);
+            put_uint(&mut thread, THREAD_TID, tid as u64);
+            let name = threads.get(&tid).map_or("thread", String::as_str);
+            put_bytes(&mut thread, THREAD_NAME, name.as_bytes());
+            put_bytes(descriptor, DESCRIPTOR_THREAD, &thread);
+        });
+        track
     }
-    let mut by_category: BTreeMap<&str, Vec<(u64, u64, u64)>> = BTreeMap::new();
-    for event in events {
-        if let Payload::AsyncBegin { id, category, .. } = &event.payload {
-            // A span still running when the session stopped never frees its lane.
-            let end = ends.get(id).copied().unwrap_or(u64::MAX);
-            by_category
-                .entry(category)
-                .or_default()
-                .push((event.ts_ns, end, *id));
-        }
-    }
-    let mut lanes = HashMap::new();
-    for spans in by_category.values_mut() {
-        spans.sort_unstable();
-        let mut lane_free_at: Vec<u64> = Vec::new();
-        for &(begin, end, id) in spans.iter() {
-            let lane = match lane_free_at.iter().position(|&free_at| free_at <= begin) {
-                Some(lane) => lane,
-                None => {
-                    lane_free_at.push(0);
-                    lane_free_at.len() - 1
+
+    /// Appends `events` to `out`. `threads` names the threads the events ran on.
+    fn encode(&mut self, events: &[Event], threads: &BTreeMap<i32, String>, out: &mut Vec<u8>) {
+        let (pid, process_track) = (self.pid, self.process_track);
+        self.describe(out, process_track, |descriptor| {
+            let mut process = Vec::new();
+            put_uint(&mut process, PROCESS_PID, pid as u64);
+            put_bytes(&mut process, PROCESS_NAME, PROCESS_NAME_VALUE.as_bytes());
+            put_bytes(descriptor, DESCRIPTOR_PROCESS, &process);
+        });
+
+        for event in events {
+            let ts = event.ts_ns;
+            match &event.payload {
+                Payload::Begin { name } => {
+                    let track = self.thread_track(out, event.tid, threads);
+                    self.event(
+                        out,
+                        ts,
+                        TYPE_SLICE_BEGIN,
+                        track,
+                        None,
+                        Some(name),
+                        None,
+                        &[],
+                    );
                 }
-            };
-            lane_free_at[lane] = end;
-            lanes.insert(id, lane);
-        }
-    }
-    lanes
-}
-
-fn encode(
-    events: &[Event],
-    threads: &BTreeMap<i32, String>,
-    pid: i32,
-    sequence_seed: u32,
-) -> Vec<u8> {
-    let mut enc = Encoder {
-        out: Vec::with_capacity(events.len() * 48 + 1024),
-        // Zero is not a valid sequence ID.
-        sequence_id: sequence_seed | 1,
-    };
-
-    let process_track = track_uuid(pid, "process", "");
-    let mut process = Vec::new();
-    put_uint(&mut process, PROCESS_PID, pid as u64);
-    put_bytes(&mut process, PROCESS_NAME, PROCESS_NAME_VALUE.as_bytes());
-    let mut descriptor = Vec::new();
-    put_uint(&mut descriptor, DESCRIPTOR_UUID, process_track);
-    put_bytes(&mut descriptor, DESCRIPTOR_PROCESS, &process);
-    enc.descriptor(&descriptor);
-
-    for (tid, name) in threads {
-        let mut thread = Vec::new();
-        put_uint(&mut thread, THREAD_PID, pid as u64);
-        put_uint(&mut thread, THREAD_TID, *tid as u64);
-        put_bytes(&mut thread, THREAD_NAME, name.as_bytes());
-        let mut descriptor = Vec::new();
-        put_uint(
-            &mut descriptor,
-            DESCRIPTOR_UUID,
-            track_uuid(pid, "thread", &tid.to_string()),
-        );
-        put_bytes(&mut descriptor, DESCRIPTOR_THREAD, &thread);
-        enc.descriptor(&descriptor);
-    }
-
-    let lanes = assign_lanes(events);
-    // Async span ID -> the track its begin event went to, for the matching end event.
-    let mut async_tracks: HashMap<u64, u64> = HashMap::new();
-    let mut described: std::collections::HashSet<u64> = std::collections::HashSet::new();
-
-    for event in events {
-        let thread_track = track_uuid(pid, "thread", &event.tid.to_string());
-        match &event.payload {
-            Payload::Begin { name } => {
-                enc.event(
-                    event.ts_ns,
-                    TYPE_SLICE_BEGIN,
-                    thread_track,
-                    None,
-                    Some(name),
-                    None,
-                    &[],
-                );
-            }
-            Payload::End { args } => {
-                enc.event(
-                    event.ts_ns,
-                    TYPE_SLICE_END,
-                    thread_track,
-                    None,
-                    None,
-                    None,
-                    args,
-                );
-            }
-            Payload::AsyncBegin { id, category, name } => {
-                let lane = lanes.get(id).copied().unwrap_or(0);
-                let track = track_uuid(pid, "async", &format!("{category}:{lane}"));
-                if described.insert(track) {
-                    let mut descriptor = Vec::new();
-                    put_uint(&mut descriptor, DESCRIPTOR_UUID, track);
-                    put_uint(&mut descriptor, DESCRIPTOR_PARENT_UUID, process_track);
-                    put_bytes(&mut descriptor, DESCRIPTOR_NAME, category.as_bytes());
-                    enc.descriptor(&descriptor);
+                Payload::End { args } => {
+                    let track = self.thread_track(out, event.tid, threads);
+                    self.event(out, ts, TYPE_SLICE_END, track, None, None, None, args);
                 }
-                async_tracks.insert(*id, track);
-                enc.event(
-                    event.ts_ns,
-                    TYPE_SLICE_BEGIN,
-                    track,
-                    Some(category),
-                    Some(name),
-                    None,
-                    &[],
-                );
-            }
-            Payload::AsyncEnd { id, args } => {
-                if let Some(track) = async_tracks.get(id) {
-                    enc.event(event.ts_ns, TYPE_SLICE_END, *track, None, None, None, args);
+                Payload::AsyncBegin { id, category, name } => {
+                    let lanes = self.lanes.entry(category).or_default();
+                    let lane = lanes.iter().position(|busy| !busy).unwrap_or_else(|| {
+                        lanes.push(false);
+                        lanes.len() - 1
+                    });
+                    lanes[lane] = true;
+                    let track = track_uuid(pid, "async", &format!("{category}:{lane}"));
+                    self.open_async.insert(*id, (category, lane, track));
+                    self.describe_child(out, track, category, false);
+                    self.event(
+                        out,
+                        ts,
+                        TYPE_SLICE_BEGIN,
+                        track,
+                        Some(category),
+                        Some(name),
+                        None,
+                        &[],
+                    );
                 }
-            }
-            Payload::Counter { name, value } => {
-                let track = track_uuid(pid, "counter", name);
-                if described.insert(track) {
-                    let mut descriptor = Vec::new();
-                    put_uint(&mut descriptor, DESCRIPTOR_UUID, track);
-                    put_uint(&mut descriptor, DESCRIPTOR_PARENT_UUID, process_track);
-                    put_bytes(&mut descriptor, DESCRIPTOR_NAME, name.as_bytes());
-                    put_bytes(&mut descriptor, DESCRIPTOR_COUNTER, &[]);
-                    enc.descriptor(&descriptor);
+                Payload::AsyncEnd { id, args } => {
+                    // The end of a span that began before the recording has no begin to match.
+                    if let Some((category, lane, track)) = self.open_async.remove(id) {
+                        if let Some(lanes) = self.lanes.get_mut(category) {
+                            lanes[lane] = false;
+                        }
+                        self.event(out, ts, TYPE_SLICE_END, track, None, None, None, args);
+                    }
                 }
-                enc.event(
-                    event.ts_ns,
-                    TYPE_COUNTER,
-                    track,
-                    None,
-                    None,
-                    Some(*value),
-                    &[],
-                );
+                Payload::Counter { name, value } => {
+                    let track = track_uuid(pid, "counter", name);
+                    self.describe_child(out, track, name, true);
+                    self.event(out, ts, TYPE_COUNTER, track, None, None, Some(*value), &[]);
+                }
             }
         }
     }
-    enc.out
 }
 
 /// A minimal protobuf reader for asserting on encoded traces in tests.
@@ -880,7 +978,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::decode;
+    use super::testing::{decode, Decoded};
     use super::*;
 
     fn event(ts_ns: u64, tid: i32, payload: Payload) -> Event {
@@ -914,6 +1012,23 @@ mod tests {
         )
     }
 
+    fn encode_batches(batches: &[&[Event]], threads: &BTreeMap<i32, String>) -> Decoded {
+        let mut encoder = Encoder::new(42, 0);
+        let mut out = Vec::new();
+        for batch in batches {
+            encoder.encode(batch, threads, &mut out);
+        }
+        decode(&out)
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "agentsterm-trace-{name}-{}-{}",
+            std::process::id(),
+            crate::util::rand_hex(6)
+        ))
+    }
+
     #[test]
     fn encodes_thread_slices_counters_and_arguments() {
         let events = vec![
@@ -938,7 +1053,7 @@ mod tests {
             ),
         ];
         let threads = BTreeMap::from([(7, "tokio-runtime-worker".to_string())]);
-        let decoded = decode(&encode(&events, &threads, 42, 0));
+        let decoded = encode_batches(&[&events], &threads);
 
         let track_named = |name: &str| {
             decoded
@@ -971,28 +1086,33 @@ mod tests {
     }
 
     #[test]
-    fn overlapping_async_spans_get_separate_lanes_and_reuse_free_ones() {
-        // 1 and 2 overlap; 3 starts after 1 ended, so it reuses the first lane; 4 never ends.
-        let events = vec![
-            async_begin(10, 1, "GET /a"),
-            async_begin(20, 2, "GET /b"),
-            async_end(30, 1),
-            async_begin(35, 3, "GET /c"),
+    fn async_lanes_and_track_descriptors_carry_over_between_writes() {
+        // 1 and 2 overlap; 3 starts after 1 ended, so it reuses the first lane. The events
+        // arrive in three writes, as they do when a recording runs for several seconds.
+        let first = [async_begin(10, 1, "GET /a"), async_begin(20, 2, "GET /b")];
+        let second = [async_end(30, 1), async_begin(35, 3, "GET /c")];
+        let third = [
             async_end(40, 2),
             async_end(50, 3),
+            // Both lanes are free again, so 4 takes the first one. It never ends.
             async_begin(60, 4, "GET /d"),
-            // The end of a span that began before the session started is left out.
+            // The end of a span that began before the recording is left out.
             async_end(70, 99),
         ];
-        let decoded = decode(&encode(&events, &BTreeMap::new(), 42, 0));
+        let decoded = encode_batches(&[&first, &second, &third], &BTreeMap::new());
 
-        let http_tracks: Vec<u64> = decoded
+        let http_tracks = decoded
             .tracks
             .iter()
             .filter(|(_, name, _)| name == "http")
-            .map(|(uuid, _, _)| *uuid)
-            .collect();
-        assert_eq!(http_tracks.len(), 2, "two lanes cover the overlap");
+            .count();
+        assert_eq!(http_tracks, 2, "two lanes, each described once");
+        let processes = decoded
+            .tracks
+            .iter()
+            .filter(|(_, name, _)| name == "agentsterm-daemon")
+            .count();
+        assert_eq!(processes, 1, "the process is described once");
 
         let track_of = |name: &str| {
             decoded
@@ -1004,7 +1124,6 @@ mod tests {
         };
         assert_ne!(track_of("GET /a"), track_of("GET /b"));
         assert_eq!(track_of("GET /a"), track_of("GET /c"));
-        // Both lanes are free again when 4 starts, so it takes the first one.
         assert_eq!(track_of("GET /a"), track_of("GET /d"));
 
         let ends: Vec<(u64, u64)> = decoded
@@ -1024,13 +1143,20 @@ mod tests {
     }
 
     #[test]
-    fn session_records_only_while_active_and_one_at_a_time() {
-        let _guard = lock_or_recover(&TEST_SESSION_LOCK);
+    fn recording_writes_a_file_while_running_and_only_one_runs_at_a_time() {
+        let _guard = lock_or_recover(&TEST_RECORDING_LOCK);
+        let dir = temp_dir("recording");
 
         // Other tests in this process may trace too, so look only at this test's names.
-        let stale = span("trace_test.before_session");
-        let session = Session::start().expect("no session is running");
-        assert!(Session::start().is_none(), "a second session is refused");
+        let stale = span("trace_test.before_recording");
+        assert!(recording_id().is_none());
+        let path = start(&dir).expect("nothing is recording");
+        assert_eq!(path.parent(), Some(dir.as_path()));
+        assert!(matches!(
+            start(&dir),
+            Err(StartError::AlreadyRecording(running)) if running == path
+        ));
+        assert!(recording_id().is_some());
         drop(stale);
         {
             let mut s = span("trace_test.sync");
@@ -1039,14 +1165,37 @@ mod tests {
             a.arg_str("status", "ok");
             counter("trace_test.counter", 7);
         }
-        let unfinished = span("trace_test.unfinished");
-        let capture = session.finish();
-        drop(unfinished);
-        counter("trace_test.after_session", 1);
 
-        assert_eq!(capture.dropped, 0);
-        assert!(capture.events >= 6);
-        let decoded = decode(&capture.bytes);
+        // The file fills up while the recording runs, so a killed daemon leaves a trace.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let so_far = decode(&fs::read(&path).unwrap());
+            if so_far
+                .events
+                .iter()
+                .any(|e| e.name.as_deref() == Some("trace_test.sync"))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "nothing was written while recording"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let unfinished = span("trace_test.unfinished");
+        let summary = stop().expect("a recording was running");
+        assert!(stop().is_none());
+        drop(unfinished);
+        counter("trace_test.after_recording", 1);
+
+        assert_eq!(summary.path, path);
+        assert_eq!(summary.dropped, 0);
+        assert!(summary.events >= 6);
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(summary.bytes, bytes.len() as u64);
+        let decoded = decode(&bytes);
         let named = |name: &str| {
             decoded
                 .events
@@ -1054,7 +1203,7 @@ mod tests {
                 .filter(|e| e.name.as_deref() == Some(name))
                 .count()
         };
-        assert_eq!(named("trace_test.before_session"), 0);
+        assert_eq!(named("trace_test.before_recording"), 0);
         assert_eq!(named("trace_test.sync"), 1);
         assert_eq!(named("trace_test.async"), 1);
         assert_eq!(named("trace_test.unfinished"), 1);
@@ -1073,20 +1222,60 @@ mod tests {
         assert!(!decoded
             .tracks
             .iter()
-            .any(|(_, n, _)| n == "trace_test.after_session"));
+            .any(|(_, n, _)| n == "trace_test.after_recording"));
 
-        // A span that began in an earlier session must not end inside a later one.
-        let first = Session::start().expect("the previous session ended");
+        // A span that began in an earlier recording must not end inside a later one.
+        start(&dir).expect("the previous recording ended");
         let leftover = span("trace_test.leftover");
-        drop(first);
-        let second = Session::start().expect("the previous session ended");
+        stop();
+        let second = start(&dir).expect("the previous recording ended");
+        assert_ne!(second, path, "every recording gets its own file");
         drop(leftover);
-        let decoded = decode(&second.finish().bytes);
+        stop();
+        let decoded = decode(&fs::read(&second).unwrap());
         let this_thread = track_uuid(
             std::process::id() as i32,
             "thread",
             &current_tid().to_string(),
         );
         assert!(!decoded.events.iter().any(|e| e.track == this_thread));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_trace_cli_arguments() {
+        let parse = |args: &[&str]| {
+            parse_trace_cli_args(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            parse(&["start", "--dir", "/tmp/t", "--port=7599"]),
+            Ok(Some(TraceCliArgs {
+                action: TraceAction::Start,
+                dir: Some(PathBuf::from("/tmp/t")),
+                host: None,
+                port: Some(7599),
+            }))
+        );
+        assert_eq!(
+            parse(&["stop", "--host", "127.0.0.1"]),
+            Ok(Some(TraceCliArgs {
+                action: TraceAction::Stop,
+                dir: None,
+                host: Some("127.0.0.1".to_string()),
+                port: None,
+            }))
+        );
+        assert_eq!(parse(&["start", "--help"]), Ok(None));
+        for bad in [
+            &[][..],
+            &["record"],
+            &["stop", "--dir", "/tmp/t"],
+            &["start", "--dir"],
+            &["start", "--port", "0"],
+            &["start", "--duration", "5"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
     }
 }

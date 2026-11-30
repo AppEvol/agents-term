@@ -53,8 +53,6 @@ pub enum HttpClientError {
 #[derive(Debug)]
 pub struct HttpResponse {
     pub status: u16,
-    /// Response headers, with lowercased names.
-    pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }
 
@@ -343,11 +341,7 @@ fn http_request_with_limit(
     }
 
     let out = read_response_body(&mut reader, &headers, max_body_bytes)?;
-    Ok(HttpResponse {
-        status,
-        headers,
-        body: out,
-    })
+    Ok(HttpResponse { status, body: out })
 }
 
 #[cfg(test)]

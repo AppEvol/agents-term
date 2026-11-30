@@ -91,13 +91,23 @@ See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for running headless
 
 ## Tracing the VM Daemon (Perfetto)
 
-The daemon can record a [Perfetto](https://perfetto.dev) trace of itself. Tracing is off until you ask for a trace, and needs no restart:
+The daemon can record a [Perfetto](https://perfetto.dev) trace of itself. Tracing is off until a recording starts. There are two ways to start one:
 
 ```bash
-agentsterm-daemon trace --duration 10 -o daemon.pftrace
+# A daemon that is already running:
+agentsterm-daemon trace start            # prints the path of the trace file
+agentsterm-daemon trace stop             # prints it again once the file is complete
+
+# From the first moment of a new daemon:
+agentsterm-daemon serve --trace-dir /path/to/traces
 ```
 
-Open the file at <https://ui.perfetto.dev>. The command records the running daemon for the given number of seconds (default 10, at most 300) and prints the path of the saved file. Reproduce the slow behavior while it records.
+Open the file at <https://ui.perfetto.dev>.
+
+- `trace start` saves into `~/.agents-term/traces/` unless `--dir <folder>` names another folder. Reproduce the slow behavior, then run `trace stop`.
+- `serve --trace-dir` records until the daemon exits. A daemon that restarts in place for a self-update keeps the flag and starts a new file in the same folder.
+- Each recording gets its own file, `agentsterm-daemon-<UTC time>-<pid>.pftrace`. The daemon appends to it about once a second, so a daemon that crashes or is killed leaves a trace that lacks at most its last second.
+- Only one recording runs at a time. `trace start` fails while one is running and names its file.
 
 What a trace shows:
 
@@ -111,12 +121,24 @@ What a trace shows:
 Limits:
 
 - A turn or request that began before the recording started is not in the trace. One still running when it stops is shown as unfinished.
-- The buffer holds 250,000 events. The command warns when events were left out; record a shorter trace then.
+- The daemon holds at most 250,000 events between two writes and stops adding to a file at 256 MB. `trace stop` warns when events were left out.
 - A trace holds names, durations and sizes only. It has no message text, prompts, paths or tokens, so it is safe to attach to an issue.
 
 Timestamps use `CLOCK_BOOTTIME`, Perfetto's default clock, so a system trace recorded on the same VM at the same time (for example with Perfetto's `tracebox`) lines up with the daemon trace when both are opened together.
 
 To trace more code, add a probe from `daemon-rs/src/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
+
+### Traces of the Daemon E2E Tests
+
+Every CI run records the daemons its tests start and uploads the traces as artifacts, kept for 7 days, also when the job fails:
+
+| Artifact | Daemons | How they are traced |
+| --- | --- | --- |
+| `daemon-traces-rust-tests` | The Rust integration tests (`daemon-rs/tests/`) | The test helpers pass `serve --trace-dir`. Each test has its own folder, named after the test. |
+| `daemon-traces-docker-vm-<target>` | The Linux VM E2E suite, one artifact per distro | The VM asks its daemon to `trace start` every two seconds, because these tests install and restart the daemon the way a user's VM does. A restarted daemon is recording again within two seconds. |
+| `daemon-traces-android-e2e` | The real-VM daemon of the Android E2E tests | Same as the Linux VM suite. |
+
+To get the same traces locally, set `AGENTSTERM_TEST_TRACE_DIR=<folder>` for `cargo test`, set `E2E_TRACE_DIR=<folder>` for the Linux VM suite, or pass `--trace-dir <folder>` to `e2e/docker-vm/start_vm.sh`.
 
 ## CI Pipeline Layout and Timing
 

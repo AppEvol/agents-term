@@ -1,6 +1,6 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path as AxumPath, Query, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
@@ -17,7 +17,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::SocketAddr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -37,7 +37,7 @@ use crate::attachments::{
 };
 use crate::config::{
     build_server_info, daemon_commit, debug_dumps_root, ensure_config_dir, ensure_debugging_docs,
-    ensure_dir_0700, home_dir, next_atomic_seq, SERVER_VERSION,
+    ensure_dir_0700, home_dir, next_atomic_seq, traces_dir, SERVER_VERSION,
 };
 use crate::log::{log_info, log_warn};
 use crate::models::{get_agent_models, warm_agent_models_cache};
@@ -49,8 +49,9 @@ use crate::protocol::{
     MessageAttachment, MessageSkillInput, OkResponse, PatchOption, PtyClientCommand,
     PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
     ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
-    SingleTabResponse, TabMessagesResponse, TabPatch, TabRecord, UpdateArtifactRequest,
-    UpdateTabRequest, UploadAttachmentResponse, WsClientMessage, WsServerEvent,
+    SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch, TabRecord,
+    UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse, WsClientMessage,
+    WsServerEvent,
 };
 use crate::pty::{
     encode_output_frame, PtyManager, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS,
@@ -68,12 +69,8 @@ use crate::util::{lock_or_recover, now_ms, rand_hex};
 
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 pub const TRACE_ROUTE: &str = "/api/debug/trace";
-const TRACE_DEFAULT_DURATION_MS: u64 = 10_000;
-pub const TRACE_MAX_DURATION_MS: u64 = 5 * 60 * 1000;
 /// How often the counters are sampled while a trace is being recorded.
 const TRACE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
-pub const TRACE_EVENTS_HEADER: &str = "x-agentsterm-trace-events";
-pub const TRACE_DROPPED_HEADER: &str = "x-agentsterm-trace-dropped";
 const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
 /// Max inbound message/frame size on `/ws` (must fit base64 screenshots & 512 KiB video chunks).
 const WS_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -2118,7 +2115,7 @@ async fn trace_http_request(req: Request, next: Next) -> Response {
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
     if route == TRACE_ROUTE {
-        // The capture request spans the whole trace and would only add noise.
+        // Requests that control the recording would only add noise.
         return next.run(req).await;
     }
     let mut span = trace::async_span("http", format!("{} {route}", req.method()));
@@ -2146,67 +2143,85 @@ impl AppState {
     }
 }
 
-/// Records a Perfetto trace of the daemon for `durationMs` and returns it.
+/// Samples the counters until the recording that was running when it was called ends.
+fn spawn_trace_sampler(st: Arc<AppState>) {
+    let Some(recording) = trace::recording_id() else {
+        return;
+    };
+    tokio::spawn(async move {
+        while trace::recording_id() == Some(recording) {
+            st.sample_trace_counters();
+            tokio::time::sleep(TRACE_SAMPLE_INTERVAL).await;
+        }
+    });
+}
+
+/// Starts recording a Perfetto trace into `dir` (default: the daemon's `traces` folder).
 async fn post_debug_trace(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(params): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
 ) -> Response {
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let duration_ms = match params.get("durationMs") {
-        None => TRACE_DEFAULT_DURATION_MS,
-        Some(raw) => match raw.parse::<u64>() {
-            Ok(ms) if (1..=TRACE_MAX_DURATION_MS).contains(&ms) => ms,
-            _ => {
-                return error_status(
-                    StatusCode::BAD_REQUEST,
-                    format!("durationMs must be between 1 and {TRACE_MAX_DURATION_MS}"),
-                );
-            }
-        },
+    let req: StartTraceRequest = match parse_optional_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
     };
-    // Dropping the session stops recording, also when the client disconnects early.
-    let Some(session) = trace::Session::start() else {
-        return error_status(StatusCode::CONFLICT, "A trace is already being recorded");
+    let dir = match req.dir {
+        None => traces_dir(),
+        Some(dir) if Path::new(&dir).is_absolute() => dir.into(),
+        Some(_) => return error_status(StatusCode::BAD_REQUEST, "dir must be an absolute path"),
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(duration_ms);
-    let mut shutdown = st.ws_shutdown.clone();
-    loop {
-        st.sample_trace_counters();
-        let now = tokio::time::Instant::now();
-        // A daemon that is shutting down returns what it has instead of holding up the restart.
-        if now >= deadline || *shutdown.borrow() {
-            break;
+    let started = tokio::task::spawn_blocking(move || trace::start(&dir)).await;
+    match started {
+        Ok(Ok(path)) => {
+            log_info(&format!("Recording a trace to {}", path.display()));
+            spawn_trace_sampler(st);
+            json_status(StatusCode::OK, json!({ "path": path }))
         }
-        tokio::select! {
-            () = tokio::time::sleep((deadline - now).min(TRACE_SAMPLE_INTERVAL)) => {}
-            changed = shutdown.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-            }
+        Ok(Err(trace::StartError::AlreadyRecording(path))) => json_status(
+            StatusCode::CONFLICT,
+            json!({
+                "error": format!("A trace is already being recorded to {}", path.display()),
+                "path": path,
+            }),
+        ),
+        Ok(Err(trace::StartError::Io(message))) => {
+            error_status(StatusCode::INTERNAL_SERVER_ERROR, message)
         }
-    }
-    let Ok(capture) = tokio::task::spawn_blocking(move || session.finish()).await else {
-        return error_status(
+        Err(_) => error_status(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to encode the trace",
-        );
-    };
-    (
-        [
-            (
-                header::CONTENT_TYPE.as_str(),
-                "application/octet-stream".to_string(),
-            ),
-            (TRACE_EVENTS_HEADER, capture.events.to_string()),
-            (TRACE_DROPPED_HEADER, capture.dropped.to_string()),
-        ],
-        capture.bytes,
-    )
-        .into_response()
+            "Failed to start the trace",
+        ),
+    }
+}
+
+/// Stops the recording and reports the finished trace file.
+async fn delete_debug_trace(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    match tokio::task::spawn_blocking(trace::stop).await {
+        Ok(Some(summary)) => {
+            log_info(&format!("Saved a trace to {}", summary.path.display()));
+            json_status(
+                StatusCode::OK,
+                json!({
+                    "path": summary.path,
+                    "events": summary.events,
+                    "dropped": summary.dropped,
+                    "bytes": summary.bytes,
+                }),
+            )
+        }
+        Ok(None) => error_status(StatusCode::CONFLICT, "No trace is being recorded"),
+        Err(_) => error_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to stop the trace",
+        ),
+    }
 }
 
 async fn not_found() -> Response {
@@ -2233,7 +2248,10 @@ fn build_router(state: Arc<AppState>) -> Router {
                 .post(post_dumps)
                 .layer(DefaultBodyLimit::max(MAX_DEBUG_DUMP_BODY)),
         )
-        .route(TRACE_ROUTE, post(post_debug_trace))
+        .route(
+            TRACE_ROUTE,
+            post(post_debug_trace).delete(delete_debug_trace),
+        )
         .route("/api/app/status", get(get_app_status))
         .route(
             "/api/app/command",
@@ -2292,10 +2310,17 @@ pub async fn run_daemon(
     host: String,
     port: u16,
     token: String,
+    trace_dir: Option<PathBuf>,
 ) -> Result<Option<RestartPlan>, String> {
     if token.trim().is_empty() {
         return Err("Bearer token must not be empty".to_string());
     }
+    // Started first so that the trace covers startup.
+    let trace_path = match trace_dir.as_deref().map(trace::start) {
+        Some(Ok(path)) => Some(path),
+        Some(Err(trace::StartError::Io(message))) => return Err(message),
+        Some(Err(trace::StartError::AlreadyRecording(_))) | None => None,
+    };
     ensure_debugging_docs();
     warm_agent_models_cache();
 
@@ -2316,7 +2341,14 @@ pub async fn run_daemon(
         let tx = lock_or_recover(&restart_tx_cell)
             .take()
             .expect("restart_tx already taken");
-        let update_manager = UpdateManager::new(host.clone(), port, runner.clone(), broadcast, tx);
+        let update_manager = UpdateManager::new(
+            host.clone(),
+            port,
+            trace_dir.clone(),
+            runner.clone(),
+            broadcast,
+            tx,
+        );
         AppState {
             host: host.clone(),
             token: token.clone(),
@@ -2335,6 +2367,7 @@ pub async fn run_daemon(
         update_mgr_idle.on_runner_idle();
     }));
 
+    spawn_trace_sampler(state.clone());
     let app = build_router(state.clone());
 
     let bind_addr = format!("{host}:{port}");
@@ -2354,6 +2387,10 @@ pub async fn run_daemon(
         "AgentsTerm daemon v{SERVER_VERSION} (rust, commit {short_commit}, pid {}) listening on http://{host}:{port} (auth=bearer)",
         std::process::id()
     ));
+    // Tools read the line above as the first line of output, so this one comes after it.
+    if let Some(path) = &trace_path {
+        log_info(&format!("Recording a trace to {}", path.display()));
+    }
 
     let restart_plan: Arc<Mutex<Option<RestartPlan>>> = Arc::new(Mutex::new(None));
     let restart_plan_shutdown = Arc::clone(&restart_plan);
@@ -2401,6 +2438,10 @@ pub async fn run_daemon(
         .save_now_async()
         .await
         .map_err(|e| format!("Final store flush failed: {e}"))?;
+    // The trace ends with the process. A restarted daemon given --trace-dir starts a new file.
+    if let Ok(Some(summary)) = tokio::task::spawn_blocking(trace::stop).await {
+        log_info(&format!("Saved a trace to {}", summary.path.display()));
+    }
     let plan = lock_or_recover(&restart_plan).take();
     if plan.is_some() {
         log_info("AgentsTerm daemon stopped for in-place execv restart");
@@ -2454,7 +2495,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_daemon_rejects_empty_token() {
-        let err = run_daemon("127.0.0.1".to_string(), 7599, "   ".to_string())
+        let err = run_daemon("127.0.0.1".to_string(), 7599, "   ".to_string(), None)
             .await
             .expect_err("empty token should be rejected");
         assert!(err.contains("Bearer token"), "unexpected error: {err}");
@@ -2477,6 +2518,7 @@ mod tests {
         let update_manager = UpdateManager::new(
             "127.0.0.1".to_string(),
             7599,
+            None,
             runner.clone(),
             noop_broadcast,
             restart_tx,

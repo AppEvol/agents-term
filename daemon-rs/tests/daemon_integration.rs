@@ -1,3 +1,5 @@
+mod common;
+
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -93,9 +95,22 @@ impl TestDaemon {
         app_home_override: Option<&Path>,
         extra_bin: Option<&Path>,
     ) -> Self {
+        let trace_args = common::trace_args();
+        let trace_args: Vec<&str> = trace_args.iter().filter_map(|a| a.to_str()).collect();
+        Self::spawn(home, app_home_override, extra_bin, &trace_args)
+    }
+
+    /// Starts a daemon with exactly `extra_args` after the usual `serve` arguments.
+    fn spawn(
+        home: &Path,
+        app_home_override: Option<&Path>,
+        extra_bin: Option<&Path>,
+        extra_args: &[&str],
+    ) -> Self {
         let port = free_port();
         let mut cmd = Command::new(bin_path());
         cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(extra_args)
             .env("HOME", home)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -4067,70 +4082,92 @@ fn contains_bytes(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == needle.as_bytes())
 }
 
+fn trace_cli(home: &Path, port: u16, args: &[&str]) -> std::process::Output {
+    Command::new(bin_path())
+        .arg("trace")
+        .args(args)
+        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+        .env("HOME", home)
+        .env_remove("AGENTSTERM_HOME")
+        .output()
+        .unwrap()
+}
+
+fn only_trace_file(dir: &Path) -> PathBuf {
+    let files: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(
+        files[0].extension().and_then(|e| e.to_str()),
+        Some("pftrace")
+    );
+    files[0].clone()
+}
+
 #[test]
-fn debug_trace_endpoint_and_cli_record_a_perfetto_trace_of_daemon_activity() {
+fn trace_start_and_stop_record_daemon_activity_without_user_content() {
     let home = make_temp_dir("agentsterm-rs-trace");
-    let daemon = TestDaemon::start(&home, None);
+    // This test starts and stops the recording itself.
+    let daemon = TestDaemon::spawn(&home, None, None, &[]);
     let tab_id = daemon.create_tab("shell", &home);
     let trace_path = "/api/debug/trace";
+    let trace_dir = home.join("my-traces");
 
     let (status, _, _) = daemon.api_raw("POST", trace_path, None, None);
     assert_eq!(status, 401);
-    for bad in ["0", "300001", "soon"] {
-        let (status, _, _) = daemon.api_raw(
-            "POST",
-            &format!("{trace_path}?durationMs={bad}"),
-            Some(&daemon.token),
-            None,
-        );
-        assert_eq!(status, 400, "durationMs={bad}");
-    }
+    let (status, _, _) = daemon.api_raw("DELETE", trace_path, None, None);
+    assert_eq!(status, 401);
+    let (status, body) = daemon.api("POST", trace_path, Some(json!({ "dir": "relative" })));
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = daemon.api("DELETE", trace_path, None);
+    assert_eq!(status, 409, "{body}");
+    let stop_idle = trace_cli(&home, daemon.port, &["stop"]);
+    assert_eq!(stop_idle.status.code(), Some(1));
 
-    let (status, head, trace) = thread::scope(|scope| {
-        let recording = scope.spawn(|| {
-            daemon.api_raw(
-                "POST",
-                &format!("{trace_path}?durationMs=3000"),
-                Some(&daemon.token),
-                None,
-            )
-        });
-
-        // A second trace is refused while the first is recording. Give the first a head
-        // start: a probe that gets in before it would make the first one the refused trace.
-        thread::sleep(Duration::from_millis(300));
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let (status, _, _) = daemon.api_raw(
-                "POST",
-                &format!("{trace_path}?durationMs=1"),
-                Some(&daemon.token),
-                None,
-            );
-            if status == 409 {
-                break;
-            }
-            assert_eq!(status, 200);
-            assert!(Instant::now() < deadline, "the first trace never started");
-            thread::sleep(Duration::from_millis(20));
-        }
-
-        let (status, _) = daemon.api(
-            "POST",
-            &format!("/api/tabs/{tab_id}/messages"),
-            Some(json!({ "text": "echo traced-secret-output" })),
-        );
-        assert_eq!(status, 200);
-        daemon.wait_settled(&tab_id, 2);
-        recording.join().unwrap()
-    });
-
-    assert_eq!(status, 200);
-    assert!(
-        head.contains("content-type: application/octet-stream"),
-        "{head}"
+    let start = trace_cli(
+        &home,
+        daemon.port,
+        &["start", "--dir", trace_dir.to_str().unwrap()],
     );
-    assert!(head.contains("x-agentsterm-trace-dropped: 0"), "{head}");
+    let stderr = String::from_utf8_lossy(&start.stderr);
+    assert!(start.status.success(), "{stderr}");
+    let file = only_trace_file(&trace_dir);
+    assert_eq!(
+        String::from_utf8_lossy(&start.stdout).trim(),
+        file.to_string_lossy()
+    );
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    // A second recording is refused and names the file of the running one.
+    let (status, body) = daemon.api("POST", trace_path, None);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["path"].as_str(), file.to_str());
+
+    let (status, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "echo traced-secret-output" })),
+    );
+    assert_eq!(status, 200);
+    daemon.wait_settled(&tab_id, 2);
+    // Let the sampler run at least once more.
+    thread::sleep(Duration::from_millis(300));
+
+    let stop = trace_cli(&home, daemon.port, &["stop"]);
+    let stderr = String::from_utf8_lossy(&stop.stderr);
+    assert!(stop.status.success(), "{stderr}");
+    assert!(stderr.contains("https://ui.perfetto.dev"), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&stop.stdout).trim(),
+        file.to_string_lossy()
+    );
+
+    let trace = fs::read(&file).unwrap();
     for expected in [
         "agentsterm-daemon",
         "POST /api/tabs/{id}/messages",
@@ -4147,39 +4184,86 @@ fn debug_trace_endpoint_and_cli_record_a_perfetto_trace_of_daemon_activity() {
     // Spans are named after route templates and carry no message content.
     assert!(!contains_bytes(&trace, &tab_id));
     assert!(!contains_bytes(&trace, "traced-secret-output"));
-    // The request that records the trace is not part of it.
+    // The requests that control the recording are not part of it.
     assert!(!contains_bytes(&trace, trace_path));
 
-    let output = home.join("cli.pftrace");
-    let cli = Command::new(bin_path())
-        .args(["trace", "--duration", "1", "--host", "127.0.0.1", "--port"])
-        .arg(daemon.port.to_string())
-        .arg("-o")
-        .arg(&output)
-        .env("HOME", &home)
-        .env_remove("AGENTSTERM_HOME")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&cli.stderr);
-    assert!(cli.status.success(), "{stderr}");
+    // With no folder given, the trace goes to the daemon's own traces folder.
+    let (status, body) = daemon.api("POST", trace_path, None);
+    assert_eq!(status, 200, "{body}");
+    let default_file = only_trace_file(&home.join(".agents-term").join("traces"));
+    assert_eq!(body["path"].as_str(), default_file.to_str());
+    let (status, body) = daemon.api("DELETE", trace_path, None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["path"].as_str(), default_file.to_str());
+    assert_eq!(body["dropped"].as_u64(), Some(0));
     assert_eq!(
-        String::from_utf8_lossy(&cli.stdout).trim(),
-        output.to_string_lossy()
+        body["bytes"].as_u64(),
+        Some(fs::metadata(&default_file).unwrap().len())
     );
-    assert!(stderr.contains("https://ui.perfetto.dev"), "{stderr}");
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn serve_trace_dir_records_from_startup_and_survives_sigkill() {
+    let home = make_temp_dir("agentsterm-rs-trace-startup");
+    let trace_dir = home.join("startup-traces");
+    let flag = ["--trace-dir", trace_dir.to_str().unwrap()];
+
+    let mut daemon = TestDaemon::spawn(&home, None, None, &flag);
+    let file = only_trace_file(&trace_dir);
+    let tab_id = daemon.create_tab("shell", &home);
+
+    // The recording is already running, so another one cannot start.
+    let (status, body) = daemon.api("POST", "/api/debug/trace", None);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["path"].as_str(), file.to_str());
+
+    // The file is written while the daemon runs, so a killed daemon leaves its trace behind.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !contains_bytes(&fs::read(&file).unwrap(), "POST /api/tabs") {
+        assert!(
+            Instant::now() < deadline,
+            "the trace file was never written"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+    daemon.kill_sigkill();
+    drop(daemon);
     assert!(contains_bytes(
-        &fs::read(&output).unwrap(),
+        &fs::read(&file).unwrap(),
         "memory.rss_bytes"
     ));
 
-    let bad = Command::new(bin_path())
-        .args(["trace", "--duration", "0"])
+    // A restarted daemon records into a new file next to the old one, and a graceful stop
+    // writes everything up to the end.
+    let daemon = TestDaemon::spawn(&home, None, None, &flag);
+    let (status, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "true" })),
+    );
+    assert_eq!(status, 200);
+    daemon.wait_settled(&tab_id, 2);
+    drop(daemon);
+    let mut files: Vec<PathBuf> = fs::read_dir(&trace_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 2, "{files:?}");
+    files.retain(|f| *f != file);
+    let second = fs::read(&files[0]).unwrap();
+    assert!(contains_bytes(&second, "POST /api/tabs/{id}/messages"));
+    assert!(contains_bytes(&second, "turn"));
+
+    let misuse = Command::new(bin_path())
+        .args(["pairing", "--trace-dir", trace_dir.to_str().unwrap()])
         .env("HOME", &home)
         .env_remove("AGENTSTERM_HOME")
         .output()
         .unwrap();
-    assert_eq!(bad.status.code(), Some(2));
+    assert_eq!(misuse.status.code(), Some(2));
 
-    drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }

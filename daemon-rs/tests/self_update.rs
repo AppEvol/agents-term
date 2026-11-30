@@ -1,3 +1,5 @@
+mod common;
+
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
@@ -492,6 +494,7 @@ fn spawn_installed_daemon(
     let stderr_file = File::create(&stderr_path).expect("create stderr log");
     let mut cmd = Command::new(iso.installed_bin());
     cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
+        .args(common::trace_args())
         .env("HOME", &iso.root)
         .env("AGENTSTERM_HOME", &iso.app_home)
         .env("AGENTSTERM_NO_SYSTEMD", "1")

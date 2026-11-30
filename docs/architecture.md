@@ -43,6 +43,7 @@ $HOME/.agents-term/                # mode 0700 (owner-only)
 ├── debug-dumps/                   # mode 0700 — uploaded Android debug bundles
 │   ├── <timestamp>_<dumpId>/
 │   └── latest -> <timestamp>_<dumpId>
+├── traces/                        # Perfetto traces saved by `agentsterm-daemon trace start`
 ├── tmp/                           # ephemeral CLI outputs (e.g. default screenshots) & staging
 └── agents_tabs/                   # mode 0700 — tab index & per-tab state
     ├── workspace.json             # schemaVersion, activeTabId

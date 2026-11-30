@@ -6,6 +6,7 @@
 #       [--pubkey /path/to/id.pub]
 #       [--target vm-ubuntu-2404|vm-ubuntu-2204|vm-debian-12|vm-almalinux-9|vm-fedora-41|vm-amazonlinux-2023|vm-alpine-321]
 #       [--binary /path/to/agentsterm-daemon]
+#       [--trace-dir /path/for/daemon/perfetto/traces]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +18,7 @@ DAEMON_PORT="7591"
 PUBKEY=""
 TARGET="vm-ubuntu-2404"
 BINARY_PATH=""
+TRACE_DIR=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -26,6 +28,7 @@ while [ $# -gt 0 ]; do
     --pubkey) PUBKEY="${2:?}"; shift 2 ;;
     --target) TARGET="${2:?}"; shift 2 ;;
     --binary) BINARY_PATH="${2:?}"; shift 2 ;;
+    --trace-dir) TRACE_DIR="${2:?}"; shift 2 ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -77,6 +80,14 @@ DOCKER_ARGS=(
 
 if [ -n "$PUBKEY" ]; then
   DOCKER_ARGS+=(-v "${PUBKEY}:/mnt/ssh-pubkey:ro")
+fi
+
+# With --trace-dir, the VM keeps the daemon recording Perfetto traces into that host folder
+# (see vm-entrypoint.sh). The daemon runs as vmuser, whose user ID differs from the host's.
+if [ -n "$TRACE_DIR" ]; then
+  mkdir -p "$TRACE_DIR"
+  chmod 777 "$TRACE_DIR"
+  DOCKER_ARGS+=(-v "$(cd "$TRACE_DIR" && pwd):/mnt/traces" -e "TRACE_DIR=/mnt/traces")
 fi
 
 docker build -q --target "$TARGET" -t "$IMAGE_TAG" "$SCRIPT_DIR" >/dev/null

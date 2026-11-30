@@ -21,7 +21,7 @@ mod usage;
 mod util;
 
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::config::{
@@ -42,12 +42,13 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
   version         print the daemon version and build hash (--hash-only for hash only)\n\
   app             inspect or drive the connected Android app (also via agents_term_app_cli symlink)\n\
   artifact        create, list, or inspect HTML artifacts for the current tab\n\
-  trace           record a Perfetto trace of the running daemon (see 'trace --help')\n\
+  trace           start or stop a Perfetto trace of the running daemon (see 'trace --help')\n\
 \n\
 Options:\n\
   --host HOST       bind/advertise address\n\
   --port PORT       TCP port (default: $AGENT_TERMINAL_PORT or 7501)\n\
-  --force-restart   restart even if running build hash matches (install only)\n";
+  --force-restart   restart even if running build hash matches (install only)\n\
+  --trace-dir DIR   record a Perfetto trace into DIR from startup (serve only)\n";
 
 fn parse_port_value(source: &str, raw: &str) -> Result<u16, String> {
     match raw.trim().parse::<u16>() {
@@ -145,6 +146,7 @@ fn main() -> ExitCode {
     let mut port_arg: Option<u16> = None;
     let mut force_restart = false;
     let mut hash_only = false;
+    let mut trace_dir: Option<PathBuf> = None;
 
     let mut i = 0;
     if let Some(first) = argv.first() {
@@ -196,6 +198,22 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
             host = Some(v.to_string());
+        } else if arg == "--trace-dir" || arg.starts_with("--trace-dir=") {
+            let value = match arg.strip_prefix("--trace-dir=") {
+                Some(v) => Some(v),
+                None => {
+                    i += 1;
+                    argv.get(i).map(String::as_str)
+                }
+            };
+            // An in-place restart keeps the arguments but not the working directory.
+            match value.filter(|v| !v.is_empty()).map(std::path::absolute) {
+                Some(Ok(dir)) => trace_dir = Some(dir),
+                _ => {
+                    eprintln!("ERROR: --trace-dir requires a folder");
+                    return ExitCode::from(2);
+                }
+            }
         } else if arg == "--force-restart" {
             force_restart = true;
         } else if arg == "--hash-only" {
@@ -216,6 +234,10 @@ fn main() -> ExitCode {
         }
         if hash_only && command != "version" {
             eprintln!("ERROR: --hash-only is only supported by 'version'");
+            return ExitCode::from(2);
+        }
+        if trace_dir.is_some() && command != "serve" {
+            eprintln!("ERROR: --trace-dir is only supported by 'serve'");
             return ExitCode::from(2);
         }
         if command == "version" && (host.is_some() || port_arg.is_some()) {
@@ -335,13 +357,17 @@ fn main() -> ExitCode {
                 let _ = save_config(&cfg);
             }
 
-            let serve_args = vec![
+            let mut serve_args = vec![
                 "serve".to_string(),
                 "--host".to_string(),
                 bind_host.clone(),
                 "--port".to_string(),
                 port.to_string(),
             ];
+            if let Some(dir) = &trace_dir {
+                serve_args.push("--trace-dir".to_string());
+                serve_args.push(dir.to_string_lossy().into_owned());
+            }
 
             match update::check_startup_crash_loop_guard(&serve_args) {
                 Ok(Some(plan)) => {
@@ -362,7 +388,12 @@ fn main() -> ExitCode {
                 .enable_all()
                 .build()
                 .expect("failed to build tokio runtime");
-            let run_result = rt.block_on(server::run_daemon(bind_host.clone(), port, cfg.token));
+            let run_result = rt.block_on(server::run_daemon(
+                bind_host.clone(),
+                port,
+                cfg.token,
+                trace_dir,
+            ));
             drop(rt);
             drop(daemon_lock);
 
