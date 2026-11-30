@@ -524,7 +524,9 @@ fn recently_closed_tab_can_be_revived_across_restart_with_history_and_session_re
     assert_eq!(st, 200);
     assert_eq!(del_body["closedTab"]["id"].as_str(), Some("tab_save"));
     assert!(del_body["closedTab"]["closedAt"].as_i64().unwrap_or(0) > 0);
-    assert_eq!(del_body["closedTabs"].as_array().unwrap().len(), 1);
+    assert!(del_body.get("closedTabs").is_none());
+    assert_eq!(del_body["prunedTabIds"], json!([]));
+    assert!(del_body["closedTab"].get("sessionRef").is_none());
 
     let (st, listing) = daemon1.api("GET", "/api/tabs", None);
     assert_eq!(st, 200);
@@ -566,7 +568,7 @@ fn recently_closed_tab_can_be_revived_across_restart_with_history_and_session_re
         assert_eq!(arr[1]["status"], "complete");
     };
     assert_saved_history(&revived["messages"]);
-    assert!(revived["closedTabs"].as_array().unwrap().is_empty());
+    assert!(revived.get("closedTabs").is_none());
 
     let (st, transcript) = daemon2.api("GET", "/api/tabs/tab_save/messages", None);
     assert_eq!(st, 200);
@@ -668,7 +670,10 @@ fn closed_tab_retention_discards_after_one_day_and_beyond_last_50() {
     // Closing one more open tab pushes recent_50 out beyond the last 50.
     let (st, del) = daemon.api("DELETE", "/api/tabs/open_1", None);
     assert_eq!(st, 200);
-    let updated_closed = del["closedTabs"].as_array().unwrap();
+    assert!(del.get("closedTabs").is_none());
+    assert_eq!(del["prunedTabIds"], json!(["recent_50"]));
+    let (_, listing) = daemon.api("GET", "/api/tabs/closed", None);
+    let updated_closed = listing["closedTabs"].as_array().unwrap();
     assert_eq!(updated_closed.len(), 50);
     assert_eq!(updated_closed[0]["id"].as_str(), Some("open_1"));
     assert_eq!(updated_closed[49]["id"].as_str(), Some("recent_49"));

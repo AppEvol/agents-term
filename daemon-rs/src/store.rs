@@ -14,8 +14,8 @@ use crate::attachments::normalize_attachments;
 use crate::config::{agents_term_home, home_dir, write_atomic_file};
 use crate::log::{log_error, log_warn};
 use crate::protocol::{
-    ChatMessage, MessageAttachment, MessageSegment, MessageSkillInput, ModelThroughput,
-    QueuedMessage, TabPatch, TabRecord, TabsResponse,
+    ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment, MessageSkillInput,
+    ModelThroughput, QueuedMessage, TabPatch, TabRecord, TabsResponse,
 };
 use crate::skills::{normalize_persisted_skills, skill_summaries};
 use crate::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
@@ -162,7 +162,12 @@ impl StoreInner {
     }
 }
 
-fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> bool {
+struct PruneResult {
+    changed: bool,
+    removed_ids: Vec<String>,
+}
+
+fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> PruneResult {
     let open_ids: HashSet<String> = inner.tabs.iter().map(|t| t.id.clone()).collect();
 
     inner
@@ -190,22 +195,22 @@ fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> bool {
         }
     }
 
-    let mut changed = kept.len() != before_len || !discarded_ids.is_empty();
+    let changed = kept.len() != before_len;
     inner.closed_tabs = kept;
 
-    for did in discarded_ids {
-        if !open_ids.contains(&did) && !seen.contains(&did) {
-            if inner.messages_by_tab.remove(&did).is_some() {
-                changed = true;
-            }
-            inner.dirty_message_tabs.remove(&did);
-            inner.deleted_tab_dirs.insert(did);
-        }
+    discarded_ids.retain(|id| !open_ids.contains(id) && !seen.contains(id));
+    for id in &discarded_ids {
+        inner.messages_by_tab.remove(id);
+        inner.dirty_message_tabs.remove(id);
+        inner.deleted_tab_dirs.insert(id.clone());
     }
     if changed {
         inner.mark_index_dirty();
     }
-    changed
+    PruneResult {
+        changed,
+        removed_ids: discarded_ids,
+    }
 }
 
 #[derive(Clone)]
@@ -276,7 +281,7 @@ impl StateStore {
     pub fn prune_expired_closed_tabs(&self) -> bool {
         let changed = {
             let mut inner = lock_or_recover(&self.inner);
-            prune_closed_tabs_locked(&mut inner, now_ms())
+            prune_closed_tabs_locked(&mut inner, now_ms()).changed
         };
         if changed {
             self.schedule_save();
@@ -486,7 +491,7 @@ impl StateStore {
             inner.mark_messages_dirty(&id);
         }
         inner.deleted_tab_dirs = deleted_tab_dirs;
-        if prune_closed_tabs_locked(&mut inner, now) {
+        if prune_closed_tabs_locked(&mut inner, now).changed {
             recovered_any = true;
         }
         recovered_any
@@ -561,7 +566,7 @@ impl StateStore {
     pub fn list_tabs(&self) -> TabsResponse {
         let (result, pruned) = {
             let mut inner = lock_or_recover(&self.inner);
-            let pruned = prune_closed_tabs_locked(&mut inner, now_ms());
+            let pruned = prune_closed_tabs_locked(&mut inner, now_ms()).changed;
             let active = inner
                 .active_tab_id
                 .clone()
@@ -570,7 +575,11 @@ impl StateStore {
                 TabsResponse {
                     tabs: inner.tabs.clone(),
                     active_tab_id: active,
-                    closed_tabs: inner.closed_tabs.clone(),
+                    closed_tabs: inner
+                        .closed_tabs
+                        .iter()
+                        .map(ClosedTabSummary::from)
+                        .collect(),
                 },
                 pruned,
             )
@@ -581,11 +590,18 @@ impl StateStore {
         result
     }
 
-    pub fn list_closed_tabs(&self) -> Vec<TabRecord> {
+    pub fn list_closed_tabs(&self) -> Vec<ClosedTabSummary> {
         let (closed, pruned) = {
             let mut inner = lock_or_recover(&self.inner);
-            let pruned = prune_closed_tabs_locked(&mut inner, now_ms());
-            (inner.closed_tabs.clone(), pruned)
+            let pruned = prune_closed_tabs_locked(&mut inner, now_ms()).changed;
+            (
+                inner
+                    .closed_tabs
+                    .iter()
+                    .map(ClosedTabSummary::from)
+                    .collect(),
+                pruned,
+            )
         };
         if pruned {
             self.schedule_save();
@@ -842,7 +858,7 @@ impl StateStore {
         Some((updated, popped))
     }
 
-    pub fn delete_tab(&self, tab_id: &str) -> Option<TabRecord> {
+    pub fn delete_tab(&self, tab_id: &str) -> Option<(ClosedTabSummary, Vec<String>)> {
         let archived = {
             let mut inner = lock_or_recover(&self.inner);
             let pos = inner.tabs.iter().position(|t| t.id == tab_id)?;
@@ -882,10 +898,11 @@ impl StateStore {
             }
             tab.closed_at = Some(now);
             inner.closed_tabs.retain(|t| t.id != tab_id);
-            inner.closed_tabs.insert(0, tab.clone());
+            let summary = ClosedTabSummary::from(&tab);
+            inner.closed_tabs.insert(0, tab);
             inner.mark_index_dirty();
-            prune_closed_tabs_locked(&mut inner, now);
-            tab
+            let pruned = prune_closed_tabs_locked(&mut inner, now);
+            (summary, pruned.removed_ids)
         };
         self.schedule_save();
         Some(archived)
@@ -895,7 +912,7 @@ impl StateStore {
         let now = now_ms();
         let outcome = {
             let mut inner = lock_or_recover(&self.inner);
-            let pruned = prune_closed_tabs_locked(&mut inner, now);
+            let pruned = prune_closed_tabs_locked(&mut inner, now).changed;
             let Some(pos) = inner.closed_tabs.iter().position(|t| t.id == tab_id) else {
                 drop(inner);
                 if pruned {

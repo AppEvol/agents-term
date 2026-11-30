@@ -197,7 +197,7 @@ fun reduceWorkspaceEvent(
                 } else {
                     state.tabs + tab
                 }
-            val nextClosed = event.closedTabs ?: state.closedTabs.filterNot { it.id == tab.id }
+            val nextClosed = state.closedTabs.filterNot { it.id == tab.id }
             state.copy(
                 tabs = updated,
                 closedTabs = nextClosed,
@@ -224,25 +224,7 @@ fun reduceWorkspaceEvent(
 
         "tab_deleted" -> {
             val id = event.tabId ?: return state
-            val remaining = state.tabs.filterNot { it.id == id }
-            val nextSelected =
-                if (state.selectedTabId == id) remaining.lastOrNull()?.id else state.selectedTabId
-            val nextClosed =
-                event.closedTabs
-                    ?: event.closedTab?.let { archived ->
-                        (listOf(archived) + state.closedTabs.filterNot { it.id == id }).take(
-                            MAX_CLOSED_TABS,
-                        )
-                    }
-                    ?: state.closedTabs
-            state.copy(
-                tabs = remaining,
-                closedTabs = nextClosed,
-                selectedTabId = nextSelected,
-                messagesByTab = state.messagesByTab - id,
-                artifactsByTab = state.artifactsByTab - id,
-                reopenedTabIds = state.reopenedTabIds - id,
-            )
+            applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
         }
 
         "message_created" -> {
@@ -494,19 +476,24 @@ private fun applyReplacedTab(
 private fun applyDeletedTab(
     state: WorkspaceState,
     tabId: String,
-    resp: DeleteTabResponse?,
+    archived: TabRecord?,
+    prunedTabIds: List<String>,
 ): WorkspaceState {
     val remaining = state.tabs.filterNot { it.id == tabId }
     val nextSelected =
         if (state.selectedTabId == tabId) remaining.lastOrNull()?.id else state.selectedTabId
+    // The daemon may already have expired older tabs during a periodic prune.
+    val expiresBefore = archived?.closedAt?.minus(CLOSED_TAB_RETENTION_MS)
+    val retained =
+        state.closedTabs.filterNot {
+            it.id in prunedTabIds || (expiresBefore != null && (it.closedAt ?: 0L) <= expiresBefore)
+        }
     val nextClosed =
-        resp?.closedTabs
-            ?: resp?.closedTab?.let { archived ->
-                (listOf(archived) + state.closedTabs.filterNot { it.id == tabId }).take(
-                    MAX_CLOSED_TABS,
-                )
-            }
-            ?: state.closedTabs
+        if (archived == null || archived in retained) retained
+        else
+            (listOf(archived) + retained.filterNot { it.id == tabId })
+                .sortedByDescending { it.closedAt }
+                .take(MAX_CLOSED_TABS)
     return state.copy(
         tabs = remaining,
         closedTabs = nextClosed,
@@ -544,7 +531,7 @@ private fun applyRevivedTab(
     val mergedArtifacts = collectTabArtifacts(revived.id, resp.messages, resp.artifacts)
     return state.copy(
         tabs = updatedTabs,
-        closedTabs = resp.closedTabs ?: state.closedTabs.filterNot { it.id == revived.id },
+        closedTabs = state.closedTabs.filterNot { it.id == revived.id },
         selectedTabId = revived.id,
         messagesByTab = state.messagesByTab + (revived.id to resp.messages),
         artifactsByTab = state.artifactsByTab + (revived.id to mergedArtifacts),
@@ -656,7 +643,7 @@ private fun applyDeletedTabWithPendingFlush(
         if (state.selectedTabId == tabId) remaining.lastOrNull()?.id else state.selectedTabId
     val flushed =
         candidateSelected?.let { pendingDeltas.applyTo(state, tabId = it, consume = true) } ?: state
-    return applyDeletedTab(flushed, tabId, resp)
+    return applyDeletedTab(flushed, tabId, resp?.closedTab, resp?.prunedTabIds.orEmpty())
 }
 
 private fun computeReconnectDelayMs(

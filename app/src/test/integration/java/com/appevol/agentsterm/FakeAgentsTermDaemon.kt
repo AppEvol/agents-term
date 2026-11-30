@@ -681,7 +681,7 @@ class FakeAgentsTermDaemon(
     }
 
     private fun handleReviveClosedTab(tabId: String): MockResponse {
-        val (revived, restoredMessages, remainingClosed) =
+        val (revived, restoredMessages) =
             synchronized(lock) {
                 if (tabs.size >= MAX_OPEN_TABS) {
                     return jsonResponse(409, """{"error":"Tab limit reached"}""")
@@ -699,10 +699,10 @@ class FakeAgentsTermDaemon(
                 val msgs = closedMessagesByTab.remove(tabId)?.toMutableList() ?: mutableListOf()
                 tabs.add(restored)
                 messagesByTab[tabId] = msgs
-                Triple(restored, msgs.toList(), closedTabs.toList())
+                restored to msgs.toList()
             }
         broadcast(
-            WsServerEnvelope(type = "tab_created", tab = revived, closedTabs = remainingClosed),
+            WsServerEnvelope(type = "tab_created", tab = revived),
         )
         return jsonResponse(
             200,
@@ -710,14 +710,13 @@ class FakeAgentsTermDaemon(
                 ReviveTabResponse(
                     tab = revived,
                     messages = restoredMessages,
-                    closedTabs = remainingClosed,
                 ),
             ),
         )
     }
 
     private fun handleDeleteTab(tabId: String): MockResponse {
-        val (archived, snapshotClosed) =
+        val (archived, prunedIds) =
             synchronized(lock) {
                 val idx = tabs.indexOfFirst { it.id == tabId }
                 val removed = if (idx >= 0) tabs.removeAt(idx) else null
@@ -727,16 +726,18 @@ class FakeAgentsTermDaemon(
                     val closed = removed.copy(closedAt = now, updatedAt = now)
                     closedTabs.removeAll { it.id == tabId }
                     closedTabs.add(0, closed)
+                    val pruned = mutableListOf<String>()
                     while (closedTabs.size > MAX_CLOSED_TABS) {
                         val dropped = closedTabs.removeAt(closedTabs.lastIndex)
+                        pruned.add(dropped.id)
                         closedMessagesByTab.remove(dropped.id)
                     }
                     if (removedMsgs != null) {
                         closedMessagesByTab[tabId] = removedMsgs
                     }
-                    closed to closedTabs.toList()
+                    closed to pruned
                 } else {
-                    null to closedTabs.toList()
+                    null to emptyList<String>()
                 }
             }
         broadcast(
@@ -744,13 +745,13 @@ class FakeAgentsTermDaemon(
                 type = "tab_deleted",
                 tabId = tabId,
                 closedTab = archived,
-                closedTabs = snapshotClosed,
+                prunedTabIds = prunedIds,
             ),
         )
         return jsonResponse(
             200,
             encodeAgentsTermJson(
-                DeleteTabResponse(ok = true, closedTab = archived, closedTabs = snapshotClosed),
+                DeleteTabResponse(ok = true, closedTab = archived, prunedTabIds = prunedIds),
             ),
         )
     }

@@ -732,7 +732,7 @@ data class ClosedTabsResponse(
 data class DeleteTabResponse(
     val ok: Boolean = true,
     val closedTab: TabRecord? = null,
-    val closedTabs: List<TabRecord>? = null,
+    val prunedTabIds: List<String> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -740,7 +740,6 @@ data class ReviveTabResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage> = emptyList(),
     val artifacts: List<HtmlArtifact> = emptyList(),
-    val closedTabs: List<TabRecord>? = null,
 )
 
 fun formatRelativeClosedTime(
@@ -1111,6 +1110,7 @@ data class WsServerEnvelope(
     val activeTabId: String? = null,
     val tab: TabRecord? = null,
     val closedTab: TabRecord? = null,
+    val prunedTabIds: List<String> = emptyList(),
     val tabId: String? = null,
     val message: ChatMessage? = null,
     val messageId: String? = null,
