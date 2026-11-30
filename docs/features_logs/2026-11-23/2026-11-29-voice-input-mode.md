@@ -1,0 +1,4 @@
+- **Voice input mode in chat composer** ([PR #289](https://github.com/AppEvol/agents-term/pull/289)):
+  - Added ChatGPT-style voice-to-text input to the chat composer: empty idle composer shows a microphone button on the right, while active drafts/working turns place the microphone beside the send/stop button.
+  - Tapping the microphone opens an inline recording bar with cancel (`×`), live scrolling vertical-bar audio waveform, stop-and-transcribe into draft (`■`), and stop-and-send (`↑`), converting recorded speech into text once recording finishes.
+  - Backed by Android `SpeechRecognizer` with `RECORD_AUDIO` runtime permission handling, continuous pause-restart accumulation, and automatic cleanup on tab switch, back press, or backgrounding.
