@@ -149,6 +149,13 @@ class WorkspaceFeaturesE2ETest {
                 setClass(context, MainActivity::class.java)
             }
         scenario = ActivityScenario.launch(deepLink)
+        // Connect deep links only pre-fill the Connect screen; the user must tap Connect.
+        waitForTag("connect_button")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("connect_button")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun formatTimeoutDiagnostics(header: String): String {

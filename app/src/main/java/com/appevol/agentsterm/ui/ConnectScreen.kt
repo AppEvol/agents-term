@@ -270,6 +270,7 @@ fun ConnectScreen(
     var sshAutofillFeedback by remember { mutableStateOf<String?>(null) }
 
     val pasteSuccessMsg = stringResource(R.string.connect_paste_success)
+    val linkReviewMsg = stringResource(R.string.connect_link_review)
     val pasteInvalidMsg = stringResource(R.string.connect_paste_invalid)
     val sshPasteSuccessMsg = stringResource(R.string.ssh_paste_success)
     val sshPasteSwitchedDirectMsg = stringResource(R.string.ssh_paste_switched_direct)
@@ -293,6 +294,7 @@ fun ConnectScreen(
             host = pendingPairing.host
             portText = pendingPairing.port.toString()
             token = pendingPairing.token
+            pasteFeedback = linkReviewMsg
             actions.onConsumedPendingPairing()
         }
     }

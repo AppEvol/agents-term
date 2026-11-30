@@ -32,7 +32,24 @@ data class DebugSharingSettings(
 
     val remoteRecordingActive: Boolean
         get() = remoteInspectionActive && remoteRecordingEnabled
+
+    /**
+     * Settings to use when connecting to a different VM: the grants that let a VM read or drive the
+     * app (remote inspection, control, recording) and automatic dump uploads were given to the
+     * previous VM, so they are turned off until the user enables them again for the new one.
+     */
+    fun revokedForNewVm(): DebugSharingSettings =
+        copy(
+            autoUploadOnError = false,
+            remoteInspectionEnabled = false,
+            remoteControlEnabled = false,
+            remoteRecordingEnabled = false,
+        )
 }
+
+/** True when [next] points at a different VM host than [previous] (case-insensitive). */
+fun isDifferentVmHost(previous: String, next: String): Boolean =
+    !cleanHost(previous).equals(cleanHost(next), ignoreCase = true)
 
 data class DebugDumpUploadState(
     val isUploading: Boolean = false,

@@ -56,6 +56,7 @@ import com.appevol.agentsterm.data.cleanHost
 import com.appevol.agentsterm.data.collectAppLogcat
 import com.appevol.agentsterm.data.exportDebugBundleZip
 import com.appevol.agentsterm.data.generateDebugDumpId
+import com.appevol.agentsterm.data.isDifferentVmHost
 import com.appevol.agentsterm.data.parseSshSetupUri
 import com.appevol.agentsterm.data.sanitizeDebugText
 import com.appevol.agentsterm.skills.SkillController
@@ -337,9 +338,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "pairing_uri_received",
             "Parsed pairing URI for ${parsed.host}:${parsed.port}",
         )
+        // Links can come from any web page, QR code or app, so only pre-fill the Connect screen:
+        // nothing is saved and no connection is made until the user taps Connect.
         _pendingPairingConfig.value = parsed
         _route.update { it.openConnect(preferSsh = false) }
-        connectToVm(parsed)
     }
 
     fun clearPendingPairingConfig() {
@@ -410,6 +412,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.sendAppHello()
         }
         if (!updated.remoteRecordingActive) ScreenRecordingService.stopRunning("recording_disabled")
+    }
+
+    /**
+     * Debug sharing grants are stored for the app, not per VM. Turn them off before connecting to a
+     * different host so they are never announced to a VM the user did not grant them to.
+     */
+    private fun revokeRemoteDebugAccessIfVmChanged(next: ConnectionConfig) {
+        if (!isDifferentVmHost(settings.loadConnection().host, next.host)) return
+        if (_debugSettings.value == _debugSettings.value.revokedForNewVm()) return
+        updateDebugSettings { it.revokedForNewVm() }
     }
 
     fun clearDebugLogs() {
@@ -541,6 +553,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectToVm(config: ConnectionConfig) {
+        revokeRemoteDebugAccessIfVmChanged(config)
         viewModelScope.launch {
             _isTestingConnection.value = true
             val result = repo.testAndConnect(config)
@@ -597,6 +610,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Retry connecting up to 3 times to give a newly started daemon a moment to bind
                 var connected = false
                 var lastErr: String? = null
+                revokeRemoteDebugAccessIfVmChanged(result.connectionConfig)
                 for (attempt in 1..3) {
                     val connRes = repo.testAndConnect(result.connectionConfig)
                     if (connRes.isSuccess) {
