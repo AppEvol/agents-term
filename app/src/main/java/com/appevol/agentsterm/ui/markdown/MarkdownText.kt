@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.ComicFontFamily
 import com.appevol.agentsterm.ui.theme.FontStyle
 
 /*
@@ -120,6 +121,9 @@ internal fun rememberMarkdownStyle(
                 FontStyle.SYSTEM -> FontFamily.SansSerif to FontFamily.SansSerif
 
                 FontStyle.MONO -> MarkdownMonoFont to MarkdownMonoFont
+
+                // The comic family already pairs its regular file with a real bold one.
+                FontStyle.COMIC -> ComicFontFamily to ComicFontFamily
             }
         // Monospaced letters are wider, so a slightly smaller size keeps a similar line length.
         val bodySize = if (fonts == FontStyle.MONO) 14.sp else typography.bodyLarge.fontSize

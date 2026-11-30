@@ -147,6 +147,43 @@ private val Hacking90sColors =
         onError = Color.Black,
     )
 
+// Black ink on cream paper. The accent is a deep teal that reads on the paper; the pale teal and
+// mustard are the flat fills of selected and highlighted things.
+private val ComicColors =
+    lightColorScheme(
+        primary = ComicTealDeep,
+        onPrimary = ComicPaperLight,
+        primaryContainer = ComicTealPale,
+        onPrimaryContainer = ComicInk,
+        inversePrimary = ComicTeal,
+        secondary = ComicTeal,
+        onSecondary = ComicInk,
+        secondaryContainer = ComicMustard,
+        onSecondaryContainer = ComicInk,
+        tertiary = ComicRed,
+        onTertiary = ComicPaperLight,
+        background = ComicPaper,
+        onBackground = ComicInk,
+        surface = ComicPaper,
+        onSurface = ComicInk,
+        surfaceVariant = ComicPaperDeep,
+        onSurfaceVariant = ComicInkMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = ComicInk,
+        inverseOnSurface = ComicPaperLight,
+        surfaceBright = ComicPaperLight,
+        surfaceDim = ComicPaperDeep,
+        surfaceContainerLowest = ComicPaperLight,
+        surfaceContainerLow = ComicPaperLight,
+        surfaceContainer = ComicPaperLight,
+        surfaceContainerHigh = ComicPaperDeep,
+        surfaceContainerHighest = ComicPaperDeeper,
+        outline = ComicInk,
+        outlineVariant = ComicInkFaint,
+        error = ComicRed,
+        onError = ComicPaperLight,
+    )
+
 private val MidnightSemantic =
     SemanticColors(
         info = AgentsTermBlue,
@@ -191,6 +228,18 @@ private val Hacking90sSemantic =
         idle = Hacking90sPhosphorDim,
     )
 
+// Finished is the blue of a comic's caption boxes rather than green.
+private val ComicSemantic =
+    SemanticColors(
+        info = ComicTealDeep,
+        success = ComicBlue,
+        warning = ComicOrange,
+        onWarning = ComicInk,
+        danger = ComicRed,
+        accent = ComicPurple,
+        idle = ComicInkFaint,
+    )
+
 private val RetroTitleBarSemantic =
     SemanticColors(
         info = RetroTitleInfo,
@@ -232,6 +281,18 @@ private val Hacking90sShapes =
         medium = RoundedCornerShape(Hacking90sMaxCorner),
         large = RoundedCornerShape(Hacking90sMaxCorner),
         extraLarge = RoundedCornerShape(Hacking90sMaxCorner),
+    )
+
+// Panels are drawn by hand: a little rounding, never a pill.
+private val ComicMaxCorner = 6.dp
+
+private val ComicShapes =
+    Shapes(
+        extraSmall = RoundedCornerShape(3.dp),
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(ComicMaxCorner),
+        large = RoundedCornerShape(ComicMaxCorner),
+        extraLarge = RoundedCornerShape(ComicMaxCorner),
     )
 
 /** Chrome for themes without a distinct title bar: bars are plain surfaces of the color scheme. */
@@ -360,6 +421,52 @@ val Hacking90sTheme =
         terminalPalette = TerminalThemePalette.Hacking90s,
     )
 
+// Riveted steel with rust at the ends, lettered in ink.
+private val ComicMetalBar =
+    BarStyle(
+        background = Brush.verticalGradient(ComicSteelFallbackColors),
+        bands = ComicSteelBands,
+        content = ComicInk,
+        mutedContent = ComicInkMuted,
+        semantic = ComicSemantic,
+        metal = MetalTrim(rust = ComicRust, rivet = ComicRivet),
+    )
+
+val ComicTheme =
+    AppThemeSpec(
+        id = AppThemeId.COMIC,
+        isDark = false,
+        colorScheme = ComicColors,
+        colors = ComicSemantic,
+        chrome =
+            ChromeStyle(
+                titleBar = ComicMetalBar,
+                controls = ControlStyle.COMIC,
+                // The selected tab is a panel washed in teal.
+                selectedRow =
+                    BarStyle(
+                        background = SolidColor(ComicTeal),
+                        content = ComicInk,
+                        mutedContent = ComicInk.copy(alpha = 0.75f),
+                        semantic = ComicSemantic.copy(info = ComicInk, idle = ComicInkMuted),
+                    ),
+                panelHeader = ComicMetalBar,
+                primaryAction = ComicMustard,
+                onPrimaryAction = ComicInk,
+                maxCorner = ComicMaxCorner,
+                lightStatusBarIcons = false,
+                paper =
+                    PaperTexture(
+                        dots = ComicInk.copy(alpha = 0.2f),
+                        ink = ComicInk.copy(alpha = 0.85f),
+                        stain = ComicPaperDeeper.copy(alpha = 0.45f),
+                    ),
+            ),
+        typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
+        shapes = ComicShapes,
+        fonts = FontStyle.COMIC,
+    )
+
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
 fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
@@ -367,5 +474,6 @@ fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
         AppThemeId.MIDNIGHT -> MidnightTheme
         AppThemeId.DAYLIGHT -> DaylightTheme
         AppThemeId.HACKING_90S -> Hacking90sTheme
+        AppThemeId.COMIC -> ComicTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }

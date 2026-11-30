@@ -17,6 +17,9 @@ enum class AppThemeId(val storageKey: String) {
     /** Green phosphor on black, set in a monospaced font, like an old CRT terminal. */
     HACKING_90S("hacking_90s"),
 
+    /** An inked comic page: aged paper, bold black outlines, halftone dots and ink splatters. */
+    COMIC("comic"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system");
 

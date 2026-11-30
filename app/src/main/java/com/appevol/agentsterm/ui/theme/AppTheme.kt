@@ -46,7 +46,15 @@ data class BarStyle(
     val bands: BandedGradient? = null,
     /** A drop shadow under the bar's title, for themes whose title bars have one. */
     val titleShadow: Shadow? = null,
+    /** When set, the bar is a riveted metal plate rusting at the edges. See Comic.kt. */
+    val metal: MetalTrim? = null,
 )
+
+/** The rust stains and the rivets of a metal plate. */
+@Immutable data class MetalTrim(val rust: Color, val rivet: Color)
+
+/** Aged comic paper: halftone dots that crowd toward the corners, and splatters of ink. */
+@Immutable data class PaperTexture(val dots: Color, val ink: Color, val stain: Color)
 
 /** How a theme draws its buttons, check boxes and other controls. See Controls.kt. */
 enum class ControlStyle {
@@ -57,6 +65,9 @@ enum class ControlStyle {
      * Retro desktop: bevelled push buttons, check boxes instead of switches, tabs with orange caps.
      */
     RETRO,
+
+    /** Comic: flat inks in bold black outlines with a hard drop shadow. */
+    COMIC,
 }
 
 /** The parts of a theme's look that go beyond colors and type. */
@@ -83,6 +94,8 @@ data class ChromeStyle(
      * Backdrop.kt.
      */
     val codeRain: Color? = null,
+    /** When set, screens are printed on this paper. See Comic.kt. */
+    val paper: PaperTexture? = null,
 )
 
 /** The fonts a theme sets its text in. Chat Markdown follows this too. */
@@ -95,6 +108,9 @@ enum class FontStyle {
 
     /** Monospaced throughout. */
     MONO,
+
+    /** Hand lettering, like a comic. */
+    COMIC,
 }
 
 /** Everything that defines one theme. Add a theme by building one of these in Themes.kt. */

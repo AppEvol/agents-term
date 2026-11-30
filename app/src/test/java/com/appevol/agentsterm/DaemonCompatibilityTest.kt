@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageUiState
@@ -308,8 +309,10 @@ class DaemonCompatibilityTest {
 
         composeRule.onNodeWithTag("settings_version_summary").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_outdated_daemon_card").assertIsDisplayed()
+        // The button sits low on the page, below the theme list, so scroll to it first.
         composeRule
             .onNodeWithTag("settings_update_daemon_button")
+            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         assertEquals(1, updateClicks)

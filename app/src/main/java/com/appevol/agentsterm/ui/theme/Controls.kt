@@ -34,9 +34,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -106,6 +109,16 @@ fun ThemedButton(
 ) {
     if (isRetroControls) {
         RetroPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
+    } else if (isComicControls) {
+        ComicButton(
+            onClick,
+            modifier,
+            enabled,
+            fill = if (isDefault) ComicMustard else ComicPaperLight,
+            minHeight = 40.dp,
+            contentPadding = contentPadding,
+            content = content,
+        )
     } else {
         Button(
             onClick,
@@ -139,6 +152,16 @@ fun ThemedOutlinedButton(
             40.dp,
             contentPadding,
             content,
+        )
+    } else if (isComicControls) {
+        ComicButton(
+            onClick,
+            modifier,
+            enabled,
+            fill = ComicPaperLight,
+            minHeight = 40.dp,
+            contentPadding = contentPadding,
+            content = content,
         )
     } else {
         OutlinedButton(
@@ -174,6 +197,17 @@ fun ThemedTextButton(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             content = content,
         )
+    } else if (isComicControls) {
+        // Comic dialogs letter their buttons in ink on a small panel, the default one in mustard.
+        ComicButton(
+            onClick = onClick,
+            modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
+            enabled = enabled,
+            fill = if (isDefault) ComicMustard else ComicPaperLight,
+            minHeight = 34.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            content = content,
+        )
     } else {
         TextButton(onClick, modifier, enabled, content = content)
     }
@@ -190,6 +224,10 @@ fun ThemedFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: @Composable (() -> Unit)? = null,
 ) {
+    if (isComicControls) {
+        ComicFilterChip(selected, onClick, label, modifier, leadingIcon)
+        return
+    }
     if (!isRetroControls) {
         FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
         return
@@ -234,6 +272,19 @@ fun PrimaryActionButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
+    if (isComicControls) {
+        ComicButton(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            fill = AppTheme.chrome.primaryAction,
+            minHeight = 44.dp,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            content = content,
+        )
+        return
+    }
     if (!isRetroControls) {
         val glow = AppTheme.chrome.primaryActionGlow?.takeIf { enabled }
         val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
@@ -377,6 +428,24 @@ fun ThemedSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    if (isComicControls) {
+        Switch(
+            checked,
+            onCheckedChange,
+            modifier,
+            enabled = enabled,
+            colors =
+                SwitchDefaults.colors(
+                    checkedThumbColor = ComicPaperLight,
+                    checkedTrackColor = ComicTealDeep,
+                    checkedBorderColor = ComicInk,
+                    uncheckedThumbColor = ComicInk,
+                    uncheckedTrackColor = ComicPaperLight,
+                    uncheckedBorderColor = ComicInk,
+                ),
+        )
+        return
+    }
     if (!isRetroControls) {
         Switch(checked, onCheckedChange, modifier, enabled = enabled)
         return
@@ -434,7 +503,20 @@ fun ThemedSwitch(
 @Composable
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
     if (!isRetroControls) {
-        RadioButton(selected = selected, onClick = null, modifier = modifier)
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            modifier = modifier,
+            colors =
+                if (isComicControls) {
+                    RadioButtonDefaults.colors(
+                        selectedColor = ComicTealDeep,
+                        unselectedColor = ComicInk,
+                    )
+                } else {
+                    RadioButtonDefaults.colors()
+                },
+        )
         return
     }
     Canvas(modifier.size(20.dp)) {
@@ -570,6 +652,8 @@ fun ThemedTextField(
             maxLines = maxLines,
             minLines = minLines,
             shape = shape,
+            colors =
+                if (isComicControls) comicTextFieldColors() else OutlinedTextFieldDefaults.colors(),
         )
         return
     }
@@ -665,6 +749,8 @@ fun ThemedTextField(
             maxLines = maxLines,
             minLines = minLines,
             shape = shape,
+            colors =
+                if (isComicControls) comicTextFieldColors() else OutlinedTextFieldDefaults.colors(),
         )
         return
     }
@@ -713,6 +799,98 @@ fun ThemedTextField(
             ),
     )
 }
+
+private val ComicButtonShape = RoundedCornerShape(5.dp)
+
+/** A comic button: lettering in ink on a flat [fill], outlined in ink over a hard shadow. */
+@Composable
+private fun ComicButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    fill: Color,
+    minHeight: Dp,
+    contentPadding: PaddingValues,
+    textStyle: TextStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Row(
+        modifier =
+            modifier
+                .alpha(if (enabled) 1f else DISABLED_ALPHA)
+                .inkPanel(ComicButtonShape, fill, pressed = pressed)
+                .defaultMinSize(minWidth = 64.dp, minHeight = minHeight)
+                .clickable(
+                    interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(contentPadding),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides ComicInk) {
+            ProvideTextStyle(textStyle) { content() }
+        }
+    }
+}
+
+/** A comic choice chip: a small inked panel, washed in teal while selected. */
+@Composable
+private fun ComicFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier,
+    leadingIcon: @Composable (() -> Unit)?,
+) {
+    Row(
+        modifier =
+            modifier
+                .padding(vertical = 4.dp)
+                .inkPanel(
+                    ComicButtonShape,
+                    if (selected) ComicTealPale else ComicPaperLight,
+                    shadow = 2.dp,
+                )
+                .defaultMinSize(minHeight = 32.dp)
+                .selectable(
+                    selected = selected,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Checkbox,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides ComicInk) {
+            val weight = if (selected) FontWeight.Bold else FontWeight.Normal
+            ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = weight)) {
+                leadingIcon?.invoke()
+                label()
+            }
+        }
+    }
+}
+
+/** Text boxes on comic paper: a pale panel in an ink outline that turns teal while typing. */
+@Composable
+private fun comicTextFieldColors(): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = ComicPaperLight,
+        unfocusedContainerColor = ComicPaperLight,
+        errorContainerColor = ComicPaperLight,
+        focusedBorderColor = ComicTealDeep,
+        unfocusedBorderColor = ComicInk,
+        focusedLabelColor = ComicTealDeep,
+        unfocusedLabelColor = ComicInkMuted,
+    )
 
 private val RetroTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
 
