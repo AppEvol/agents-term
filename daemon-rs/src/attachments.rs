@@ -17,6 +17,8 @@ use crate::util::rand_hex;
 
 pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 8;
+/// Maximum unreferenced (uploaded-but-unsent) image files allowed per tab at one time.
+pub const MAX_UNSTAGED_ATTACHMENTS_PER_TAB: usize = 32;
 /// Uploads that no message references are removed after this long.
 const STALE_UPLOAD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -37,6 +39,8 @@ pub enum StageError {
     TooLarge,
     #[error("Unsupported image format")]
     UnsupportedType,
+    #[error("Too many unsent staged attachments for this tab")]
+    TooManyStaged,
     #[error("{0}")]
     Io(String),
 }
@@ -192,6 +196,40 @@ pub fn sweep_stale_uploads(tab_id: &str, referenced: &HashSet<String>) {
     }
 }
 
+/// Counts uploaded files in a tab's attachment directory that no message or queued message
+/// references yet.
+pub fn count_unstaged_uploads(tab_id: &str, referenced: &HashSet<String>) -> usize {
+    let Some(dir) = tab_attachments_dir(tab_id) else {
+        return 0;
+    };
+    count_unstaged_in_dir(&dir, referenced)
+}
+
+fn count_unstaged_in_dir(dir: &Path, referenced: &HashSet<String>) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return false;
+            }
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            !referenced.contains(id)
+        })
+        .count()
+}
+
+/// Checks that staging another upload will not exceed `MAX_UNSTAGED_ATTACHMENTS_PER_TAB`.
+pub fn check_unstaged_quota(tab_id: &str, referenced: &HashSet<String>) -> Result<(), StageError> {
+    if count_unstaged_uploads(tab_id, referenced) >= MAX_UNSTAGED_ATTACHMENTS_PER_TAB {
+        return Err(StageError::TooManyStaged);
+    }
+    Ok(())
+}
+
 fn sweep_dir_older_than(dir: &Path, referenced: &HashSet<String>, max_age: Duration) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -330,6 +368,19 @@ mod tests {
         sweep_dir_older_than(&dir, &referenced, Duration::ZERO);
         assert!(dir.join("att_aa.png").exists());
         assert!(!dir.join("att_bb.png").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn count_unstaged_counts_only_unreferenced_files() {
+        let dir = std::env::temp_dir().join(format!("agentsterm-att-count-{}", rand_hex(6)));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("att_ref.png"), b"kept").unwrap();
+        fs::write(dir.join("att_u1.png"), b"unstaged1").unwrap();
+        fs::write(dir.join("att_u2.jpg"), b"unstaged2").unwrap();
+        let referenced: HashSet<String> = ["att_ref".to_string()].into_iter().collect();
+
+        assert_eq!(count_unstaged_in_dir(&dir, &referenced), 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }

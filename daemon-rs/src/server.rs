@@ -30,8 +30,9 @@ use crate::artifacts::{
     MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REQUEST_BODY,
 };
 use crate::attachments::{
-    find_attachment, referenced_attachment_ids, resolve_attachments, stage_attachment,
-    sweep_stale_uploads, StageError, MAX_ATTACHMENT_BYTES,
+    check_unstaged_quota, find_attachment, referenced_attachment_ids, resolve_attachments,
+    stage_attachment, sweep_stale_uploads, StageError, MAX_ATTACHMENT_BYTES,
+    MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
 use crate::config::{
     build_server_info, daemon_commit, debug_dumps_root, ensure_config_dir, ensure_debugging_docs,
@@ -56,8 +57,8 @@ use crate::pty::{
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::skills::validate_skills;
 use crate::store::{
-    resolve_abs_path, validate_working_dir, CreateTabError, ReviveTabError, StateStore,
-    MAX_OPEN_TABS,
+    resolve_abs_path, validate_working_dir, CreateTabError, EnqueueMessageError, ReviveTabError,
+    StateStore, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
 };
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 use crate::usage::get_agent_usage;
@@ -65,8 +66,14 @@ use crate::util::{lock_or_recover, now_ms, rand_hex};
 
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
+/// Max inbound message/frame size on `/ws` (must fit base64 screenshots & 512 KiB video chunks).
+const WS_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Max inbound message/frame size on `/api/tabs/:id/pty` (raw keystrokes, pastes, control JSON).
+const PTY_WS_MAX_MESSAGE_BYTES: usize = 256 * 1024;
 const PTY_WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_DEBUG_DUMP_BODY: usize = 10 * 1024 * 1024;
+/// Maximum number of debug dump directories kept on disk; oldest directories are pruned on upload.
+const MAX_DEBUG_DUMPS: usize = 25;
 
 fn dump_segment_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -285,12 +292,59 @@ pub fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadRespo
         let _ = fs::rename(&tmp_link, &latest);
     }
 
+    prune_old_debug_dumps(&root, MAX_DEBUG_DUMPS, Some(&dir_name));
+
     DebugDumpUploadResponse {
         ok: true,
         dump_id: safe_id,
         remote_dir: remote_dir.to_string_lossy().into_owned(),
         latest_symlink: Some(latest.to_string_lossy().into_owned()),
         files,
+    }
+}
+
+/// Removes the oldest debug dump directories beyond `keep`, always preserving `preserve_dir`.
+fn prune_old_debug_dumps(root: &Path, keep: usize, preserve_dir: Option<&str>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let mut dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == "latest" || name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_symlink() || !path.is_dir() {
+            continue;
+        }
+        dirs.push((name, path));
+    }
+    if dirs.len() <= keep {
+        return;
+    }
+    // Directory names begin with `YYYYMMDD-HHMMSSZ_`, so descending name order puts newest first.
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    let has_preserved = preserve_dir.is_some_and(|p| dirs.iter().any(|(n, _)| n == p));
+    let other_limit = if has_preserved {
+        keep.saturating_sub(1)
+    } else {
+        keep
+    };
+    let mut kept_others = 0usize;
+    let mut to_remove = Vec::new();
+    for (name, path) in dirs {
+        if preserve_dir == Some(name.as_str()) {
+            continue;
+        }
+        if kept_others < other_limit {
+            kept_others += 1;
+        } else {
+            to_remove.push(path);
+        }
+    }
+    for path in to_remove {
+        let _ = fs::remove_dir_all(path);
     }
 }
 
@@ -992,14 +1046,22 @@ async fn post_tab_messages(
     if text.is_empty() && attachments.is_empty() {
         return error_status(StatusCode::BAD_REQUEST, "Message text cannot be empty");
     }
-    let result = st.runner.submit_message(
+    match st.runner.submit_message(
         &tab,
         text,
         req.override_permission_mode.as_deref(),
         &attachments,
         &skills,
-    );
-    json_status(StatusCode::OK, result)
+    ) {
+        Ok(result) => json_status(StatusCode::OK, result),
+        Err(EnqueueMessageError::QueueFull) => error_status(
+            StatusCode::CONFLICT,
+            format!(
+                "This tab already has {MAX_QUEUED_MESSAGES_PER_TAB} queued messages. Wait for them to send or remove one."
+            ),
+        ),
+        Err(EnqueueMessageError::NotFound) => error_status(StatusCode::NOT_FOUND, "Tab not found"),
+    }
 }
 
 /// Resolves the attachment ids a message refers to into the images staged for its tab.
@@ -1044,6 +1106,7 @@ async fn post_tab_attachment(
     let referenced = referenced_attachment_ids(&tab, &st.store.get_messages(&tab_id));
     let staged = tokio::task::spawn_blocking(move || {
         sweep_stale_uploads(&tab_id, &referenced);
+        check_unstaged_quota(&tab_id, &referenced)?;
         stage_attachment(&tab_id, &body)
     })
     .await
@@ -1061,6 +1124,12 @@ async fn post_tab_attachment(
         Err(StageError::UnsupportedType) => error_status(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "Unsupported image format. Use PNG, JPEG, GIF, WebP or BMP.",
+        ),
+        Err(StageError::TooManyStaged) => error_status(
+            StatusCode::CONFLICT,
+            format!(
+                "This tab already has {MAX_UNSTAGED_ATTACHMENTS_PER_TAB} unsent images. Send or clear them before attaching more."
+            ),
         ),
         Err(StageError::Io(reason)) => {
             log_warn(&format!("Failed to store an image attachment: {reason}"));
@@ -1531,14 +1600,24 @@ async fn post_tab_interrupt(
             "Skills require message text or an image attachment",
         );
     }
-    st.runner.interrupt(
+    if let Err(err) = st.runner.interrupt(
         &tab_id,
         process_queue,
         text,
         req.override_permission_mode.as_deref(),
         &attachments,
         &skills,
-    );
+    ) {
+        return match err {
+            EnqueueMessageError::QueueFull => error_status(
+                StatusCode::CONFLICT,
+                format!(
+                    "This tab already has {MAX_QUEUED_MESSAGES_PER_TAB} queued messages. Wait for them to send or remove one."
+                ),
+            ),
+            EnqueueMessageError::NotFound => error_status(StatusCode::NOT_FOUND, "Tab not found"),
+        };
+    }
     json_status(
         StatusCode::OK,
         QueueActionResponse {
@@ -1613,7 +1692,9 @@ async fn ws_handler(
     if !st.authorized(&headers, q_tok, true) {
         return unauthorized();
     }
-    ws.on_upgrade(move |socket| handle_ws(st, socket))
+    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
+        .max_frame_size(WS_MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_ws(st, socket))
 }
 
 async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
@@ -1686,8 +1767,10 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
             maybe_msg = socket.recv() => {
                 match maybe_msg {
                     Some(Ok(Message::Text(text))) => {
-                        if !st.app_state.handle_message(client_id, &text) {
-                            handle_ws_client_message(&st, &text).await;
+                        if let Ok(msg) = serde_json::from_str::<WsClientMessage>(&text) {
+                            if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
+                                handle_ws_client_message(&st, unhandled).await;
+                            }
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break,
@@ -1703,10 +1786,8 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
     st.app_state.remove_socket(client_id);
 }
 
-async fn handle_ws_client_message(st: &Arc<AppState>, raw: &str) {
-    let Ok(WsClientMessage::SendStdin { tab_id, data, eof }) =
-        serde_json::from_str::<WsClientMessage>(raw)
-    else {
+async fn handle_ws_client_message(st: &Arc<AppState>, msg: WsClientMessage) {
+    let WsClientMessage::SendStdin { tab_id, data, eof } = msg else {
         return;
     };
     let tab_id = tab_id.trim();
@@ -1769,19 +1850,21 @@ async fn pty_ws_handler(
         Some("1" | "true")
     );
 
-    ws.on_upgrade(move |socket| {
-        handle_pty_ws(
-            st,
-            socket,
-            tab_id,
-            cwd,
-            client_session_id,
-            after_seq,
-            cols,
-            rows,
-            restart_on_connect,
-        )
-    })
+    ws.max_message_size(PTY_WS_MAX_MESSAGE_BYTES)
+        .max_frame_size(PTY_WS_MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| {
+            handle_pty_ws(
+                st,
+                socket,
+                tab_id,
+                cwd,
+                client_session_id,
+                after_seq,
+                cols,
+                rows,
+                restart_on_connect,
+            )
+        })
 }
 
 async fn ws_send_with_timeout(socket: &mut WebSocket, msg: Message) -> Result<(), ()> {
@@ -2352,5 +2435,40 @@ mod tests {
         assert_eq!(drain_task.await.unwrap(), WS_CLIENT_QUEUE_CAPACITY + 5);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn prune_old_debug_dumps_keeps_newest_preserves_target_and_ignores_symlink() {
+        let root = std::env::temp_dir().join(format!(
+            "agentsterm-dump-prune-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let names = [
+            "20260101-000001Z_a",
+            "20260101-000002Z_b",
+            "20260101-000003Z_c",
+            "20260101-000004Z_d",
+            "20260101-000005Z_e",
+        ];
+        for n in names {
+            fs::create_dir_all(root.join(n)).unwrap();
+        }
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        std::os::unix::fs::symlink("20260101-000005Z_e", root.join("latest")).unwrap();
+
+        // Keep 3, preserving an older entry to verify preserve_dir is never removed.
+        prune_old_debug_dumps(&root, 3, Some("20260101-000001Z_a"));
+
+        assert!(root.join("20260101-000001Z_a").is_dir());
+        assert!(!root.join("20260101-000002Z_b").exists());
+        assert!(!root.join("20260101-000003Z_c").exists());
+        assert!(root.join("20260101-000004Z_d").is_dir());
+        assert!(root.join("20260101-000005Z_e").is_dir());
+        assert!(root.join(".hidden").is_dir());
+        assert!(root.join("latest").symlink_metadata().is_ok());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -142,14 +142,23 @@ fn read_response_body(
                     limit: max_body_bytes,
                 });
             }
-            let start = out.len();
-            out.resize(new_total, 0);
-            reader
-                .read_exact(&mut out[start..])
+            // Read incrementally via `take` instead of pre-allocating `chunk_len` bytes upfront.
+            let read = reader
+                .take(chunk_len as u64)
+                .read_to_end(&mut out)
                 .map_err(|source| HttpClientError::Io {
                     context: "Read chunk payload failed",
                     source,
                 })?;
+            if read < chunk_len {
+                return Err(HttpClientError::Io {
+                    context: "Read chunk payload failed",
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!("expected {chunk_len} chunk bytes, got {read}"),
+                    ),
+                });
+            }
             // Consume trailing chunk line terminator (`\r\n` or `\n`).
             let _ = read_line_bounded(reader, MAX_HEADER_LINE_BYTES, "Read chunk delimiter failed");
         }
@@ -429,5 +438,32 @@ mod tests {
         .unwrap();
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body, b"hello world");
+    }
+
+    #[test]
+    fn rejects_truncated_chunked_payload_without_full_preallocation() {
+        // Claims a 1 MiB chunk (within 32 MiB limit) but closes after 5 bytes.
+        let port = serve_once(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100000\r\nhello".to_vec(),
+        );
+        let err = http_request_with_limit(
+            "GET",
+            "127.0.0.1",
+            port,
+            "/",
+            None,
+            None,
+            Duration::from_secs(2),
+            MAX_RESPONSE_BODY_BYTES,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                HttpClientError::Io { ref source, .. }
+                    if source.kind() == std::io::ErrorKind::UnexpectedEof
+            ),
+            "expected UnexpectedEof, got {err:?}"
+        );
     }
 }
