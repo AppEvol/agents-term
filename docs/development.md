@@ -138,6 +138,8 @@ Every CI run records the daemons its tests start and uploads the traces as artif
 | `daemon-traces-docker-vm-<target>` | The Linux VM E2E suite, one artifact per distro | The VM asks its daemon to `trace start` every two seconds, because these tests install and restart the daemon the way a user's VM does. A restarted daemon is recording again within two seconds. |
 | `daemon-traces-android-e2e` | The real-VM daemon of the Android E2E tests | Same as the Linux VM suite. |
 
+**One-click viewing.** The traces of the latest `main` run are published at <https://appevol.github.io/agents-term/traces/>. Each trace there has an **Open** link that loads it straight into the Perfetto UI, with no download and no sign-in. The page is rebuilt by every `main` run. A suite that the run did not record (the Rust and Linux VM suites are skipped when the daemon did not change) keeps the traces of the last run that recorded it, and the page says which run each suite came from. Traces of pull request runs are only available as the artifacts above: GitHub serves artifacts zipped and behind a sign-in, which the Perfetto UI cannot fetch.
+
 To get the same traces locally, set `AGENTSTERM_TEST_TRACE_DIR=<folder>` for `cargo test`, set `E2E_TRACE_DIR=<folder>` for the Linux VM suite. A container you start yourself with `e2e/docker-vm/start_vm.sh --trace-dir <folder>` keeps its traces inside until you run `e2e/docker-vm/collect_traces.sh <container> <folder>`.
 
 ## CI Pipeline Layout and Timing

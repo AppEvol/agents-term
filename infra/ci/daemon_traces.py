@@ -1,0 +1,279 @@
+"""Stage the daemon's Perfetto traces for GitHub Pages, with one-click links into the Perfetto UI.
+
+CI jobs upload the traces of the daemons their tests start as ``daemon-traces-<suite>`` artifacts.
+Artifacts need a GitHub sign-in and arrive zipped, so the Perfetto UI cannot open them from a link.
+GitHub Pages serves plain files that any site may fetch, which is what ``ui.perfetto.dev/#!/?url=``
+needs. This module copies the traces into the Pages bundle and writes an index page of links.
+
+Pages holds one deployment, and a run whose daemon did not change records only some suites. So a
+suite missing from this run is carried over from the published site, labelled with the run it
+came from.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import os
+import shutil
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+
+from infra.reporters.benchmarks_page import SHARED_CSS
+
+ARTIFACT_PREFIX = "daemon-traces-"
+TRACE_SUFFIX = ".pftrace"
+INDEX_JSON = "index.json"
+INDEX_HTML = "index.html"
+PERFETTO_UI = "https://ui.perfetto.dev/#!/?url="
+SCHEMA_VERSION = 1
+# Carried-over traces are downloaded from the published site; keep that bounded.
+MAX_CARRY_OVER_BYTES = 64 * 1024 * 1024
+
+Fetcher = Callable[[str], Optional[bytes]]
+
+
+def suite_title(suite: str) -> str:
+    """Return the heading shown for a suite (the artifact name without its prefix)."""
+    if suite == "rust-tests":
+        return "Rust integration tests"
+    if suite == "android-e2e":
+        return "Android E2E (real VM daemon)"
+    if suite.startswith("docker-vm-"):
+        return f"Linux VM E2E: {suite.removeprefix('docker-vm-')}"
+    return suite
+
+
+def fetch_url(url: str, *, timeout: int = 30) -> Optional[bytes]:
+    """Fetch ``url`` and return its body, or ``None`` on any failure (best-effort)."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.read()
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def _safe_relative(path: str) -> Optional[Path]:
+    """Return ``path`` as a relative trace path, or ``None`` if it could leave its folder."""
+    candidate = Path(path)
+    if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != TRACE_SUFFIX:
+        return None
+    return candidate
+
+
+def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[str, str]) -> List[Dict[str, Any]]:
+    """Copy this run's traces into ``output_dir/<suite>/`` and describe each suite."""
+    suites: List[Dict[str, Any]] = []
+    if not artifacts_dir.is_dir():
+        return suites
+    for artifact in sorted(p for p in artifacts_dir.iterdir() if p.is_dir()):
+        if not artifact.name.startswith(ARTIFACT_PREFIX):
+            continue
+        suite = artifact.name.removeprefix(ARTIFACT_PREFIX)
+        files: List[Dict[str, Any]] = []
+        for src in sorted(artifact.rglob(f"*{TRACE_SUFFIX}")):
+            size = src.stat().st_size
+            # A daemon killed before its first write leaves an empty file.
+            if size == 0:
+                continue
+            relative = src.relative_to(artifact)
+            # Every artifact holds one folder named after its suite; drop that level.
+            if len(relative.parts) > 1:
+                relative = Path(*relative.parts[1:])
+            dst = output_dir / suite / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            files.append({"path": relative.as_posix(), "bytes": size})
+        if files:
+            suites.append({"suite": suite, **run, "files": files})
+    return suites
+
+
+def carry_over_suites(
+    previous: Optional[Mapping[str, Any]],
+    have: Sequence[str],
+    output_dir: Path,
+    pages_url: str,
+    fetch: Fetcher,
+) -> List[Dict[str, Any]]:
+    """Download the suites this run did not record from the published site."""
+    carried: List[Dict[str, Any]] = []
+    budget = MAX_CARRY_OVER_BYTES
+    entries = previous.get("suites") if isinstance(previous, Mapping) else None
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        suite = str(entry.get("suite") or "")
+        if not suite or suite in have or "/" in suite or suite in (".", ".."):
+            continue
+        files: List[Dict[str, Any]] = []
+        for item in entry.get("files") if isinstance(entry.get("files"), list) else []:
+            relative = _safe_relative(str(item.get("path") or "")) if isinstance(item, dict) else None
+            if relative is None:
+                continue
+            url = f"{pages_url.rstrip('/')}/traces/{urllib.parse.quote(f'{suite}/{relative.as_posix()}')}"
+            body = fetch(url)
+            if not body or len(body) > budget:
+                continue
+            budget -= len(body)
+            dst = output_dir / suite / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(body)
+            files.append({"path": relative.as_posix(), "bytes": len(body)})
+        if files:
+            carried.append(
+                {
+                    "suite": suite,
+                    "run_id": str(entry.get("run_id") or ""),
+                    "run_url": str(entry.get("run_url") or ""),
+                    "commit": str(entry.get("commit") or ""),
+                    "recorded_at": str(entry.get("recorded_at") or ""),
+                    "files": files,
+                }
+            )
+    return carried
+
+
+def perfetto_link(pages_url: str, suite: str, path: str) -> str:
+    """Return the Perfetto UI link that opens one published trace."""
+    trace_url = f"{pages_url.rstrip('/')}/traces/{urllib.parse.quote(f'{suite}/{path}')}"
+    return PERFETTO_UI + urllib.parse.quote(trace_url, safe="")
+
+
+def _format_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def render_index_html(suites: Sequence[Mapping[str, Any]], pages_url: str, current_run_id: str) -> str:
+    """Render the index page: one table of traces per suite, each with an "Open in Perfetto" link."""
+    parts = [
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>Daemon Perfetto Traces</title><style>{SHARED_CSS}</style></head><body><main>"
+        "<nav><a href='../'>Allure report</a><a href='../flakiness.html'>CI flakiness</a>"
+        "<a href='../benchmarks.html'>Microbenchmarks</a><a href='../macrobenchmarks.html'>Macrobenchmarks</a>"
+        f"<a href='./{INDEX_JSON}'>{INDEX_JSON}</a></nav>"
+        "<h1>Daemon Perfetto Traces</h1>"
+        "<p class='note'>Traces of the VM daemons started by the latest E2E test runs on <code>main</code>. "
+        "<b>Open</b> loads a trace in the Perfetto UI in your browser; nothing is uploaded. "
+        "A suite that the latest run did not record keeps the traces of the last run that did.</p>"
+    ]
+    if not suites:
+        parts.append("<p class='meta'>No traces have been published yet.</p>")
+    for suite in suites:
+        name = str(suite.get("suite") or "")
+        run_id = str(suite.get("run_id") or "")
+        meta = []
+        if run_id:
+            label = f"run {html.escape(run_id)}"
+            run_url = str(suite.get("run_url") or "")
+            meta.append(f"<a href='{html.escape(run_url, quote=True)}'>{label}</a>" if run_url else label)
+        if suite.get("commit"):
+            meta.append(f"commit <code>{html.escape(str(suite['commit'])[:7])}</code>")
+        if suite.get("recorded_at"):
+            meta.append(html.escape(str(suite["recorded_at"])))
+        if run_id != current_run_id:
+            meta.append("carried over from an earlier run")
+        parts.append(f"<h3>{html.escape(suite_title(name))}</h3><p class='meta'>{' · '.join(meta)}</p>")
+        parts.append(
+            "<div class='table-wrap'><table><thead><tr><th>Trace</th><th class='num'>Size</th>"
+            "<th>Perfetto</th><th>File</th></tr></thead><tbody>"
+        )
+        for item in suite.get("files") or []:
+            path = str(item.get("path") or "")
+            file_href = html.escape(f"./{urllib.parse.quote(f'{name}/{path}')}", quote=True)
+            open_href = html.escape(perfetto_link(pages_url, name, path), quote=True)
+            parts.append(
+                f"<tr><td><code>{html.escape(path)}</code></td>"
+                f"<td class='num'>{_format_size(int(item.get('bytes') or 0))}</td>"
+                f"<td><a href='{open_href}' target='_blank' rel='noopener'>Open</a></td>"
+                f"<td><a href='{file_href}' download>Download</a></td></tr>"
+            )
+        parts.append("</tbody></table></div>")
+    parts.append("</main></body></html>")
+    return "".join(parts)
+
+
+def stage_traces(
+    artifacts_dir: Path,
+    output_dir: Path,
+    *,
+    pages_url: str,
+    run: Mapping[str, str],
+    fetch: Fetcher = fetch_url,
+) -> Dict[str, Any]:
+    """Build ``output_dir`` (the site's ``traces/`` folder) and return the manifest written to it."""
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True)
+    suites = collect_current_suites(artifacts_dir, output_dir, run)
+    previous: Optional[Dict[str, Any]] = None
+    if pages_url:
+        raw = fetch(f"{pages_url.rstrip('/')}/traces/{INDEX_JSON}")
+        try:
+            parsed = json.loads(raw) if raw else None
+        except ValueError:
+            parsed = None
+        previous = parsed if isinstance(parsed, dict) else None
+    suites += carry_over_suites(previous, [s["suite"] for s in suites], output_dir, pages_url, fetch)
+    suites.sort(key=lambda s: str(s["suite"]))
+    manifest = {"schema_version": SCHEMA_VERSION, "suites": suites}
+    (output_dir / INDEX_JSON).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (output_dir / INDEX_HTML).write_text(
+        render_index_html(suites, pages_url, str(run.get("run_id") or "")), encoding="utf-8"
+    )
+    return manifest
+
+
+def render_summary(manifest: Mapping[str, Any], pages_url: str, current_run_id: str) -> str:
+    """Render the Markdown step summary: where the traces are and which suites this run recorded."""
+    lines = [
+        "### Daemon Perfetto traces",
+        "",
+        f"Open any trace in the Perfetto UI with one click: {pages_url.rstrip('/')}/traces/",
+        "",
+        "| Suite | Traces | From |",
+        "| --- | ---: | --- |",
+    ]
+    for suite in manifest.get("suites") or []:
+        origin = "this run" if str(suite.get("run_id") or "") == current_run_id else f"run {suite.get('run_id')}"
+        lines.append(f"| {suite_title(str(suite.get('suite')))} | {len(suite.get('files') or [])} | {origin} |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--artifacts-dir", required=True, help="Folder holding the downloaded daemon-traces-* artifacts."
+    )
+    parser.add_argument("--output-dir", required=True, help="The traces/ folder of the GitHub Pages bundle.")
+    parser.add_argument("--pages-url", required=True, help="Published GitHub Pages base URL.")
+    parser.add_argument("--recorded-at", required=True, help="When this run's traces were recorded (UTC, ISO-8601).")
+    args = parser.parse_args(argv)
+
+    env = os.environ
+    run_id = env.get("GITHUB_RUN_ID", "")
+    repository = env.get("GITHUB_REPOSITORY", "")
+    server = env.get("GITHUB_SERVER_URL", "https://github.com")
+    run = {
+        "run_id": run_id,
+        "run_url": f"{server}/{repository}/actions/runs/{run_id}" if run_id and repository else "",
+        "commit": env.get("GITHUB_SHA", ""),
+        "recorded_at": args.recorded_at,
+    }
+    manifest = stage_traces(Path(args.artifacts_dir), Path(args.output_dir), pages_url=args.pages_url, run=run)
+    summary = render_summary(manifest, args.pages_url, run_id)
+    print(summary)
+    summary_path = env.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as handle:
+            handle.write(summary)
+    return 0

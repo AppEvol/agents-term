@@ -1,0 +1,201 @@
+"""Unit tests for staging the daemon's Perfetto traces into the GitHub Pages bundle."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.parse
+from pathlib import Path
+from typing import Dict, Optional
+
+from infra import REPO_ROOT
+from infra.ci import daemon_traces
+
+PAGES_URL = "https://example.github.io/repo"
+RUN = {
+    "run_id": "200",
+    "run_url": "https://github.com/o/r/actions/runs/200",
+    "commit": "abcdef1234567890",
+    "recorded_at": "2026-11-30T20:00:00Z",
+}
+
+
+def _write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+class StageDaemonTracesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.artifacts = self.tmp / "artifacts"
+        self.out = self.tmp / "site" / "traces"
+
+    def _published(self, files: Dict[str, bytes], manifest: Optional[object]) -> daemon_traces.Fetcher:
+        """Fake the published site: ``traces/index.json`` plus the given trace files."""
+        self.fetched: list[str] = []
+
+        def fetch(url: str) -> Optional[bytes]:
+            self.fetched.append(url)
+            prefix = f"{PAGES_URL}/traces/"
+            if not url.startswith(prefix):
+                return None
+            key = urllib.parse.unquote(url[len(prefix) :])
+            if key == "index.json":
+                return json.dumps(manifest).encode() if manifest is not None else None
+            return files.get(key)
+
+        return fetch
+
+    def test_stages_this_runs_traces_and_links_them_into_perfetto(self) -> None:
+        rust = self.artifacts / "daemon-traces-rust-tests" / "rust-tests"
+        _write(rust / "my_test" / "agentsterm-daemon-1.pftrace", b"abc")
+        _write(rust / "killed early" / "agentsterm-daemon-2.pftrace", b"")
+        _write(self.artifacts / "daemon-traces-docker-vm-vm-alpine-321" / "vm-alpine-321" / "d.pftrace", b"12345")
+        _write(self.artifacts / "allure-results-rust-daemon" / "x.pftrace", b"not a trace artifact")
+        _write(self.out / "stale" / "old.pftrace", b"left over from an earlier staging")
+
+        manifest = daemon_traces.stage_traces(
+            self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=self._published({}, None)
+        )
+
+        self.assertEqual([s["suite"] for s in manifest["suites"]], ["docker-vm-vm-alpine-321", "rust-tests"])
+        rust_suite = manifest["suites"][1]
+        self.assertEqual(rust_suite["files"], [{"path": "my_test/agentsterm-daemon-1.pftrace", "bytes": 3}])
+        self.assertEqual(rust_suite["run_id"], "200")
+        self.assertEqual((self.out / "rust-tests" / "my_test" / "agentsterm-daemon-1.pftrace").read_bytes(), b"abc")
+        self.assertEqual((self.out / "docker-vm-vm-alpine-321" / "d.pftrace").read_bytes(), b"12345")
+        self.assertFalse((self.out / "stale").exists())
+        self.assertEqual(json.loads((self.out / "index.json").read_text(encoding="utf-8")), manifest)
+
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        trace_url = f"{PAGES_URL}/traces/rust-tests/my_test/agentsterm-daemon-1.pftrace"
+        self.assertIn("https://ui.perfetto.dev/#!/?url=" + urllib.parse.quote(trace_url, safe=""), page)
+        self.assertIn("href='./rust-tests/my_test/agentsterm-daemon-1.pftrace' download", page)
+        self.assertIn("Rust integration tests", page)
+        self.assertIn("Linux VM E2E: vm-alpine-321", page)
+        self.assertNotIn("carried over", page)
+        self.assertNotIn("killed early", page)
+
+    def test_carries_over_suites_this_run_did_not_record(self) -> None:
+        _write(self.artifacts / "daemon-traces-android-e2e" / "android-e2e" / "new.pftrace", b"new")
+        previous = {
+            "schema_version": 1,
+            "suites": [
+                {
+                    "suite": "android-e2e",
+                    "run_id": "100",
+                    "files": [{"path": "old.pftrace", "bytes": 3}],
+                },
+                {
+                    "suite": "rust-tests",
+                    "run_id": "100",
+                    "run_url": "https://github.com/o/r/actions/runs/100",
+                    "commit": "1111111aaaaaaa",
+                    "recorded_at": "2026-11-29T10:00:00Z",
+                    "files": [
+                        {"path": "a test/t.pftrace", "bytes": 4},
+                        {"path": "gone/missing.pftrace", "bytes": 9},
+                        {"path": "../escape.pftrace", "bytes": 1},
+                        {"path": "/etc/passwd", "bytes": 1},
+                        {"path": "notes.txt", "bytes": 1},
+                    ],
+                },
+                {"suite": "../evil", "run_id": "100", "files": [{"path": "x.pftrace", "bytes": 1}]},
+                "garbage",
+            ],
+        }
+        fetch = self._published({"rust-tests/a test/t.pftrace": b"prev", "android-e2e/old.pftrace": b"old"}, previous)
+
+        manifest = daemon_traces.stage_traces(self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=fetch)
+
+        by_suite = {s["suite"]: s for s in manifest["suites"]}
+        self.assertEqual(sorted(by_suite), ["android-e2e", "rust-tests"])
+        # This run's suite wins over the published one.
+        self.assertEqual(by_suite["android-e2e"]["run_id"], "200")
+        self.assertEqual(by_suite["android-e2e"]["files"], [{"path": "new.pftrace", "bytes": 3}])
+        self.assertFalse((self.out / "android-e2e" / "old.pftrace").exists())
+        # The missing suite keeps its traces and the run they came from.
+        self.assertEqual(by_suite["rust-tests"]["run_id"], "100")
+        self.assertEqual(by_suite["rust-tests"]["commit"], "1111111aaaaaaa")
+        self.assertEqual(by_suite["rust-tests"]["files"], [{"path": "a test/t.pftrace", "bytes": 4}])
+        self.assertEqual((self.out / "rust-tests" / "a test" / "t.pftrace").read_bytes(), b"prev")
+        self.assertIn(f"{PAGES_URL}/traces/rust-tests/a%20test/t.pftrace", self.fetched)
+        self.assertFalse(any("escape" in url or "passwd" in url or "evil" in url for url in self.fetched))
+        self.assertEqual(
+            sorted(p.name for p in self.tmp.rglob("*.pftrace")), ["new.pftrace", "new.pftrace", "t.pftrace"]
+        )
+
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(page.count("carried over from an earlier run"), 1)
+        self.assertIn("https://github.com/o/r/actions/runs/100", page)
+        summary = daemon_traces.render_summary(manifest, PAGES_URL, "200")
+        self.assertIn("| Android E2E (real VM daemon) | 1 | this run |", summary)
+        self.assertIn("| Rust integration tests | 1 | run 100 |", summary)
+        self.assertIn(f"{PAGES_URL}/traces/", summary)
+
+    def test_publishes_an_empty_page_when_nothing_was_ever_recorded(self) -> None:
+        for manifest in (None, "not a manifest", {"suites": "nope"}):
+            staged = daemon_traces.stage_traces(
+                self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=self._published({}, manifest)
+            )
+            self.assertEqual(staged["suites"], [])
+            self.assertIn("No traces have been published yet", (self.out / "index.html").read_text(encoding="utf-8"))
+
+    def test_carry_over_stops_at_the_size_budget(self) -> None:
+        previous = {
+            "suites": [
+                {
+                    "suite": "rust-tests",
+                    "run_id": "100",
+                    "files": [{"path": "big.pftrace", "bytes": 1}, {"path": "small.pftrace", "bytes": 1}],
+                }
+            ]
+        }
+        big = b"x" * (daemon_traces.MAX_CARRY_OVER_BYTES + 1)
+        fetch = self._published({"rust-tests/big.pftrace": big, "rust-tests/small.pftrace": b"ok"}, previous)
+        manifest = daemon_traces.stage_traces(self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=fetch)
+        self.assertEqual(manifest["suites"][0]["files"], [{"path": "small.pftrace", "bytes": 2}])
+
+    def test_cli_entrypoint_writes_the_step_summary(self) -> None:
+        _write(self.artifacts / "daemon-traces-rust-tests" / "rust-tests" / "t" / "a.pftrace", b"abc")
+        summary = self.tmp / "summary.md"
+        env = {
+            **os.environ,
+            "GITHUB_RUN_ID": "200",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_SHA": "abcdef1234567890",
+            "GITHUB_STEP_SUMMARY": str(summary),
+        }
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "ci" / "stage_daemon_traces.py"),
+                "--artifacts-dir",
+                str(self.artifacts),
+                "--output-dir",
+                str(self.out),
+                # Nothing listens here, so there is no published site to carry over from.
+                "--pages-url",
+                "http://127.0.0.1:9",
+                "--recorded-at",
+                "2026-11-30T20:00:00Z",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn("| Rust integration tests | 1 | this run |", summary.read_text(encoding="utf-8"))
+        manifest = json.loads((self.out / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["suites"][0]["run_url"], "https://github.com/o/r/actions/runs/200")
+
+
+if __name__ == "__main__":
+    unittest.main()
