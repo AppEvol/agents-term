@@ -119,16 +119,21 @@ val ciVersionCode =
     providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
         ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
         ?: 1
+// The `version=<major>.<minor>` setting in the repo-root VERSION file.
 val repoMajorMinorVersion =
     providers
         .fileContents(rootProject.layout.projectDirectory.file("VERSION"))
         .asText
         .map { raw ->
-            val trimmed = raw.trim()
-            require(Regex("^[0-9]+\\.[0-9]+$").matches(trimmed)) {
-                "Invalid VERSION '$trimmed' (expected <major>.<minor>)"
+            val values =
+                raw.lines().mapNotNull { line ->
+                    Regex("^\\s*version\\s*=(.*)$").matchEntire(line)?.groupValues?.get(1)?.trim()
+                }
+            require(values.size == 1) { "VERSION must set 'version=<major>.<minor>' exactly once" }
+            require(Regex("^[0-9]+\\.[0-9]+$").matches(values[0])) {
+                "Invalid version '${values[0]}' in VERSION (expected <major>.<minor>)"
             }
-            trimmed
+            values[0]
         }
         .get()
 val ciVersionName =
@@ -240,6 +245,9 @@ android {
             "\"$daemonReleaseSigningPubkeySpkiB64\"",
         )
         buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "false")
+        // True only for the official non-debug release APK, which follows the official update
+        // channel instead of every main build.
+        buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -274,8 +282,12 @@ android {
             // apps in
             // AI Studio.
             signingConfig = signingConfigs.getByName("release")
+            buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "true")
         }
         debug {
+            // Lets the debug app install next to the official release app, which is signed with
+            // a different key.
+            applicationIdSuffix = ".debug"
             // Use debugConfig when a repo/main-worktree debug.keystore is available; otherwise
             // fall back to AGP's default debug signing config so fresh clones/worktrees build
             // without manual keystore setup.
@@ -297,6 +309,7 @@ android {
                 }
             matchingFallbacks += listOf("release")
             buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "true")
+            buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "false")
         }
     }
     compileOptions {

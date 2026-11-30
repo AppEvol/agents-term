@@ -37,7 +37,11 @@ fn cli_version_pairing_and_rotate_token() {
     let repo_version =
         fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../VERSION"))
             .expect("read repo VERSION");
-    assert_eq!(parts[0], format!("{}.0", repo_version.trim()));
+    let major_minor = repo_version
+        .lines()
+        .find_map(|line| line.strip_prefix("version="))
+        .expect("VERSION sets version=");
+    assert_eq!(parts[0], format!("{}.0", major_minor.trim()));
     assert_eq!(parts[1].len(), 40, "expected 40-char build hash: {ver_str}");
 
     let hash_only = Command::new(bin_path())

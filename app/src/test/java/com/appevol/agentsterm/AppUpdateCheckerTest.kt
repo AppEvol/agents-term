@@ -2,6 +2,7 @@ package com.appevol.agentsterm
 
 import com.appevol.agentsterm.data.AppReleaseFetcher
 import com.appevol.agentsterm.data.AppReleaseInfo
+import com.appevol.agentsterm.data.AppUpdateChannel
 import com.appevol.agentsterm.data.AppUpdatePreferences
 import com.appevol.agentsterm.data.CachedAppUpdateState
 import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
@@ -188,6 +189,69 @@ class AppUpdateCheckerTest {
             assertTrue(fetcher.fetchLatestRelease().isFailure)
             assertTrue(fetcher.fetchLatestRelease().isFailure)
         }
+    }
+
+    @Test
+    fun officialChannelReadsTagFileBehindRedirectAndLinksReleaseApk() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setResponseCode(302).addHeader("Location", "/storage/tag-file"),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("v0.4.702-cc4da24\n"))
+            server.start()
+            val fetcher =
+                GitHubAppReleaseFetcher(
+                    releasesBaseUrl = "https://github.com/AppEvol/agents-term/releases",
+                    channel = AppUpdateChannel.OFFICIAL,
+                    officialReleaseTagUrl =
+                        server
+                            .url("/releases/download/official/official-release-tag.txt")
+                            .toString(),
+                )
+            val info = fetcher.fetchLatestRelease().getOrThrow()
+            assertEquals("v0.4.702-cc4da24", info.tagName)
+            assertEquals(
+                "https://github.com/AppEvol/agents-term/releases/tag/v0.4.702-cc4da24",
+                info.releasePageUrl,
+            )
+            assertEquals(
+                "https://github.com/AppEvol/agents-term/releases/download/v0.4.702-cc4da24/AgentsTerm-release.apk",
+                info.apkDownloadUrl,
+            )
+
+            val first = server.takeRequest()
+            assertEquals("GET", first.method)
+            assertEquals("/releases/download/official/official-release-tag.txt", first.path)
+            assertEquals("/storage/tag-file", server.takeRequest().path)
+        }
+    }
+
+    @Test
+    fun officialChannelFailsWhenNoOfficialReleaseExistsOrTagFileIsInvalid() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("<html>not a tag</html>"))
+            server.start()
+            val fetcher =
+                GitHubAppReleaseFetcher(
+                    channel = AppUpdateChannel.OFFICIAL,
+                    officialReleaseTagUrl = server.url("/official-release-tag.txt").toString(),
+                )
+            val missing = fetcher.fetchLatestRelease()
+            assertTrue(missing.isFailure)
+            assertEquals(
+                "No official release has been published yet",
+                missing.exceptionOrNull()?.message,
+            )
+            assertTrue(fetcher.fetchLatestRelease().isFailure)
+        }
+    }
+
+    @Test
+    fun installedBuildFollowsTheChannelOfItsBuildType() {
+        // Unit tests run against the debug build type, which follows every main build.
+        assertEquals(AppUpdateChannel.LATEST, AppUpdateChannel.current)
+        assertEquals("AgentsTerm-debug.apk", AppUpdateChannel.LATEST.apkFilename)
     }
 
     @Test

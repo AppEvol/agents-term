@@ -37,6 +37,7 @@ def _make_release(
     prerelease: bool = False,
     asset_count: int = 2,
     total_asset_bytes: int = 40_000_000,
+    has_official_apk: bool = False,
 ) -> ReleaseRecord:
     return ReleaseRecord(
         release_id=release_id,
@@ -48,6 +49,7 @@ def _make_release(
         created_at=created_at or published_at,
         asset_count=asset_count,
         total_asset_bytes=total_asset_bytes,
+        has_official_apk=has_official_apk,
     )
 
 
@@ -164,6 +166,51 @@ class CleanupReleasesUnitTest(unittest.TestCase):
         delete_tags = [d.release.tag_name for d in plan.to_delete]
         self.assertEqual(delete_tags, ["v0.3.343-aca03fe-preview", "v0.3.470-bbbbbbb"])
         self.assertEqual(plan.bytes_to_reclaim, 30_000_000)
+
+    def test_plan_keeps_official_alias_and_newest_official_build_of_each_series(self) -> None:
+        now = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
+        old = now - timedelta(days=10)
+
+        def official(release_id: int, tag: str) -> ReleaseRecord:
+            return _make_release(release_id=release_id, tag_name=tag, published_at=old, has_official_apk=True)
+
+        releases = [
+            _make_release(release_id=1, tag_name="official", published_at=old, has_official_apk=True),
+            official(2, "v0.4.700-aaaaaaa"),
+            # Run numbers compare as numbers: 1002 is newer than 998.
+            official(3, "v0.4.998-bbbbbbb"),
+            official(4, "v0.4.1002-ccccccc"),
+            official(5, "v0.5.1100-ddddddd"),
+            official(6, "v0.5.1150-eeeeeee"),
+            _make_release(release_id=7, tag_name="v0.5.1160-fffffff", published_at=old),
+        ]
+        plan = plan_release_cleanup(releases, now=now)
+
+        kept = {d.release.tag_name: d.reason for d in plan.kept}
+        self.assertEqual(
+            kept,
+            {
+                "official": "rolling official alias",
+                "v0.4.1002-ccccccc": "newest official release build of its series",
+                "v0.5.1150-eeeeeee": "newest official release build of its series",
+            },
+        )
+        self.assertEqual(
+            [d.release.tag_name for d in plan.to_delete],
+            ["v0.4.700-aaaaaaa", "v0.4.998-bbbbbbb", "v0.5.1100-ddddddd", "v0.5.1160-fffffff"],
+        )
+
+    def test_parse_release_record_detects_official_apk_asset(self) -> None:
+        debug_only = parse_release_record({"id": 1, "tag_name": "v0.4.1-abcdef0", "assets": [{"name": "x.apk"}]})
+        self.assertFalse(debug_only.has_official_apk)
+        official = parse_release_record(
+            {
+                "id": 2,
+                "tag_name": "v0.4.2-abcdef0",
+                "assets": [{"name": "AgentsTerm-debug.apk"}, {"name": "AgentsTerm-release.apk", "size": 5}],
+            }
+        )
+        self.assertTrue(official.has_official_apk)
 
     def test_fetch_releases_flattens_slurped_pages(self) -> None:
         pages = [

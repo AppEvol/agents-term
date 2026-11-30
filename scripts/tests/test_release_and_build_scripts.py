@@ -35,6 +35,15 @@ def _create_dist_files(workdir: Path) -> None:
         (dist / name).write_bytes(b"fake-asset")
 
 
+def _repo_version_setting(key: str) -> str:
+    """Read ``key=<value>`` from the repo-root VERSION file."""
+    for line in (REPO_ROOT / "VERSION").read_text(encoding="utf-8").splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name.strip() == key:
+            return value.strip()
+    raise AssertionError(f"VERSION has no {key}= line")
+
+
 class ReleaseAndBuildScriptsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-ci-scripts-"))
@@ -108,11 +117,32 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         return [json.loads(line) for line in self.log_file.read_text(encoding="utf-8").splitlines() if line]
 
     def _base_env(self, **extra: str) -> Dict[str, str]:
+        # OFFICIAL_RELEASE defaults to a series no test publishes, so tests publish
+        # debug-only releases unless they opt in.
         return {
             **os.environ,
             "PATH": f"{self.fake_bin}:{os.environ.get('PATH', '')}",
+            "OFFICIAL_RELEASE": "0.0",
             **extra,
         }
+
+    def _write_version_file(self, content: str) -> Path:
+        path = self.tmp / "VERSION"
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def _run_ci_script(self, name: str, *args: str, **env: str) -> subprocess.CompletedProcess:
+        full_env = self._base_env(**env)
+        for key in ("APP_MAJOR_MINOR", "OFFICIAL_RELEASE", "VERSION_FILE"):
+            if key not in env:
+                full_env.pop(key, None)
+        return subprocess.run(
+            [str(CI_SCRIPTS / name), *args],
+            cwd=self.work,
+            env=full_env,
+            capture_output=True,
+            text=True,
+        )
 
     def test_publish_newest_versioned_release_updates_latest(self) -> None:
         _create_dist_files(self.work)
@@ -164,7 +194,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertIn("--latest=false", edit_latest)
 
     def test_read_app_major_minor_uses_repo_version_and_validates_format(self) -> None:
-        repo_version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        repo_version = _repo_version_setting("version")
         self.assertRegex(repo_version, r"^[0-9]+\.[0-9]+$")
 
         env = self._base_env()
@@ -191,7 +221,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertEqual(override.stdout.strip(), "1.2")
 
         bad_file = self.tmp / "BAD_VERSION"
-        bad_file.write_text("0.4.0\n", encoding="utf-8")
+        bad_file.write_text("version=0.4.0\nofficial_release=0.4\n", encoding="utf-8")
         bad_env = self._base_env(VERSION_FILE=str(bad_file))
         bad_env.pop("APP_MAJOR_MINOR", None)
         bad_proc = subprocess.run(
@@ -202,7 +232,172 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
             text=True,
         )
         self.assertNotEqual(bad_proc.returncode, 0)
-        self.assertIn("Invalid APP_MAJOR_MINOR", bad_proc.stderr)
+        self.assertIn("Invalid version '0.4.0'", bad_proc.stderr)
+
+        bad_override = self._run_ci_script("read_app_major_minor.sh", APP_MAJOR_MINOR="1.2.3")
+        self.assertNotEqual(bad_override.returncode, 0)
+        self.assertIn("Invalid APP_MAJOR_MINOR", bad_override.stderr)
+
+    def test_read_version_file_parses_settings_and_rejects_malformed_files(self) -> None:
+        good = self._write_version_file("# comment\n\nversion = 1.12\nofficial_release=1.9\n")
+        for key, expected in (("version", "1.12"), ("official_release", "1.9")):
+            with self.subTest(key=key):
+                proc = self._run_ci_script("read_version_file.sh", key, VERSION_FILE=str(good))
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                self.assertEqual(proc.stdout.strip(), expected)
+
+        cases = {
+            "old single-line format": ("0.4\n", "version", "has no 'version="),
+            "missing official_release": ("version=0.4\n", "official_release", "has no 'official_release="),
+            "duplicate key": ("version=0.4\nversion=0.5\n", "version", "more than once"),
+            "commented out": ("# version=0.4\n", "version", "has no 'version="),
+            "not major.minor": ("version=0.4\nofficial_release=v0.4\n", "official_release", "Invalid official_release"),
+        }
+        for label, (content, key, message) in cases.items():
+            with self.subTest(label):
+                proc = self._run_ci_script(
+                    "read_version_file.sh", key, VERSION_FILE=str(self._write_version_file(content))
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(message, proc.stderr)
+
+        unknown = self._run_ci_script("read_version_file.sh", "bogus", VERSION_FILE=str(good))
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertIn("Unknown VERSION key", unknown.stderr)
+
+    def test_repo_version_file_is_valid(self) -> None:
+        proc = self._run_ci_script("is_official_release_build.sh")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        expected = _repo_version_setting("version") == _repo_version_setting("official_release")
+        self.assertEqual(proc.stdout.strip(), "true" if expected else "false")
+
+    def test_is_official_release_build_compares_the_two_settings(self) -> None:
+        cases = {
+            ("0.4", "0.4"): "true",
+            ("0.5", "0.4"): "false",
+            ("1.0", "0.9"): "false",
+            # Numeric, not lexical: 0.10 is after 0.9.
+            ("0.10", "0.9"): "false",
+            ("0.10", "0.10"): "true",
+        }
+        for (version, official), expected in cases.items():
+            with self.subTest(version=version, official=official):
+                path = self._write_version_file(f"version={version}\nofficial_release={official}\n")
+                proc = self._run_ci_script("is_official_release_build.sh", VERSION_FILE=str(path))
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                self.assertEqual(proc.stdout.strip(), expected)
+
+        for version, official in (("0.4", "0.5"), ("0.9", "0.10"), ("0.9", "1.0")):
+            with self.subTest(version=version, official=official, ahead=True):
+                path = self._write_version_file(f"version={version}\nofficial_release={official}\n")
+                proc = self._run_ci_script("is_official_release_build.sh", VERSION_FILE=str(path))
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("is ahead of version", proc.stderr)
+
+        override = self._run_ci_script("is_official_release_build.sh", APP_MAJOR_MINOR="0.7", OFFICIAL_RELEASE="0.7")
+        self.assertEqual(override.stdout.strip(), "true", msg=override.stderr)
+
+    def _publish(self, **env: str) -> subprocess.CompletedProcess:
+        return self._run_ci_script(
+            "publish_versioned_releases.sh",
+            GITHUB_SHA="1234567890abcdef1234567890abcdef12345678",
+            GITHUB_RUN_ID="999",
+            GITHUB_REPOSITORY="AppEvol/agents-term",
+            DAEMON_RELEASE_SIGNING_KEY=self.signing_key_pem,
+            RELEASE_SIGNING_PUBKEY_FILE=str(self.signing_pub_path),
+            **env,
+        )
+
+    def test_publish_official_series_attaches_release_apk_and_creates_official_alias(self) -> None:
+        _create_dist_files(self.work)
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        self._install_fake_gh(existing_tags=["latest", "v0.4.700-aaaaaaa"], existing_release_views=["latest"])
+
+        proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+        calls = self._read_invocations()
+        create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.4.702-1234567"])
+        self.assertIn("dist/AgentsTerm-debug.apk", create_call)
+        self.assertIn("dist/AgentsTerm-release.apk", create_call)
+        self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.apk", create_call)
+        self.assertIn(
+            "releases/download/official/AgentsTerm-release.apk", create_call[create_call.index("--notes") + 1]
+        )
+        self.assertEqual((self.work / "dist" / "AgentsTerm-release.apk").read_bytes(), b"fake-release-apk")
+
+        official_call = next(c for c in calls if c[:3] == ["release", "create", "official"])
+        self.assertEqual(official_call[3:5], ["dist/AgentsTerm-release.apk", "dist/official-release-tag.txt"])
+        self.assertIn("--latest=false", official_call)
+        self.assertEqual(official_call[official_call.index("--target") + 1], "1234567890abcdef1234567890abcdef12345678")
+        self.assertEqual(
+            (self.work / "dist" / "official-release-tag.txt").read_text(encoding="utf-8"), "v0.4.702-1234567\n"
+        )
+        # The rolling latest alias keeps only the debug APK.
+        upload_latest = next(c for c in calls if c[:3] == ["release", "upload", "latest"])
+        self.assertNotIn("dist/AgentsTerm-release.apk", upload_latest)
+
+    def test_publish_official_series_moves_existing_official_alias(self) -> None:
+        _create_dist_files(self.work)
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        self._install_fake_gh(
+            existing_tags=["latest", "official", "v0.4.700-aaaaaaa"], existing_release_views=["latest", "official"]
+        )
+
+        proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+        calls = self._read_invocations()
+        self.assertFalse([c for c in calls if c[:3] == ["release", "create", "official"]])
+        patch_calls = [c[1] for c in calls if c[:1] == ["api"] and "PATCH" in c]
+        self.assertIn("repos/AppEvol/agents-term/git/refs/tags/official", patch_calls)
+        upload = next(c for c in calls if c[:3] == ["release", "upload", "official"])
+        self.assertIn("dist/official-release-tag.txt", upload)
+        self.assertIn("--clobber", upload)
+        edit = next(c for c in calls if c[:3] == ["release", "edit", "official"])
+        self.assertEqual(edit[edit.index("--title") + 1], "AgentsTerm Official Release (v0.4.702-1234567)")
+        self.assertIn("--latest=false", edit)
+
+    def test_publish_official_series_fails_without_release_apk(self) -> None:
+        _create_dist_files(self.work)
+        self._install_fake_gh(existing_tags=["latest"], existing_release_views=["latest"])
+
+        proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("dist/app-release.apk is missing", proc.stderr)
+        self.assertFalse([c for c in self._read_invocations() if c[:1] == ["release"]])
+
+    def test_publish_out_of_order_official_build_does_not_move_official_alias(self) -> None:
+        _create_dist_files(self.work)
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        self._install_fake_gh(
+            existing_tags=["latest", "official", "v0.4.705-aaaaaaa"], existing_release_views=["latest", "official"]
+        )
+
+        proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+        calls = self._read_invocations()
+        create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.4.702-1234567"])
+        self.assertIn("dist/AgentsTerm-release.apk", create_call)
+        self.assertFalse([c for c in calls if c[:2] in (["release", "upload"], ["release", "edit"])])
+
+    def test_publish_non_official_series_stays_debug_only(self) -> None:
+        _create_dist_files(self.work)
+        # A stray release APK must not be published for a series that is not official.
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        self._install_fake_gh(
+            existing_tags=["latest", "official", "v0.4.700-aaaaaaa"], existing_release_views=["latest", "official"]
+        )
+
+        proc = self._publish(APP_MAJOR_MINOR="0.5", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+        calls = self._read_invocations()
+        create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.5.702-1234567"])
+        self.assertFalse([arg for arg in create_call if arg.endswith("-release.apk")])
+        self.assertIn("releases/latest/download/AgentsTerm-debug.apk", create_call[create_call.index("--notes") + 1])
+        self.assertFalse([c for c in calls if "official" in c[:3]])
 
     def test_publish_reads_repo_version_and_transitions_across_minor_bump(self) -> None:
         _create_dist_files(self.work)
@@ -212,7 +407,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
             latest_ref_exists=True,
         )
 
-        repo_version = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        repo_version = _repo_version_setting("version")
         env = self._base_env(
             GITHUB_SHA="1234567890abcdef1234567890abcdef12345678",
             GITHUB_RUN_ID="1001",

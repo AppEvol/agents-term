@@ -1,0 +1,7 @@
+- **Official non-debug release builds per minor version** (PR_LINK):
+  - The root `VERSION` file now has two settings: `version` (the series `main` builds) and `official_release` (the series that gets the official release APK).
+  - While the two are equal, each green `main` build also publishes `AgentsTerm-release.apk` (not debuggable, profileable, signed with the release keystore) and moves the rolling `official` release to it. The newest official build of every series is kept by the release cleanup.
+  - The debug app now has the application ID suffix `.debug`, so it installs next to the official app as a separate app.
+  - The official app only offers updates to official builds; the debug app keeps following every `main` build.
+  - `official_release` starts at `0.3`, so no official build is published until the release keystore secrets are added and it is set to `0.4`.
+  - R8 minification is a follow-up ([#291](https://github.com/AppEvol/agents-term/issues/291)).

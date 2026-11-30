@@ -137,7 +137,45 @@ gradle :app:bundleRelease     # -> app/build/outputs/bundle/release/app-release.
 
 ## Automatic Verified Releases (GitHub Actions)
 
-Every push to `main` that passes `Static Checks`, `Build APK & Unit Tests`, the VM daemon tests, and `End-to-End Android Instrumented Tests` automatically publishes a new versioned GitHub Release (`v<major>.<minor>.<run_number>-<short_sha>`, where `<major>.<minor>` is read from the root `VERSION` file) with auto-generated release notes, incrementing Android `versionCode` / `versionName`, and both `AgentsTerm-debug.apk` and `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-debug.apk` attached alongside the `x86_64` and `aarch64` daemon binaries, SHA-256 checksums, and Ed25519 `.sha256.sig` signatures. Bump the single-line `VERSION` file to advance the release minor/major series across Android, CI, and the Rust daemon.
+Every push to `main` that passes `Static Checks`, `Build APK & Unit Tests`, the VM daemon tests, and `End-to-End Android Instrumented Tests` automatically publishes a new versioned GitHub Release (`v<major>.<minor>.<run_number>-<short_sha>`, where `<major>.<minor>` is read from the root `VERSION` file) with auto-generated release notes, incrementing Android `versionCode` / `versionName`, and both `AgentsTerm-debug.apk` and `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-debug.apk` attached alongside the `x86_64` and `aarch64` daemon binaries, SHA-256 checksums, and Ed25519 `.sha256.sig` signatures. Bump `version` in the `VERSION` file to advance the release minor/major series across Android, CI, and the Rust daemon.
+
+### Official Release Builds (`official_release`)
+
+The `VERSION` file has two settings:
+
+```text
+version=0.4
+official_release=0.4
+```
+
+- `version` is the `<major>.<minor>` series that `main` builds.
+- `official_release` is the series that gets the official release APK: the `release` build type, which is not debuggable, is profileable, and is signed with the release keystore. It may be behind `version` but not ahead of it (`scripts/ci/is_official_release_build.sh` fails otherwise).
+
+While the two are equal, every green `main` build also attaches `AgentsTerm-release.apk` and `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.apk` to its versioned release, and moves the rolling `official` release to that build. After `version` moves on (say to `0.5`) and `official_release` stays at `0.4`, `main` publishes debug APKs only and the last `0.4` build remains the official one. Set `official_release=0.5` to promote the new series. The release cleanup job keeps the newest official build of every series.
+
+- **Newest official APK:** `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk`
+- The debug app has the application ID suffix `.debug`, so it installs next to the official app. The two are signed with different keys and do not share data.
+- The official app only offers updates to official builds. It reads the tag of the newest one from `official-release-tag.txt` on the `official` release. The debug app keeps following GitHub's Latest release.
+- R8 minification is not enabled yet ([#291](https://github.com/AppEvol/agents-term/issues/291)).
+
+The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and needs these environment secrets when the series is official:
+
+| Secret | Value |
+| --- | --- |
+| `RELEASE_KEYSTORE_BASE64` | The release keystore, base64-encoded. The key alias must be `upload`. |
+| `STORE_PASSWORD` | The keystore password. |
+| `KEY_PASSWORD` | The key password. |
+
+To create the keystore and store it:
+
+```bash
+keytool -genkeypair -v -keystore agentsterm-release.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 agentsterm-release.jks | gh secret set RELEASE_KEYSTORE_BASE64 --env release-signing
+gh secret set STORE_PASSWORD --env release-signing
+gh secret set KEY_PASSWORD --env release-signing
+```
+
+Keep a backup of the keystore and its passwords outside GitHub. Android only installs an update signed with the same key, so losing the key means every user has to uninstall and reinstall the official app.
 
 ### Release Signing Key (`release-signing` Environment)
 
