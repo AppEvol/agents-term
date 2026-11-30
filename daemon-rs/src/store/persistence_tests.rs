@@ -51,6 +51,7 @@ fn sample_msg(id: &str, text: &str) -> ChatMessage {
         artifacts: Vec::new(),
         exit_code: None,
         model: None,
+        sign_in_command: None,
     }
 }
 
@@ -266,6 +267,7 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
         artifacts: Vec::new(),
         exit_code: None,
         model: None,
+        sign_in_command: None,
     };
     store.add_message(&tab_id, msg);
 

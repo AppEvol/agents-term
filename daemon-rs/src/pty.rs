@@ -336,7 +336,14 @@ fn append_pty_chunk(state: &Mutex<PtyStreamState>, chunk: Vec<u8>) {
 }
 
 impl PtySession {
-    pub fn spawn(cwd: &str, cols: u16, rows: u16) -> Result<Arc<Self>, String> {
+    /// Starts an interactive shell. With `startup_command`, the shell runs that command first
+    /// and then replaces itself with a plain interactive shell when the command exits.
+    pub fn spawn(
+        cwd: &str,
+        cols: u16,
+        rows: u16,
+        startup_command: Option<&str>,
+    ) -> Result<Arc<Self>, String> {
         let cols = clamp_cols(cols);
         let rows = clamp_rows(rows);
         let (master, slave, slave_tty_nr) =
@@ -349,8 +356,15 @@ impl PtySession {
 
         let (shell_bin, shell_args) = default_shell_command();
         let mut cmd = Command::new(&shell_bin);
-        cmd.args(&shell_args)
-            .current_dir(cwd)
+        cmd.args(&shell_args);
+        if let Some(startup) = startup_command {
+            // `sh -i -c '<cmd>; exec "$0" -i' <shell>`: `$0` is the shell's own path, so the
+            // follow-up shell needs no quoting.
+            cmd.arg("-c")
+                .arg(format!("{startup}; exec \"$0\" -i"))
+                .arg(&shell_bin);
+        }
+        cmd.current_dir(cwd)
             .env("PATH", enriched_path())
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
@@ -952,12 +966,26 @@ impl Drop for PtySession {
 #[derive(Clone, Default)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, Arc<PtySession>>>>,
+    /// Commands to run when a tab's first PTY session starts, such as an agent's sign-in.
+    startup_commands: Arc<Mutex<HashMap<String, String>>>,
     shutting_down: Arc<AtomicBool>,
 }
 
 impl PtyManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Runs `command` in the shell of `tab_id`'s first PTY session, which starts when the app
+    /// attaches. Restarting the terminal later opens a plain shell.
+    pub fn set_startup_command(&self, tab_id: &str, command: &str) {
+        self.startup_commands
+            .lock_recovered()
+            .insert(tab_id.to_string(), command.to_string());
+    }
+
+    fn take_startup_command(&self, tab_id: &str) -> Option<String> {
+        self.startup_commands.lock_recovered().remove(tab_id)
     }
 
     pub fn get_or_spawn(
@@ -976,7 +1004,8 @@ impl PtyManager {
                 return Ok(existing);
             }
         }
-        let spawned = PtySession::spawn(cwd, cols, rows)?;
+        let startup = self.take_startup_command(tab_id);
+        let spawned = PtySession::spawn(cwd, cols, rows, startup.as_deref())?;
         let displaced = {
             let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
@@ -1014,7 +1043,8 @@ impl PtyManager {
         if let Some(prev) = old {
             prev.terminate();
         }
-        let spawned = PtySession::spawn(cwd, cols, rows)?;
+        let startup = self.take_startup_command(tab_id);
+        let spawned = PtySession::spawn(cwd, cols, rows, startup.as_deref())?;
         let displaced = {
             let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
@@ -1031,6 +1061,7 @@ impl PtyManager {
     }
 
     pub fn kill_and_remove(&self, tab_id: &str) {
+        self.startup_commands.lock_recovered().remove(tab_id);
         if let Some(session) = self.sessions.lock_recovered().remove(tab_id) {
             session.terminate();
         }
@@ -1078,11 +1109,53 @@ pub fn encode_output_frame(start_seq: u64, data: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    async fn read_until(snap: &mut PtyAttachSnapshot, collected: &mut Vec<u8>, marker: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline
+            && !String::from_utf8_lossy(collected).contains(marker)
+        {
+            if let Ok(Some(PtyServerEvent::Output { data, .. })) =
+                tokio::time::timeout(Duration::from_millis(200), snap.rx.recv()).await
+            {
+                collected.extend_from_slice(&data);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_command_runs_once_then_leaves_an_interactive_shell() {
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let manager = PtyManager::new();
+        manager.set_startup_command("t1", "echo STARTUP_$((40 + 2))");
+        let session = manager.get_or_spawn("t1", &cwd, 80, 24).expect("spawn PTY");
+        let mut snap = session.attach(None, 0);
+        let mut collected = Vec::new();
+        for (_, chunk) in std::mem::take(&mut snap.replay_chunks) {
+            collected.extend_from_slice(&chunk);
+        }
+        read_until(&mut snap, &mut collected, "STARTUP_42").await;
+        assert!(
+            String::from_utf8_lossy(&collected).contains("STARTUP_42"),
+            "startup command did not run: {}",
+            String::from_utf8_lossy(&collected)
+        );
+
+        // The shell outlives the command and still takes input.
+        session.write_input(b"echo AFTER_$((1 + 1))\n".to_vec());
+        read_until(&mut snap, &mut collected, "AFTER_2").await;
+        assert!(String::from_utf8_lossy(&collected).contains("AFTER_2"));
+        session.detach(snap.subscriber_id);
+
+        // A restarted terminal is a plain shell: the command was used up.
+        assert!(manager.take_startup_command("t1").is_none());
+        manager.shutdown_all();
+    }
+
     #[tokio::test]
     async fn pty_session_echo_resize_and_reconnect_replay() {
         let tmp = std::env::temp_dir();
         let cwd = tmp.to_string_lossy().to_string();
-        let session = PtySession::spawn(&cwd, 80, 24).expect("spawn PTY");
+        let session = PtySession::spawn(&cwd, 80, 24, None).expect("spawn PTY");
 
         let mut snap = session.attach(None, 0);
         assert!(snap.running);
@@ -1166,7 +1239,7 @@ mod tests {
     async fn terminate_kills_foreground_and_background_jobs_and_exits_reader() {
         let tmp = std::env::temp_dir();
         let cwd = tmp.to_string_lossy().to_string();
-        let session = PtySession::spawn(&cwd, 80, 24).expect("spawn PTY");
+        let session = PtySession::spawn(&cwd, 80, 24, None).expect("spawn PTY");
         let mut snap = session.attach(None, 0);
 
         // Start a background sleep (ignoring SIGHUP to test SIGKILL escalation) and a foreground sleep.
@@ -1238,7 +1311,7 @@ mod tests {
     async fn trailing_output_is_delivered_before_exit_event() {
         let tmp = std::env::temp_dir();
         let cwd = tmp.to_string_lossy().to_string();
-        let session = PtySession::spawn(&cwd, 80, 24).expect("spawn PTY");
+        let session = PtySession::spawn(&cwd, 80, 24, None).expect("spawn PTY");
         let mut snap = session.attach(None, 0);
 
         session.write_input(b"echo TRAILING_BYE_141; exit 0\n".to_vec());

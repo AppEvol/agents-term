@@ -712,6 +712,8 @@ data class ChatMessage(
     val skills: List<MessageSkillRef> = emptyList(),
     val exitCode: Int? = null,
     val model: String? = null,
+    /** Set when the agent's CLI is not signed in: the command that signs it in. */
+    val signInCommand: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

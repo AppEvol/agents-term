@@ -110,6 +110,8 @@ data class ChatWorkspaceActions(
     val onForceInterrupt: ((String?) -> Unit)? = null,
     val onRemoveQueuedMessage: (String) -> Unit = {},
     val onRetryFullAccess: () -> Unit = {},
+    val onSignIn: () -> Unit = {},
+    val onRetryLastPrompt: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
 )
@@ -229,6 +231,19 @@ private sealed interface ChatFeedItem {
     ) : ChatFeedItem {
         override val contentType: String
             get() = "blocked_permissions"
+
+        override val addMessageGap: Boolean
+            get() = false
+    }
+
+    @Immutable
+    data class SignInRequired(
+        override val key: String,
+        val command: String,
+        val canAct: Boolean,
+    ) : ChatFeedItem {
+        override val contentType: String
+            get() = "sign_in_required"
 
         override val addMessageGap: Boolean
             get() = false
@@ -409,6 +424,30 @@ internal fun shouldShowAssistantErrorBanner(message: ChatMessage): Boolean {
     return true
 }
 
+/** Adds how the turn ended, if not normally: a sign-in card, an error, or an interruption. */
+private fun appendAssistantOutcome(
+    items: MutableList<ChatFeedItem>,
+    tab: TabRecord,
+    message: ChatMessage,
+    isStreaming: Boolean,
+    isLatestMessage: Boolean,
+) {
+    val signInCommand = message.signInCommand?.trim()?.takeIf { it.isNotEmpty() }
+    if (signInCommand != null) {
+        items.add(
+            ChatFeedItem.SignInRequired(
+                key = "${message.id}:sign_in",
+                command = signInCommand,
+                canAct = isLatestMessage && !isStreaming && tab.status != "working",
+            ),
+        )
+    } else if (shouldShowAssistantErrorBanner(message)) {
+        items.add(ChatFeedItem.AssistantError(key = "${message.id}:error", error = message.error!!))
+    } else if (message.status == "interrupted") {
+        items.add(ChatFeedItem.AssistantInterrupted(key = "${message.id}:interrupted"))
+    }
+}
+
 private fun appendAssistantStatusAndFooter(
     items: MutableList<ChatFeedItem>,
     tab: TabRecord,
@@ -430,11 +469,7 @@ private fun appendAssistantStatusAndFooter(
             ),
         )
     }
-    if (shouldShowAssistantErrorBanner(message)) {
-        items.add(ChatFeedItem.AssistantError(key = "${message.id}:error", error = message.error!!))
-    } else if (message.status == "interrupted") {
-        items.add(ChatFeedItem.AssistantInterrupted(key = "${message.id}:interrupted"))
-    }
+    appendAssistantOutcome(items, tab, message, isStreaming, isLatestMessage)
     val usageSummary = formatUsage(message.usage)
     val hasFooterContent =
         message.text.isNotBlank() || usageSummary != null || message.exitCode != null
@@ -666,6 +701,8 @@ fun ChatWorkspace(
                                         tab = tab,
                                         markdownStyle = markdownStyle,
                                         onRetryFullAccess = actions.onRetryFullAccess,
+                                        onSignIn = actions.onSignIn,
+                                        onRetryLastPrompt = actions.onRetryLastPrompt,
                                         onOpenArtifact = actions.onOpenArtifact,
                                         onShareArtifact = actions.onShareArtifact,
                                     )
@@ -914,6 +951,8 @@ private fun ChatFeedItemContent(
     tab: TabRecord,
     markdownStyle: MarkdownStyle,
     onRetryFullAccess: () -> Unit,
+    onSignIn: () -> Unit,
+    onRetryLastPrompt: () -> Unit,
     onOpenArtifact: (HtmlArtifact) -> Unit,
     onShareArtifact: (HtmlArtifact) -> Unit,
 ) {
@@ -987,6 +1026,17 @@ private fun ChatFeedItemContent(
                     deniedUnderFullAccess = item.deniedUnderFullAccess,
                     canRetryWithFullAccess = item.canRetryWithFullAccess,
                     onRetryFullAccess = onRetryFullAccess,
+                )
+            }
+
+        is ChatFeedItem.SignInRequired ->
+            DisableSelection {
+                SignInRequiredCard(
+                    agentName = tab.agentLabel,
+                    command = item.command,
+                    canAct = item.canAct,
+                    onSignIn = onSignIn,
+                    onRetry = onRetryLastPrompt,
                 )
             }
 
