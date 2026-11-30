@@ -158,15 +158,29 @@ fun AgentsTermApp(viewModel: MainViewModel) {
             SettingsScreen(
                 workspaceState = state,
                 sshProfile = sshProfile,
-                debugSettings = debugSettings,
+                debugState =
+                    SettingsDebugState(
+                        settings = debugSettings,
+                        uploadState = debugUploadState,
+                        eventCount = debugEventCount,
+                        hasLastCrash = hasLastCrash,
+                        recentEventsProvider = { viewModel.recentDebugEvents() },
+                    ),
+                debugActions =
+                    SettingsDebugActions(
+                        onUpdateSettings = { viewModel.updateDebugSettings(it) },
+                        onUploadDumpToVm = { note, shot ->
+                            viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot)
+                        },
+                        onExportOfflineZip = { note, shot ->
+                            viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
+                        },
+                        onClearBuffer = { viewModel.clearDebugLogs() },
+                    ),
                 appTheme = appTheme,
                 ptyTheme = ptyTheme,
                 onSelectPtyTheme = viewModel::setPtyTheme,
                 onSelectTheme = { viewModel.setAppTheme(it) },
-                uploadState = debugUploadState,
-                eventCount = debugEventCount,
-                hasLastCrash = hasLastCrash,
-                recentEventsProvider = { viewModel.recentDebugEvents() },
                 onBack = { viewModel.closeAppSettings() },
                 onOpenVmConnection = { viewModel.openConnectionSettings() },
                 onUpdateDaemon = { viewModel.openDaemonUpdate() },
@@ -174,14 +188,6 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 daemonUpdateActions = daemonUpdateActions,
                 appUpdateState = appUpdateState,
                 onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
-                onUpdateDebugSettings = { viewModel.updateDebugSettings(it) },
-                onUploadDumpToVm = { note, shot ->
-                    viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot)
-                },
-                onExportOfflineZip = { note, shot ->
-                    viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
-                },
-                onClearDebugBuffer = { viewModel.clearDebugLogs() },
             )
             return
         }

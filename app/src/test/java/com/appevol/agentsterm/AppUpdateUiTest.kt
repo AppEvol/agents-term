@@ -15,8 +15,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
-import com.appevol.agentsterm.data.DebugDumpUploadState
-import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.SettingsStore
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.appReleaseInfoFromTag
@@ -223,11 +221,6 @@ class AppUpdateUiTest {
             AgentsTermTheme {
                 SettingsScreen(
                     workspaceState = connectedState,
-                    debugSettings = DebugSharingSettings(),
-                    uploadState = DebugDumpUploadState(),
-                    eventCount = 0,
-                    hasLastCrash = false,
-                    recentEventsProvider = { emptyList() },
                     onBack = {},
                     onOpenVmConnection = {},
                     appUpdateState =
@@ -239,12 +232,6 @@ class AppUpdateUiTest {
                         ),
                     onCheckForAppUpdates = { checkClicks += 1 },
                     onOpenUpdateUrl = { openedUrls += it },
-                    onUpdateDebugSettings = {},
-                    onUploadDumpToVm = { _, _ -> },
-                    onExportOfflineZip = { _, _ ->
-                        Result.failure(IllegalStateException("unused"))
-                    },
-                    onClearDebugBuffer = {},
                 )
             }
         }

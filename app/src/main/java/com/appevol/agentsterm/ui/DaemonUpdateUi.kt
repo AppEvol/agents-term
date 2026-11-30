@@ -705,6 +705,13 @@ internal fun BreakglassSshRollbackDialog(
     )
 }
 
+internal data class DaemonSelfUpdateSectionCallbacks(
+    val onRequestForceRestart: () -> Unit,
+    val onRequestRollback: () -> Unit,
+    val onOpenBreakglassDialog: () -> Unit,
+    val onCopiedRollbackCommand: () -> Unit,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DaemonSelfUpdateSettingsSection(
@@ -713,14 +720,16 @@ internal fun DaemonSelfUpdateSettingsSection(
     updateStatus: DaemonUpdateStatus?,
     updateUiState: DaemonUpdateUiState,
     daemonPort: Int,
-    onStartSelfUpdate: () -> Unit,
-    onRequestForceRestart: () -> Unit,
-    onCancelPendingUpdate: () -> Unit,
-    onRequestRollback: () -> Unit,
-    onDismissUpdateError: () -> Unit,
-    onOpenBreakglassDialog: () -> Unit,
-    onCopiedRollbackCommand: () -> Unit,
+    actions: DaemonUpdateActions,
+    callbacks: DaemonSelfUpdateSectionCallbacks,
 ) {
+    val onStartSelfUpdate = actions.onStartSelfUpdate
+    val onCancelPendingUpdate = actions.onCancelPendingUpdate
+    val onDismissUpdateError = actions.onDismissUpdateError
+    val onRequestForceRestart = callbacks.onRequestForceRestart
+    val onRequestRollback = callbacks.onRequestRollback
+    val onOpenBreakglassDialog = callbacks.onOpenBreakglassDialog
+    val onCopiedRollbackCommand = callbacks.onCopiedRollbackCommand
     val clipboard = LocalClipboardManager.current
     val autoRollbackError = daemonCompat.lastAutoRollbackError
     if (isConnected && !autoRollbackError.isNullOrBlank()) {

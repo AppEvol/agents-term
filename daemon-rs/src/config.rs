@@ -605,3 +605,30 @@ pub fn pairing_uri(host: &str, port: u16, token: &str) -> String {
     }
     uri
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn embedded_build_hash_matches_python_script() {
+        if option_env!("AGENTSTERM_DAEMON_BUILD_HASH").is_some_and(|v| !v.trim().is_empty()) {
+            return;
+        }
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let script = manifest_dir.join("../scripts/daemon-build-hash.py");
+        let output = Command::new("python3")
+            .arg(&script)
+            .arg(&manifest_dir)
+            .output()
+            .expect("run scripts/daemon-build-hash.py");
+        assert!(
+            output.status.success(),
+            "scripts/daemon-build-hash.py failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = String::from_utf8(output.stdout).expect("utf-8 hash output");
+        assert_eq!(BUILD_HASH, expected.trim());
+    }
+}

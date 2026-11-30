@@ -159,8 +159,7 @@ val AGENTSTERM_RELEASE_SIGNING_PUBKEY_SPKI_B64: String =
     BuildConfig.DAEMON_RELEASE_SIGNING_PUBKEY_SPKI_B64
 
 /** Pure Kotlin RFC-4648 Base64 encoder (works on Android API 24+ and JVM unit tests). */
-fun encodeBase64Utf8(input: String): String {
-    val bytes = input.toByteArray(Charsets.UTF_8)
+fun encodeBase64(bytes: ByteArray): String {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     val sb = StringBuilder(((bytes.size + 2) / 3) * 4)
     var i = 0
@@ -177,6 +176,9 @@ fun encodeBase64Utf8(input: String): String {
     }
     return sb.toString()
 }
+
+/** Pure Kotlin RFC-4648 Base64 encoder for UTF-8 strings. */
+fun encodeBase64Utf8(input: String): String = encodeBase64(input.toByteArray(Charsets.UTF_8))
 
 /**
  * Constructs the minimal POSIX remote shell command for SSH bootstrap.

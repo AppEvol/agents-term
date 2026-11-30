@@ -190,7 +190,7 @@ open class SshBootstrapClient(
 
                     override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
 
-                    override fun getKnownHostsRepositoryID(): String = "herdr-tofu-store"
+                    override fun getKnownHostsRepositoryID(): String = "agentsterm-tofu-store"
 
                     override fun getHostKey(): Array<HostKey> = emptyArray()
 
@@ -206,7 +206,7 @@ open class SshBootstrapClient(
                 val passphraseBytes =
                     config.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8)
                 addIdentity(
-                    "herdr-vm-key",
+                    "agentsterm-vm-key",
                     keyText.toByteArray(Charsets.UTF_8),
                     null,
                     passphraseBytes,
@@ -346,20 +346,6 @@ open class SshBootstrapClient(
 
     private fun computeSha256Fingerprint(keyBytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(keyBytes)
-        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        val sb = StringBuilder(((digest.size + 2) / 3) * 4)
-        var i = 0
-        while (i < digest.size) {
-            val b0 = digest[i].toInt() and 0xFF
-            val b1 = if (i + 1 < digest.size) digest[i + 1].toInt() and 0xFF else 0
-            val b2 = if (i + 2 < digest.size) digest[i + 2].toInt() and 0xFF else 0
-            val triple = (b0 shl 16) or (b1 shl 8) or b2
-            sb.append(alphabet[(triple ushr 18) and 0x3F])
-            sb.append(alphabet[(triple ushr 12) and 0x3F])
-            sb.append(if (i + 1 < digest.size) alphabet[(triple ushr 6) and 0x3F] else '=')
-            sb.append(if (i + 2 < digest.size) alphabet[triple and 0x3F] else '=')
-            i += 3
-        }
-        return "SHA256:${sb.toString().trimEnd('=')}"
+        return "SHA256:${encodeBase64(digest).trimEnd('=')}"
     }
 }

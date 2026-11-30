@@ -176,16 +176,16 @@ private fun Modifier.drawerButtonFace(shape: Shape, comicDots: Color): Modifier 
 @Composable
 fun TabSidebarBody(
     state: WorkspaceChromeState,
-    debugSharingEnabled: Boolean = false,
     onSelectTab: (String) -> Unit,
     onNewTab: () -> Unit,
     onDeleteTab: (String) -> Unit,
-    onCloseFinishedTabs: () -> Unit = {},
-    onOpenRecentlyClosed: () -> Unit = {},
     onOpenSettings: () -> Unit,
-    onOpenAppSettings: () -> Unit = {},
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
+    debugSharingEnabled: Boolean = false,
+    onCloseFinishedTabs: () -> Unit = {},
+    onOpenRecentlyClosed: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
 ) {
     Column(
         modifier =

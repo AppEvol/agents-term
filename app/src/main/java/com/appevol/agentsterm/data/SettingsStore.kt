@@ -56,7 +56,7 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
     override fun loadLastTabId(): String? = prefs.getString(KEY_LAST_TAB, null)
 
     override fun saveLastTabId(tabId: String?) {
-        prefs.edit().putString(KEY_LAST_TAB, tabId).apply()
+        prefs.edit { putString(KEY_LAST_TAB, tabId) }
     }
 
     override fun loadLastCwd(host: String): String? {
@@ -72,13 +72,13 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
         if (normalizedHost.isBlank()) return
         val key = lastCwdPrefKey(normalizedHost)
         val cleanedCwd = cwd?.trim()?.takeIf { it.isNotEmpty() }
-        val editor = prefs.edit()
-        if (cleanedCwd == null) {
-            editor.remove(key)
-        } else {
-            editor.putString(key, cleanedCwd)
+        prefs.edit {
+            if (cleanedCwd == null) {
+                remove(key)
+            } else {
+                putString(key, cleanedCwd)
+            }
         }
-        editor.apply()
     }
 
     /**
@@ -101,25 +101,24 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
     }
 
     fun saveSshProfile(profile: SshProfile) {
-        prefs
-            .edit()
-            .putString(KEY_SSH_HOST, profile.host.trim())
-            .putInt(KEY_SSH_PORT, profile.sshPort)
-            .putString(KEY_SSH_USERNAME, profile.username.trim())
-            .putString(KEY_SSH_AUTH_METHOD, profile.authMethod.storageKey)
-            .putInt(KEY_SSH_DAEMON_PORT, profile.daemonPort)
-            .apply()
+        prefs.edit {
+            putString(KEY_SSH_HOST, profile.host.trim())
+            putInt(KEY_SSH_PORT, profile.sshPort)
+            putString(KEY_SSH_USERNAME, profile.username.trim())
+            putString(KEY_SSH_AUTH_METHOD, profile.authMethod.storageKey)
+            putInt(KEY_SSH_DAEMON_PORT, profile.daemonPort)
+        }
     }
 
     fun getTrustedHostFingerprint(host: String, port: Int): String? =
         prefs.getString(hostKeyPrefKey(host, port), null)
 
     fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String) {
-        prefs.edit().putString(hostKeyPrefKey(host, port), fingerprint).apply()
+        prefs.edit { putString(hostKeyPrefKey(host, port), fingerprint) }
     }
 
     fun clearTrustedHostFingerprint(host: String, port: Int) {
-        prefs.edit().remove(hostKeyPrefKey(host, port)).apply()
+        prefs.edit { remove(hostKeyPrefKey(host, port)) }
     }
 
     fun isHostBootstrapped(host: String): Boolean {
@@ -133,7 +132,7 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
         val normalized = cleanHost(host)
         if (normalized.isBlank()) return
         val updated = prefs.getStringSet(KEY_BOOTSTRAPPED_HOSTS, emptySet()).orEmpty() + normalized
-        prefs.edit().putStringSet(KEY_BOOTSTRAPPED_HOSTS, updated).apply()
+        prefs.edit { putStringSet(KEY_BOOTSTRAPPED_HOSTS, updated) }
     }
 
     fun loadPtyTheme(): PtyTheme = PtyTheme.fromStorageKey(prefs.getString(KEY_PTY_THEME, null))
@@ -160,16 +159,15 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
         )
 
     fun saveDebugSharingSettings(settings: DebugSharingSettings) {
-        prefs
-            .edit()
-            .putBoolean(KEY_DEBUG_SHARING_ENABLED, settings.enabled)
-            .putBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, settings.includeScreenshot)
-            .putBoolean(KEY_DEBUG_INCLUDE_LOGCAT, settings.includeLogcat)
-            .putBoolean(KEY_DEBUG_AUTO_UPLOAD_ERRORS, settings.autoUploadOnError)
-            .putBoolean(KEY_DEBUG_REMOTE_INSPECTION, settings.remoteInspectionEnabled)
-            .putBoolean(KEY_DEBUG_REMOTE_CONTROL, settings.remoteControlEnabled)
-            .putBoolean(KEY_DEBUG_REMOTE_RECORDING, settings.remoteRecordingEnabled)
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_DEBUG_SHARING_ENABLED, settings.enabled)
+            putBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, settings.includeScreenshot)
+            putBoolean(KEY_DEBUG_INCLUDE_LOGCAT, settings.includeLogcat)
+            putBoolean(KEY_DEBUG_AUTO_UPLOAD_ERRORS, settings.autoUploadOnError)
+            putBoolean(KEY_DEBUG_REMOTE_INSPECTION, settings.remoteInspectionEnabled)
+            putBoolean(KEY_DEBUG_REMOTE_CONTROL, settings.remoteControlEnabled)
+            putBoolean(KEY_DEBUG_REMOTE_RECORDING, settings.remoteRecordingEnabled)
+        }
     }
 
     fun loadLastDebugUpload(): DebugDumpUploadState {
@@ -186,13 +184,12 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
     }
 
     fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long) {
-        prefs
-            .edit()
-            .putString(KEY_DEBUG_LAST_DUMP_ID, response.dumpId)
-            .putString(KEY_DEBUG_LAST_REMOTE_DIR, response.remoteDir)
-            .putString(KEY_DEBUG_LAST_SYMLINK, response.latestSymlink)
-            .putLong(KEY_DEBUG_LAST_UPLOADED_AT, uploadedAt)
-            .apply()
+        prefs.edit {
+            putString(KEY_DEBUG_LAST_DUMP_ID, response.dumpId)
+            putString(KEY_DEBUG_LAST_REMOTE_DIR, response.remoteDir)
+            putString(KEY_DEBUG_LAST_SYMLINK, response.latestSymlink)
+            putLong(KEY_DEBUG_LAST_UPLOADED_AT, uploadedAt)
+        }
     }
 
     override fun loadAppUpdateState(): CachedAppUpdateState =

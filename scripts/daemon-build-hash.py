@@ -13,40 +13,24 @@ import sys
 from pathlib import Path
 from typing import List, Tuple
 
-STATIC_FILES = (
-    "Cargo.toml",
-    "Cargo.lock",
-    "build.rs",
-    "../VERSION",
-    "../rust-toolchain.toml",
-    "../scripts/ci/build_rust_daemon.sh",
-    "../docs/live-debugging.md",
-    "../docs/agents_debugging_tips.md",
-)
+BUILD_HASH_INPUTS_FILE = "build-hash-inputs.txt"
 
 
-def _rust_component_sort_key(rel_parts: Tuple[str, ...]) -> Tuple[Tuple[int, bytes], ...]:
-    """Match Rust's std::path::Component Ord: ParentDir (..) < Normal(name)."""
-    key: List[Tuple[int, bytes]] = []
-    for part in rel_parts:
-        if part == ".":
-            key.append((0, b""))
-        elif part == "..":
-            key.append((1, b""))
-        else:
-            key.append((2, os.fsencode(part)))
-    return tuple(key)
+def _read_build_hash_inputs(manifest_dir: Path) -> List[str]:
+    list_path = manifest_dir / BUILD_HASH_INPUTS_FILE
+    lines = list_path.read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
 
 
 def compute_build_hash(manifest_dir: Path) -> str:
-    """Mirror daemon-rs/build.rs file collection, sorting, and SHA-256 framing."""
+    """Mirror daemon-rs/build.rs file collection, UTF-8 sorting, and SHA-256 framing."""
     manifest_dir = manifest_dir.resolve()
-    entries: List[Tuple[Tuple[str, ...], Path]] = []
+    entries: List[Tuple[str, Path]] = [(BUILD_HASH_INPUTS_FILE, manifest_dir / BUILD_HASH_INPUTS_FILE)]
 
-    for rel in STATIC_FILES:
+    for rel in _read_build_hash_inputs(manifest_dir):
         p = manifest_dir / rel
         if p.is_file():
-            entries.append((tuple(Path(rel).parts), p))
+            entries.append((rel, p))
 
     src_dir = manifest_dir / "src"
     if src_dir.is_dir():
@@ -56,14 +40,13 @@ def compute_build_hash(manifest_dir: Path) -> str:
             for name in files:
                 p = Path(root) / name
                 if p.is_file():
-                    rel_parts = p.relative_to(manifest_dir).parts
-                    entries.append((rel_parts, p))
+                    rel_str = p.relative_to(manifest_dir).as_posix()
+                    entries.append((rel_str, p))
 
-    entries.sort(key=lambda item: _rust_component_sort_key(item[0]))
+    entries.sort(key=lambda item: item[0].encode("utf-8"))
 
     hasher = hashlib.sha256()
-    for rel_parts, path in entries:
-        rel_str = "/".join(rel_parts)
+    for rel_str, path in entries:
         hasher.update(rel_str.encode("utf-8"))
         hasher.update(b"\0")
         hasher.update(path.read_bytes())

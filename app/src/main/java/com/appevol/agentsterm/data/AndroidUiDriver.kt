@@ -24,6 +24,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +52,7 @@ fun appWindowRoots(activity: Activity): List<View> {
     val overlays = all.filter {
         it !== decorView &&
             it.isAttachedToWindow &&
-            it.visibility == View.VISIBLE &&
+            it.isVisible &&
             it.width > 0 &&
             it.height > 0 &&
             // Another Activity's window is not part of this screen.

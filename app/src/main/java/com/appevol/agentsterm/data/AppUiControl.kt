@@ -432,7 +432,7 @@ class AppUiController(
         }
 
     private fun requireOnScreen(snap: UiSnapshot, x: Int, y: Int) {
-        if (x < 0 || y < 0 || x >= snap.width || y >= snap.height) {
+        if (x !in 0 until snap.width || y !in 0 until snap.height) {
             throw AppStateCommandException(
                 "($x, $y) is outside the app window. Coordinates are screenshot pixels: " +
                     "0..${snap.width - 1} by 0..${snap.height - 1}.",

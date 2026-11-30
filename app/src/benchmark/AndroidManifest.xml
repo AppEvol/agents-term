@@ -5,8 +5,7 @@
         <activity
             android:name="com.appevol.agentsterm.benchmark.BenchmarkActivity"
             android:exported="true"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication"
+            android:theme="@style/Theme.AgentsTerm"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="com.appevol.agentsterm.BENCHMARK" />

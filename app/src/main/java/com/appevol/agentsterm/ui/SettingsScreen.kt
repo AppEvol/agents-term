@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -109,22 +110,37 @@ internal tailrec fun Context.findActivityOrNull(): Activity? =
         else -> null
     }
 
+data class SettingsDebugState(
+    val settings: DebugSharingSettings = DebugSharingSettings(),
+    val uploadState: DebugDumpUploadState = DebugDumpUploadState(),
+    val eventCount: Int = 0,
+    val hasLastCrash: Boolean = false,
+    val recentEventsProvider: () -> List<DebugEvent> = { emptyList() },
+)
+
+data class SettingsDebugActions(
+    val onUpdateSettings: ((DebugSharingSettings) -> DebugSharingSettings) -> Unit = {},
+    val onUploadDumpToVm: (note: String?, screenshotBase64: String?) -> Unit = { _, _ -> },
+    val onExportOfflineZip: suspend (note: String?, screenshotBase64: String?) -> Result<File> =
+        { _, _ ->
+            Result.failure(IllegalStateException("Export handler not configured"))
+        },
+    val onClearBuffer: () -> Unit = {},
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     workspaceState: WorkspaceChromeState,
+    onBack: () -> Unit,
+    onOpenVmConnection: () -> Unit,
     sshProfile: SshProfile = SshProfile(),
-    debugSettings: DebugSharingSettings,
+    debugState: SettingsDebugState = SettingsDebugState(),
+    debugActions: SettingsDebugActions = SettingsDebugActions(),
     ptyTheme: PtyTheme = PtyTheme.FOLLOW_APP,
     onSelectPtyTheme: (PtyTheme) -> Unit = {},
     appTheme: AppThemeId = AppThemeId.Default,
     onSelectTheme: (AppThemeId) -> Unit = {},
-    uploadState: DebugDumpUploadState,
-    eventCount: Int,
-    hasLastCrash: Boolean,
-    recentEventsProvider: () -> List<DebugEvent>,
-    onBack: () -> Unit,
-    onOpenVmConnection: () -> Unit,
     onUpdateDaemon: () -> Unit = onOpenVmConnection,
     daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
     daemonUpdateActions: DaemonUpdateActions =
@@ -136,11 +152,17 @@ fun SettingsScreen(
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onCheckForAppUpdates: () -> Unit = {},
     onOpenUpdateUrl: ((String) -> Unit)? = null,
-    onUpdateDebugSettings: ((DebugSharingSettings) -> DebugSharingSettings) -> Unit,
-    onUploadDumpToVm: (note: String?, screenshotBase64: String?) -> Unit,
-    onExportOfflineZip: suspend (note: String?, screenshotBase64: String?) -> Result<File>,
-    onClearDebugBuffer: () -> Unit,
 ) {
+    val debugSettings = debugState.settings
+    val uploadState = debugState.uploadState
+    val eventCount = debugState.eventCount
+    val hasLastCrash = debugState.hasLastCrash
+    val recentEventsProvider = debugState.recentEventsProvider
+    val onUpdateDebugSettings = debugActions.onUpdateSettings
+    val onUploadDumpToVm = debugActions.onUploadDumpToVm
+    val onExportOfflineZip = debugActions.onExportOfflineZip
+    val onClearDebugBuffer = debugActions.onClearBuffer
+
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
@@ -310,29 +332,32 @@ fun SettingsScreen(
                             updateStatus = workspaceState.daemonUpdateStatus,
                             updateUiState = daemonUpdateUiState,
                             daemonPort = workspaceState.config.port,
-                            onStartSelfUpdate = daemonUpdateActions.onStartSelfUpdate,
-                            onRequestForceRestart = {
-                                activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART
-                            },
-                            onCancelPendingUpdate = daemonUpdateActions.onCancelPendingUpdate,
-                            onRequestRollback = {
-                                activeDaemonDialog = DaemonUpdateDialog.ROLLBACK
-                            },
-                            onDismissUpdateError = daemonUpdateActions.onDismissUpdateError,
-                            onOpenBreakglassDialog = {
-                                triggerBreakglassSshRevert(
-                                    sshProfile = sshProfile,
-                                    connectionConfig = workspaceState.config,
-                                    daemonUpdateActions = daemonUpdateActions,
-                                    onOpenDialog = {
-                                        activeDaemonDialog =
-                                            DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                            actions = daemonUpdateActions,
+                            callbacks =
+                                DaemonSelfUpdateSectionCallbacks(
+                                    onRequestForceRestart = {
+                                        activeDaemonDialog = DaemonUpdateDialog.FORCE_RESTART
                                     },
-                                )
-                            },
-                            onCopiedRollbackCommand = {
-                                scope.launch { snackbarHostState.showSnackbar(copiedRollbackMsg) }
-                            },
+                                    onRequestRollback = {
+                                        activeDaemonDialog = DaemonUpdateDialog.ROLLBACK
+                                    },
+                                    onOpenBreakglassDialog = {
+                                        triggerBreakglassSshRevert(
+                                            sshProfile = sshProfile,
+                                            connectionConfig = workspaceState.config,
+                                            daemonUpdateActions = daemonUpdateActions,
+                                            onOpenDialog = {
+                                                activeDaemonDialog =
+                                                    DaemonUpdateDialog.BREAKGLASS_SSH_ROLLBACK
+                                            },
+                                        )
+                                    },
+                                    onCopiedRollbackCommand = {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(copiedRollbackMsg)
+                                        }
+                                    },
+                                ),
                         )
 
                         ThemedOutlinedButton(
@@ -788,8 +813,9 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text =
-                                        stringResource(
-                                            R.string.settings_debug_buffer_events,
+                                        pluralStringResource(
+                                            R.plurals.settings_debug_buffer_events,
+                                            eventCount,
                                             eventCount,
                                         ),
                                     style = MaterialTheme.typography.bodySmall,
