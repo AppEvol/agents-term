@@ -15,6 +15,7 @@ mod server;
 mod shell;
 mod skills;
 mod store;
+mod trace;
 mod update;
 mod usage;
 mod util;
@@ -29,7 +30,7 @@ use crate::config::{
     BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
 
-const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact] [options]\n\
+const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|update|rollback|pairing|rotate-token|version|app|artifact|trace] [options]\n\
 \n\
   serve           run the daemon (default); binds the Tailscale IPv4 unless --host is given\n\
   install         install/update systemd --user or detached+@reboot service and verify health\n\
@@ -41,6 +42,7 @@ const USAGE: &str = "usage: agentsterm-daemon [serve|install|ensure-running|upda
   version         print the daemon version and build hash (--hash-only for hash only)\n\
   app             inspect or drive the connected Android app (also via agents_term_app_cli symlink)\n\
   artifact        create, list, or inspect HTML artifacts for the current tab\n\
+  trace           record a Perfetto trace of the running daemon (see 'trace --help')\n\
 \n\
 Options:\n\
   --host HOST       bind/advertise address\n\
@@ -114,6 +116,13 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             return ExitCode::from(update::run_update_cli(&argv[1..], dp) as u8);
+        }
+        if first == "trace" {
+            let dp = match resolve_default_port_or_exit() {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            return ExitCode::from(trace::run_trace_cli(&argv[1..], dp) as u8);
         }
         if first == "rollback" {
             let dp = match resolve_default_port_or_exit() {

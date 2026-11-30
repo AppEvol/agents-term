@@ -1,6 +1,7 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{DefaultBodyLimit, MatchedPath, Path as AxumPath, Query, Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
@@ -60,11 +61,19 @@ use crate::store::{
     resolve_abs_path, validate_working_dir, CreateTabError, EnqueueMessageError, ReviveTabError,
     StateStore, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
 };
+use crate::trace;
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 use crate::usage::get_agent_usage;
 use crate::util::{lock_or_recover, now_ms, rand_hex};
 
 const PING_INTERVAL: Duration = Duration::from_secs(25);
+pub const TRACE_ROUTE: &str = "/api/debug/trace";
+const TRACE_DEFAULT_DURATION_MS: u64 = 10_000;
+pub const TRACE_MAX_DURATION_MS: u64 = 5 * 60 * 1000;
+/// How often the counters are sampled while a trace is being recorded.
+const TRACE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+pub const TRACE_EVENTS_HEADER: &str = "x-agentsterm-trace-events";
+pub const TRACE_DROPPED_HEADER: &str = "x-agentsterm-trace-dropped";
 const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
 /// Max inbound message/frame size on `/ws` (must fit base64 screenshots & 512 KiB video chunks).
 const WS_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -478,9 +487,12 @@ impl AppState {
     }
 
     fn broadcast_raw(&self, raw: String) {
+        let mut span = trace::span("ws.broadcast");
+        span.arg_int("bytes", raw.len() as i64);
         let mut dropped = Vec::new();
         {
             let mut clients = lock_or_recover(&self.ws_clients);
+            span.arg_int("clients", clients.len() as i64);
             clients.retain(|id, client| match client.tx.try_send(raw.clone()) {
                 Ok(()) => true,
                 Err(mpsc::error::TrySendError::Full(_)) => {
@@ -2096,6 +2108,107 @@ async fn send_pty_attach_replay(
     Ok(())
 }
 
+/// Records the request as a span named after the route template, never the concrete path.
+async fn trace_http_request(req: Request, next: Next) -> Response {
+    if !trace::enabled() {
+        return next.run(req).await;
+    }
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str);
+    if route == TRACE_ROUTE {
+        // The capture request spans the whole trace and would only add noise.
+        return next.run(req).await;
+    }
+    let mut span = trace::async_span("http", format!("{} {route}", req.method()));
+    let response = next.run(req).await;
+    span.arg_int("status", i64::from(response.status().as_u16()));
+    response
+}
+
+fn resident_memory_bytes() -> Option<i64> {
+    let statm = fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: i64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    // SAFETY: sysconf has no preconditions.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    Some(pages * page_size)
+}
+
+impl AppState {
+    fn sample_trace_counters(&self) {
+        if let Some(bytes) = resident_memory_bytes() {
+            trace::counter("memory.rss_bytes", bytes);
+        }
+        trace::counter("ws.clients", lock_or_recover(&self.ws_clients).len() as i64);
+        trace::counter("turns.active", self.runner.active_tab_ids().len() as i64);
+        trace::counter("tabs.open", self.store.list_tabs().tabs.len() as i64);
+    }
+}
+
+/// Records a Perfetto trace of the daemon for `durationMs` and returns it.
+async fn post_debug_trace(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    let duration_ms = match params.get("durationMs") {
+        None => TRACE_DEFAULT_DURATION_MS,
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(ms) if (1..=TRACE_MAX_DURATION_MS).contains(&ms) => ms,
+            _ => {
+                return error_status(
+                    StatusCode::BAD_REQUEST,
+                    format!("durationMs must be between 1 and {TRACE_MAX_DURATION_MS}"),
+                );
+            }
+        },
+    };
+    // Dropping the session stops recording, also when the client disconnects early.
+    let Some(session) = trace::Session::start() else {
+        return error_status(StatusCode::CONFLICT, "A trace is already being recorded");
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(duration_ms);
+    let mut shutdown = st.ws_shutdown.clone();
+    loop {
+        st.sample_trace_counters();
+        let now = tokio::time::Instant::now();
+        // A daemon that is shutting down returns what it has instead of holding up the restart.
+        if now >= deadline || *shutdown.borrow() {
+            break;
+        }
+        tokio::select! {
+            () = tokio::time::sleep((deadline - now).min(TRACE_SAMPLE_INTERVAL)) => {}
+            changed = shutdown.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let Ok(capture) = tokio::task::spawn_blocking(move || session.finish()).await else {
+        return error_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to encode the trace",
+        );
+    };
+    (
+        [
+            (
+                header::CONTENT_TYPE.as_str(),
+                "application/octet-stream".to_string(),
+            ),
+            (TRACE_EVENTS_HEADER, capture.events.to_string()),
+            (TRACE_DROPPED_HEADER, capture.dropped.to_string()),
+        ],
+        capture.bytes,
+    )
+        .into_response()
+}
+
 async fn not_found() -> Response {
     error_status(StatusCode::NOT_FOUND, "Unknown endpoint")
 }
@@ -2120,6 +2233,7 @@ fn build_router(state: Arc<AppState>) -> Router {
                 .post(post_dumps)
                 .layer(DefaultBodyLimit::max(MAX_DEBUG_DUMP_BODY)),
         )
+        .route(TRACE_ROUTE, post(post_debug_trace))
         .route("/api/app/status", get(get_app_status))
         .route(
             "/api/app/command",
@@ -2170,6 +2284,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/tabs/{id}/pty", get(pty_ws_handler))
         .route("/api/tabs/{id}/read", post(post_tab_read))
         .fallback(not_found)
+        .layer(axum::middleware::from_fn(trace_http_request))
         .with_state(state)
 }
 

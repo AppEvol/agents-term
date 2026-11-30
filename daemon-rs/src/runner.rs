@@ -32,6 +32,7 @@ use crate::store::{
     apply_message_delta, validate_working_dir, EnqueueMessageError, StateStore,
     RESTART_INTERRUPTED_REASON,
 };
+use crate::trace;
 use crate::util::{
     is_task_finished_response, json_pretty, json_scalar_string, lock_or_recover, now_ms,
     pad_first_prompt_for_task_summary, rand_hex, summarize_task_prompt, summarize_tool_input,
@@ -1250,6 +1251,7 @@ impl AgentRunner {
         thinking_delta: Option<String>,
         bypass_filters: bool,
     ) {
+        let _span = trace::span("turn.emit_delta");
         let msg_id = msg_arc.lock_recovered().id.clone();
 
         let mut final_text = text_delta;
@@ -1729,6 +1731,7 @@ impl AgentRunner {
 
         let runner = self.clone();
         tokio::spawn(async move {
+            let mut turn_span = trace::async_span("turn", label.clone());
             let mut cmd = Command::new(&argv[0]);
             if argv.len() > 1 {
                 cmd.args(&argv[1..]);
@@ -1798,6 +1801,8 @@ impl AgentRunner {
                     match reader.read(&mut buf).await {
                         Ok(0) => break,
                         Ok(n) => {
+                            let mut span = trace::span("turn.output_chunk");
+                            span.arg_int("bytes", n as i64);
                             pending.extend_from_slice(&buf[..n]);
                             loop {
                                 match std::str::from_utf8(&pending) {
@@ -1844,6 +1849,13 @@ impl AgentRunner {
 
             let code = status.ok().and_then(|s| s.code());
             let interrupted = lock_or_recover(&active_arc).interrupted;
+            if let Some(code) = code {
+                turn_span.arg_int("exit_code", i64::from(code));
+            }
+            turn_span.arg_str(
+                "outcome",
+                if interrupted { "interrupted" } else { "exited" },
+            );
             on_close(code, interrupted).await;
         });
     }
@@ -1953,6 +1965,7 @@ impl AgentRunner {
 
         let runner = self.clone();
         tokio::spawn(async move {
+            let _turn_span = trace::async_span("turn", "shell");
             let existing = runner.shell_sessions.lock_recovered().get(&tab_id).cloned();
             let mut reused_entry: Option<ShellSessionEntry> = None;
             if let Some(entry) = existing {
