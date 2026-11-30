@@ -1,0 +1,1 @@
+- Closing a tab now sends its drawer summary and any evicted IDs. Reconnect snapshots also use summaries, while revival restores the full tab and conversation. [#272](https://github.com/AppEvol/agents-term/issues/272)

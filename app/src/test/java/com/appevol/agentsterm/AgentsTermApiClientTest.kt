@@ -221,12 +221,12 @@ class AgentsTermApiClientTest {
     @Test
     fun deleteTabParsesValidJsonAndSurfacesMalformedResponses() = runBlocking {
         val api = AgentsTermApiClient()
-        server.enqueue(MockResponse().setBody("""{"ok":true,"closedTabs":[]}"""))
+        server.enqueue(MockResponse().setBody("""{"ok":true,"prunedTabIds":[]}"""))
         server.enqueue(MockResponse().setBody("not-json"))
 
         val parsed = api.deleteTab(config, "tab_1")
         assertTrue(parsed.ok)
-        assertEquals(emptyList<Any>(), parsed.closedTabs)
+        assertEquals(emptyList<Any>(), parsed.prunedTabIds)
 
         assertThrows(Exception::class.java) {
             runBlocking { api.deleteTab(config, "tab_bad") }

@@ -193,24 +193,12 @@
       {
         "agent": "codex",
         "closedAt": 1699999600000,
-        "createdAt": 1699999000000,
         "cwd": "/home/dev/old",
         "id": "tab_closed1",
         "lastMessagePreview": "Done",
         "model": "gpt-6.2-sol",
-        "permissionMode": "plan",
-        "queuedMessages": [],
-        "sessionRef": {
-          "kind": "codex",
-          "value": "thread-99"
-        },
-        "status": "done",
-        "statusDetail": "Task finished",
-        "systemPrompt": null,
         "taskSummary": "Clean up build scripts",
-        "title": "Codex · old",
-        "unread": false,
-        "updatedAt": 1699999500000
+        "title": "Codex · old"
       }
     ],
     "server": {
@@ -410,99 +398,19 @@
     },
     "type": "tab_created"
   },
-  "tab_created_revive": {
-    "closedTabs": [],
-    "tab": {
-      "agent": "claude",
-      "createdAt": 1700000000000,
-      "cwd": "/home/dev/repo",
-      "id": "tab_abc123",
-      "lastMessagePreview": "All checks passed.",
-      "model": "sonnet",
-      "permissionMode": "full-access",
-      "queuedMessages": [
-        {
-          "attachments": [
-            {
-              "bytes": 4096,
-              "id": "att_0123456789abcdef",
-              "mimeType": "image/png",
-              "name": "att_0123456789abcdef.png",
-              "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
-            }
-          ],
-          "createdAt": 1700000005000,
-          "id": "q_001",
-          "overridePermissionMode": "plan",
-          "skills": [
-            {
-              "id": "html-artifacts",
-              "name": "HTML Artifacts"
-            }
-          ],
-          "text": "Follow up after tests"
-        }
-      ],
-      "sessionRef": {
-        "kind": "claude",
-        "value": "sess-claude-42"
-      },
-      "status": "idle",
-      "statusDetail": null,
-      "systemPrompt": "Keep replies concise",
-      "taskSummary": "Add typed wire models",
-      "title": "Claude · repo",
-      "unread": true,
-      "updatedAt": 1700000010000
-    },
-    "type": "tab_created"
-  },
   "tab_deleted": {
     "closedTab": {
       "agent": "codex",
       "closedAt": 1699999600000,
-      "createdAt": 1699999000000,
       "cwd": "/home/dev/old",
       "id": "tab_closed1",
       "lastMessagePreview": "Done",
       "model": "gpt-6.2-sol",
-      "permissionMode": "plan",
-      "queuedMessages": [],
-      "sessionRef": {
-        "kind": "codex",
-        "value": "thread-99"
-      },
-      "status": "done",
-      "statusDetail": "Task finished",
-      "systemPrompt": null,
       "taskSummary": "Clean up build scripts",
-      "title": "Codex · old",
-      "unread": false,
-      "updatedAt": 1699999500000
+      "title": "Codex · old"
     },
-    "closedTabs": [
-      {
-        "agent": "codex",
-        "closedAt": 1699999600000,
-        "createdAt": 1699999000000,
-        "cwd": "/home/dev/old",
-        "id": "tab_closed1",
-        "lastMessagePreview": "Done",
-        "model": "gpt-6.2-sol",
-        "permissionMode": "plan",
-        "queuedMessages": [],
-        "sessionRef": {
-          "kind": "codex",
-          "value": "thread-99"
-        },
-        "status": "done",
-        "statusDetail": "Task finished",
-        "systemPrompt": null,
-        "taskSummary": "Clean up build scripts",
-        "title": "Codex · old",
-        "unread": false,
-        "updatedAt": 1699999500000
-      }
+    "prunedTabIds": [
+      "tab_pruned"
     ],
     "tabId": "tab_closed1",
     "type": "tab_deleted"

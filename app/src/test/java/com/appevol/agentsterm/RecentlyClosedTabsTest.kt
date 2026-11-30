@@ -113,7 +113,6 @@ class RecentlyClosedTabsTest {
             return DeleteTabResponse(
                 ok = true,
                 closedTab = archived,
-                closedTabs = closedTabs.toList(),
             )
         }
 
@@ -134,7 +133,6 @@ class RecentlyClosedTabsTest {
             return ReviveTabResponse(
                 tab = restored,
                 messages = messagesByTab[tabId].orEmpty(),
-                closedTabs = closedTabs.toList(),
             )
         }
     }
@@ -180,29 +178,29 @@ class RecentlyClosedTabsTest {
                 agent = "shell",
                 cwd = "/home/ned",
             )
+        val expired = sampleClosedB.copy(id = "expired", closedAt = 1L)
         var state =
             reduceWorkspaceEvent(
                 WorkspaceState(),
                 WsServerEnvelope(
                     type = "snapshot",
                     tabs = listOf(openTab),
-                    closedTabs = listOf(sampleClosedA),
+                    closedTabs = listOf(sampleClosedA, sampleClosedB, expired),
                     activeTabId = openTab.id,
                 ),
             )
-        assertEquals(listOf(sampleClosedA), state.closedTabs)
+        assertEquals(listOf(sampleClosedA, sampleClosedB, expired), state.closedTabs)
 
         val archivedOpen = openTab.copy(closedAt = 1_700_000_000_000L)
-        state =
-            reduceWorkspaceEvent(
-                state,
-                WsServerEnvelope(
-                    type = "tab_deleted",
-                    tabId = openTab.id,
-                    closedTab = archivedOpen,
-                    closedTabs = listOf(archivedOpen, sampleClosedA),
-                ),
+        val deleted =
+            WsServerEnvelope(
+                type = "tab_deleted",
+                tabId = openTab.id,
+                closedTab = archivedOpen,
+                prunedTabIds = listOf(sampleClosedB.id),
             )
+        state = reduceWorkspaceEvent(state, deleted)
+        assertEquals(state, reduceWorkspaceEvent(state, deleted))
         assertTrue(state.tabs.isEmpty())
         assertEquals(listOf(archivedOpen, sampleClosedA), state.closedTabs)
 
@@ -213,7 +211,6 @@ class RecentlyClosedTabsTest {
                 WsServerEnvelope(
                     type = "tab_created",
                     tab = revivedA,
-                    closedTabs = listOf(archivedOpen),
                 ),
             )
         assertEquals(listOf(revivedA), state.tabs)

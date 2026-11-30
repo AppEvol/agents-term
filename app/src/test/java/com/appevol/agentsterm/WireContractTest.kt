@@ -142,13 +142,12 @@ class WireContractTest {
             decodeAgentsTermJson<DeleteTabResponse>(readFixture("delete_tab_response.json"))
         assertTrue(deleted.ok)
         assertEquals("tab_closed1", deleted.closedTab?.id)
-        assertEquals(1, deleted.closedTabs?.size)
+        assertEquals(listOf("tab_pruned"), deleted.prunedTabIds)
 
         val revived =
             decodeAgentsTermJson<ReviveTabResponse>(readFixture("revive_tab_response.json"))
         assertEquals("tab_abc123", revived.tab.id)
         assertEquals(2, revived.messages.size)
-        assertTrue(revived.closedTabs.orEmpty().isEmpty())
     }
 
     @Test
@@ -253,7 +252,6 @@ class WireContractTest {
             mapOf(
                 "snapshot" to "snapshot",
                 "tab_created" to "tab_created",
-                "tab_created_revive" to "tab_created",
                 "tab_updated" to "tab_updated",
                 "tab_deleted" to "tab_deleted",
                 "message_created" to "message_created",

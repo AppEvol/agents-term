@@ -368,6 +368,41 @@ pub struct TabRecord {
     pub session_usage: Option<SessionUsageBaseline>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedTabSummary {
+    pub id: String,
+    pub title: String,
+    pub agent: String,
+    pub cwd: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_message_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<i64>,
+}
+
+impl From<&TabRecord> for ClosedTabSummary {
+    fn from(tab: &TabRecord) -> Self {
+        Self {
+            id: tab.id.clone(),
+            title: tab.title.clone(),
+            agent: tab.agent.clone(),
+            cwd: tab.cwd.clone(),
+            model: tab.model.clone(),
+            shell_mode: tab.shell_mode.clone(),
+            last_message_preview: tab.last_message_preview.clone(),
+            task_summary: tab.task_summary.clone(),
+            closed_at: tab.closed_at,
+        }
+    }
+}
+
 impl TabRecord {
     pub fn is_shell(&self) -> bool {
         self.agent == "shell"
@@ -698,13 +733,13 @@ pub struct TabsResponse {
     #[serde(default)]
     pub active_tab_id: Option<String>,
     #[serde(default)]
-    pub closed_tabs: Vec<TabRecord>,
+    pub closed_tabs: Vec<ClosedTabSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClosedTabsResponse {
-    pub closed_tabs: Vec<TabRecord>,
+    pub closed_tabs: Vec<ClosedTabSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -717,8 +752,8 @@ pub struct SingleTabResponse {
 #[serde(rename_all = "camelCase")]
 pub struct DeleteTabResponse {
     pub ok: bool,
-    pub closed_tab: Option<TabRecord>,
-    pub closed_tabs: Vec<TabRecord>,
+    pub closed_tab: Option<ClosedTabSummary>,
+    pub pruned_tab_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -728,7 +763,6 @@ pub struct ReviveTabResponse {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub artifacts: Vec<HtmlArtifact>,
-    pub closed_tabs: Vec<TabRecord>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -946,23 +980,19 @@ pub enum WsServerEvent {
         server: ServerInfo,
         tabs: Vec<TabRecord>,
         active_tab_id: Option<String>,
-        closed_tabs: Vec<TabRecord>,
+        closed_tabs: Vec<ClosedTabSummary>,
         throughput: Vec<ModelThroughput>,
         ts: i64,
     },
     #[serde(rename_all = "camelCase")]
-    TabCreated {
-        tab: TabRecord,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        closed_tabs: Option<Vec<TabRecord>>,
-    },
+    TabCreated { tab: TabRecord },
     #[serde(rename_all = "camelCase")]
     TabUpdated { tab: TabRecord },
     #[serde(rename_all = "camelCase")]
     TabDeleted {
         tab_id: String,
-        closed_tab: Option<TabRecord>,
-        closed_tabs: Vec<TabRecord>,
+        closed_tab: Option<ClosedTabSummary>,
+        pruned_tab_ids: Vec<String>,
     },
     #[serde(rename_all = "camelCase")]
     MessageCreated {
@@ -1344,8 +1374,8 @@ mod contract_tests {
         }
     }
 
-    fn sample_closed_tab() -> TabRecord {
-        TabRecord {
+    fn sample_closed_tab() -> ClosedTabSummary {
+        ClosedTabSummary::from(&TabRecord {
             id: "tab_closed1".to_string(),
             title: "Codex · old".to_string(),
             agent: "codex".to_string(),
@@ -1368,7 +1398,7 @@ mod contract_tests {
             updated_at: 1_699_999_500_000,
             closed_at: Some(1_699_999_600_000),
             session_usage: None,
-        }
+        })
     }
 
     fn sample_tool_call() -> ToolCallItem {
@@ -1550,7 +1580,7 @@ mod contract_tests {
             &DeleteTabResponse {
                 ok: true,
                 closed_tab: Some(sample_closed_tab()),
-                closed_tabs: vec![sample_closed_tab()],
+                pruned_tab_ids: vec!["tab_pruned".into()],
             },
         );
         verify_or_update_fixture(
@@ -1559,7 +1589,6 @@ mod contract_tests {
                 tab: sample_open_tab(),
                 messages: vec![sample_user_message(), sample_assistant_message()],
                 artifacts: vec![sample_artifact()],
-                closed_tabs: Vec::new(),
             },
         );
         verify_or_update_fixture(
@@ -1654,7 +1683,7 @@ mod contract_tests {
     #[test]
     fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
         let mut ws_map = Map::new();
-        let ws_cases: [(&str, WsServerEvent); 14] = [
+        let ws_cases: [(&str, WsServerEvent); 13] = [
             (
                 "snapshot",
                 WsServerEvent::Snapshot {
@@ -1670,14 +1699,6 @@ mod contract_tests {
                 "tab_created",
                 WsServerEvent::TabCreated {
                     tab: sample_open_tab(),
-                    closed_tabs: None,
-                },
-            ),
-            (
-                "tab_created_revive",
-                WsServerEvent::TabCreated {
-                    tab: sample_open_tab(),
-                    closed_tabs: Some(Vec::new()),
                 },
             ),
             (
@@ -1691,7 +1712,7 @@ mod contract_tests {
                 WsServerEvent::TabDeleted {
                     tab_id: "tab_closed1".to_string(),
                     closed_tab: Some(sample_closed_tab()),
-                    closed_tabs: vec![sample_closed_tab()],
+                    pruned_tab_ids: vec!["tab_pruned".into()],
                 },
             ),
             (

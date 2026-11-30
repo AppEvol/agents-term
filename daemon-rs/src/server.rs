@@ -753,10 +753,7 @@ async fn post_tabs(
             );
         }
     };
-    st.broadcast_event(&WsServerEvent::TabCreated {
-        tab: tab.clone(),
-        closed_tabs: None,
-    });
+    st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 
@@ -871,20 +868,20 @@ async fn delete_tab(
         return unauthorized();
     }
     st.runner.kill_if_running(&tab_id);
-    let closed_tab = st.store.delete_tab(&tab_id);
+    let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
+    let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
     st.pty.kill_and_remove(&tab_id);
-    let closed_tabs = st.store.list_closed_tabs();
     st.broadcast_event(&WsServerEvent::TabDeleted {
         tab_id,
         closed_tab: closed_tab.clone(),
-        closed_tabs: closed_tabs.clone(),
+        pruned_tab_ids: pruned_tab_ids.clone(),
     });
     json_status(
         StatusCode::OK,
         DeleteTabResponse {
             ok: true,
             closed_tab,
-            closed_tabs,
+            pruned_tab_ids,
         },
     )
 }
@@ -912,22 +909,17 @@ async fn post_revive_closed_tab(
     match st.store.revive_tab(&tab_id) {
         Ok(tab) => {
             let messages = st.store.get_messages(&tab_id);
-            let closed_tabs = st.store.list_closed_tabs();
             let tid_for_art = tab_id.clone();
             let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tid_for_art))
                 .await
                 .unwrap_or_default();
-            st.broadcast_event(&WsServerEvent::TabCreated {
-                tab: tab.clone(),
-                closed_tabs: Some(closed_tabs.clone()),
-            });
+            st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
             json_status(
                 StatusCode::OK,
                 ReviveTabResponse {
                     tab,
                     messages,
                     artifacts,
-                    closed_tabs,
                 },
             )
         }
@@ -1497,10 +1489,7 @@ async fn post_tab_sign_in(
     };
     st.pty
         .set_startup_command(&tab.id, harness.sign_in_command());
-    st.broadcast_event(&WsServerEvent::TabCreated {
-        tab: tab.clone(),
-        closed_tabs: None,
-    });
+    st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
 
