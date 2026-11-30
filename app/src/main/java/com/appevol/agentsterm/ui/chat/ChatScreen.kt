@@ -27,11 +27,9 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -79,6 +77,7 @@ import com.appevol.agentsterm.skills.MessageSkillsRow
 import com.appevol.agentsterm.ui.HtmlArtifactCard
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
+import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalInlineTextCache
@@ -857,11 +856,10 @@ private fun EmptyChatState(
             modifier = Modifier.size(60.dp),
         ) {
             Icon(
-                imageVector =
-                    if (tab.agent == "shell") Icons.Rounded.Terminal else Icons.Rounded.AutoAwesome,
+                imageVector = agentIcon(tab.agent),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(16.dp).testTag("empty_chat_agent_icon"),
             )
         }
         Spacer(Modifier.height(14.dp))
@@ -1094,11 +1092,10 @@ private fun AssistantMessageHeader(
             modifier = Modifier.size(26.dp),
         ) {
             Icon(
-                imageVector =
-                    if (tab.agent == "shell") Icons.Rounded.Terminal else Icons.Rounded.AutoAwesome,
+                imageVector = agentIcon(tab.agent),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(5.dp),
+                modifier = Modifier.padding(5.dp).testTag("assistant_header_agent_icon"),
             )
         }
         Text(
