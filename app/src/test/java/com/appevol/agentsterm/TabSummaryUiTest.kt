@@ -2,11 +2,16 @@ package com.appevol.agentsterm
 
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -76,6 +81,7 @@ class TabSummaryUiTest {
         initialSelectedId: String,
         messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
         initialSummaryTabId: String? = null,
+        imeVisibleOverride: Boolean? = null,
     ) {
         var selectedId by remember { mutableStateOf(initialSelectedId) }
         var summaryTabId by remember { mutableStateOf(initialSummaryTabId) }
@@ -103,6 +109,7 @@ class TabSummaryUiTest {
                     WorkspaceChromeUiState(
                         showTaskSummary = summaryTabId == selectedId,
                         showTaskSummaryWhenEmpty = allowEmpty,
+                        imeVisibleOverride = imeVisibleOverride,
                     ),
                 actions =
                     WorkspaceActions(
@@ -308,5 +315,64 @@ class TabSummaryUiTest {
             .onNodeWithTag("drawer_tab_summary_tab_c", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("git status")
+    }
+
+    @Test
+    fun taskSummaryAutoCollapsesWhileSoftKeyboardIsVisibleAndRestoresOnDismiss() {
+        var imeVisible by mutableStateOf(false)
+
+        composeRule.setContent {
+            TestWorkspaceHost(
+                tabs = listOf(tabA, tabB),
+                initialSelectedId = tabA.id,
+                initialSummaryTabId = tabA.id,
+                imeVisibleOverride = imeVisible,
+            )
+        }
+
+        composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
+
+        imeVisible = true
+        composeRule.waitForIdle()
+        assertTrue(
+            "Task summary card should auto-collapse while soft keyboard is visible",
+            composeRule.onAllNodesWithTag("tab_task_summary_card").fetchSemanticsNodes().isEmpty(),
+        )
+
+        imeVisible = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun switchingTabsClearsComposerFocusAndHidesSoftKeyboard() {
+        var hideCalls = 0
+        val fakeKeyboardController =
+            object : SoftwareKeyboardController {
+                override fun show() = Unit
+
+                override fun hide() {
+                    hideCalls++
+                }
+            }
+
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalSoftwareKeyboardController provides fakeKeyboardController,
+            ) {
+                TestWorkspaceHost(tabs = listOf(tabA, tabB), initialSelectedId = tabA.id)
+            }
+        }
+
+        val input = composeRule.onNodeWithTag("composer_input")
+        input.performClick()
+        composeRule.waitForIdle()
+        input.assertIsFocused()
+
+        composeRule.onNodeWithTag("quick_tab_tab_b").performClick()
+        composeRule.waitForIdle()
+
+        input.assertIsNotFocused()
+        assertTrue("Switching tabs must hide the soft keyboard", hideCalls >= 1)
     }
 }

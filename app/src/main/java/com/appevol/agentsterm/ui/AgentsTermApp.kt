@@ -17,7 +17,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
@@ -43,6 +46,7 @@ import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceModalHost
 import com.appevol.agentsterm.ui.workspace.WorkspaceNavigationShell
 import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
+import com.appevol.agentsterm.ui.workspace.dismissSoftKeyboard
 import com.appevol.agentsterm.ui.workspace.rememberActiveDraft
 import kotlinx.coroutines.launch
 
@@ -209,6 +213,9 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 
     val context = LocalContext.current
     val resources = LocalResources.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -254,7 +261,17 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         }
 
     val workspaceActions =
-        remember(viewModel, scope, snackbarHostState, drawerState, context, resources) {
+        remember(
+            viewModel,
+            scope,
+            snackbarHostState,
+            drawerState,
+            context,
+            resources,
+            focusManager,
+            keyboardController,
+            view,
+        ) {
             fun openRecentlyClosedSheet() {
                 activeModal = WorkspaceModal.RecentlyClosed
                 viewModel.refreshClosedTabs()
@@ -274,7 +291,10 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     if (open) viewModel.appUpdateController.checkIfDue()
                 },
                 onOpenAppUpdate = { activeModal = WorkspaceModal.AppUpdate },
-                onOpenDrawer = { scope.launch { drawerState.open() } },
+                onOpenDrawer = {
+                    dismissSoftKeyboard(focusManager, keyboardController, view)
+                    scope.launch { drawerState.open() }
+                },
                 onNewTab = {
                     viewModel.newTabController.clearError()
                     activeModal = WorkspaceModal.NewTab
@@ -298,10 +318,12 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                             taskSummaryTabId = null
                             taskSummaryAllowEmpty = false
                         } else {
+                            dismissSoftKeyboard(focusManager, keyboardController, view)
                             taskSummaryTabId = tabId
                             taskSummaryAllowEmpty = true
                         }
                     } else {
+                        dismissSoftKeyboard(focusManager, keyboardController, view)
                         viewModel.selectTab(tabId)
                         taskSummaryTabId = tabId
                         taskSummaryAllowEmpty = false
@@ -314,6 +336,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                             taskSummaryTabId = null
                             taskSummaryAllowEmpty = false
                         } else {
+                            dismissSoftKeyboard(focusManager, keyboardController, view)
                             taskSummaryTabId = currentId
                             taskSummaryAllowEmpty = true
                         }

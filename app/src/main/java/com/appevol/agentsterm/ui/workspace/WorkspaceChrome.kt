@@ -1,5 +1,8 @@
 package com.appevol.agentsterm.ui.workspace
 
+import android.content.Context
+import android.view.View
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -12,13 +15,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,8 +79,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -152,7 +163,19 @@ internal data class WorkspaceChromeUiState(
     val daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
     val daemonCompatibilityOverride: DaemonCompatibilityInfo? = null,
     val ptyPalette: TerminalThemePalette? = null,
+    val imeVisibleOverride: Boolean? = null,
 )
+
+internal fun dismissSoftKeyboard(
+    focusManager: FocusManager,
+    keyboardController: SoftwareKeyboardController?,
+    view: View,
+) {
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+    val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(view.windowToken, 0)
+}
 
 @Immutable
 internal data class WorkspaceActions(
@@ -241,6 +264,14 @@ internal fun WorkspaceNavigationShell(
         }
     } else {
         val scope = rememberCoroutineScope()
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        val view = LocalView.current
+        LaunchedEffect(drawerState.isOpen, drawerState.targetValue) {
+            if (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
+                dismissSoftKeyboard(focusManager, keyboardController, view)
+            }
+        }
         BackHandler(enabled = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
             scope.launch { drawerState.close() }
         }
@@ -280,7 +311,7 @@ internal fun WorkspaceNavigationShell(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkspaceScaffold(
     state: WorkspaceChromeState,
@@ -349,6 +380,18 @@ internal fun WorkspaceScaffold(
     LaunchedEffect(markdownCacheStore, tabIds) {
         markdownCacheStore.retainTabs(tabIds)
     }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    var previousActiveTabId by remember { mutableStateOf(activeTab?.id) }
+    LaunchedEffect(activeTab?.id) {
+        val currentId = activeTab?.id
+        if (previousActiveTabId != null && currentId != previousActiveTabId) {
+            dismissSoftKeyboard(focusManager, keyboardController, view)
+        }
+        previousActiveTabId = currentId
+    }
+    val isImeVisible = uiState.imeVisibleOverride ?: WindowInsets.isImeVisible
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = Modifier.screenBackdrop(),
@@ -875,6 +918,7 @@ internal fun WorkspaceScaffold(
                     activeTab = activeTab,
                     showTaskSummary = uiState.showTaskSummary,
                     showTaskSummaryWhenEmpty = uiState.showTaskSummaryWhenEmpty,
+                    imeVisible = isImeVisible,
                     activeTabFinished = activeTabFinished,
                     activeMessagesFlow = activeMessagesFlow,
                     fallbackMessages = activeMessages,
@@ -1018,6 +1062,7 @@ private fun ActiveTabSummaryBanner(
     activeTab: TabRecord?,
     showTaskSummary: Boolean,
     showTaskSummaryWhenEmpty: Boolean,
+    imeVisible: Boolean,
     activeTabFinished: Boolean,
     activeMessagesFlow: StateFlow<List<ChatMessage>>?,
     fallbackMessages: List<ChatMessage>,
@@ -1026,7 +1071,7 @@ private fun ActiveTabSummaryBanner(
     // Only subscribe to active messages when the banner is requested and the tab has no server
     // summary.
     val needsMessageFallback =
-        showTaskSummary && activeTab != null && activeTab.taskSummary.isNullOrBlank()
+        showTaskSummary && !imeVisible && activeTab != null && activeTab.taskSummary.isNullOrBlank()
     val messages =
         if (needsMessageFallback && activeMessagesFlow != null) {
             activeMessagesFlow.collectAsStateWithLifecycle().value
@@ -1040,6 +1085,7 @@ private fun ActiveTabSummaryBanner(
     val shouldDisplayTaskSummary =
         activeTab != null &&
             showTaskSummary &&
+            !imeVisible &&
             (activeTaskSummary != null || showTaskSummaryWhenEmpty)
     AnimatedVisibility(
         visible = shouldDisplayTaskSummary,

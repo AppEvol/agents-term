@@ -2,18 +2,25 @@ package com.appevol.agentsterm
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -157,5 +164,66 @@ class DrawerBackNavigationTest {
         }
         composeRule.waitForIdle()
         assertEquals(1, outerBackPresses)
+    }
+
+    @Test
+    fun openingDrawerClearsFocusAndHidesSoftKeyboard() {
+        var hideCalls = 0
+        val fakeKeyboardController =
+            object : SoftwareKeyboardController {
+                override fun show() = Unit
+
+                override fun hide() {
+                    hideCalls++
+                }
+            }
+        var text by mutableStateOf("draft")
+        lateinit var capturedDrawerState: DrawerState
+
+        composeRule.setContent {
+            val drawerState = rememberDrawerState(DrawerValue.Closed)
+            capturedDrawerState = drawerState
+            val scope = rememberCoroutineScope()
+
+            CompositionLocalProvider(
+                LocalSoftwareKeyboardController provides fakeKeyboardController,
+            ) {
+                AgentsTermTheme {
+                    WorkspaceNavigationShell(
+                        isExpanded = false,
+                        drawerState = drawerState,
+                        state = sampleState,
+                        debugSharingEnabled = false,
+                    ) {
+                        Column {
+                            Button(
+                                onClick = { scope.launch { drawerState.open() } },
+                                modifier = Modifier.testTag("open_drawer_button"),
+                            ) {
+                                Text("Open drawer")
+                            }
+                            BasicTextField(
+                                value = text,
+                                onValueChange = { text = it },
+                                modifier = Modifier.testTag("drawer_test_input"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val input = composeRule.onNodeWithTag("drawer_test_input")
+        input.performClick()
+        composeRule.waitForIdle()
+        input.assertIsFocused()
+
+        composeRule.onNodeWithTag("open_drawer_button").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("Drawer should be open", capturedDrawerState.isOpen)
+        input.assertIsNotFocused()
+        assertTrue("Opening drawer must hide the soft keyboard", hideCalls >= 1)
     }
 }
