@@ -69,16 +69,10 @@ data class ConnectionConfig(
     }
 
     companion object {
-        /**
-         * Parses `agentsterm://connect?...` or `herdr://connect?host=100.x.y.z&port=7501&token=...`
-         * pairing URIs.
-         */
+        /** Parses `agentsterm://connect?host=100.x.y.z&port=7501&token=...` pairing URIs. */
         fun parsePairingUri(raw: String): ConnectionConfig? {
             val trimmed = raw.trim()
-            val validPrefix =
-                trimmed.startsWith("herdr://connect?", ignoreCase = true) ||
-                    trimmed.startsWith("agentsterm://connect?", ignoreCase = true)
-            if (!validPrefix) return null
+            if (!trimmed.startsWith("agentsterm://connect?", ignoreCase = true)) return null
             val queryIdx = trimmed.indexOf('?')
             if (queryIdx < 0) return null
             val query = trimmed.substring(queryIdx + 1)

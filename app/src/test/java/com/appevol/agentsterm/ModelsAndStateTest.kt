@@ -69,7 +69,7 @@ class ModelsAndStateTest {
     fun parsePairingUriExtractsHostPortAndToken() {
         val cfg =
             ConnectionConfig.parsePairingUri(
-                "herdr://connect?host=100.71.219.26&port=7501&token=abc_123",
+                "agentsterm://connect?host=100.71.219.26&port=7501&token=abc_123",
             )
         assertNotNull(cfg)
         assertEquals("100.71.219.26", cfg!!.host)
@@ -83,7 +83,9 @@ class ModelsAndStateTest {
     @Test
     fun parsePairingUriRejectsInvalidStrings() {
         assertNull(ConnectionConfig.parsePairingUri("https://example.com"))
-        assertNull(ConnectionConfig.parsePairingUri("herdr://connect?port=7501"))
+        assertNull(ConnectionConfig.parsePairingUri("agentsterm://connect?port=7501"))
+        // The legacy herdr:// scheme is no longer accepted.
+        assertNull(ConnectionConfig.parsePairingUri("herdr://connect?host=100.1.2.3&port=7501"))
     }
 
     @Test
@@ -275,14 +277,14 @@ class ModelsAndStateTest {
             """
             >>> Invoking Antigravity (agy --dangerously-skip-permissions) on dev-vm...
             Setup complete! Connect using:
-            $esc[32m`herdr://connect?host=100.88.12.4&port=7501&token=tok_xyz99`.$esc[0m
+            $esc[32m`agentsterm://connect?host=100.88.12.4&port=7501&token=tok_xyz99`.$esc[0m
         """
                 .trimIndent()
 
         val extracted = extractPairingUriFromOutput(rawOutput)
         assertNotNull(extracted)
         val (uri, cfg) = extracted!!
-        assertEquals("herdr://connect?host=100.88.12.4&port=7501&token=tok_xyz99", uri)
+        assertEquals("agentsterm://connect?host=100.88.12.4&port=7501&token=tok_xyz99", uri)
         assertEquals("100.88.12.4", cfg.host)
         assertEquals(7501, cfg.port)
         assertEquals("tok_xyz99", cfg.token)
@@ -555,21 +557,22 @@ class ModelsAndStateTest {
         assertEquals(7502, parsed.daemonPort)
         assertEquals(SshAuthMethod.PRIVATE_KEY, parsed.authMethod)
 
-        val herdrUri =
+        val aliasUri =
             parseSshSetupUri(
-                "herdr://ssh?host=example-vm&username=ubuntu&port=2200&daemonPort=7505&authMethod=password",
+                "agentsterm://ssh?host=example-vm&username=ubuntu&port=2200&daemonPort=7505&authMethod=password",
             )
-        assertNotNull(herdrUri)
-        assertEquals("example-vm", herdrUri!!.host)
-        assertEquals("ubuntu", herdrUri.username)
-        assertEquals(2200, herdrUri.sshPort)
-        assertEquals(7505, herdrUri.daemonPort)
-        assertEquals(SshAuthMethod.PASSWORD, herdrUri.authMethod)
+        assertNotNull(aliasUri)
+        assertEquals("example-vm", aliasUri!!.host)
+        assertEquals("ubuntu", aliasUri.username)
+        assertEquals(2200, aliasUri.sshPort)
+        assertEquals(7505, aliasUri.daemonPort)
+        assertEquals(SshAuthMethod.PASSWORD, aliasUri.authMethod)
 
         // Reject shell-injection payloads and non-SSH schemes
         assertNull(parseSshSetupUri("agentsterm://ssh?host=100.1.2.3;rm&user=ned"))
         assertNull(parseSshSetupUri("agentsterm://ssh?host=100.1.2.3&user=ned%20%26%26%20id"))
-        assertNull(parseSshSetupUri("herdr://connect?host=100.1.2.3&port=7501&token=abc"))
+        assertNull(parseSshSetupUri("agentsterm://connect?host=100.1.2.3&port=7501&token=abc"))
+        assertNull(parseSshSetupUri("herdr://ssh?host=100.1.2.3&user=ned"))
     }
 
     @Test

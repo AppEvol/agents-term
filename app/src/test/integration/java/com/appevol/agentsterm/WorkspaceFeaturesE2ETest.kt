@@ -145,7 +145,7 @@ class WorkspaceFeaturesE2ETest {
     private fun launchWithPairingUri(activeDaemon: FakeAgentsTermDaemon) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val deepLink =
-            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri("agentsterm"))).apply {
+            Intent(Intent.ACTION_VIEW, Uri.parse(activeDaemon.pairingUri())).apply {
                 setClass(context, MainActivity::class.java)
             }
         scenario = ActivityScenario.launch(deepLink)

@@ -696,7 +696,8 @@ class DaemonSelfUpdateTest {
             return SshBootstrapResult(
                 connectionConfig =
                     ConnectionConfig(host = config.host, port = config.daemonPort, token = ""),
-                rawPairingUri = "herdr://connect?host=${config.host}&port=${config.daemonPort}",
+                rawPairingUri =
+                    "agentsterm://connect?host=${config.host}&port=${config.daemonPort}",
                 hostFingerprint = "SHA256:test",
             )
         }

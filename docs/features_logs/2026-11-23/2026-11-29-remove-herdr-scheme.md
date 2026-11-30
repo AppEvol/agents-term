@@ -1,0 +1,4 @@
+- **Removed the legacy `herdr://` link scheme**:
+  - The app no longer registers or accepts `herdr://connect` or `herdr://ssh` links. The daemon has only printed `agentsterm://` links since the rename, so the old scheme was a second, unused way into the deep-link flow.
+  - The SSH bootstrap fallback and the pairing-URI scanners (app and docker VM E2E) recognize `agentsterm://connect` only.
+  - Stored preference file names and the application ID still contain `herdr`. They were left unchanged so existing installs keep their settings.

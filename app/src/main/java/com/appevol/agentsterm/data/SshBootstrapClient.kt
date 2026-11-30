@@ -335,7 +335,7 @@ open class SshBootstrapClient(
 
         val fallbackConfig =
             ConnectionConfig(host = target.host, port = target.daemonPort, token = "")
-        val fallbackUri = "herdr://connect?host=${target.host}&port=${target.daemonPort}"
+        val fallbackUri = "agentsterm://connect?host=${target.host}&port=${target.daemonPort}"
         onLog("No pairing URI printed; trying ${target.host}:${target.daemonPort} directly…")
         return SshBootstrapResult(
             connectionConfig = fallbackConfig,
