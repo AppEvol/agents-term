@@ -32,7 +32,7 @@ E2E_VM_TARGET=vm-amazonlinux-2023 python3 -W error::ResourceWarning -m unittest 
 
 ## Perfetto Traces of the Daemon
 
-Set `E2E_TRACE_DIR=<folder>` (or pass `--trace-dir <folder>` to `start_vm.sh`) to get a Perfetto trace of every daemon the VM runs. CI does this and uploads the traces. See "Traces of the Daemon E2E Tests" in [`docs/development.md`](../../docs/development.md).
+Set `E2E_TRACE_DIR=<folder>` to get a Perfetto trace of every daemon the VM runs. When you call `start_vm.sh --trace-dir <folder>` yourself, run `collect_traces.sh <container> <folder>` before removing the container. CI does this and uploads the traces. See "Traces of the Daemon E2E Tests" in [`docs/development.md`](../../docs/development.md).
 
 ## Run Android Emulator ↔ Docker VM E2E
 

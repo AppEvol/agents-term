@@ -82,12 +82,12 @@ if [ -n "$PUBKEY" ]; then
   DOCKER_ARGS+=(-v "${PUBKEY}:/mnt/ssh-pubkey:ro")
 fi
 
-# With --trace-dir, the VM keeps the daemon recording Perfetto traces into that host folder
-# (see vm-entrypoint.sh). The daemon runs as vmuser, whose user ID differs from the host's.
+# With --trace-dir, the VM keeps the daemon recording Perfetto traces (see vm-entrypoint.sh).
+# The traces stay inside the container, where the daemon's user owns them. Copy them to
+# the host folder with collect_traces.sh before removing the container.
 if [ -n "$TRACE_DIR" ]; then
   mkdir -p "$TRACE_DIR"
-  chmod 777 "$TRACE_DIR"
-  DOCKER_ARGS+=(-v "$(cd "$TRACE_DIR" && pwd):/mnt/traces" -e "TRACE_DIR=/mnt/traces")
+  DOCKER_ARGS+=(-e "TRACE_DIR=/var/tmp/agentsterm-traces")
 fi
 
 docker build -q --target "$TARGET" -t "$IMAGE_TAG" "$SCRIPT_DIR" >/dev/null

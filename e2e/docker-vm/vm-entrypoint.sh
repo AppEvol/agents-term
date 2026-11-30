@@ -90,6 +90,7 @@ fi
 # `serve --trace-dir`, so ask again every two seconds. A daemon that is already recording
 # refuses the request, which costs nothing. The command only reads vmuser's daemon config.
 if [ -n "${TRACE_DIR:-}" ]; then
+  install -d -m 700 -o vmuser -g vmuser "$TRACE_DIR"
   (
     export HOME=/home/vmuser
     while sleep 2; do

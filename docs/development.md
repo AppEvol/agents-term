@@ -138,7 +138,7 @@ Every CI run records the daemons its tests start and uploads the traces as artif
 | `daemon-traces-docker-vm-<target>` | The Linux VM E2E suite, one artifact per distro | The VM asks its daemon to `trace start` every two seconds, because these tests install and restart the daemon the way a user's VM does. A restarted daemon is recording again within two seconds. |
 | `daemon-traces-android-e2e` | The real-VM daemon of the Android E2E tests | Same as the Linux VM suite. |
 
-To get the same traces locally, set `AGENTSTERM_TEST_TRACE_DIR=<folder>` for `cargo test`, set `E2E_TRACE_DIR=<folder>` for the Linux VM suite, or pass `--trace-dir <folder>` to `e2e/docker-vm/start_vm.sh`.
+To get the same traces locally, set `AGENTSTERM_TEST_TRACE_DIR=<folder>` for `cargo test`, set `E2E_TRACE_DIR=<folder>` for the Linux VM suite. A container you start yourself with `e2e/docker-vm/start_vm.sh --trace-dir <folder>` keeps its traces inside until you run `e2e/docker-vm/collect_traces.sh <container> <folder>`.
 
 ## CI Pipeline Layout and Timing
 

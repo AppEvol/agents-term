@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 START_VM_SCRIPT = SCRIPT_DIR / "start_vm.sh"
+COLLECT_TRACES_SCRIPT = SCRIPT_DIR / "collect_traces.sh"
 PAIRING_URI_RE = re.compile(r"agentsterm://connect\?[^\s\"'`<>)\]]+", re.IGNORECASE)
 ISO_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[(?:INFO|WARN|ERROR)\]")
 
@@ -414,9 +415,8 @@ class BaseDockerVmTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         if cls.container_name:
             if TRACE_DIR:
-                # The daemon writes its traces as vmuser with mode 0600; let the host read them.
                 subprocess.run(
-                    ["docker", "exec", "-u", "root", cls.container_name, "chmod", "-R", "a+rX", "/mnt/traces"],
+                    ["bash", str(COLLECT_TRACES_SCRIPT), cls.container_name, TRACE_DIR],
                     capture_output=True,
                 )
             subprocess.run(["docker", "rm", "-f", cls.container_name], capture_output=True)

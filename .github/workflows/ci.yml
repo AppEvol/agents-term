@@ -471,6 +471,7 @@ jobs:
         if: always()
         env:
           SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/android-e2e
         run: scripts/ci/stop_docker_vm.sh
 
       - name: Upload daemon Perfetto traces (Android E2E)

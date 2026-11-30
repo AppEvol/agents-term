@@ -666,11 +666,26 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertFalse(snap.exists())
         docker_log = self.log_file.read_text(encoding="utf-8")
         self.assertIn("logs agentsterm-ci-vm", docker_log)
-        # The daemon's traces are made readable for the host before the container goes away.
-        self.assertLess(
-            docker_log.index("exec -u root agentsterm-ci-vm"),
-            docker_log.index("rm -f agentsterm-ci-vm"),
+        self.assertIn("rm -f agentsterm-ci-vm", docker_log)
+        self.assertNotIn("cp ", docker_log)
+
+        # With E2E_TRACE_DIR set, the daemon's traces are copied out of the stopped container
+        # before it is removed.
+        self.log_file.write_text("", encoding="utf-8")
+        trace_dir = self.tmp / "vm traces"
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "stop_docker_vm.sh")],
+            cwd=REPO_ROOT,
+            env=self._base_env(E2E_TRACE_DIR=str(trace_dir)),
+            capture_output=True,
+            text=True,
         )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        docker_log = self.log_file.read_text(encoding="utf-8")
+        kill = docker_log.index("kill agentsterm-ci-vm")
+        copy = docker_log.index(f"cp agentsterm-ci-vm:/var/tmp/agentsterm-traces/. {trace_dir}")
+        self.assertLess(kill, copy)
+        self.assertLess(copy, docker_log.index("rm -f agentsterm-ci-vm"))
 
     def test_start_docker_vm_writes_github_output(self) -> None:
         fake_binary = self.work / "dist-daemon" / "agentsterm-daemon-linux-x86_64"
