@@ -103,6 +103,10 @@ import com.appevol.agentsterm.ui.theme.AgentsTermBlue
 import com.appevol.agentsterm.ui.theme.AgentsTermEmerald
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.CodeRain
+import com.appevol.agentsterm.ui.theme.ComicBanner
+import com.appevol.agentsterm.ui.theme.ComicInk
+import com.appevol.agentsterm.ui.theme.ComicInkWidth
+import com.appevol.agentsterm.ui.theme.ComicRobot
 import com.appevol.agentsterm.ui.theme.DarkBackground
 import com.appevol.agentsterm.ui.theme.DarkOnSurface
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -113,6 +117,8 @@ import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
+import com.appevol.agentsterm.ui.theme.comicSky
+import com.appevol.agentsterm.ui.theme.isComicControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.retroTab
 import com.appevol.agentsterm.ui.theme.retroTabBaseline
@@ -378,15 +384,29 @@ fun ConnectScreen(
             ) {
                 // Atmospheric hero header card. It sits on a dark photo, so its colors are fixed,
                 // not themed.
+                val comicHero = isComicControls
                 Surface(
                     shape = themedCorner(22.dp),
                     color = DarkBackground,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    border =
+                        if (comicHero) BorderStroke(ComicInkWidth, ComicInk)
+                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth().height(156.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         val codeRain = AppTheme.chrome.codeRain
-                        if (isRetroControls) {
+                        if (comicHero) {
+                            // The comic look swaps the dark photo for a sky, with its robot
+                            // standing on a cloud.
+                            Box(modifier = Modifier.fillMaxSize().comicSky())
+                            ComicRobot(
+                                modifier =
+                                    Modifier.align(Alignment.BottomEnd)
+                                        .padding(end = 6.dp, bottom = 4.dp)
+                                        .height(132.dp)
+                                        .testTag("connect_hero_robot"),
+                            )
+                        } else if (isRetroControls) {
                             // The retro look swaps the dark photo for a blue sky over a green hill.
                             RetroHillBackdrop(modifier = Modifier.fillMaxSize())
                         } else {
@@ -427,43 +447,53 @@ fun ConnectScreen(
                             modifier = Modifier.fillMaxSize().padding(20.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Surface(
-                                shape = themedCorner(10.dp),
-                                color = AgentsTermBlue.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, AgentsTermBlue.copy(alpha = 0.45f)),
-                            ) {
-                                Row(
-                                    modifier =
-                                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            if (comicHero) {
+                                ComicBanner(stringResource(R.string.comic_banner))
+                            } else
+                                Surface(
+                                    shape = themedCorner(10.dp),
+                                    color = AgentsTermBlue.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, AgentsTermBlue.copy(alpha = 0.45f)),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Hub,
-                                        contentDescription = null,
-                                        tint = AgentsTermEmerald,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = "AGENTSTERM · TAILSCALE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = MonoFontFamily,
-                                        color = DarkOnSurface,
-                                    )
+                                    Row(
+                                        modifier =
+                                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Hub,
+                                            contentDescription = null,
+                                            tint = AgentsTermEmerald,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = "AGENTSTERM · TAILSCALE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = MonoFontFamily,
+                                            color = DarkOnSurface,
+                                        )
+                                    }
                                 }
-                            }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            // The comic sky is light, so its text is ink, and keeps clear of the
+                            // robot.
+                            val heroText = if (comicHero) ComicInk else DarkOnSurface
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier =
+                                    if (comicHero) Modifier.fillMaxWidth(0.62f) else Modifier,
+                            ) {
                                 Text(
                                     text = stringResource(R.string.connect_title),
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = DarkOnSurface,
+                                    color = heroText,
                                 )
                                 Text(
                                     text = stringResource(R.string.connect_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = DarkOnSurface.copy(alpha = 0.8f),
+                                    color = heroText.copy(alpha = 0.8f),
                                 )
                             }
                         }

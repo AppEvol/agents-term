@@ -7,14 +7,19 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -27,9 +32,10 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /*
- * The comic theme's printing: paper with halftone dots and ink splatters, riveted metal bars, and
- * panels outlined in ink with a hard drop shadow. Everything is drawn from fixed seeds, so it is a
- * still that looks the same every time and scales to any screen.
+ * The comic theme's printing: cream paper with halftone dots in its corners, a sky with clouds
+ * behind the title bars, and panels outlined in ink with a hard drop shadow. Everything is drawn in
+ * code from fixed numbers, so it looks the same every time and scales to any screen. The pictures
+ * (the banner and the robot) are in ComicArt.kt.
  */
 
 /** True when the current theme draws comic controls. */
@@ -70,123 +76,123 @@ private const val HALFTONE_MAX_RADIUS = 0.46f
 private const val HALFTONE_MIN_RADIUS = 0.5f
 
 /**
- * A halftone screen over a [width] by [height] area that is solid at the corners and fades out
- * [reach] pixels in, like the shading a printer adds to the edge of a panel, with a lighter band
- * [edgeReach] pixels in from the left and right sides.
+ * The dots of a halftone screen over a [width] by [height] area, as one path. [shade] says how dark
+ * the screen is at a point, from 0 (no dot) to 1 (dots that nearly touch).
  */
-private class HalftoneScreen(
-    val width: Float,
-    val height: Float,
-    val reach: Float,
-    val edgeReach: Float,
-) {
-    /** How dark the screen is at ([x], [y]), from 0 to 1. */
-    fun shade(x: Float, y: Float): Float {
-        val corner =
-            min(
-                min(hypot(x, y), hypot(width - x, y)),
-                min(hypot(x, height - y), hypot(width - x, height - y)),
-            )
-        val cornerShade = (1f - corner / reach).coerceAtLeast(0f)
-        if (edgeReach <= 0f) return cornerShade
-        val edgeShade = (1f - min(x, width - x) / edgeReach).coerceAtLeast(0f)
-        return max(cornerShade, edgeShade * 0.7f)
-    }
-
-    /** The screen's dots, as one path. */
-    fun path(density: Density): Path {
-        val spacing = with(density) { HalftoneSpacing.toPx() }
-        val maxRadius = spacing * HALFTONE_MAX_RADIUS
-        val path = Path()
-        var row = 0
-        var y = spacing / 2
-        while (y < height) {
-            // Every other row is shifted half a step, as in a real screen.
-            var x = if (row % 2 == 0) spacing / 2 else spacing
-            while (x < width) {
-                val radius = maxRadius * shade(x, y)
-                if (radius >= HALFTONE_MIN_RADIUS) path.addOval(Rect(Offset(x, y), radius))
-                x += spacing
-            }
-            y += spacing * 0.866f
-            row++
+internal fun halftonePath(
+    density: Density,
+    width: Float,
+    height: Float,
+    shade: (x: Float, y: Float) -> Float,
+): Path {
+    val spacing = with(density) { HalftoneSpacing.toPx() }
+    val maxRadius = spacing * HALFTONE_MAX_RADIUS
+    val path = Path()
+    var row = 0
+    var y = spacing / 2
+    while (y < height) {
+        // Every other row is shifted half a step, as in a real screen.
+        var x = if (row % 2 == 0) spacing / 2 else spacing
+        while (x < width) {
+            val radius = maxRadius * shade(x, y).coerceIn(0f, 1f)
+            if (radius >= HALFTONE_MIN_RADIUS) path.addOval(Rect(Offset(x, y), radius))
+            x += spacing
         }
-        return path
+        y += spacing * 0.866f
+        row++
     }
+    return path
 }
 
-/** Halftone shading at the corners and side edges of a card, in [color]. */
+/** How dark a screen that fades out [reach] pixels from [corner] is at ([x], [y]). */
+private fun cornerShade(x: Float, y: Float, corner: Offset, reach: Float): Float =
+    (1f - hypot(x - corner.x, y - corner.y) / reach).coerceAtLeast(0f)
+
+/**
+ * Halftone shading in [color] at the corners of a card, with a lighter band down its left and right
+ * sides.
+ */
 fun Modifier.halftoneEdges(color: Color): Modifier = drawWithCache {
+    val w = size.width
+    val h = size.height
+    val reach = min(h * 0.9f, 64.dp.toPx())
+    val edgeReach = 20.dp.toPx()
+    val corners = listOf(Offset.Zero, Offset(w, 0f), Offset(0f, h), Offset(w, h))
     val path =
-        HalftoneScreen(
-                width = size.width,
-                height = size.height,
-                reach = min(size.height * 0.9f, 72.dp.toPx()),
-                edgeReach = 22.dp.toPx(),
-            )
-            .path(this)
+        halftonePath(this, w, h) { x, y ->
+            val corner = corners.maxOf { cornerShade(x, y, it, reach) }
+            val edge = (1f - min(x, w - x) / edgeReach).coerceAtLeast(0f)
+            max(corner, edge * 0.6f) * 0.8f
+        }
     onDrawBehind { drawPath(path, color) }
 }
 
+/**
+ * Halftone shading in [color] that is solid at the left and right ends and fades toward the middle.
+ */
+fun Modifier.halftoneEnds(color: Color): Modifier = drawWithCache {
+    val w = size.width
+    val reach = min(w * 0.3f, 96.dp.toPx())
+    val path = halftonePath(this, w, size.height) { x, _ -> 1f - min(x, w - x) / reach }
+    onDrawBehind { drawPath(path, color) }
+}
+
+private val PopStrokeWidth = 2.5.dp
+private val PopStrokeFrom = 9.dp
+private val PopStrokeTo = 17.dp
+private val PopAngles = listOf(195f, 225f, 255f)
+
+/**
+ * Short strokes in [color] bursting out of the top corners, as around something that has just
+ * popped onto the page. They are drawn outside the bounds, in the margin around them.
+ */
+fun Modifier.popStrokes(color: Color): Modifier = drawBehind {
+    val from = PopStrokeFrom.toPx()
+    val to = PopStrokeTo.toPx()
+    val inset = 4.dp.toPx()
+    for (mirror in listOf(false, true)) {
+        val origin = Offset(if (mirror) size.width - inset else inset, inset)
+        for (angle in PopAngles) {
+            val radians = Math.toRadians((if (mirror) 540f - angle else angle).toDouble())
+            val direction = Offset(cos(radians).toFloat(), sin(radians).toFloat())
+            drawLine(
+                color,
+                origin + direction * from,
+                origin + direction * to,
+                strokeWidth = PopStrokeWidth.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
 private const val PAPER_SEED = 1938
-private const val SPLATTER_COUNT = 9
 private const val STAIN_COUNT = 5
 
-/** A blot of ink with droplets thrown out around it. */
-private fun Path.addSplatter(random: Random, center: Offset, radius: Float) {
-    addOval(Rect(center, radius))
-    // A few lobes off the blot make it ragged instead of round.
-    repeat(random.nextInt(3, 6)) {
-        val angle = random.nextFloat() * 2f * Math.PI.toFloat()
-        val distance = radius * (0.55f + random.nextFloat() * 0.45f)
-        val lobe = radius * (0.35f + random.nextFloat() * 0.35f)
-        addOval(
-            Rect(Offset(center.x + cos(angle) * distance, center.y + sin(angle) * distance), lobe),
-        )
-    }
-    repeat(random.nextInt(6, 14)) {
-        val angle = random.nextFloat() * 2f * Math.PI.toFloat()
-        val distance = radius * (1.4f + random.nextFloat() * 2.2f)
-        val drop = radius * (0.06f + random.nextFloat() * 0.16f)
-        addOval(
-            Rect(Offset(center.x + cos(angle) * distance, center.y + sin(angle) * distance), drop),
-        )
-    }
-}
-
-/** A point within [band] pixels of one of the four edges of a [width] by [height] page. */
-private fun edgePoint(random: Random, width: Float, height: Float, band: Float): Offset {
-    val along = random.nextFloat()
-    val inset = random.nextFloat() * band
-    return when (random.nextInt(4)) {
-        0 -> Offset(along * width, inset)
-        1 -> Offset(along * width, height - inset)
-        2 -> Offset(inset, along * height)
-        else -> Offset(width - inset, along * height)
-    }
-}
-
-/** Paints [paper] over the whole drawing area: stains, then halftone corners, then ink. */
+/**
+ * Paints [paper] over the whole drawing area: faint stains, then halftone dots in the sky's color
+ * at the top corners and in a warm one at the bottom corners.
+ */
 internal fun Modifier.paperTexture(background: Color, paper: PaperTexture): Modifier =
     drawWithCache {
+        val w = size.width
+        val h = size.height
         val random = Random(PAPER_SEED)
-        val dots =
-            HalftoneScreen(
-                    width = size.width,
-                    height = size.height,
-                    reach = min(size.width, size.height) * 0.42f,
-                    edgeReach = 0f,
+        val reach = min(w, h) * 0.5f
+        val skyDots =
+            halftonePath(this, w, min(h, reach)) { x, y ->
+                max(cornerShade(x, y, Offset.Zero, reach), cornerShade(x, y, Offset(w, 0f), reach))
+            }
+        val warmDots =
+            halftonePath(this, w, h) { x, y ->
+                max(
+                    cornerShade(x, y, Offset(0f, h), reach),
+                    cornerShade(x, y, Offset(w, h), reach),
                 )
-                .path(this)
-        val splatters = Path()
-        val band = 28.dp.toPx()
-        repeat(SPLATTER_COUNT) {
-            val radius = (4 + random.nextFloat() * 9).dp.toPx()
-            splatters.addSplatter(random, edgePoint(random, size.width, size.height, band), radius)
-        }
+            }
         val stains =
             List(STAIN_COUNT) {
-                Offset(random.nextFloat() * size.width, random.nextFloat() * size.height) to
+                Offset(random.nextFloat() * w, random.nextFloat() * h) to
                     (80 + random.nextFloat() * 160).dp.toPx()
             }
         onDrawBehind {
@@ -198,43 +204,101 @@ internal fun Modifier.paperTexture(background: Color, paper: PaperTexture): Modi
                     center,
                 )
             }
-            drawPath(dots, paper.dots)
-            drawPath(splatters, paper.ink)
+            drawPath(skyDots, paper.sky)
+            drawPath(warmDots, paper.warm)
         }
     }
 
-private val RivetRadius = 3.dp
-private val RivetInset = 8.dp
+/** A puff of a cloud: where it is and how big, in units of the cloud's size. */
+private class Puff(val x: Float, val y: Float, val radius: Float)
 
-/** Rust creeping in from the ends of a metal bar, and a rivet in each corner. */
-internal fun DrawScope.drawMetalTrim(trim: MetalTrim) {
+/** A cloud two units wide, sitting on y = 0. */
+private val CloudPuffs =
+    listOf(
+        Puff(-0.62f, -0.2f, 0.3f),
+        Puff(-0.22f, -0.42f, 0.44f),
+        Puff(0.3f, -0.3f, 0.36f),
+        Puff(0.68f, -0.14f, 0.24f),
+        Puff(0f, -0.1f, 0.5f),
+    )
+
+/**
+ * A cloud [unit] pixels to a side of [center], which is the middle of its flat base: [fill] puffs
+ * outlined in [ink].
+ */
+internal fun DrawScope.drawCloud(center: Offset, unit: Float, fill: Color, ink: Color) {
+    val stroke = ComicInkWidth.toPx() * 0.75f
+    // Everything below the base is cut away, so the cloud sits flat on it.
+    clipRect(bottom = center.y) {
+        for (puff in CloudPuffs) {
+            drawCircle(
+                ink,
+                puff.radius * unit + stroke,
+                center + Offset(puff.x, puff.y) * unit,
+            )
+        }
+        for (puff in CloudPuffs) {
+            drawCircle(fill, puff.radius * unit, center + Offset(puff.x, puff.y) * unit)
+        }
+    }
+    drawLine(
+        ink,
+        center - Offset(0.86f * unit, stroke / 2),
+        center + Offset(0.86f * unit, -stroke / 2),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+}
+
+/** The height of a top app bar: a sky bar's panel fills this much of the bottom of the bar. */
+private val SkyBarPanelHeight = 64.dp
+private val SkyBarPanelInset = 5.dp
+private val SkyBarPanelCorner = 12.dp
+
+/** A cloud in a sky bar: where its middle is across the bar, and its size. */
+private class SkyCloud(val x: Float, val unit: Dp, val rise: Dp)
+
+private val SkyBarClouds =
+    listOf(
+        SkyCloud(0.16f, 30.dp, 11.dp),
+        SkyCloud(0.58f, 22.dp, 7.dp),
+        SkyCloud(0.9f, 34.dp, 14.dp),
+    )
+
+/**
+ * Paints a comic sky over a bar: halftone dots that thin out toward the bottom, clouds, and an
+ * inked panel across the bottom [SkyBarPanelHeight] of the bar for its contents. The clouds peek
+ * over the top of the panel, into the space behind the status bar.
+ */
+internal fun Modifier.skyBar(trim: SkyTrim): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
-    val rust = trim.rust.copy(alpha = 0.55f)
-    for ((cx, cy, r) in
-        listOf(Triple(0f, 0f, 0.9f), Triple(w, h, 1.1f), Triple(w * 0.62f, 0f, 0.5f))) {
-        val radius = h * r
-        drawCircle(
-            Brush.radialGradient(listOf(rust, Color.Transparent), Offset(cx, cy), radius),
-            radius,
-            Offset(cx, cy),
-        )
-    }
-    val inset = RivetInset.toPx()
-    val radius = RivetRadius.toPx()
-    if (h < inset * 2 + radius * 2) return
-    for (center in
-        listOf(
-            Offset(inset, inset),
-            Offset(w - inset, inset),
-            Offset(inset, h - inset),
-            Offset(w - inset, h - inset),
-        )) {
-        drawCircle(trim.rivet, radius, center)
-        drawCircle(
-            Color.White.copy(alpha = 0.45f),
-            radius * 0.4f,
-            center - Offset(radius, radius) * 0.3f,
+    val dots = halftonePath(this, w, h) { _, y -> 0.85f * (1f - y / (h * 0.8f)) }
+    val inset = SkyBarPanelInset.toPx()
+    val shadow = ComicShadowOffset.toPx()
+    val panelTop = (h - SkyBarPanelHeight.toPx()).coerceAtLeast(0f) + inset
+    val panelSize = Size(w - inset * 2 - shadow, h - panelTop - inset - shadow)
+    val corner = CornerRadius(SkyBarPanelCorner.toPx())
+    val stroke = ComicInkWidth.toPx()
+    onDrawBehind {
+        drawPath(dots, trim.sky)
+        for (cloud in SkyBarClouds) {
+            drawCloud(
+                Offset(w * cloud.x, panelTop + cloud.rise.toPx()),
+                cloud.unit.toPx(),
+                trim.cloud,
+                trim.ink,
+            )
+        }
+        val topLeft = Offset(inset, panelTop)
+        drawRoundRect(trim.ink, topLeft + Offset(shadow, shadow), panelSize, corner)
+        drawRoundRect(trim.panel, topLeft, panelSize, corner)
+        drawRoundRect(
+            trim.ink,
+            topLeft + Offset(stroke / 2, stroke / 2),
+            Size(panelSize.width - stroke, panelSize.height - stroke),
+            corner,
+            style = Stroke(stroke),
         )
     }
 }

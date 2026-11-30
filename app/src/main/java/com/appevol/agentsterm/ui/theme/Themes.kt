@@ -148,7 +148,7 @@ private val Hacking90sColors =
     )
 
 // Black ink on cream paper. The accent is a deep teal that reads on the paper; the pale teal and
-// mustard are the flat fills of selected and highlighted things.
+// mustard are the flat fills of selected and highlighted things. Outlines are ink, faint ones too.
 private val ComicColors =
     lightColorScheme(
         primary = ComicTealDeep,
@@ -179,7 +179,7 @@ private val ComicColors =
         surfaceContainerHigh = ComicPaperDeep,
         surfaceContainerHighest = ComicPaperDeeper,
         outline = ComicInk,
-        outlineVariant = ComicInkFaint,
+        outlineVariant = ComicInkMuted,
         error = ComicRed,
         onError = ComicPaperLight,
     )
@@ -231,7 +231,7 @@ private val Hacking90sSemantic =
 // Finished is the blue of a comic's caption boxes rather than green.
 private val ComicSemantic =
     SemanticColors(
-        info = ComicTealDeep,
+        info = ComicGreen,
         success = ComicBlue,
         warning = ComicOrange,
         onWarning = ComicInk,
@@ -283,13 +283,13 @@ private val Hacking90sShapes =
         extraLarge = RoundedCornerShape(Hacking90sMaxCorner),
     )
 
-// Panels are drawn by hand: a little rounding, never a pill.
-private val ComicMaxCorner = 6.dp
+// Panels have soft, friendly corners, but are never a pill.
+private val ComicMaxCorner = 12.dp
 
 private val ComicShapes =
     Shapes(
-        extraSmall = RoundedCornerShape(3.dp),
-        small = RoundedCornerShape(4.dp),
+        extraSmall = RoundedCornerShape(5.dp),
+        small = RoundedCornerShape(8.dp),
         medium = RoundedCornerShape(ComicMaxCorner),
         large = RoundedCornerShape(ComicMaxCorner),
         extraLarge = RoundedCornerShape(ComicMaxCorner),
@@ -421,15 +421,13 @@ val Hacking90sTheme =
         terminalPalette = TerminalThemePalette.Hacking90s,
     )
 
-// Riveted steel with rust at the ends, lettered in ink.
-private val ComicMetalBar =
+// Ink on a light paper panel.
+private val ComicPanelBar =
     BarStyle(
-        background = Brush.verticalGradient(ComicSteelFallbackColors),
-        bands = ComicSteelBands,
+        background = SolidColor(ComicPaperLight),
         content = ComicInk,
         mutedContent = ComicInkMuted,
         semantic = ComicSemantic,
-        metal = MetalTrim(rust = ComicRust, rivet = ComicRivet),
     )
 
 val ComicTheme =
@@ -440,26 +438,37 @@ val ComicTheme =
         colors = ComicSemantic,
         chrome =
             ChromeStyle(
-                titleBar = ComicMetalBar,
+                // A teal sky with clouds in it, over an inked paper panel that holds the title.
+                titleBar =
+                    ComicPanelBar.copy(
+                        background = Brush.verticalGradient(listOf(ComicSky, ComicPaper)),
+                        sky =
+                            SkyTrim(
+                                sky = ComicTealDeep.copy(alpha = 0.3f),
+                                cloud = ComicCloud,
+                                ink = ComicInk,
+                                panel = ComicPaperLight,
+                            ),
+                    ),
                 controls = ControlStyle.COMIC,
                 // The selected tab is a panel washed in teal.
                 selectedRow =
-                    BarStyle(
-                        background = SolidColor(ComicTeal),
-                        content = ComicInk,
-                        mutedContent = ComicInk.copy(alpha = 0.75f),
-                        semantic = ComicSemantic.copy(info = ComicInk, idle = ComicInkMuted),
+                    ComicPanelBar.copy(
+                        background = SolidColor(ComicTealPale),
+                        mutedContent = ComicInk.copy(alpha = 0.78f),
                     ),
-                panelHeader = ComicMetalBar,
+                // On the VM's card a live connection is green, not the blue of a finished task.
+                panelHeader =
+                    ComicPanelBar.copy(semantic = ComicSemantic.copy(success = ComicGreen)),
                 primaryAction = ComicMustard,
                 onPrimaryAction = ComicInk,
                 maxCorner = ComicMaxCorner,
                 lightStatusBarIcons = false,
                 paper =
                     PaperTexture(
-                        dots = ComicInk.copy(alpha = 0.2f),
-                        ink = ComicInk.copy(alpha = 0.85f),
-                        stain = ComicPaperDeeper.copy(alpha = 0.45f),
+                        sky = ComicTeal.copy(alpha = 0.55f),
+                        warm = ComicMustard.copy(alpha = 0.5f),
+                        stain = ComicPaperDeep.copy(alpha = 0.5f),
                     ),
             ),
         typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),

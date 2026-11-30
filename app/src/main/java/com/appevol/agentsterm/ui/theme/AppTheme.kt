@@ -46,15 +46,21 @@ data class BarStyle(
     val bands: BandedGradient? = null,
     /** A drop shadow under the bar's title, for themes whose title bars have one. */
     val titleShadow: Shadow? = null,
-    /** When set, the bar is a riveted metal plate rusting at the edges. See Comic.kt. */
-    val metal: MetalTrim? = null,
+    /**
+     * When set, the bar is a comic sky with clouds in it, and its contents sit on an inked panel.
+     * See Comic.kt.
+     */
+    val sky: SkyTrim? = null,
 )
 
-/** The rust stains and the rivets of a metal plate. */
-@Immutable data class MetalTrim(val rust: Color, val rivet: Color)
+/** A halftone [sky] with [cloud]s outlined in [ink], over a [panel] that holds a bar's contents. */
+@Immutable data class SkyTrim(val sky: Color, val cloud: Color, val ink: Color, val panel: Color)
 
-/** Aged comic paper: halftone dots that crowd toward the corners, and splatters of ink. */
-@Immutable data class PaperTexture(val dots: Color, val ink: Color, val stain: Color)
+/**
+ * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
+ * [warm] at the bottom, over faint [stain]s.
+ */
+@Immutable data class PaperTexture(val sky: Color, val warm: Color, val stain: Color)
 
 /** How a theme draws its buttons, check boxes and other controls. See Controls.kt. */
 enum class ControlStyle {
