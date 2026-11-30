@@ -8,6 +8,7 @@
 [![Test Duration](https://appevol.github.io/agents-term/badges/duration.svg)](https://appevol.github.io/agents-term/)
 [![Benchmarks](https://appevol.github.io/agents-term/badges/benchmarks.svg)](https://appevol.github.io/agents-term/benchmarks.html)
 [![Macrobenchmarks](https://appevol.github.io/agents-term/badges/macrobenchmarks.svg)](https://appevol.github.io/agents-term/macrobenchmarks.html)
+[![Daemon Traces](https://img.shields.io/badge/Perfetto-Daemon%20Traces-1a73e8)](https://appevol.github.io/agents-term/traces/)
 [![Allure 3 Dashboard](https://img.shields.io/badge/Allure%203-Test%20Dashboard-6f42c1)](https://appevol.github.io/agents-term/)
 
 Android app for running persistent coding agents (**Antigravity (`agy`)**, **Claude Code (`claude`)**, **Codex (`codex`)**, and **Shell**) on your Linux VM over [Tailscale](https://tailscale.com/).

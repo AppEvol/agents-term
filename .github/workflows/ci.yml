@@ -743,6 +743,23 @@ jobs:
           MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
         run: scripts/ci/stage_pages_site.sh
 
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Download daemon Perfetto traces
+        uses: actions/download-artifact@v4
+        with:
+          pattern: daemon-traces-*
+          path: daemon-trace-artifacts
+
+      - name: Stage daemon Perfetto traces at /traces/ (one-click links into the Perfetto UI)
+        run: >-
+          python3 -W error::ResourceWarning scripts/ci/stage_daemon_traces.py
+          --artifacts-dir daemon-trace-artifacts
+          --output-dir pages-site/traces
+          --pages-url https://appevol.github.io/agents-term
+          --recorded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
