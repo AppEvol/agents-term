@@ -18,12 +18,24 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Reads the `version=<major>.<minor>` setting from the repo-root VERSION file.
 fn read_repo_major_minor(manifest_dir: &Path) -> String {
     let version_path = manifest_dir.join("../VERSION");
     let raw = fs::read_to_string(&version_path)
         .unwrap_or_else(|e| panic!("Failed to read {}: {e}", version_path.display()));
-    let trimmed = raw.trim();
-    let mut parts = trimmed.split('.');
+    let values: Vec<&str> = raw
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("version"))
+        .filter_map(|rest| rest.trim_start().strip_prefix('='))
+        .map(str::trim)
+        .collect();
+    assert!(
+        values.len() == 1,
+        "{} must set 'version=<major>.<minor>' exactly once",
+        version_path.display()
+    );
+    let version = values[0];
+    let mut parts = version.split('.');
     let valid = match (parts.next(), parts.next(), parts.next()) {
         (Some(major), Some(minor), None) => {
             !major.is_empty()
@@ -35,10 +47,10 @@ fn read_repo_major_minor(manifest_dir: &Path) -> String {
     };
     assert!(
         valid,
-        "Invalid VERSION '{trimmed}' in {} (expected <major>.<minor>)",
+        "Invalid version '{version}' in {} (expected <major>.<minor>)",
         version_path.display()
     );
-    trimmed.to_string()
+    version.to_string()
 }
 
 fn main() {

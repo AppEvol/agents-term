@@ -354,7 +354,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         (fixture_root / "scripts" / "ci").mkdir(parents=True)
 
         files = {
-            "VERSION": "0.4\n",
+            "VERSION": "version=0.4\nofficial_release=0.4\n",
             "daemon-rs/Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
             "daemon-rs/Cargo.lock": "# lock\n",
             "daemon-rs/build.rs": "fn main() {}\n",

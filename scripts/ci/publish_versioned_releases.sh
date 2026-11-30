@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Publishes a versioned release on green main (APK + static Rust daemon
 # binaries) and updates the rolling `latest` tag and release alias when this
-# run has the highest run number.
+# run has the highest run number. When the version is the official release
+# series (see is_official_release_build.sh), the release also carries the
+# non-debug release APK and the rolling `official` release is moved to it.
 set -euo pipefail
 
 APP_MAJOR_MINOR="$("$(dirname "$0")/read_app_major_minor.sh")"
+IS_OFFICIAL="$("$(dirname "$0")/is_official_release_build.sh")"
 : "${GITHUB_SHA:?GITHUB_SHA is required}"
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 : "${GITHUB_RUN_NUMBER:?GITHUB_RUN_NUMBER is required}"
@@ -29,9 +32,24 @@ VERSIONED_APK="dist/AgentsTerm-${TAG}-debug.apk"
 cp dist/app-debug.apk "$STABLE_APK"
 cp dist/app-debug.apk "$VERSIONED_APK"
 
+OFFICIAL_APK="dist/AgentsTerm-release.apk"
+OFFICIAL_VERSIONED_APK="dist/AgentsTerm-${TAG}-release.apk"
+OFFICIAL_TAG_FILE="dist/official-release-tag.txt"
+OFFICIAL_ASSETS=()
+if [ "$IS_OFFICIAL" = "true" ]; then
+  if [ ! -f dist/app-release.apk ]; then
+    echo "ERROR: ${APP_MAJOR_MINOR} is the official release series but dist/app-release.apk is missing" >&2
+    exit 1
+  fi
+  cp dist/app-release.apk "$OFFICIAL_APK"
+  cp dist/app-release.apk "$OFFICIAL_VERSIONED_APK"
+  OFFICIAL_ASSETS=("$OFFICIAL_APK" "$OFFICIAL_VERSIONED_APK")
+fi
+
 ASSETS=(
   "$STABLE_APK"
   "$VERSIONED_APK"
+  "${OFFICIAL_ASSETS[@]}"
   dist/agentsterm-daemon-linux-x86_64
   dist/agentsterm-daemon-linux-x86_64.sha256
   dist/agentsterm-daemon-linux-x86_64.sha256.sig
@@ -61,8 +79,17 @@ PREV_TAG=$(printf '%s\n' "$EXISTING_TAGS" \
   | sort -nr | head -n 1 | awk '{print $2}' || true)
 
 # shellcheck disable=SC2016  # backticks are literal Markdown
-NOTES=$(printf 'Verified Android debug APK and static Linux Rust VM daemon binaries automatically built and tested on green `main` commit `%s`.\n\n- **Version:** `%s` (`versionCode=%s`)\n- **Static Rust VM daemon:** `agentsterm-daemon-linux-x86_64` & `agentsterm-daemon-linux-aarch64` (+ `.sha256`)\n- **Build & unit tests:** passed\n- **Android Emulator + Docker VM E2E tests:** passed\n- **CI run:** https://github.com/%s/actions/runs/%s\n\n### Install on Android\n1. Download `AgentsTerm-debug.apk` directly on your Android phone (always-latest link: https://github.com/%s/releases/latest/download/AgentsTerm-debug.apk).\n2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n' \
-  "$SHORT_SHA" "$VERSION" "$GITHUB_RUN_NUMBER" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_REPOSITORY")
+NOTES=$(printf 'Verified Android debug APK and static Linux Rust VM daemon binaries automatically built and tested on green `main` commit `%s`.\n\n- **Version:** `%s` (`versionCode=%s`)\n- **Static Rust VM daemon:** `agentsterm-daemon-linux-x86_64` & `agentsterm-daemon-linux-aarch64` (+ `.sha256`)\n- **Build & unit tests:** passed\n- **Android Emulator + Docker VM E2E tests:** passed\n- **CI run:** https://github.com/%s/actions/runs/%s\n' \
+  "$SHORT_SHA" "$VERSION" "$GITHUB_RUN_NUMBER" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+if [ "$IS_OFFICIAL" = "true" ]; then
+  # shellcheck disable=SC2016  # backticks are literal Markdown
+  NOTES+=$(printf '\n- **Official release build:** `AgentsTerm-release.apk` (non-debug, profileable, signed with the release key)\n\n### Install on Android\n1. Download `AgentsTerm-release.apk` directly on your Android phone (always the newest official build: https://github.com/%s/releases/download/official/AgentsTerm-release.apk).\n2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n\n`AgentsTerm-debug.apk` is the debug build of the same commit. It installs as a separate app next to the official one.\n' \
+    "$GITHUB_REPOSITORY")
+else
+  # shellcheck disable=SC2016  # backticks are literal Markdown
+  NOTES+=$(printf '\n\n### Install on Android\n1. Download `AgentsTerm-debug.apk` directly on your Android phone (always-latest link: https://github.com/%s/releases/latest/download/AgentsTerm-debug.apk).\n2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n' \
+    "$GITHUB_REPOSITORY")
+fi
 
 if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
   gh release upload "$TAG" "${ASSETS[@]}" --clobber --repo "${GITHUB_REPOSITORY}"
@@ -105,6 +132,32 @@ if [ "$IS_NEWEST" = "true" ]; then
     gh release edit latest \
       --title "AgentsTerm Rolling Latest (${TAG})" \
       --notes "$ROLLING_NOTES" \
+      --latest=false \
+      --repo "${GITHUB_REPOSITORY}"
+  fi
+fi
+
+if [ "$IS_NEWEST" = "true" ] && [ "$IS_OFFICIAL" = "true" ]; then
+  # The official app reads this file to find the newest official build.
+  printf '%s\n' "$TAG" > "$OFFICIAL_TAG_FILE"
+  # shellcheck disable=SC2016  # backticks are literal Markdown
+  OFFICIAL_NOTES=$(printf 'Rolling alias pointing to the newest official release build [`%s`](https://github.com/%s/releases/tag/%s).\n\n%s\n' \
+    "$TAG" "$GITHUB_REPOSITORY" "$TAG" "$NOTES")
+  if gh release view official --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+    gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/official" -X PATCH \
+      -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+    gh release upload official "$OFFICIAL_APK" "$OFFICIAL_TAG_FILE" \
+      --clobber --repo "${GITHUB_REPOSITORY}"
+    gh release edit official \
+      --title "AgentsTerm Official Release (${TAG})" \
+      --notes "$OFFICIAL_NOTES" \
+      --latest=false \
+      --repo "${GITHUB_REPOSITORY}"
+  else
+    gh release create official "$OFFICIAL_APK" "$OFFICIAL_TAG_FILE" \
+      --target "$GITHUB_SHA" \
+      --title "AgentsTerm Official Release (${TAG})" \
+      --notes "$OFFICIAL_NOTES" \
       --latest=false \
       --repo "${GITHUB_REPOSITORY}"
   fi

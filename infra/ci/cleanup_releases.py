@@ -3,6 +3,9 @@
 Keeps:
 - Major/minor milestone releases (e.g., ``v0.3``, ``v0.4``, ``0.3``, ``v1.0``, ``v1.0.0``)
 - The rolling ``latest`` alias release (reused by PR CI daemon binary caching)
+- The rolling ``official`` alias release (the official app's update channel)
+- The newest official release build of each ``<major>.<minor>`` series (a release
+  that carries ``AgentsTerm-release.apk``)
 - The current GitHub Latest release (keeps ``/releases/latest`` redirects valid)
 - Draft releases (never auto-deleted)
 - Releases published within the configured retention window (default: 48 hours)
@@ -25,6 +28,9 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_RETENTION_HOURS = 48.0
 ROLLING_LATEST_TAG = "latest"
+ROLLING_OFFICIAL_TAG = "official"
+OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
+VERSIONED_RELEASE_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
 MAJOR_RELEASE_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.0)?$")
 
 
@@ -41,6 +47,7 @@ class ReleaseRecord:
     created_at: Optional[datetime]
     asset_count: int
     total_asset_bytes: int
+    has_official_apk: bool = False
 
     @property
     def effective_timestamp(self) -> Optional[datetime]:
@@ -119,8 +126,10 @@ def parse_release_record(payload: Dict[str, Any]) -> ReleaseRecord:
     assets_raw = payload.get("assets")
     assets = assets_raw if isinstance(assets_raw, list) else []
     total_bytes = 0
+    has_official_apk = False
     for asset in assets:
         if isinstance(asset, dict):
+            has_official_apk = has_official_apk or asset.get("name") == OFFICIAL_APK_ASSET_NAME
             size = asset.get("size")
             if isinstance(size, int) and size > 0:
                 total_bytes += size
@@ -135,7 +144,22 @@ def parse_release_record(payload: Dict[str, Any]) -> ReleaseRecord:
         created_at=parse_github_timestamp(payload.get("created_at")),
         asset_count=len(assets),
         total_asset_bytes=total_bytes,
+        has_official_apk=has_official_apk,
     )
+
+
+def newest_official_release_tags(releases: Sequence[ReleaseRecord]) -> set[str]:
+    """Return the tag of the newest official release build of each ``<major>.<minor>`` series."""
+    newest: Dict[Tuple[int, int], Tuple[int, str]] = {}
+    for release in releases:
+        match = VERSIONED_RELEASE_TAG_RE.match(release.tag_name)
+        if not release.has_official_apk or release.draft or match is None:
+            continue
+        series = (int(match.group(1)), int(match.group(2)))
+        run_number = int(match.group(3))
+        if series not in newest or run_number > newest[series][0]:
+            newest[series] = (run_number, release.tag_name)
+    return {tag for _, tag in newest.values()}
 
 
 def format_bytes(num_bytes: int) -> str:
@@ -171,6 +195,8 @@ def plan_release_cleanup(
     retention_delta = timedelta(hours=retention_hours)
     normalized_latest_tag = (latest_release_tag or "").strip()
 
+    official_tags = newest_official_release_tags(releases)
+
     kept: List[CleanupDecision] = []
     to_delete: List[CleanupDecision] = []
 
@@ -180,6 +206,12 @@ def plan_release_cleanup(
             continue
         if release.tag_name == ROLLING_LATEST_TAG:
             kept.append(CleanupDecision(release=release, reason="rolling latest alias"))
+            continue
+        if release.tag_name == ROLLING_OFFICIAL_TAG:
+            kept.append(CleanupDecision(release=release, reason="rolling official alias"))
+            continue
+        if release.tag_name in official_tags:
+            kept.append(CleanupDecision(release=release, reason="newest official release build of its series"))
             continue
         if (latest_release_id is not None and release.release_id == latest_release_id) or (
             normalized_latest_tag and release.tag_name == normalized_latest_tag

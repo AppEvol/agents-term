@@ -1,1 +1,8 @@
-0.4
+# Release versions, read by Android Gradle, the CI scripts and the Rust daemon build.
+#
+# version: the <major>.<minor> series built from main (v<version>.<run>-<sha>).
+# official_release: the <major>.<minor> series that gets the official non-debug,
+#   profileable release APK. Main builds publish one while it equals `version`;
+#   it may lag behind `version` but never lead it.
+version=0.4
+official_release=0.3
