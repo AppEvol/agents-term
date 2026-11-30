@@ -18,91 +18,30 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.zip.Deflater
-import java.util.zip.Inflater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 const val ARTIFACT_VIEWER_BASE_URL = "https://appevol.github.io/agents-term/view/"
-const val ARTIFACT_SHARE_LINK_WARNING_CHARS = 4096
-const val ARTIFACT_SHARE_LINK_SOFT_MAX_CHARS = 32_768
-const val ARTIFACT_MAX_DECOMPRESSED_BYTES = 5 * 1024 * 1024
-private const val ARTIFACT_HASH_PREFIX = "#v1."
 private const val ARTIFACT_GIST_PREFIX = "#gist="
 private const val SHARED_ARTIFACTS_FOLDER = "shared_artifacts"
 private const val SHARED_ARTIFACTS_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 private const val ARTIFACT_FILE_PROVIDER_SUFFIX = ".debugfileprovider"
-private const val DECODE_BUFFER_SIZE = 4096
 private const val BYTES_PER_KB = 1024.0
 private const val BYTES_PER_MB = 1024.0 * 1024.0
 private val GIST_ID_REGEX = Regex("^[a-fA-F0-9]{10,64}$")
 private val NON_SLUG_CHARS = Regex("[^a-z0-9]+")
 
-data class EncodedArtifactLink(
-    val url: String,
-    val payloadChars: Int,
-    val urlChars: Int,
-    val isLongUrl: Boolean,
-    val exceedsRecommendedLimit: Boolean,
-)
-
 /**
- * Pure-Kotlin encoder/decoder for the backend-less GitHub Pages HTML artifact viewer:
- * - `#v1.<base64url(deflate-raw(utf8_html))>` (no padding, matching
- *   `DecompressionStream('deflate-raw')`)
- * - `#gist=<gistId>` (strictly validated 10..64 hex chars)
+ * Helpers for the GitHub Pages HTML artifact viewer (`#gist=<gistId>`, strictly validated 10..64
+ * hex chars), size formatting, and safe `.html` export filenames.
  */
 object HtmlArtifactCodec {
-
-    fun encodeUrlHashLink(
-        html: String,
-        viewerBaseUrl: String = ARTIFACT_VIEWER_BASE_URL,
-    ): EncodedArtifactLink {
-        val payload = encodePayload(html)
-        val normalizedBase = normalizeViewerBaseUrl(viewerBaseUrl)
-        val url = "$normalizedBase$ARTIFACT_HASH_PREFIX$payload"
-        return EncodedArtifactLink(
-            url = url,
-            payloadChars = payload.length,
-            urlChars = url.length,
-            isLongUrl = url.length > ARTIFACT_SHARE_LINK_WARNING_CHARS,
-            exceedsRecommendedLimit = url.length > ARTIFACT_SHARE_LINK_SOFT_MAX_CHARS,
-        )
-    }
-
-    fun encodePayload(html: String): String {
-        val compressed = deflateRaw(html.toByteArray(Charsets.UTF_8))
-        return encodeBase64UrlNoPadding(compressed)
-    }
-
-    fun decodeUrlHash(
-        urlOrFragment: String,
-        maxDecompressedBytes: Int = ARTIFACT_MAX_DECOMPRESSED_BYTES,
-    ): String {
-        val hashIndex = urlOrFragment.indexOf('#')
-        val fragment = if (hashIndex >= 0) urlOrFragment.substring(hashIndex) else urlOrFragment
-        require(fragment.startsWith(ARTIFACT_HASH_PREFIX)) {
-            "Expected fragment starting with $ARTIFACT_HASH_PREFIX"
-        }
-        val payload = fragment.removePrefix(ARTIFACT_HASH_PREFIX)
-        return decodePayload(payload, maxDecompressedBytes)
-    }
-
-    fun decodePayload(
-        payload: String,
-        maxDecompressedBytes: Int = ARTIFACT_MAX_DECOMPRESSED_BYTES,
-    ): String {
-        val compressed = decodeBase64Url(payload)
-        val raw = inflateRaw(compressed, maxDecompressedBytes)
-        return String(raw, Charsets.UTF_8)
-    }
 
     fun isValidGistId(gistId: String?): Boolean =
         !gistId.isNullOrBlank() && GIST_ID_REGEX.matches(gistId.trim())
@@ -138,117 +77,6 @@ object HtmlArtifactCodec {
     private fun normalizeViewerBaseUrl(raw: String): String {
         val trimmed = raw.trim().substringBefore('#')
         return if (trimmed.endsWith('/')) trimmed else "$trimmed/"
-    }
-
-    private fun deflateRaw(input: ByteArray): ByteArray {
-        val deflater = Deflater(Deflater.BEST_COMPRESSION, true)
-        return try {
-            deflater.setInput(input)
-            deflater.finish()
-            val out = ByteArrayOutputStream(maxOf(64, input.size / 2))
-            val buffer = ByteArray(DECODE_BUFFER_SIZE)
-            while (!deflater.finished()) {
-                val count = deflater.deflate(buffer)
-                if (count > 0) {
-                    out.write(buffer, 0, count)
-                } else if (deflater.needsInput()) {
-                    break
-                }
-            }
-            out.toByteArray()
-        } finally {
-            deflater.end()
-        }
-    }
-
-    private fun inflateRaw(compressed: ByteArray, maxDecompressedBytes: Int): ByteArray {
-        val inflater = Inflater(true)
-        return try {
-            inflater.setInput(compressed)
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(DECODE_BUFFER_SIZE)
-            var total = 0
-            while (!inflater.finished()) {
-                val count = inflater.inflate(buffer)
-                if (count > 0) {
-                    total += count
-                    require(total <= maxDecompressedBytes) {
-                        "Decompressed HTML exceeds maximum allowed size ($maxDecompressedBytes bytes)"
-                    }
-                    out.write(buffer, 0, count)
-                } else if (inflater.needsInput() || inflater.needsDictionary()) {
-                    break
-                }
-            }
-            require(inflater.finished()) { "Truncated or invalid deflate-raw payload" }
-            out.toByteArray()
-        } finally {
-            inflater.end()
-        }
-    }
-
-    // Pure-Kotlin RFC 4648 §5 Base64URL (no padding) so it works identically on API 24+ and plain
-    // JVM tests.
-    private const val BASE64URL_ALPHABET =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-
-    private val BASE64URL_DECODE_TABLE =
-        IntArray(128) { -1 }
-            .apply {
-                for (i in BASE64URL_ALPHABET.indices) {
-                    this[BASE64URL_ALPHABET[i].code] = i
-                }
-            }
-
-    internal fun encodeBase64UrlNoPadding(bytes: ByteArray): String {
-        if (bytes.isEmpty()) return ""
-        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
-        var i = 0
-        while (i < bytes.size) {
-            val b0 = bytes[i].toInt() and 0xFF
-            val hasB1 = i + 1 < bytes.size
-            val hasB2 = i + 2 < bytes.size
-            val b1 = if (hasB1) bytes[i + 1].toInt() and 0xFF else 0
-            val b2 = if (hasB2) bytes[i + 2].toInt() and 0xFF else 0
-            val triple = (b0 shl 16) or (b1 shl 8) or b2
-
-            out.append(BASE64URL_ALPHABET[(triple shr 18) and 0x3F])
-            out.append(BASE64URL_ALPHABET[(triple shr 12) and 0x3F])
-            if (hasB1) out.append(BASE64URL_ALPHABET[(triple shr 6) and 0x3F])
-            if (hasB2) out.append(BASE64URL_ALPHABET[triple and 0x3F])
-            i += 3
-        }
-        return out.toString()
-    }
-
-    internal fun decodeBase64Url(encoded: String): ByteArray {
-        val clean = encoded.trim()
-        if (clean.isEmpty()) return ByteArray(0)
-        require(clean.length % 4 != 1) { "Invalid base64url length" }
-        val out = ByteArrayOutputStream((clean.length * 3) / 4)
-        var i = 0
-        while (i < clean.length) {
-            val v0 = decodeBase64UrlChar(clean[i])
-            val v1 = decodeBase64UrlChar(clean[i + 1])
-            val hasV2 = i + 2 < clean.length
-            val hasV3 = i + 3 < clean.length
-            val v2 = if (hasV2) decodeBase64UrlChar(clean[i + 2]) else 0
-            val v3 = if (hasV3) decodeBase64UrlChar(clean[i + 3]) else 0
-
-            val triple = (v0 shl 18) or (v1 shl 12) or (v2 shl 6) or v3
-            out.write((triple shr 16) and 0xFF)
-            if (hasV2) out.write((triple shr 8) and 0xFF)
-            if (hasV3) out.write(triple and 0xFF)
-            i += 4
-        }
-        return out.toByteArray()
-    }
-
-    private fun decodeBase64UrlChar(ch: Char): Int {
-        val code = ch.code
-        val value = if (code in 0..127) BASE64URL_DECODE_TABLE[code] else -1
-        require(value >= 0) { "Invalid base64url character: '$ch'" }
-        return value
     }
 }
 
@@ -450,7 +278,7 @@ fun shareHtmlArtifactFile(
     context.startActivity(chooser)
 }
 
-/** Shares a viewer link (`#v1.` or `#gist=`) via Android's native share sheet. */
+/** Shares a `#gist=` viewer link via Android's native share sheet. */
 fun shareArtifactLink(
     context: Context,
     url: String,

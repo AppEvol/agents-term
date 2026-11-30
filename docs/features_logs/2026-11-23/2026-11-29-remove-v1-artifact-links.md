@@ -1,0 +1,3 @@
+- **Removed `#v1.` URL-hash HTML artifact links** ([PR #288](https://github.com/AppEvol/agents-term/pull/288)):
+  - Removed compressed `#v1.<base64url>` URL-hash sharing from the Android Share sheet (`HtmlArtifactUi.kt`, `HtmlArtifacts.kt`) and static viewer (`viewer/index.html`) because real artifacts exceed mobile browser and messaging app URL limits.
+  - Promoted Secret GitHub Gist (`#gist=`) sharing to the top of the Share sheet with a `gh auth login` hint when Gist publishing is unavailable on the VM, and switched `.html` file export to load HTML on demand.

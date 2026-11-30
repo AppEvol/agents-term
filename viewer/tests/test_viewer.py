@@ -2,30 +2,14 @@
 
 from __future__ import annotations
 
-import base64
 import re
 import unittest
-import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VIEWER_HTML = REPO_ROOT / "viewer" / "index.html"
-
-
-def encode_v1_payload(html: str, *, level: int = 9) -> str:
-    """Encode UTF-8 HTML using raw DEFLATE (RFC 1951) + unpadded Base64URL."""
-    comp = zlib.compressobj(level=level, wbits=-15)
-    deflated = comp.compress(html.encode("utf-8")) + comp.flush()
-    return base64.urlsafe_b64encode(deflated).rstrip(b"=").decode("ascii")
-
-
-def decode_v1_payload(payload: str) -> str:
-    """Decode an unpadded Base64URL + raw DEFLATE payload back into UTF-8 HTML."""
-    padded = payload + ("=" * (-len(payload) % 4))
-    compressed = base64.urlsafe_b64decode(padded.encode("ascii"))
-    return zlib.decompress(compressed, wbits=-15).decode("utf-8")
 
 
 class _ViewerHtmlParser(HTMLParser):
@@ -100,7 +84,11 @@ class ViewerStaticInvariantsTest(unittest.TestCase):
 
     def test_self_contained_zero_external_dependencies(self) -> None:
         self.assertEqual(self.parser.external_scripts, [], "Viewer must not load external scripts")
-        self.assertEqual(self.parser.external_links, [], "Viewer must not load external stylesheets/links")
+        self.assertEqual(
+            self.parser.external_links,
+            [],
+            "Viewer must not load external stylesheets/links",
+        )
         self.assertEqual(len(self.parser.scripts), 1, "Expected a single inline viewer script")
 
     def test_iframe_sandbox_isolation_invariants(self) -> None:
@@ -167,12 +155,11 @@ class ViewerStaticInvariantsTest(unittest.TestCase):
                     f"Viewer script must not use dangerous sink matching {pattern}",
                 )
 
-    def test_viewer_uses_native_deflate_raw_and_size_guards(self) -> None:
-        self.assertIn("new DecompressionStream('deflate-raw')", self.script)
+    def test_viewer_supports_gist_only_with_size_and_sandbox_guards(self) -> None:
+        self.assertNotIn("#v1.", self.html_text)
+        self.assertNotIn("DecompressionStream", self.script)
         self.assertIn("GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com/'", self.script)
         self.assertIn("MAX_DECOMPRESSED_BYTES", self.script)
-        self.assertIn("MAX_COMPRESSED_BYTES", self.script)
-        self.assertIn("MAX_ENCODED_CHARS", self.script)
         self.assertIn("enforceIframeSandbox", self.script)
         self.assertIn("hashchange", self.script)
         self.assertIn("AbortController", self.script)
@@ -206,55 +193,6 @@ class ViewerStaticInvariantsTest(unittest.TestCase):
         for gist_id in invalid_ids:
             with self.subTest(invalid=gist_id):
                 self.assertIsNone(regex.match(gist_id))
-
-    def test_base64url_regex_validation(self) -> None:
-        pattern = _extract_js_regex(self.script, "BASE64URL_RE")
-        regex = re.compile(pattern)
-
-        self.assertIsNotNone(regex.match("s8kwtPPItNEHUgA"))
-        self.assertIsNotNone(regex.match("abc-_0123456789"))
-        self.assertIsNotNone(regex.match("abcd=="))
-        for bad in ("", "abc+def", "abc/def", "abc def", "abc\ndef", "abc===", "!!!"):
-            with self.subTest(bad=bad):
-                self.assertIsNone(regex.match(bad))
-
-
-class ViewerEncodingSpecTest(unittest.TestCase):
-    def test_published_spec_vectors(self) -> None:
-        vectors = [
-            ("<h1>Hi</h1>", "s8kwtPPItNEHUgA"),
-            (
-                "<!doctype html><title>Hello</title><h1>Hello</h1>",
-                "s1FMyU8uqSxIVcgoyc2xsynJLMlJtfNIzcnJt9GHcGwyDGECQBYA",
-            ),
-        ]
-        for html, expected_b64u in vectors:
-            with self.subTest(html=html):
-                encoded = encode_v1_payload(html, level=9)
-                self.assertEqual(encoded, expected_b64u)
-                self.assertNotIn("=", encoded)
-                self.assertNotIn("+", encoded)
-                self.assertNotIn("/", encoded)
-                self.assertEqual(decode_v1_payload(encoded), html)
-
-    def test_round_trip_unicode_and_compression_levels(self) -> None:
-        samples = [
-            "<!doctype html><title>Charts 📊</title><p>日本語 &amp; café 🚀</p>",
-            "<script>const x = 1 + 2;</script>" + ("<div>row</div>" * 2000),
-            "",
-        ]
-        for html in samples:
-            for level in (1, 6, 9):
-                with self.subTest(length=len(html), level=level):
-                    encoded = encode_v1_payload(html, level=level)
-                    self.assertNotIn("=", encoded)
-                    self.assertEqual(decode_v1_payload(encoded), html)
-
-    def test_corrupted_or_truncated_deflate_rejected(self) -> None:
-        valid = encode_v1_payload("<!doctype html><h1>Longer test payload for truncation</h1>")
-        truncated = valid[:6]
-        with self.assertRaises(zlib.error):
-            decode_v1_payload(truncated)
 
 
 if __name__ == "__main__":

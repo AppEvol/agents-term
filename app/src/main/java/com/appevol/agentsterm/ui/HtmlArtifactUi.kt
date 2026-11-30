@@ -29,13 +29,11 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -69,7 +67,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ArtifactWebViewPolicy
-import com.appevol.agentsterm.data.EncodedArtifactLink
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.HtmlArtifactCodec
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
@@ -82,7 +79,6 @@ import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.themedCorner
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -457,10 +453,10 @@ private fun SandboxedArtifactWebView(
 }
 
 /**
- * Zero-setup Share Sheet for an HTML artifact:
- * 1. Copy / Share URL-Hash viewer link (`#v1.<deflate-raw+base64url>`), with clear size warnings
+ * Share Sheet for an HTML artifact:
+ * 1. Secret GitHub Gist publish (`#gist=<gistId>`) for a short viewer link, or a setup hint when
+ *    `gh` is not logged in on the VM
  * 2. Share `.html` file via native Android Share Sheet (`FileProvider`)
- * 3. Optional Secret GitHub Gist publish (`#gist=<gistId>`) when daemon supports `gh`
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -497,7 +493,6 @@ internal fun HtmlArtifactShareSheetContent(
     onPublishGist: suspend () -> Result<PublishArtifactGistResponse>,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit = {},
-    encodeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -516,39 +511,16 @@ internal fun HtmlArtifactShareSheetContent(
     val openUrlErrorMsg = stringResource(R.string.app_update_open_url_error)
     val gistPublishedMsg = stringResource(R.string.artifact_gist_published_snackbar)
 
-    var loadAttempt by remember(artifact.id) { mutableIntStateOf(0) }
-    var contentState by
-        remember(artifact.id) {
-            mutableStateOf<ArtifactContentLoadState>(ArtifactContentLoadState.Loading)
-        }
-    var encodedLink by remember(artifact.id) { mutableStateOf<EncodedArtifactLink?>(null) }
     var currentArtifact by remember(artifact.id) { mutableStateOf(artifact) }
     var isPublishingGist by remember(artifact.id) { mutableStateOf(false) }
     var gistError by remember(artifact.id) { mutableStateOf<String?>(null) }
+    var isExportingFile by remember(artifact.id) { mutableStateOf(false) }
+    var fileError by remember(artifact.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(artifact) {
         if (artifact.id == currentArtifact.id) {
             currentArtifact = artifact
         }
-    }
-
-    LaunchedEffect(artifact.id, loadAttempt) {
-        contentState = ArtifactContentLoadState.Loading
-        encodedLink = null
-        val result = loadHtml()
-        result.fold(
-            onSuccess = { html ->
-                val encoded =
-                    withContext(encodeDispatcher) {
-                        HtmlArtifactCodec.encodeUrlHashLink(html)
-                    }
-                encodedLink = encoded
-                contentState = ArtifactContentLoadState.Loaded(html)
-            },
-            onFailure = { err ->
-                contentState = ArtifactContentLoadState.Error(err.message ?: defaultLoadError)
-            },
-        )
     }
 
     val artifactTitle =
@@ -585,76 +557,68 @@ internal fun HtmlArtifactShareSheetContent(
             )
         }
 
-        when (val state = contentState) {
-            ArtifactContentLoadState.Loading -> {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .padding(vertical = 24.dp)
-                            .testTag("artifact_share_loading"),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
-            }
-
-            is ArtifactContentLoadState.Error -> {
-                Surface(
-                    shape = themedCorner(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth().testTag("artifact_share_error"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = state.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        ThemedButton(onClick = { loadAttempt += 1 }) {
-                            Text(stringResource(R.string.action_retry))
-                        }
-                    }
-                }
-            }
-
-            is ArtifactContentLoadState.Loaded -> {
-                val link = encodedLink
-                if (link != null) {
-                    UrlHashShareSection(
-                        link = link,
-                        onCopyLink = {
-                            copyToClipboard(artifactTitle, link.url)
-                            onShowMessage(linkCopiedMsg)
+        SecretGistShareSection(
+            gistPublishAvailable = gistPublishAvailable,
+            gistViewerUrl = gistViewerUrl,
+            gistGitHubUrl = currentArtifact.gistUrl,
+            isPublishing = isPublishingGist,
+            error = gistError,
+            onPublish = {
+                if (isPublishingGist) return@SecretGistShareSection
+                scope.launch {
+                    isPublishingGist = true
+                    gistError = null
+                    val res = onPublishGist()
+                    isPublishingGist = false
+                    res.fold(
+                        onSuccess = { published ->
+                            currentArtifact = published.artifact
+                            onShowMessage(gistPublishedMsg)
                         },
-                        onShareLink = {
-                            runCatching {
-                                shareArtifactLink(
-                                    context,
-                                    link.url,
-                                    artifactTitle,
-                                    shareLinkChooserTitle,
-                                )
-                            }
-                                .onFailure {
-                                    onShowMessage(openUrlErrorMsg)
-                                }
+                        onFailure = { err ->
+                            gistError = err.message ?: "Failed to publish Secret Gist"
                         },
                     )
                 }
+            },
+            onCopyViewerLink = { url ->
+                copyToClipboard(artifactTitle, url)
+                onShowMessage(linkCopiedMsg)
+            },
+            onShareViewerLink = { url ->
+                runCatching {
+                    shareArtifactLink(context, url, artifactTitle, shareLinkChooserTitle)
+                }
+                    .onFailure { onShowMessage(openUrlErrorMsg) }
+            },
+            onOpenGitHubGist = { url ->
+                if (
+                    !ArtifactWebViewPolicy.isSafeGitHubGistUrl(url) ||
+                        !openExternalUrl(context, url)
+                ) {
+                    onShowMessage(openUrlErrorMsg)
+                }
+            },
+        )
 
-                HtmlFileShareSection(
-                    onShareFile = {
-                        scope.launch {
+        HtmlFileShareSection(
+            isExporting = isExportingFile,
+            error = fileError,
+            onShareFile = {
+                if (isExportingFile) return@HtmlFileShareSection
+                scope.launch {
+                    isExportingFile = true
+                    fileError = null
+                    val htmlResult = loadHtml()
+                    htmlResult.fold(
+                        onSuccess = { html ->
                             val exportResult =
                                 withContext(Dispatchers.IO) {
                                     runCatching {
-                                        exportHtmlArtifactFile(context, currentArtifact, state.html)
+                                        exportHtmlArtifactFile(context, currentArtifact, html)
                                     }
                                 }
+                            isExportingFile = false
                             exportResult.fold(
                                 onSuccess = { file ->
                                     try {
@@ -669,212 +633,24 @@ internal fun HtmlArtifactShareSheetContent(
                                         onShowMessage(shareFileErrorMsg)
                                     }
                                 },
-                                onFailure = {
-                                    onShowMessage(shareFileErrorMsg)
-                                },
+                                onFailure = { onShowMessage(shareFileErrorMsg) },
                             )
-                        }
-                    },
-                )
-            }
-        }
-
-        if (gistPublishAvailable || gistViewerUrl != null) {
-            SecretGistShareSection(
-                gistViewerUrl = gistViewerUrl,
-                gistGitHubUrl = currentArtifact.gistUrl,
-                isPublishing = isPublishingGist,
-                error = gistError,
-                onPublish = {
-                    if (isPublishingGist) return@SecretGistShareSection
-                    scope.launch {
-                        isPublishingGist = true
-                        gistError = null
-                        val res = onPublishGist()
-                        isPublishingGist = false
-                        res.fold(
-                            onSuccess = { published ->
-                                currentArtifact = published.artifact
-                                onShowMessage(gistPublishedMsg)
-                            },
-                            onFailure = { err ->
-                                gistError = err.message ?: "Failed to publish Secret Gist"
-                            },
-                        )
-                    }
-                },
-                onCopyViewerLink = { url ->
-                    copyToClipboard(artifactTitle, url)
-                    onShowMessage(linkCopiedMsg)
-                },
-                onShareViewerLink = { url ->
-                    runCatching {
-                        shareArtifactLink(context, url, artifactTitle, shareLinkChooserTitle)
-                    }
-                        .onFailure {
-                            onShowMessage(openUrlErrorMsg)
-                        }
-                },
-                onOpenGitHubGist = { url ->
-                    if (
-                        !ArtifactWebViewPolicy.isSafeGitHubGistUrl(url) ||
-                            !openExternalUrl(context, url)
-                    ) {
-                        onShowMessage(openUrlErrorMsg)
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun UrlHashShareSection(
-    link: EncodedArtifactLink,
-    onCopyLink: () -> Unit,
-    onShareLink: () -> Unit,
-) {
-    val urlSizeLabel =
-        remember(link.urlChars) {
-            HtmlArtifactCodec.formatByteSize(link.urlChars.toLong())
-        }
-    Surface(
-        shape = themedCorner(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().testTag("artifact_share_link_section"),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Link,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.artifact_share_link_section_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Text(
-                text = stringResource(R.string.artifact_share_link_section_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.artifact_share_link_size, urlSizeLabel),
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = MonoFontFamily,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("artifact_share_link_size"),
-            )
-
-            if (link.exceedsRecommendedLimit) {
-                Surface(
-                    shape = themedCorner(10.dp),
-                    color = AppTheme.colors.danger.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.45f)),
-                    modifier =
-                        Modifier.fillMaxWidth().testTag("artifact_share_link_too_large_warning"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = AppTheme.colors.danger,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text =
-                                stringResource(
-                                    R.string.artifact_share_link_too_large_warning,
-                                    urlSizeLabel,
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            } else if (link.isLongUrl) {
-                Surface(
-                    shape = themedCorner(10.dp),
-                    color = AppTheme.colors.warning.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, AppTheme.colors.warning.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth().testTag("artifact_share_link_long_warning"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = AppTheme.colors.warning,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text =
-                                stringResource(
-                                    R.string.artifact_share_link_long_warning,
-                                    urlSizeLabel,
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ThemedButton(
-                    onClick = onCopyLink,
-                    enabled = !link.exceedsRecommendedLimit,
-                    modifier = Modifier.weight(1f).testTag("artifact_share_copy_link_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        },
+                        onFailure = { err ->
+                            isExportingFile = false
+                            fileError = err.message ?: defaultLoadError
+                        },
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.artifact_action_copy_link))
                 }
-                ThemedOutlinedButton(
-                    onClick = onShareLink,
-                    enabled = !link.exceedsRecommendedLimit,
-                    modifier = Modifier.weight(1f).testTag("artifact_share_send_link_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.artifact_action_share_link))
-                }
-            }
-        }
+            },
+        )
     }
 }
 
 @Composable
 private fun HtmlFileShareSection(
+    isExporting: Boolean,
+    error: String?,
     onShareFile: () -> Unit,
 ) {
     Surface(
@@ -908,17 +684,35 @@ private fun HtmlFileShareSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppTheme.colors.danger,
+                    modifier = Modifier.testTag("artifact_share_file_error"),
+                )
+            }
             ThemedOutlinedButton(
                 onClick = onShareFile,
+                enabled = !isExporting,
                 modifier = Modifier.fillMaxWidth().testTag("artifact_share_file_button"),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.artifact_action_share_file))
+                if (isExporting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.artifact_action_exporting_file))
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.artifact_action_share_file))
+                }
             }
         }
     }
@@ -926,6 +720,7 @@ private fun HtmlFileShareSection(
 
 @Composable
 private fun SecretGistShareSection(
+    gistPublishAvailable: Boolean,
     gistViewerUrl: String?,
     gistGitHubUrl: String?,
     isPublishing: Boolean,
@@ -1030,6 +825,13 @@ private fun SecretGistShareSection(
                         Text(stringResource(R.string.artifact_action_open_gist_github))
                     }
                 }
+            } else if (!gistPublishAvailable) {
+                Text(
+                    text = stringResource(R.string.artifact_share_gist_unavailable_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("artifact_share_gist_unavailable_hint"),
+                )
             } else {
                 Text(
                     text = stringResource(R.string.artifact_share_gist_section_desc),

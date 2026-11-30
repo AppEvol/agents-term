@@ -492,14 +492,11 @@
         <div class="card">
           <h1>AgentsTerm HTML Artifact Viewer</h1>
           <p>
-            A zero-backend static viewer for interactive HTML artifacts. Shared artifacts decode directly
-            in your browser and render inside a sandboxed iframe with an isolated opaque origin.
+            A zero-backend static viewer for interactive HTML artifacts. Shared artifacts load directly
+            from GitHub Secret Gists in your browser and render inside a sandboxed iframe with an
+            isolated opaque origin.
           </p>
           <ul class="spec-list">
-            <li>
-              <code>#v1.&lt;base64url&gt;</code>
-              <span class="spec-desc">Raw-deflate compressed HTML embedded in the URL fragment (never sent to any server).</span>
-            </li>
             <li>
               <code>#gist=&lt;gistId&gt;</code>
               <span class="spec-desc">HTML loaded directly from a GitHub Secret Gist via the GitHub Gist API.</span>
@@ -549,11 +546,8 @@
       'use strict';
 
       var GIST_ID_RE = /^[a-fA-F0-9]{10,64}$/;
-      var BASE64URL_RE = /^[A-Za-z0-9_-]+={0,2}$/;
       var GIST_API_BASE = 'https://api.github.com/gists/';
       var GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com/';
-      var MAX_ENCODED_CHARS = 700000;
-      var MAX_COMPRESSED_BYTES = 512 * 1024;
       var MAX_DECOMPRESSED_BYTES = 5 * 1024 * 1024;
       var DEFAULT_TITLE = 'HTML Artifact';
       var REQUIRED_SANDBOX_TOKENS = ['allow-scripts', 'allow-forms', 'allow-modals'];
@@ -611,17 +605,6 @@
         if (!trimmed) {
           return { mode: 'empty' };
         }
-        if (trimmed.indexOf('v1.') === 0) {
-          var payload = trimmed.slice(3);
-          if (!payload) {
-            return {
-              mode: 'error',
-              title: 'Empty artifact link',
-              message: 'This URL has a #v1. prefix but does not contain an encoded HTML payload.'
-            };
-          }
-          return { mode: 'v1', payload: payload };
-        }
         if (trimmed.indexOf('gist=') === 0) {
           var gistId = trimmed.slice(5);
           if (!GIST_ID_RE.test(gistId)) {
@@ -636,39 +619,8 @@
         return {
           mode: 'error',
           title: 'Unsupported link format',
-          message: 'Expected a #v1.<base64url> or #gist=<id> URL fragment.'
+          message: 'Expected a #gist=<id> URL fragment.'
         };
-      }
-
-      function decodeBase64Url(input) {
-        if (input.length > MAX_ENCODED_CHARS) {
-          throw new Error('Encoded payload exceeds maximum supported size.');
-        }
-        if (!BASE64URL_RE.test(input)) {
-          throw new Error('Payload contains invalid Base64URL characters. The link may have been corrupted or truncated.');
-        }
-        var std = input.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
-        var remainder = std.length % 4;
-        if (remainder === 1) {
-          throw new Error('Payload length is invalid. The link may have been truncated.');
-        }
-        if (remainder > 0) {
-          std += '===='.slice(remainder);
-        }
-        var binary;
-        try {
-          binary = atob(std);
-        } catch (_err) {
-          throw new Error('Failed to decode Base64URL payload. The link may be corrupted.');
-        }
-        if (binary.length > MAX_COMPRESSED_BYTES) {
-          throw new Error('Compressed artifact exceeds maximum supported size (512 KB).');
-        }
-        var bytes = new Uint8Array(binary.length);
-        for (var i = 0; i < binary.length; i += 1) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        return bytes;
       }
 
       async function readStreamLimited(readable, maxBytes) {
@@ -703,32 +655,6 @@
           offset += chunks[i].byteLength;
         }
         return merged;
-      }
-
-      async function inflateRawLimited(compressedBytes) {
-        if (typeof DecompressionStream === 'undefined') {
-          throw new Error(
-            'Your browser does not support native DecompressionStream("deflate-raw"). Please open this link in a recent Chrome, Safari, Firefox, or Edge.'
-          );
-        }
-        var decompressed;
-        try {
-          var stream = new Blob([compressedBytes])
-            .stream()
-            .pipeThrough(new DecompressionStream('deflate-raw'));
-          decompressed = await readStreamLimited(stream, MAX_DECOMPRESSED_BYTES);
-        } catch (err) {
-          if (err && err.message && err.message.indexOf('maximum supported size') !== -1) {
-            throw err;
-          }
-          throw new Error(
-            'Could not decompress the HTML artifact. Some chat apps (like Discord or SMS) truncate long URLs — ask the sender to share the .html file or a Gist link instead.'
-          );
-        }
-        return {
-          html: new TextDecoder('utf-8', { fatal: false }).decode(decompressed),
-          byteLength: decompressed.byteLength
-        };
       }
 
       function selectGistFile(filesMap) {
@@ -1118,28 +1044,6 @@
         }
         if (parsed.mode === 'error') {
           showErrorState(parsed.title, parsed.message, '', false);
-          return;
-        }
-
-        if (parsed.mode === 'v1') {
-          showLoadingState('Decompressing artifact\u2026');
-          try {
-            var compressed = decodeBase64Url(parsed.payload);
-            var result = await inflateRawLimited(compressed);
-            showArtifact(result.html, {
-              byteLength: result.byteLength,
-              modeLabel: 'Link',
-              filename: null,
-              description: ''
-            });
-          } catch (err) {
-            showErrorState(
-              'Corrupted or invalid artifact link',
-              err && err.message ? err.message : 'Unable to decode this artifact link.',
-              '',
-              false
-            );
-          }
           return;
         }
 
