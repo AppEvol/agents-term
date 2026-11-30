@@ -1,4 +1,4 @@
-- **Official non-debug release builds per minor version** (PR_LINK):
+- **Official non-debug release builds per minor version** ([PR #294](https://github.com/AppEvol/agents-term/pull/294)):
   - The root `VERSION` file now has two settings: `version` (the series `main` builds) and `official_release` (the series that gets the official release APK).
   - While the two are equal, each green `main` build also publishes `AgentsTerm-release.apk` (not debuggable, profileable, signed with the release keystore) and moves the rolling `official` release to it. The newest official build of every series is kept by the release cleanup.
   - The debug app now has the application ID suffix `.debug`, so it installs next to the official app as a separate app.
