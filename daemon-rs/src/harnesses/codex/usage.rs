@@ -238,7 +238,8 @@ async fn fetch_usage_via_rpc() -> Result<(Option<String>, Vec<AgentUsageItem>), 
         .env("PATH", enriched_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
 
     let mut child = cmd
         .spawn()

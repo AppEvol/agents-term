@@ -197,10 +197,18 @@ impl AppStateBroker {
         }
     }
 
+    #[cfg(test)]
     pub fn handle_message(&self, id: u64, raw: &str) -> bool {
         let Ok(msg) = serde_json::from_str::<WsClientMessage>(raw) else {
             return false;
         };
+        self.handle_parsed_message(id, msg).is_none()
+    }
+
+    /// Handles an already-parsed WebSocket client message if it belongs to the app-state broker.
+    /// Returns `None` when consumed, or `Some(msg)` so the caller can dispatch other message types
+    /// without parsing the JSON frame a second time.
+    pub fn handle_parsed_message(&self, id: u64, msg: WsClientMessage) -> Option<WsClientMessage> {
         match msg {
             WsClientMessage::AppHello { reporter } => {
                 let mut inner = lock_or_recover(&self.inner);
@@ -208,9 +216,8 @@ impl AppStateBroker {
                     client.hello = Some(parse_hello(reporter));
                     client.hello_at = Some(now_ms());
                     self.clients_changed.notify_waiters();
-                    return true;
                 }
-                false
+                None
             }
             WsClientMessage::AppStateResponse {
                 request_id,
@@ -221,10 +228,7 @@ impl AppStateBroker {
             } => {
                 let pending = {
                     let mut inner = lock_or_recover(&self.inner);
-                    let client_id = inner.clients.get(&id).map(|c| c.client_id.clone());
-                    let Some(cid) = client_id else {
-                        return false;
-                    };
+                    let cid = inner.clients.get(&id).map(|c| c.client_id.clone())?;
                     if inner
                         .pending
                         .get(&request_id)
@@ -233,7 +237,7 @@ impl AppStateBroker {
                     {
                         inner.pending.remove(&request_id)
                     } else {
-                        return true;
+                        return None;
                     }
                 };
                 if let Some(req) = pending {
@@ -261,9 +265,9 @@ impl AppStateBroker {
                         let _ = req.tx.send(Err(AppStateError::new(code_static, err_msg)));
                     }
                 }
-                true
+                None
             }
-            WsClientMessage::SendStdin { .. } => false,
+            other => Some(other),
         }
     }
 

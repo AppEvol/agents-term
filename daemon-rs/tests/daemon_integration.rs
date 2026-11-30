@@ -3951,3 +3951,107 @@ printf '{{"type":"result","session_id":"sess-q"}}\n'
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn daemon_resource_bounds_shell_output_dumps_attachments_and_pty_ws() {
+    let home = make_temp_dir("agentsterm-resource-bounds");
+    let work = home.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let daemon = TestDaemon::start(&home, None);
+
+    // 1. Runaway command-mode shell output truncates safely with a visible notice.
+    let shell_tab = daemon.create_tab("shell", &work);
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{shell_tab}/messages"),
+        Some(json!({ "text": "head -c 700000 /dev/zero | tr '\\0' 'A'" })),
+    );
+    assert_eq!(st, 200);
+    let settled = daemon.wait_settled(&shell_tab, 2);
+    let assistant_text = settled["messages"][1]["text"].as_str().unwrap_or("");
+    assert!(
+        assistant_text.contains("Output truncated at 512 KiB"),
+        "expected truncation notice in shell output (len={})",
+        assistant_text.len()
+    );
+    assert!(
+        assistant_text.len() < 550 * 1024,
+        "truncated shell message grew too large: {} bytes",
+        assistant_text.len()
+    );
+
+    // 2. Debug dumps auto-prune beyond the 25-dump retention cap.
+    for i in 0..27 {
+        let (st, resp) = daemon.api(
+            "POST",
+            "/api/debug/dumps",
+            Some(json!({
+                "dumpId": format!("d{i:02}"),
+                "createdAt": 1_770_000_000_000i64 + (i as i64) * 1000,
+                "eventsNdjson": "{\"event\":\"ping\"}\n"
+            })),
+        );
+        assert_eq!(st, 200, "dump upload {i} failed: {resp}");
+    }
+    let (st, list) = daemon.api("GET", "/api/debug/dumps", None);
+    assert_eq!(st, 200);
+    assert_eq!(list["dumps"].as_array().unwrap().len(), 25);
+
+    // 3. Per-tab unstaged attachment quota rejects the 33rd unsent upload with 409 Conflict.
+    let agent_tab = daemon.create_tab("claude", &work);
+    let tiny_png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    for i in 0..32 {
+        let (st, resp) = daemon.upload_image(&agent_tab, tiny_png);
+        assert_eq!(st, 200, "upload {i} should succeed: {resp}");
+    }
+    let (st, over_resp) = daemon.upload_image(&agent_tab, tiny_png);
+    assert_eq!(st, 409, "33rd unstaged upload must return 409: {over_resp}");
+
+    // 4. PTY WebSocket enforces the 256 KiB max message size and keeps the daemon healthy.
+    let (st, pty_tab) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "shell",
+            "shellMode": "pty",
+            "cwd": work.to_string_lossy()
+        })),
+    );
+    assert_eq!(st, 200);
+    let pty_tab_id = pty_tab["tab"]["id"].as_str().unwrap().to_string();
+    let mut ws = TestWsClient::connect(
+        daemon.port,
+        &format!("/api/tabs/{pty_tab_id}/pty?afterSeq=0&cols=80&rows=24"),
+        Some(&daemon.token),
+    )
+    .expect("connect pty ws");
+    // Drain initial ready/replay_end frames before sending oversized input.
+    loop {
+        if let TestWsFrame::Text(txt) = ws.read_frame().unwrap() {
+            if txt.contains("\"replay_end\"") {
+                break;
+            }
+        }
+    }
+    let oversized = vec![b'X'; 300 * 1024];
+    ws.send_binary(&oversized);
+    // The server must reject the oversized message (Close frame or stream EOF).
+    let mut closed = false;
+    for _ in 0..16 {
+        match ws.read_frame() {
+            Some(TestWsFrame::Close) | None => {
+                closed = true;
+                break;
+            }
+            Some(_) => {}
+        }
+    }
+    assert!(closed, "oversized PTY WS message must close the socket");
+
+    // Daemon must remain healthy after rejecting the oversized frame.
+    let (st, _) = daemon.api("GET", "/api/info", None);
+    assert_eq!(st, 200);
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}

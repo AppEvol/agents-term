@@ -25,6 +25,7 @@ const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
 pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_OPEN_TABS: usize = 10;
 pub const MAX_CLOSED_TABS: usize = 50;
+pub const MAX_QUEUED_MESSAGES_PER_TAB: usize = 32;
 pub const CLOSED_TAB_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -45,6 +46,14 @@ pub enum ReviveTabError {
     NotFound,
     #[error("Open tab limit reached")]
     OpenTabLimitReached,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EnqueueMessageError {
+    #[error("Tab not found")]
+    NotFound,
+    #[error("Message queue is full")]
+    QueueFull,
 }
 
 pub fn default_agent_label(agent: &str) -> &str {
@@ -744,7 +753,7 @@ impl StateStore {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
-    ) -> Option<(TabRecord, QueuedMessage)> {
+    ) -> Result<(TabRecord, QueuedMessage), EnqueueMessageError> {
         let item = QueuedMessage {
             id: format!("q_{}", rand_hex(6)),
             text: text.to_string(),
@@ -755,7 +764,14 @@ impl StateStore {
         };
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
-            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            let tab = inner
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .ok_or(EnqueueMessageError::NotFound)?;
+            if tab.queued_messages.len() >= MAX_QUEUED_MESSAGES_PER_TAB {
+                return Err(EnqueueMessageError::QueueFull);
+            }
             tab.queued_messages.push(item.clone());
             tab.updated_at = now_ms();
             let cloned = tab.clone();
@@ -768,7 +784,7 @@ impl StateStore {
             cloned
         };
         self.schedule_save();
-        Some((updated, item))
+        Ok((updated, item))
     }
 
     pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {

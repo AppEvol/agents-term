@@ -29,7 +29,8 @@ use crate::protocol::{
 use crate::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::skills::{merge_queued_skills, prompt_with_skills, skill_summaries};
 use crate::store::{
-    apply_message_delta, validate_working_dir, StateStore, RESTART_INTERRUPTED_REASON,
+    apply_message_delta, validate_working_dir, EnqueueMessageError, StateStore,
+    RESTART_INTERRUPTED_REASON,
 };
 use crate::util::{
     is_task_finished_response, json_pretty, json_scalar_string, lock_or_recover, now_ms,
@@ -38,6 +39,194 @@ use crate::util::{
 };
 
 pub type BroadcastFn = Arc<dyn Fn(WsServerEvent) + Send + Sync>;
+
+/// Maximum stdout/stderr bytes kept in a single command-mode shell chat message.
+pub(crate) const MAX_SHELL_OUTPUT_BYTES: usize = 512 * 1024;
+/// Maximum trailing stderr bytes retained for error summaries on turn exit.
+pub(crate) const MAX_STDERR_SUMMARY_BYTES: usize = 64 * 1024;
+/// Maximum bytes buffered for a single unterminated JSONL stdout line from a harness CLI.
+pub(crate) const MAX_HARNESS_STDOUT_LINE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum bytes buffered for a single unterminated stderr line from a harness CLI.
+pub(crate) const MAX_HARNESS_STDERR_LINE_BYTES: usize = 64 * 1024;
+
+/// Appends `chunk` to `buf` while retaining at most the trailing `max_bytes` (aligned to UTF-8).
+pub(crate) fn push_capped_tail(buf: &mut String, chunk: &str, max_bytes: usize) {
+    if chunk.is_empty() || max_bytes == 0 {
+        return;
+    }
+    if chunk.len() >= max_bytes {
+        buf.clear();
+        let mut start = chunk.len() - max_bytes;
+        while start < chunk.len() && !chunk.is_char_boundary(start) {
+            start += 1;
+        }
+        buf.push_str(&chunk[start..]);
+        return;
+    }
+    buf.push_str(chunk);
+    if buf.len() > max_bytes {
+        let mut drop_len = buf.len() - max_bytes;
+        while drop_len < buf.len() && !buf.is_char_boundary(drop_len) {
+            drop_len += 1;
+        }
+        buf.drain(..drop_len);
+    }
+}
+
+/// Splits a stream of UTF-8 chunks into `\n`-delimited lines while enforcing a hard per-line byte
+/// cap. Lines exceeding `max_bytes` are discarded up to the next newline instead of growing RAM.
+pub(crate) struct BoundedLineSplitter {
+    buf: String,
+    max_bytes: usize,
+    discarding: bool,
+    dropped_lines: usize,
+}
+
+impl BoundedLineSplitter {
+    pub(crate) fn new(max_bytes: usize) -> Self {
+        Self {
+            buf: String::new(),
+            max_bytes,
+            discarding: false,
+            dropped_lines: 0,
+        }
+    }
+
+    pub(crate) fn push_chunk(&mut self, chunk: &str, mut on_line: impl FnMut(&str)) {
+        let mut rest = chunk;
+        while let Some(idx) = rest.find('\n') {
+            let segment = &rest[..idx];
+            rest = &rest[idx + 1..];
+            if self.discarding {
+                self.discarding = false;
+                self.buf.clear();
+                continue;
+            }
+            if self.buf.len().saturating_add(segment.len()) > self.max_bytes {
+                self.buf.clear();
+                self.dropped_lines += 1;
+                continue;
+            }
+            self.buf.push_str(segment);
+            if self.buf.ends_with('\r') {
+                self.buf.pop();
+            }
+            let line = std::mem::take(&mut self.buf);
+            on_line(&line);
+        }
+        if rest.is_empty() || self.discarding {
+            return;
+        }
+        if self.buf.len().saturating_add(rest.len()) > self.max_bytes {
+            self.buf.clear();
+            self.discarding = true;
+            self.dropped_lines += 1;
+        } else {
+            self.buf.push_str(rest);
+        }
+    }
+
+    pub(crate) fn finish(&mut self, mut on_line: impl FnMut(&str)) {
+        if self.discarding {
+            self.discarding = false;
+            self.buf.clear();
+            return;
+        }
+        let tail = std::mem::take(&mut self.buf);
+        if !tail.trim().is_empty() {
+            on_line(tail.trim_end_matches('\r'));
+        }
+    }
+
+    pub(crate) fn dropped_lines(&self) -> usize {
+        self.dropped_lines
+    }
+}
+
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+/// Bounds streamed command-mode shell output so runaway commands cannot OOM the daemon.
+pub(crate) struct ShellOutputTracker {
+    max_bytes: usize,
+    emitted_bytes: usize,
+    fence_open: bool,
+    truncated: bool,
+    last_ended_with_newline: bool,
+}
+
+impl ShellOutputTracker {
+    pub(crate) fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            emitted_bytes: 0,
+            fence_open: false,
+            truncated: false,
+            last_ended_with_newline: false,
+        }
+    }
+
+    /// Consumes a stdout/stderr chunk and returns the Markdown delta to emit (if any).
+    pub(crate) fn push_chunk(&mut self, chunk: &str) -> Option<String> {
+        if chunk.is_empty() || self.truncated {
+            return None;
+        }
+        let remaining = self.max_bytes.saturating_sub(self.emitted_bytes);
+        let mut out = String::new();
+        if chunk.len() <= remaining {
+            if !self.fence_open {
+                self.fence_open = true;
+                out.push_str("```text\n");
+            }
+            out.push_str(chunk);
+            self.emitted_bytes += chunk.len();
+            self.last_ended_with_newline = chunk.ends_with('\n');
+            return Some(out);
+        }
+
+        let cut = floor_char_boundary(chunk, remaining);
+        let prefix = &chunk[..cut];
+        if !prefix.is_empty() {
+            if !self.fence_open {
+                self.fence_open = true;
+                out.push_str("```text\n");
+            }
+            out.push_str(prefix);
+            self.emitted_bytes += prefix.len();
+            self.last_ended_with_newline = prefix.ends_with('\n');
+        }
+        if self.fence_open {
+            if !self.last_ended_with_newline {
+                out.push('\n');
+            }
+            out.push_str("```\n\n");
+            self.fence_open = false;
+        }
+        self.truncated = true;
+        let limit_kib = self.max_bytes / 1024;
+        out.push_str(&format!(
+            "*Output truncated at {limit_kib} KiB. Use an interactive terminal tab for high-volume output.*"
+        ));
+        Some(out)
+    }
+
+    pub(crate) fn close_fence(&mut self) -> Option<&'static str> {
+        if !self.fence_open {
+            return None;
+        }
+        self.fence_open = false;
+        Some(if self.last_ended_with_newline {
+            "```"
+        } else {
+            "\n```"
+        })
+    }
+}
 
 fn model_cmd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -416,18 +605,22 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
-    ) -> SendMessageResponse {
+    ) -> Result<SendMessageResponse, EnqueueMessageError> {
         let tab_id = tab.id.as_str();
         if self.is_running(tab_id) {
-            return self
-                .enqueue_message(
-                    tab_id,
-                    prompt_text,
-                    override_permission_mode,
-                    attachments,
-                    skills,
-                )
-                .unwrap_or(SendMessageResponse::NotQueued { queued: false });
+            return match self.enqueue_message(
+                tab_id,
+                prompt_text,
+                override_permission_mode,
+                attachments,
+                skills,
+            ) {
+                Ok(resp) => Ok(resp),
+                Err(EnqueueMessageError::QueueFull) => Err(EnqueueMessageError::QueueFull),
+                Err(EnqueueMessageError::NotFound) => {
+                    Ok(SendMessageResponse::NotQueued { queued: false })
+                }
+            };
         }
         if !tab.queued_messages.is_empty() {
             self.enqueue_message(
@@ -436,18 +629,18 @@ impl AgentRunner {
                 override_permission_mode,
                 attachments,
                 skills,
-            );
+            )?;
             if let Some(res) = self.drain_and_start_queued(tab_id) {
-                return res;
+                return Ok(res);
             }
         }
-        self.start_turn(
+        Ok(self.start_turn(
             tab,
             prompt_text,
             override_permission_mode,
             attachments,
             skills,
-        )
+        ))
     }
 
     pub fn enqueue_message(
@@ -457,7 +650,7 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
-    ) -> Option<SendMessageResponse> {
+    ) -> Result<SendMessageResponse, EnqueueMessageError> {
         let (updated_tab, queued_item) = self.store.enqueue_message(
             tab_id,
             prompt_text,
@@ -468,7 +661,7 @@ impl AgentRunner {
         (self.broadcast)(WsServerEvent::TabUpdated {
             tab: updated_tab.clone(),
         });
-        Some(SendMessageResponse::Queued {
+        Ok(SendMessageResponse::Queued {
             queued: true,
             queued_message: Box::new(queued_item),
             tab: Box::new(updated_tab),
@@ -613,16 +806,16 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
-    ) -> bool {
+    ) -> Result<bool, EnqueueMessageError> {
         let text = text.map(str::trim).unwrap_or("");
         if !text.is_empty() || !attachments.is_empty() {
-            self.enqueue_message(tab_id, text, override_permission_mode, attachments, skills);
+            self.enqueue_message(tab_id, text, override_permission_mode, attachments, skills)?;
         }
 
         let turn_arc = self.active.lock_recovered().get(tab_id).cloned();
         let Some(turn_arc) = turn_arc else {
             if process_queue && self.drain_and_start_queued(tab_id).is_some() {
-                return true;
+                return Ok(true);
             }
             if let Some(idle) = self.store.update_tab(
                 tab_id,
@@ -634,7 +827,7 @@ impl AgentRunner {
             ) {
                 (self.broadcast)(WsServerEvent::TabUpdated { tab: idle });
             }
-            return false;
+            return Ok(false);
         };
 
         let has_queue = self
@@ -717,7 +910,7 @@ impl AgentRunner {
         ) {
             (self.broadcast)(WsServerEvent::TabUpdated { tab: stopping_tab });
         }
-        true
+        Ok(true)
     }
 
     pub fn kill_if_running(&self, tab_id: &str) {
@@ -1673,25 +1866,21 @@ impl AgentRunner {
         Fut: Future<Output = ()> + Send + 'static,
     {
         let start = now_ms();
-        let line_buf = Arc::new(Mutex::new(String::new()));
+        let line_splitter = Arc::new(Mutex::new(BoundedLineSplitter::new(
+            MAX_HARNESS_STDOUT_LINE_BYTES,
+        )));
         let stderr_buf = Arc::new(Mutex::new(String::new()));
         let handler = Arc::new(Mutex::new(handle_line));
+        let label_for_log = label.clone();
 
-        let lb_out = line_buf.clone();
+        let ls_out = line_splitter.clone();
         let h_out = handler.clone();
         let on_stdout = move |chunk: String| {
-            let mut lb = lb_out.lock_recovered();
-            lb.push_str(&chunk);
             let mut complete_lines = Vec::new();
-            while let Some(idx) = lb.find('\n') {
-                let mut line = lb[..idx].to_string();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-                complete_lines.push(line);
-                lb.drain(..=idx);
+            {
+                let mut ls = ls_out.lock_recovered();
+                ls.push_chunk(&chunk, |line| complete_lines.push(line.to_string()));
             }
-            drop(lb);
             let mut h = h_out.lock_recovered();
             for line in complete_lines {
                 h(&line);
@@ -1699,21 +1888,36 @@ impl AgentRunner {
         };
 
         let sb_err = stderr_buf.clone();
-        let mut err_line_buf = String::new();
+        let mut err_line_splitter = BoundedLineSplitter::new(MAX_HARNESS_STDERR_LINE_BYTES);
         let on_stderr = move |chunk: String| {
-            sb_err.lock_recovered().push_str(&chunk);
-            err_line_buf.push_str(&chunk);
-            while let Some(idx) = err_line_buf.find('\n') {
-                let line: String = err_line_buf.drain(..=idx).collect();
+            push_capped_tail(
+                &mut sb_err.lock_recovered(),
+                &chunk,
+                MAX_STDERR_SUMMARY_BYTES,
+            );
+            err_line_splitter.push_chunk(&chunk, |line| {
                 handle_stderr_line(line.trim_end());
-            }
+            });
         };
 
         let on_close = move |code: Option<i32>, interrupted: bool| {
-            let tail = std::mem::take(&mut *lock_or_recover(&line_buf));
-            if !tail.trim().is_empty() {
+            let mut tail_lines = Vec::new();
+            let dropped = {
+                let mut ls = lock_or_recover(&line_splitter);
+                ls.finish(|line| tail_lines.push(line.to_string()));
+                ls.dropped_lines()
+            };
+            if dropped > 0 {
+                log_warn(&format!(
+                    "Dropped {dropped} oversized stdout line(s) from {label_for_log} (limit {} MiB)",
+                    MAX_HARNESS_STDOUT_LINE_BYTES / (1024 * 1024)
+                ));
+            }
+            if !tail_lines.is_empty() {
                 let mut h = lock_or_recover(&handler);
-                h(&tail);
+                for line in tail_lines {
+                    h(&line);
+                }
             }
             let stderr = std::mem::take(&mut *lock_or_recover(&stderr_buf));
             finish(code, interrupted, stderr, now_ms() - start)
@@ -1813,12 +2017,12 @@ impl AgentRunner {
 
             struct ShellState {
                 stderr: String,
-                fence: bool,
+                output: ShellOutputTracker,
             }
 
             let st = Arc::new(Mutex::new(ShellState {
                 stderr: String::new(),
-                fence: false,
+                output: ShellOutputTracker::new(MAX_SHELL_OUTPUT_BYTES),
             }));
 
             let append_text = {
@@ -1826,20 +2030,8 @@ impl AgentRunner {
                 let tid = tab_id.clone();
                 let ma = msg_arc.clone();
                 move |state: &mut ShellState, chunk: &str| {
-                    if chunk.is_empty() {
-                        return;
-                    }
-                    if !state.fence {
-                        state.fence = true;
-                        runner.emit_delta(
-                            &tid,
-                            &ma,
-                            Some(format!("```text\n{chunk}")),
-                            None,
-                            false,
-                        );
-                    } else {
-                        runner.emit_delta(&tid, &ma, Some(chunk.to_string()), None, false);
+                    if let Some(delta) = state.output.push_chunk(chunk) {
+                        runner.emit_delta(&tid, &ma, Some(delta), None, false);
                     }
                 }
             };
@@ -1855,7 +2047,7 @@ impl AgentRunner {
             let append_err = append_text;
             let on_stderr = move |chunk: String| {
                 let mut state = st_err.lock_recovered();
-                state.stderr.push_str(&chunk);
+                push_capped_tail(&mut state.stderr, &chunk, MAX_STDERR_SUMMARY_BYTES);
                 append_err(&mut state, &chunk);
             };
 
@@ -1894,20 +2086,13 @@ impl AgentRunner {
             };
 
             let interrupted = active_arc.lock_recovered().interrupted;
-            let (stderr, has_fence) = {
-                let state = st.lock_recovered();
-                (state.stderr.clone(), state.fence)
+            let (stderr, closing_fence) = {
+                let mut state = st.lock_recovered();
+                (state.stderr.clone(), state.output.close_fence())
             };
 
-            if has_fence {
-                let ends_nl = msg_arc.lock_recovered().text.ends_with('\n');
-                runner.emit_delta(
-                    &tab_id,
-                    &msg_arc,
-                    Some(if ends_nl { "```" } else { "\n```" }.to_string()),
-                    None,
-                    false,
-                );
+            if let Some(fence) = closing_fence {
+                runner.emit_delta(&tab_id, &msg_arc, Some(fence.to_string()), None, false);
             }
 
             match outcome {
@@ -2243,5 +2428,65 @@ mod tests {
         let tab = env.store.get_tab(&tab_id).unwrap();
         assert_eq!(tab.status, "blocked");
         assert_eq!(tab.status_detail.as_deref(), Some("Sign-in required"));
+    }
+
+    #[test]
+    fn push_capped_tail_bounds_bytes_and_preserves_utf8_boundaries() {
+        let mut buf = String::new();
+        push_capped_tail(&mut buf, "abcdef", 4);
+        assert_eq!(buf, "cdef");
+
+        push_capped_tail(&mut buf, "gh", 4);
+        assert_eq!(buf, "efgh");
+
+        // Multi-byte UTF-8: each 'é' is 2 bytes; cap of 3 bytes must keep only the last 'é' (2 bytes).
+        buf.clear();
+        push_capped_tail(&mut buf, "ééé", 3);
+        assert_eq!(buf, "é");
+
+        // Appending across boundary also keeps valid UTF-8.
+        buf = "aé".to_string(); // 3 bytes
+        push_capped_tail(&mut buf, "bc", 3); // total 5 bytes -> drop >= 2 bytes (drops 'a' + 'é')
+        assert_eq!(buf, "bc");
+    }
+
+    #[test]
+    fn bounded_line_splitter_discards_oversized_lines_and_resyncs() {
+        let mut splitter = BoundedLineSplitter::new(8);
+        let mut lines = Vec::new();
+        splitter.push_chunk("ok1\r\n0123456789abcdef\nok2\n", |l| {
+            lines.push(l.to_string())
+        });
+        assert_eq!(lines, vec!["ok1", "ok2"]);
+        assert_eq!(splitter.dropped_lines(), 1);
+
+        // Oversized line split across chunks should discard until '\n' then recover cleanly.
+        lines.clear();
+        splitter.push_chunk("12345", |l| lines.push(l.to_string()));
+        splitter.push_chunk("67890", |l| lines.push(l.to_string()));
+        splitter.push_chunk("still-too-long\nafter\ntail", |l| lines.push(l.to_string()));
+        splitter.finish(|l| lines.push(l.to_string()));
+        assert_eq!(lines, vec!["after", "tail"]);
+        assert_eq!(splitter.dropped_lines(), 2);
+    }
+
+    #[test]
+    fn shell_output_tracker_truncates_cleanly_with_utf8_boundary_and_notice() {
+        let mut tracker = ShellOutputTracker::new(1024);
+        let first = tracker.push_chunk("hello\n").unwrap();
+        assert_eq!(first, "```text\nhello\n");
+
+        // Push a chunk that crosses the 1024-byte cap with a 3-byte char straddling the cut.
+        let mut big = "a".repeat(1017); // 6 + 1017 = 1023 bytes
+        big.push('€'); // 3 bytes -> straddles 1024
+        big.push_str("trailing");
+        let truncated = tracker.push_chunk(&big).unwrap();
+        assert!(truncated.starts_with(&"a".repeat(1017)));
+        assert!(!truncated.contains('€'));
+        assert!(truncated.contains("\n```\n\n*Output truncated at 1 KiB."));
+
+        // Subsequent chunks are ignored and close_fence is a no-op since fence is already closed.
+        assert!(tracker.push_chunk("more output").is_none());
+        assert!(tracker.close_fence().is_none());
     }
 }

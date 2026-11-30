@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::unix::AsyncFd;
@@ -33,6 +33,8 @@ const PTY_READ_CHUNK_BYTES: usize = 16 * 1024;
 const PTY_SUBSCRIBER_QUEUE_CAPACITY: usize = 256;
 /// Bounded client-to-PTY input queue so a stalled child cannot OOM the daemon.
 const PTY_INPUT_QUEUE_CAPACITY: usize = 256;
+/// Hard ceiling on total queued (not yet written to the PTY) input bytes per session.
+pub const PTY_INPUT_MAX_PENDING_BYTES: usize = 1024 * 1024;
 /// Bounded drain wait after child exit so trailing output arrives before `Exit`
 /// without hanging indefinitely if a background job still holds the slave fd open.
 const PTY_EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
@@ -93,6 +95,18 @@ struct TerminatePending {
     tracked_pids: Vec<libc::pid_t>,
 }
 
+struct PendingInput {
+    data: Vec<u8>,
+    pending_bytes: Arc<AtomicUsize>,
+}
+
+impl Drop for PendingInput {
+    fn drop(&mut self) {
+        self.pending_bytes
+            .fetch_sub(self.data.len(), Ordering::AcqRel);
+    }
+}
+
 pub struct PtySession {
     session_id: String,
     pid: u32,
@@ -101,7 +115,8 @@ pub struct PtySession {
     reaped: Arc<Mutex<bool>>,
     terminated: AtomicBool,
     master_ctrl: Mutex<Option<Arc<AsyncFd<OwnedFd>>>>,
-    input_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    input_tx: Mutex<Option<mpsc::Sender<PendingInput>>>,
+    pending_input_bytes: Arc<AtomicUsize>,
     shutdown_tx: watch::Sender<bool>,
     #[cfg(test)]
     reader_done_rx: watch::Receiver<bool>,
@@ -455,7 +470,8 @@ impl PtySession {
         }));
 
         let reaped = Arc::new(Mutex::new(false));
-        let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(PTY_INPUT_QUEUE_CAPACITY);
+        let (input_tx, mut input_rx) = mpsc::channel::<PendingInput>(PTY_INPUT_QUEUE_CAPACITY);
+        let pending_input_bytes = Arc::new(AtomicUsize::new(0));
         let (shutdown_tx, mut shutdown_write) = watch::channel(false);
         let mut shutdown_read = shutdown_tx.subscribe();
         let (reader_done_tx, reader_done_rx) = watch::channel(false);
@@ -464,7 +480,7 @@ impl PtySession {
         let master_write = master_async.clone();
         let writer_handle = tokio::spawn(async move {
             loop {
-                let bytes = tokio::select! {
+                let item = tokio::select! {
                     biased;
                     res = shutdown_write.changed() => {
                         if res.is_err() || *shutdown_write.borrow() {
@@ -477,6 +493,7 @@ impl PtySession {
                         None => break,
                     },
                 };
+                let bytes = item.data.as_slice();
                 if bytes.is_empty() {
                     continue;
                 }
@@ -604,6 +621,7 @@ impl PtySession {
             terminated: AtomicBool::new(false),
             master_ctrl: Mutex::new(Some(master_async)),
             input_tx: Mutex::new(Some(input_tx)),
+            pending_input_bytes,
             shutdown_tx,
             #[cfg(test)]
             reader_done_rx: reader_done_rx.clone(),
@@ -758,9 +776,32 @@ impl PtySession {
         if data.is_empty() {
             return true;
         }
+        let len = data.len();
+        let mut cur = self.pending_input_bytes.load(Ordering::Relaxed);
+        loop {
+            let Some(next) = cur
+                .checked_add(len)
+                .filter(|&n| n <= PTY_INPUT_MAX_PENDING_BYTES)
+            else {
+                return false;
+            };
+            match self.pending_input_bytes.compare_exchange_weak(
+                cur,
+                next,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+        let item = PendingInput {
+            data,
+            pending_bytes: Arc::clone(&self.pending_input_bytes),
+        };
         let guard = self.input_tx.lock_recovered();
         match guard.as_ref() {
-            Some(tx) => tx.try_send(data).is_ok(),
+            Some(tx) => tx.try_send(item).is_ok(),
             None => false,
         }
     }
@@ -1383,5 +1424,43 @@ mod tests {
             rx.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn pending_input_byte_cap_enforces_limit_and_releases_on_drop() {
+        let pending = Arc::new(AtomicUsize::new(0));
+        let reserve = |len: usize| -> Option<PendingInput> {
+            let mut cur = pending.load(Ordering::Relaxed);
+            loop {
+                let next = cur
+                    .checked_add(len)
+                    .filter(|&n| n <= PTY_INPUT_MAX_PENDING_BYTES)?;
+                match pending.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Relaxed)
+                {
+                    Ok(_) => {
+                        return Some(PendingInput {
+                            data: vec![b'a'; len],
+                            pending_bytes: Arc::clone(&pending),
+                        });
+                    }
+                    Err(actual) => cur = actual,
+                }
+            }
+        };
+
+        let chunk_a = reserve(PTY_INPUT_MAX_PENDING_BYTES / 2).expect("half fits");
+        let chunk_b = reserve(PTY_INPUT_MAX_PENDING_BYTES / 2).expect("second half fits");
+        assert!(reserve(1).is_none(), "exceeding byte cap must be rejected");
+        assert_eq!(pending.load(Ordering::Acquire), PTY_INPUT_MAX_PENDING_BYTES);
+
+        drop(chunk_a);
+        assert_eq!(
+            pending.load(Ordering::Acquire),
+            PTY_INPUT_MAX_PENDING_BYTES / 2
+        );
+        let chunk_c = reserve(1024).expect("space available after drop");
+        drop(chunk_b);
+        drop(chunk_c);
+        assert_eq!(pending.load(Ordering::Acquire), 0);
     }
 }

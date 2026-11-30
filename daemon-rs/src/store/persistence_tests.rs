@@ -199,12 +199,14 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_id = create_tab(&store);
 
+    let per_worker = MAX_QUEUED_MESSAGES_PER_TAB / 8;
+    let total = per_worker * 8;
     let threads: Vec<_> = (0..8)
         .map(|worker| {
             let store = store.clone();
             let tab_id = tab_id.clone();
             std::thread::spawn(move || {
-                for i in 0..20 {
+                for i in 0..per_worker {
                     let msg = format!("w{worker}-m{i}");
                     store
                         .enqueue_message(&tab_id, &msg, None, &[], &[])
@@ -220,17 +222,23 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
     let tab = store.get_tab(&tab_id).unwrap();
     assert_eq!(
         tab.queued_messages.len(),
-        160,
+        total,
         "concurrent enqueue_message lost messages"
+    );
+
+    // Once at MAX_QUEUED_MESSAGES_PER_TAB, additional enqueues are rejected cleanly.
+    assert_eq!(
+        store.enqueue_message(&tab_id, "overflow", None, &[], &[]),
+        Err(EnqueueMessageError::QueueFull)
     );
 
     // Remove one message and pop the rest atomically.
     let first_id = tab.queued_messages[0].id.clone();
     let after_remove = store.remove_queued_message(&tab_id, &first_id).unwrap();
-    assert_eq!(after_remove.queued_messages.len(), 159);
+    assert_eq!(after_remove.queued_messages.len(), total - 1);
 
     let (after_pop, popped) = store.pop_queued_messages(&tab_id).unwrap();
-    assert_eq!(popped.len(), 159);
+    assert_eq!(popped.len(), total - 1);
     assert!(after_pop.queued_messages.is_empty());
 }
 
