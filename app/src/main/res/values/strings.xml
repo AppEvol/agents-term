@@ -27,6 +27,17 @@
     <string name="action_rename_tab">Rename tab</string>
     <string name="action_close_tab">Close tab</string>
     <string name="action_send">Send message</string>
+    <string name="action_voice_input">Voice input</string>
+    <string name="action_voice_cancel">Cancel voice recording</string>
+    <string name="action_voice_stop">Stop and transcribe</string>
+    <string name="action_voice_send">Stop and send voice message</string>
+    <string name="voice_recording_description">Recording audio waveform</string>
+    <string name="voice_permission_denied">Microphone permission is required for voice input</string>
+    <string name="voice_unavailable">Speech recognition is not available on this device</string>
+    <string name="voice_no_speech">No speech detected</string>
+    <string name="voice_error_audio">Microphone recording error</string>
+    <string name="voice_error_network">Speech recognition requires a network connection</string>
+    <string name="voice_error_generic">Voice recognition failed</string>
     <string name="action_queue_message">Queue message</string>
     <string name="action_stop_agent">Hold to stop agent</string>
     <string name="action_hold_interrupt_queue">Hold to interrupt and process queue</string>

@@ -327,8 +327,9 @@ class ComposerSkillsUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("active_skill_chip_html-artifacts").assertIsDisplayed()
 
-        // Empty tap does NOT send or clear the active skill chip
-        composeRule.onNodeWithTag("send_button").performClick()
+        // Empty idle composer hides send in favor of voice input, leaving the skill chip intact
+        composeRule.onAllNodesWithTag("send_button").assertCountEquals(0)
+        composeRule.onNodeWithTag("voice_input_button").assertIsDisplayed()
         assertTrue(sentPayloads.isEmpty())
         composeRule.onNodeWithTag("active_skill_chip_html-artifacts").assertIsDisplayed()
 
