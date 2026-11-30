@@ -1,4 +1,4 @@
-- **One-click Perfetto links for the daemon's E2E traces** ([#298 follow-up](https://github.com/AppEvol/agents-term/pull/300)):
+- **One-click Perfetto links for the daemon's E2E traces** ([PR #302](https://github.com/AppEvol/agents-term/pull/302)):
   - Every `main` run publishes the daemon traces of its E2E tests at <https://appevol.github.io/agents-term/traces/>.
   - Each trace has an **Open** link that loads it in the Perfetto UI directly, with no download and no sign-in.
   - A suite the run did not record keeps the traces of the last run that recorded it.
