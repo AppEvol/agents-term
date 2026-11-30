@@ -86,19 +86,30 @@ data class ConnectionConfig(
             for (part in query.split('&')) {
                 val eq = part.indexOf('=')
                 if (eq > 0) {
-                    val k = URLDecoder.decode(part.substring(0, eq), "UTF-8")
-                    val v = URLDecoder.decode(part.substring(eq + 1), "UTF-8")
+                    // Malformed percent-encoding must reject the link, not crash the app.
+                    val k = decodeUriComponent(part.substring(0, eq)) ?: return null
+                    val v = decodeUriComponent(part.substring(eq + 1)) ?: return null
                     params[k] = v
                 }
             }
-            val host = params["host"]?.trim().orEmpty()
-            if (host.isBlank()) return null
+            val host = cleanHost(params["host"].orEmpty())
+            if (!isValidHost(host)) return null
             val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7501
             val token = params["token"]?.trim().orEmpty()
-            return ConnectionConfig(host = host, port = port, token = token)
+            val config = ConnectionConfig(host = host, port = port, token = token)
+            // The host must be a bare host name or address: reject anything that would smuggle a
+            // port, path or query into the URLs built from it.
+            val url = config.httpBaseUrl().toHttpUrlOrNull() ?: return null
+            if (!url.host.equals(host, ignoreCase = true) || url.port != port) return null
+            return config
         }
     }
 }
+
+private fun decodeUriComponent(raw: String): String? = runCatching {
+    URLDecoder.decode(raw, "UTF-8")
+}
+    .getOrNull()
 
 @JsonClass(generateAdapter = true)
 data class AgentModelOption(

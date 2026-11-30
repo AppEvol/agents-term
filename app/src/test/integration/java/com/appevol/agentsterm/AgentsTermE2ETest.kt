@@ -207,6 +207,18 @@ class AgentsTermE2ETest {
             } else {
                 ActivityScenario.launch(MainActivity::class.java)
             }
+        if (intent?.dataString?.contains("://connect?") == true) confirmPairingLink()
+    }
+
+    /** Connect deep links only pre-fill the Connect screen; the user must tap Connect. */
+    private fun confirmPairingLink() {
+        waitForTag("connect_button")
+        composeRule.waitForIdle()
+        closeSoftKeyboard()
+        composeRule
+            .onNodeWithTag("connect_button")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun formatTimeoutDiagnostics(header: String): String {
@@ -486,7 +498,7 @@ class AgentsTermE2ETest {
             }
         launchMainActivity(deepLink)
 
-        // Deep link auto-connects directly into the workspace with the seed tab active
+        // Confirming the deep link connects into the workspace with the seed tab active
         waitForText("Antigravity · app")
         waitForTag("composer_input")
 

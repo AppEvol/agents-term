@@ -9,6 +9,7 @@ import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DebugRecorder
+import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageSegment
@@ -36,6 +37,7 @@ import com.appevol.agentsterm.data.extractPairingUriFromOutput
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.formatToolCallSummary
 import com.appevol.agentsterm.data.formatToolRunSummary
+import com.appevol.agentsterm.data.isDifferentVmHost
 import com.appevol.agentsterm.data.isTabTaskFinished
 import com.appevol.agentsterm.data.isTaskFinishedText
 import com.appevol.agentsterm.data.normalizeFsPath
@@ -82,6 +84,71 @@ class ModelsAndStateTest {
     fun parsePairingUriRejectsInvalidStrings() {
         assertNull(ConnectionConfig.parsePairingUri("https://example.com"))
         assertNull(ConnectionConfig.parsePairingUri("herdr://connect?port=7501"))
+    }
+
+    @Test
+    fun parsePairingUriRejectsHostsThatSmuggleUrlParts() {
+        listOf(
+                "evil.example:9999",
+                "evil.example%2Fpath",
+                "evil.example%3Fq%3D1",
+                "evil.example%23frag",
+                "user%40evil.example",
+                "evil%20example",
+                "",
+            )
+            .forEach { host ->
+                assertNull(
+                    "host=$host must be rejected",
+                    ConnectionConfig.parsePairingUri("agentsterm://connect?host=$host&port=7501"),
+                )
+            }
+    }
+
+    @Test
+    fun parsePairingUriRejectsMalformedPercentEncodingWithoutThrowing() {
+        assertNull(ConnectionConfig.parsePairingUri("agentsterm://connect?host=%zz&port=7501"))
+        assertNull(
+            ConnectionConfig.parsePairingUri("agentsterm://connect?host=vm.local&token=%E0%A4%A"),
+        )
+    }
+
+    @Test
+    fun parsePairingUriAcceptsHostNamesAndStripsScheme() {
+        val cfg =
+            ConnectionConfig.parsePairingUri(
+                "agentsterm://connect?host=http%3A%2F%2Fmy-vm.ts.net%2F&port=7502",
+            )
+        assertNotNull(cfg)
+        assertEquals("my-vm.ts.net", cfg!!.host)
+        assertEquals(7502, cfg.port)
+    }
+
+    @Test
+    fun debugSharingGrantsAreRevokedForADifferentVm() {
+        val granted =
+            DebugSharingSettings(
+                enabled = true,
+                includeScreenshot = true,
+                includeLogcat = false,
+                autoUploadOnError = true,
+                remoteInspectionEnabled = true,
+                remoteControlEnabled = true,
+                remoteRecordingEnabled = true,
+            )
+        val revoked = granted.revokedForNewVm()
+        assertFalse(revoked.remoteInspectionActive)
+        assertFalse(revoked.remoteControlActive)
+        assertFalse(revoked.remoteRecordingActive)
+        assertFalse(revoked.autoUploadOnError)
+        // Local-only preferences are kept.
+        assertTrue(revoked.enabled)
+        assertFalse(revoked.includeLogcat)
+
+        assertFalse(isDifferentVmHost("100.1.2.3", " 100.1.2.3 "))
+        assertFalse(isDifferentVmHost("My-VM.ts.net", "http://my-vm.ts.net/"))
+        assertTrue(isDifferentVmHost("100.1.2.3", "100.1.2.4"))
+        assertTrue(isDifferentVmHost("", "100.1.2.3"))
     }
 
     @Test

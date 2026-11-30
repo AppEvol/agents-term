@@ -1,0 +1,4 @@
+- **Connect links need confirmation** ([#204](https://github.com/AppEvol/agents-term/issues/204)):
+  - `agentsterm://connect` and `herdr://connect` links now only fill in the Connect screen. Nothing is saved and no connection is made until the user taps Connect.
+  - Connecting to a different VM host turns off remote inspection, remote control, screen recording and automatic dump uploads.
+  - Connect links are rejected if the host would add a port, path or query to the URL, or if the percent-encoding is malformed. Previously a malformed link crashed the app.
