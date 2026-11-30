@@ -247,35 +247,26 @@ val Hacking90sAmber = Color(0xFFFFB000)
 val Hacking90sRed = Color(0xFFFF4D4D)
 val Hacking90sLime = Color(0xFFB8FF3C)
 
-// Comic: a page of an old comic. Cream paper gone tan at the edges, black ink for every outline,
-// and the flat, slightly dusty inks of cheap newsprint.
-val ComicPaper = Color(0xFFF3E9D2)
-val ComicPaperLight = Color(0xFFFBF5E6)
-val ComicPaperDeep = Color(0xFFE6D6B4)
-val ComicPaperDeeper = Color(0xFFD6C29A)
+// Comic: a bright page of a comic. Warm cream paper, black ink for every outline, and flat, sunny
+// inks: mustard, sky teal, caption-box blue and a warm red.
+val ComicPaper = Color(0xFFFAEFD8)
+val ComicPaperLight = Color(0xFFFDF6E6)
+val ComicPaperDeep = Color(0xFFEFDDB9)
+val ComicPaperDeeper = Color(0xFFE0C898)
 val ComicInk = Color(0xFF1C1A17)
 val ComicInkMuted = Color(0xFF4F4A40)
 val ComicInkFaint = Color(0xFF8A8170)
-val ComicMustard = Color(0xFFE3B341)
-val ComicTeal = Color(0xFF7FA8A3)
-val ComicTealPale = Color(0xFFC9DCD8)
-val ComicTealDeep = Color(0xFF2F5D5A)
-val ComicRed = Color(0xFFC9372C)
-val ComicBlue = Color(0xFF2E58A6)
-val ComicOrange = Color(0xFFD9822B)
-val ComicPurple = Color(0xFF7A4FA0)
+val ComicMustard = Color(0xFFF6BB3C)
+val ComicMustardDeep = Color(0xFFDD8E1F)
+val ComicTeal = Color(0xFF8FCFC4)
+val ComicTealPale = Color(0xFFC4E4DA)
+val ComicTealDeep = Color(0xFF1F6B5C)
+val ComicRed = Color(0xFFD5452F)
+val ComicBlue = Color(0xFF2456C4)
+val ComicOrange = Color(0xFFE8892B)
+val ComicPurple = Color(0xFF6B4BA3)
+val ComicGreen = Color(0xFF2E9E5B)
 
-// The dark slate gutter between the panels of the tab drawer, and the inks that read on it.
-val ComicGutter = Color(0xFF2E3B3B)
-val ComicOnGutter = Color(0xFFF0C9A8)
-
-// The riveted steel of the title bars, rusting at the edges.
-val ComicSteelBands =
-    BandedGradient(
-        0.00f to Color(0xFFC9CCC3),
-        0.45f to Color(0xFFA9AEA6),
-        1.00f to Color(0xFF8B918A),
-    )
-val ComicSteelFallbackColors = listOf(Color(0xFFC9CCC3), Color(0xFF8B918A))
-val ComicRust = Color(0xFF8A4E2A)
-val ComicRivet = Color(0xFF4A3F36)
+// The sky behind the title bars, and the clouds in it.
+val ComicSky = Color(0xFF9AD6CF)
+val ComicCloud = Color(0xFFFFFBF0)

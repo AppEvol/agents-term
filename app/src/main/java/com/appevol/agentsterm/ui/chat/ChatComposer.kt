@@ -90,9 +90,13 @@ import com.appevol.agentsterm.skills.ComposerPlusButton
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.QueuedSkillBadges
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.ComicInk
+import com.appevol.agentsterm.ui.theme.ComicInkWidth
+import com.appevol.agentsterm.ui.theme.ComicPaperLight
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.RetroInputBorder
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
+import com.appevol.agentsterm.ui.theme.isComicControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
@@ -495,9 +499,11 @@ internal fun ChatComposer(
         tabIdCopied = true
     }
 
+    // The comic look leaves the page showing behind the composer.
+    val comic = isComicControls
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
+        color = if (comic) Color.Transparent else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (comic) 0.dp else 4.dp,
         modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -645,6 +651,8 @@ internal fun ChatComposer(
                         AppTheme.colors.danger.copy(alpha = 0.85f)
                     } else if (isRetroControls) {
                         RetroInputBorder
+                    } else if (isComicControls) {
+                        ComicInk
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     }
@@ -677,11 +685,19 @@ internal fun ChatComposer(
                 Surface(
                     shape = themedCorner(26.dp),
                     color =
-                        if (isRetroControls) Color.White
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        when {
+                            isRetroControls -> Color.White
+                            isComicControls -> ComicPaperLight
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                    // The comic look outlines the box in ink, as bold as its panels.
                     border =
                         BorderStroke(
-                            if (state.isWorking && isHolding) 1.25.dp else 1.dp,
+                            when {
+                                isComicControls -> ComicInkWidth
+                                state.isWorking && isHolding -> 1.25.dp
+                                else -> 1.dp
+                            },
                             composerBorderColor,
                         ),
                     modifier = Modifier.fillMaxWidth(),
@@ -755,6 +771,9 @@ internal fun ChatComposer(
                                     !canSendWhileWorking &&
                                     !hasQueued ->
                                     BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.45f))
+
+                                // Comic buttons are always outlined in ink.
+                                isComicControls -> BorderStroke(1.5.dp, ComicInk)
 
                                 else -> null
                             }

@@ -40,8 +40,8 @@ import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ComicFontFamily
-import com.appevol.agentsterm.ui.theme.ComicPaperDeeper
-import com.appevol.agentsterm.ui.theme.ComicTeal
+import com.appevol.agentsterm.ui.theme.ComicPaperLight
+import com.appevol.agentsterm.ui.theme.ComicTealPale
 import com.appevol.agentsterm.ui.theme.ComicTheme
 import com.appevol.agentsterm.ui.theme.ControlStyle
 import com.appevol.agentsterm.ui.theme.DaylightTheme
@@ -194,7 +194,7 @@ class AppThemeTest {
 
         composeRule.runOnIdle {
             assertEquals(ComicFontFamily, bodyFont)
-            assertEquals(RoundedCornerShape(6.dp), corner)
+            assertEquals(RoundedCornerShape(12.dp), corner)
         }
         val scheme = ComicTheme.colorScheme
         for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
@@ -206,9 +206,15 @@ class AppThemeTest {
         assertEquals(ControlStyle.COMIC, chrome.controls)
         assertTrue(chrome.paper != null)
         assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
-        assertTrue(contrast(chrome.titleBar.content, ComicPaperDeeper) >= 7f)
+        // The title sits on the inked panel of a sky bar; the drawer's header is plain paper.
+        val sky = checkNotNull(chrome.titleBar.sky)
+        assertTrue(contrast(chrome.titleBar.content, sky.panel) >= 7f)
+        assertTrue(contrast(chrome.titleBar.mutedContent, sky.panel) >= 4.5f)
+        assertTrue(chrome.panelHeader.sky == null)
+        assertTrue(contrast(chrome.panelHeader.content, ComicPaperLight) >= 7f)
         val selected = checkNotNull(chrome.selectedRow)
-        assertTrue(contrast(selected.content, ComicTeal) >= 4.5f)
+        assertTrue(contrast(selected.content, ComicTealPale) >= 7f)
+        assertTrue(contrast(selected.mutedContent, ComicTealPale) >= 4.5f)
     }
 
     private fun contrast(a: Color, b: Color): Float {

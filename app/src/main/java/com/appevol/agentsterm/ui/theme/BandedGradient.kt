@@ -45,10 +45,10 @@ fun Modifier.background(gradient: BandedGradient): Modifier = drawBehind { gradi
 
 /**
  * Paints a bar's background: its banded gradient if it has one, otherwise its brush, and then its
- * metal trim if it has some.
+ * comic sky and panel if it has them.
  */
 fun Modifier.barBackground(style: BarStyle): Modifier {
     val base = if (style.bands != null) background(style.bands) else background(style.background)
-    val metal = style.metal ?: return base
-    return base.drawBehind { drawMetalTrim(metal) }
+    val sky = style.sky ?: return base
+    return base.skyBar(sky)
 }

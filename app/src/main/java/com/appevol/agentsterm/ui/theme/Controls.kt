@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -280,7 +281,14 @@ fun PrimaryActionButton(
             fill = AppTheme.chrome.primaryAction,
             minHeight = 44.dp,
             contentPadding = PaddingValues(horizontal = 16.dp),
-            textStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            textStyle =
+                MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontStyle = FontStyle.Italic,
+                ),
+            // The one button that pops off the page: halftone ends, and strokes bursting out.
+            halftone = ComicMustardDeep.copy(alpha = 0.55f),
+            pop = enabled,
             content = content,
         )
         return
@@ -800,7 +808,7 @@ fun ThemedTextField(
     )
 }
 
-private val ComicButtonShape = RoundedCornerShape(5.dp)
+private val ComicButtonShape = RoundedCornerShape(10.dp)
 
 /** A comic button: lettering in ink on a flat [fill], outlined in ink over a hard shadow. */
 @Composable
@@ -812,6 +820,8 @@ private fun ComicButton(
     minHeight: Dp,
     contentPadding: PaddingValues,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+    halftone: Color? = null,
+    pop: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -820,7 +830,12 @@ private fun ComicButton(
         modifier =
             modifier
                 .alpha(if (enabled) 1f else DISABLED_ALPHA)
+                .then(if (pop) Modifier.popStrokes(ComicOrange) else Modifier)
                 .inkPanel(ComicButtonShape, fill, pressed = pressed)
+                .then(
+                    if (halftone != null) Modifier.clip(ComicButtonShape).halftoneEnds(halftone)
+                    else Modifier,
+                )
                 .defaultMinSize(minWidth = 64.dp, minHeight = minHeight)
                 .clickable(
                     interaction,

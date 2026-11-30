@@ -67,6 +67,9 @@ import com.appevol.agentsterm.data.MessageSkillRef
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.ComicInk
+import com.appevol.agentsterm.ui.theme.ComicMustard
+import com.appevol.agentsterm.ui.theme.isComicControls
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 /**
@@ -124,12 +127,14 @@ internal fun ComposerPlusButton(
                     .clickable(enabled = enabled) { menuOpen = true }
                     .testTag("composer_plus_button"),
         ) {
+            // The comic look makes it a mustard button outlined in ink.
+            val comic = isComicControls
             Surface(
                 shape = CircleShape,
                 color =
-                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(
-                        alpha = if (enabled) 0.9f else 0.45f,
-                    ),
+                    (if (comic) ComicMustard else MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .copy(alpha = if (enabled) 0.9f else 0.45f),
+                border = if (comic) BorderStroke(1.5.dp, ComicInk) else null,
                 modifier = Modifier.size(34.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {

@@ -1,0 +1,7 @@
+- **Comic theme redesign** (PR link to follow):
+  - The Comic theme is now bright and friendly instead of dark and gritty: the riveted steel bars, the slate drawer and the ink splatters are gone.
+  - Title bars are a teal halftone sky with clouds, with the title on an inked paper panel.
+  - The tab drawer is cream paper: a paper VM card with a terminal icon, a mustard "New Tab" with halftone ends and pop strokes, tab cards with warm halftone corners (teal when selected) and "Working" / "Waiting" caption chips.
+  - Panels and buttons have rounder corners (12dp), and the overflow menu, task summary card and composer are outlined in ink.
+  - New mascot, drawn in code: a caped robot. It flies over the Connect screen next to an "AGENTS TERM" burst banner, and stands in the empty space under the drawer's tab list.
+  - Layout and sizes are unchanged from the other themes.
