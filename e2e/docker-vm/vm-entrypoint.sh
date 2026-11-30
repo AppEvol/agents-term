@@ -85,6 +85,22 @@ elif command -v crond >/dev/null 2>&1; then
   crond
 fi
 
+# Keep the daemon recording a Perfetto trace whenever one is installed and running. The tests
+# install, restart, kill and update the daemon in many ways, and none of them pass
+# `serve --trace-dir`, so ask again every two seconds. A daemon that is already recording
+# refuses the request, which costs nothing. The command only reads vmuser's daemon config.
+if [ -n "${TRACE_DIR:-}" ]; then
+  install -d -m 700 -o vmuser -g vmuser "$TRACE_DIR"
+  (
+    export HOME=/home/vmuser
+    while sleep 2; do
+      if [ -x "$HOME/.agents-term/bin/agentsterm-daemon" ]; then
+        "$HOME/.agents-term/bin/agentsterm-daemon" trace start --dir "$TRACE_DIR" >/dev/null 2>&1 || true
+      fi
+    done
+  ) &
+fi
+
 socat "TCP-LISTEN:${BRIDGE_PORT},bind=0.0.0.0,fork,reuseaddr" "TCP:127.0.0.1:${DAEMON_PORT}" &
 
 exec /usr/sbin/sshd -D -e

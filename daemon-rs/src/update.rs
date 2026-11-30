@@ -1799,6 +1799,8 @@ impl UpdateStateInner {
 pub struct UpdateManager {
     host: String,
     port: u16,
+    /// The `serve --trace-dir` folder, passed on to the daemon this one restarts into.
+    trace_dir: Option<PathBuf>,
     runner: AgentRunner,
     broadcast: Arc<dyn Fn(WsServerEvent) + Send + Sync>,
     restart_tx: Mutex<Option<tokio::sync::oneshot::Sender<RestartPlan>>>,
@@ -1820,6 +1822,7 @@ impl UpdateManager {
     pub fn new(
         host: String,
         port: u16,
+        trace_dir: Option<PathBuf>,
         runner: AgentRunner,
         broadcast: Arc<dyn Fn(WsServerEvent) + Send + Sync>,
         restart_tx: tokio::sync::oneshot::Sender<RestartPlan>,
@@ -1827,6 +1830,7 @@ impl UpdateManager {
         Arc::new(Self {
             host,
             port,
+            trace_dir,
             runner,
             broadcast,
             restart_tx: Mutex::new(Some(restart_tx)),
@@ -1835,13 +1839,18 @@ impl UpdateManager {
     }
 
     fn serve_args(&self) -> Vec<String> {
-        vec![
+        let mut args = vec![
             "serve".to_string(),
             "--host".to_string(),
             self.host.clone(),
             "--port".to_string(),
             self.port.to_string(),
-        ]
+        ];
+        if let Some(dir) = &self.trace_dir {
+            args.push("--trace-dir".to_string());
+            args.push(dir.to_string_lossy().into_owned());
+        }
+        args
     }
 
     fn snapshot_locked(inner: &UpdateStateInner) -> UpdateStateSnapshot {

@@ -667,6 +667,25 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         docker_log = self.log_file.read_text(encoding="utf-8")
         self.assertIn("logs agentsterm-ci-vm", docker_log)
         self.assertIn("rm -f agentsterm-ci-vm", docker_log)
+        self.assertNotIn("cp ", docker_log)
+
+        # With E2E_TRACE_DIR set, the daemon's traces are copied out of the stopped container
+        # before it is removed.
+        self.log_file.write_text("", encoding="utf-8")
+        trace_dir = self.tmp / "vm traces"
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "stop_docker_vm.sh")],
+            cwd=REPO_ROOT,
+            env=self._base_env(E2E_TRACE_DIR=str(trace_dir)),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        docker_log = self.log_file.read_text(encoding="utf-8")
+        kill = docker_log.index("kill agentsterm-ci-vm")
+        copy = docker_log.index(f"cp agentsterm-ci-vm:/var/tmp/agentsterm-traces/. {trace_dir}")
+        self.assertLess(kill, copy)
+        self.assertLess(copy, docker_log.index("rm -f agentsterm-ci-vm"))
 
     def test_start_docker_vm_writes_github_output(self) -> None:
         fake_binary = self.work / "dist-daemon" / "agentsterm-daemon-linux-x86_64"
@@ -675,8 +694,9 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
 
         start_vm = self.work / "e2e" / "docker-vm" / "start_vm.sh"
         start_vm.parent.mkdir(parents=True)
+        start_vm_args = self.tmp / "start_vm_args.txt"
         start_vm.write_text(
-            "#!/usr/bin/env bash\necho 'SNAPSHOT_DIR=/tmp/fake-snap'\n",
+            f"#!/usr/bin/env bash\necho \"$@\" >> '{start_vm_args}'\necho 'SNAPSHOT_DIR=/tmp/fake-snap'\n",
             encoding="utf-8",
         )
 
@@ -692,6 +712,20 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertTrue(os.access(fake_binary, os.X_OK))
         self.assertEqual(github_output.read_text(encoding="utf-8").strip(), "SNAPSHOT_DIR=/tmp/fake-snap")
+        self.assertNotIn("--trace-dir", start_vm_args.read_text(encoding="utf-8"))
+
+        # With E2E_TRACE_DIR set, the VM is told where to put the daemon's Perfetto traces.
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "start_docker_vm.sh")],
+            cwd=self.work,
+            env=self._base_env(GITHUB_OUTPUT=str(github_output), E2E_TRACE_DIR="/tmp/fake traces"),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertTrue(
+            start_vm_args.read_text(encoding="utf-8").splitlines()[-1].endswith("--trace-dir /tmp/fake traces")
+        )
 
     def test_wait_for_run_artifact_exponential_backoff_and_matching_id(self) -> None:
         responses_file = self.tmp / "artifact_responses.json"

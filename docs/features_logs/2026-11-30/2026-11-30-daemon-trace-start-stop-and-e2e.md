@@ -1,0 +1,5 @@
+- **Daemon tracing: startup flag, start/stop commands, and traces of all daemon E2E tests** ([PR #300](https://github.com/AppEvol/agents-term/pull/300)):
+  - Added `agentsterm-daemon serve --trace-dir <dir>`, which records a Perfetto trace from startup until the daemon exits.
+  - Added `agentsterm-daemon trace start [--dir <dir>]` and `trace stop` for a running daemon. They replace `trace --duration`, which is removed.
+  - The daemon now writes the trace file itself, about once a second, so a killed daemon keeps its trace.
+  - CI records the daemons of the Rust integration tests, the Linux VM E2E matrix and the Android E2E tests, and uploads the traces as `daemon-traces-*` artifacts (kept 7 days).

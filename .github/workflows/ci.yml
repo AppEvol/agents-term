@@ -197,6 +197,9 @@ jobs:
           cargo clippy --all-targets -- -D warnings
 
       - name: Run Rust daemon unit and integration tests
+        env:
+          # Every test daemon records a Perfetto trace into a folder named after its test.
+          AGENTSTERM_TEST_TRACE_DIR: ${{ github.workspace }}/daemon-traces/rust-tests
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py cargo
           --cwd daemon-rs
@@ -204,6 +207,15 @@ jobs:
           --parent-suite "Rust VM Daemon"
           --tag rust-daemon
           -- cargo test --no-fail-fast -- --show-output
+
+      - name: Upload daemon Perfetto traces (Rust integration tests)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daemon-traces-rust-tests
+          path: daemon-traces/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Allure results (Rust daemon)
         if: always()
@@ -382,6 +394,8 @@ jobs:
         env:
           E2E_VM_TARGET: ${{ matrix.vm.target }}
           VM_LABEL: ${{ matrix.vm.label }}
+          # The VM keeps its daemon recording Perfetto traces into this folder.
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ matrix.vm.target }}
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
           --start-dir e2e/docker-vm
@@ -391,6 +405,15 @@ jobs:
           --variant "${E2E_VM_TARGET}"
           --param "vm_target=${E2E_VM_TARGET}"
           --tag docker-vm-e2e
+
+      - name: Upload daemon Perfetto traces (Linux VM E2E)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daemon-traces-docker-vm-${{ matrix.vm.target }}
+          path: daemon-traces/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Allure results (Linux VM E2E)
         if: always()
@@ -434,6 +457,9 @@ jobs:
 
       - name: Start zero-dependency Docker E2E VM container
         id: docker_vm
+        env:
+          # The VM keeps its daemon recording Perfetto traces into this folder.
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/android-e2e
         run: scripts/ci/start_docker_vm.sh
 
       - name: Run E2E instrumented tests on Android Emulator (mock + real zero-dep Docker VM)
@@ -445,7 +471,17 @@ jobs:
         if: always()
         env:
           SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/android-e2e
         run: scripts/ci/stop_docker_vm.sh
+
+      - name: Upload daemon Perfetto traces (Android E2E)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daemon-traces-android-e2e
+          path: daemon-traces/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload E2E test report
         if: always()

@@ -41,6 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
 START_VM_SCRIPT = SCRIPT_DIR / "start_vm.sh"
+COLLECT_TRACES_SCRIPT = SCRIPT_DIR / "collect_traces.sh"
 PAIRING_URI_RE = re.compile(r"agentsterm://connect\?[^\s\"'`<>)\]]+", re.IGNORECASE)
 ISO_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[(?:INFO|WARN|ERROR)\]")
 
@@ -69,6 +70,8 @@ DISTRO_PROFILES: Dict[str, DistroProfile] = {
 }
 
 SELECTED_TARGET = os.environ.get("E2E_VM_TARGET", "").strip()
+# Host folder that receives Perfetto traces of the daemons under test (set in CI).
+TRACE_DIR = os.environ.get("E2E_TRACE_DIR", "").strip()
 
 
 def free_port() -> int:
@@ -385,6 +388,7 @@ class BaseDockerVmTest(unittest.TestCase):
                 cls.docker_target,
                 "--pubkey",
                 str(cls.key_path) + ".pub",
+                *(["--trace-dir", TRACE_DIR] if TRACE_DIR else []),
             ],
             capture_output=True,
             text=True,
@@ -410,6 +414,11 @@ class BaseDockerVmTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         if cls.container_name:
+            if TRACE_DIR:
+                subprocess.run(
+                    ["bash", str(COLLECT_TRACES_SCRIPT), cls.container_name, TRACE_DIR],
+                    capture_output=True,
+                )
             subprocess.run(["docker", "rm", "-f", cls.container_name], capture_output=True)
         if cls.snapshot_dir and cls.snapshot_dir.exists():
             shutil.rmtree(cls.snapshot_dir, ignore_errors=True)
