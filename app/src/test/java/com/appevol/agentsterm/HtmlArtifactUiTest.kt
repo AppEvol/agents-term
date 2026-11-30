@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -17,7 +16,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.ARTIFACT_VIEWER_BASE_URL
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
-import com.appevol.agentsterm.data.HtmlArtifactCodec
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.exportHtmlArtifactFile
@@ -26,8 +24,6 @@ import com.appevol.agentsterm.ui.HtmlArtifactViewerDialog
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
-import java.util.Random
-import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,7 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Robolectric Compose UI tests for HTML Artifact Cards and the Zero-Setup Share Sheet. */
+/** Robolectric Compose UI tests for HTML Artifact Cards and the Share Sheet. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
@@ -47,16 +43,6 @@ class HtmlArtifactUiTest {
 
     private val tab =
         TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
-
-    private fun randomIncompressibleHtml(seed: Long, bodyChars: Int): String {
-        val rng = Random(seed)
-        val alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-        return buildString(bodyChars + 40) {
-            append("<!doctype html><body><pre>")
-            repeat(bodyChars) { append(alphabet[rng.nextInt(alphabet.length)]) }
-            append("</pre></body>")
-        }
-    }
 
     @Test
     fun chatWorkspaceDisplaysArtifactCardWithOpenAndShareActions() {
@@ -119,14 +105,14 @@ class HtmlArtifactUiTest {
     }
 
     @Test
-    fun shareSheetShowsLongUrlWarningAndHidesGistWhenUnavailable() {
-        val bigBody = randomIncompressibleHtml(seed = 7L, bodyChars = 6_000)
+    fun shareSheetShowsGistSetupHintWhenUnavailableAndDoesNotEagerlyLoadHtml() {
+        var loadCalls = 0
         val artifact =
             HtmlArtifact(
-                id = "art_long",
+                id = "art_no_gist",
                 tabId = "tab_1",
                 title = "Large Report",
-                bytes = bigBody.length.toLong(),
+                bytes = 12_345,
             )
 
         composeRule.setContent {
@@ -134,34 +120,41 @@ class HtmlArtifactUiTest {
                 HtmlArtifactShareSheetContent(
                     artifact = artifact,
                     gistPublishAvailable = false,
-                    loadHtml = { Result.success(bigBody) },
+                    loadHtml = {
+                        loadCalls += 1
+                        Result.success("<h1>Report</h1>")
+                    },
                     onPublishGist = { Result.failure(IllegalStateException("unused")) },
                     onShowMessage = {},
-                    encodeDispatcher = Dispatchers.Unconfined,
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("artifact_share_link_long_warning").assertIsDisplayed()
-        composeRule.onNodeWithTag("artifact_share_copy_link_button").assertIsEnabled()
+        assertEquals(0, loadCalls)
+        composeRule.onNodeWithTag("artifact_share_gist_section").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("artifact_share_gist_unavailable_hint")
+            .assertIsDisplayed()
+            .assertTextContains("gh auth login", substring = true)
+        composeRule.onAllNodesWithTag("artifact_share_gist_publish_button").assertCountEquals(0)
         composeRule
             .onNodeWithTag("artifact_share_file_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onAllNodesWithTag("artifact_share_gist_section").assertCountEquals(0)
+            .assertIsEnabled()
     }
 
     @Test
-    fun shareSheetDisablesUrlCopyAbove32KbLimitAndAllowsSecretGistPublish() {
-        val hugeBody = randomIncompressibleHtml(seed = 99L, bodyChars = 48_000)
+    fun shareSheetPublishesSecretGistAndCopiesShortViewerLink() {
         val artifact =
             HtmlArtifact(
-                id = "art_huge",
+                id = "art_gist",
                 tabId = "tab_1",
-                title = "Massive Canvas",
-                bytes = hugeBody.length.toLong(),
+                title = "Architecture Explorer",
+                bytes = 41_580,
             )
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val messagesShown = mutableListOf<String>()
         var publishCalls = 0
 
@@ -170,7 +163,7 @@ class HtmlArtifactUiTest {
                 HtmlArtifactShareSheetContent(
                     artifact = artifact,
                     gistPublishAvailable = true,
-                    loadHtml = { Result.success(hugeBody) },
+                    loadHtml = { Result.success("<h1>Architecture</h1>") },
                     onPublishGist = {
                         publishCalls += 1
                         val updated =
@@ -188,18 +181,13 @@ class HtmlArtifactUiTest {
                         )
                     },
                     onShowMessage = { messagesShown += it },
-                    encodeDispatcher = Dispatchers.Unconfined,
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("artifact_share_link_too_large_warning").assertIsDisplayed()
-        composeRule.onNodeWithTag("artifact_share_copy_link_button").assertIsNotEnabled()
-        composeRule.onNodeWithTag("artifact_share_send_link_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("artifact_share_file_button").performScrollTo().assertIsEnabled()
 
-        // Publish Secret Gist transitions to showing the short #gist=<id> viewer link.
         composeRule
             .onNodeWithTag("artifact_share_gist_publish_button")
             .performScrollTo()
@@ -208,17 +196,27 @@ class HtmlArtifactUiTest {
         composeRule.waitForIdle()
 
         assertEquals(1, publishCalls)
+        val expectedUrl = "${ARTIFACT_VIEWER_BASE_URL}#gist=0123456789abcdef0123"
         composeRule
             .onNodeWithTag("artifact_share_gist_viewer_url")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("${ARTIFACT_VIEWER_BASE_URL}#gist=0123456789abcdef0123")
+            .assertTextContains(expectedUrl)
         composeRule.onNodeWithText("Open Gist on GitHub").performScrollTo().assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("artifact_share_gist_copy_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+        assertEquals(expectedUrl, clip?.getItemAt(0)?.text?.toString())
         assertTrue(messagesShown.isNotEmpty())
     }
 
     @Test
-    fun copyLinkWritesEncodedViewerUrlAndFileExportWritesHtmlUnderCacheDir() {
+    fun shareSheetShowsFileErrorOnLoadFailureAndExportsHtmlUnderCacheDir() {
         val html = "<h1>Hi</h1>"
         val artifact =
             HtmlArtifact(
@@ -234,24 +232,22 @@ class HtmlArtifactUiTest {
                 HtmlArtifactShareSheetContent(
                     artifact = artifact,
                     gistPublishAvailable = false,
-                    loadHtml = { Result.success(html) },
+                    loadHtml = { Result.failure(IllegalStateException("Network offline")) },
                     onPublishGist = { Result.failure(IllegalStateException("unused")) },
                     onShowMessage = {},
-                    encodeDispatcher = Dispatchers.Unconfined,
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("artifact_share_link_long_warning").assertCountEquals(0)
-        composeRule.onNodeWithTag("artifact_share_copy_link_button").performClick()
+        composeRule.onNodeWithTag("artifact_share_file_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
-        assertEquals(
-            HtmlArtifactCodec.encodeUrlHashLink(html).url,
-            clip?.getItemAt(0)?.text?.toString(),
-        )
+        composeRule
+            .onNodeWithTag("artifact_share_file_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Network offline")
 
         val exported = exportHtmlArtifactFile(context, artifact, html)
         assertTrue(exported.isFile)
