@@ -1456,6 +1456,54 @@ async fn delete_tab_queue_item(
     )
 }
 
+/// Opens a terminal tab, in the agent tab's folder, that runs the agent CLI's sign-in command.
+async fn post_tab_sign_in(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    let Some(agent_tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    let Some(harness) = crate::harnesses::get(&agent_tab.agent) else {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "This tab has no agent to sign in to",
+        );
+    };
+    let title = format!("Sign in · {}", harness.label());
+    let tab = match st.store.create_tab(
+        "shell",
+        Some(&title),
+        Some(&agent_tab.cwd),
+        None,
+        None,
+        None,
+        Some("pty"),
+    ) {
+        Ok(tab) => tab,
+        Err(CreateTabError::InvalidCwd(err)) | Err(CreateTabError::InvalidShellMode(err)) => {
+            return error_status(StatusCode::BAD_REQUEST, err);
+        }
+        Err(CreateTabError::OpenTabLimitReached) => {
+            return error_status(
+                StatusCode::CONFLICT,
+                format!("The limit is {MAX_OPEN_TABS} open tabs. Close a tab to make room."),
+            );
+        }
+    };
+    st.pty
+        .set_startup_command(&tab.id, harness.sign_in_command());
+    st.broadcast_event(&WsServerEvent::TabCreated {
+        tab: tab.clone(),
+        closed_tabs: None,
+    });
+    json_status(StatusCode::OK, SingleTabResponse { tab })
+}
+
 async fn post_tab_interrupt(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -2045,6 +2093,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/tabs/{id}/queue/{item}", delete(delete_tab_queue_item))
         .route("/api/tabs/{id}/interrupt", post(post_tab_interrupt))
+        .route("/api/tabs/{id}/sign-in", post(post_tab_sign_in))
         .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
         .route("/api/tabs/{id}/pty", get(pty_ws_handler))
         .route("/api/tabs/{id}/read", post(post_tab_read))

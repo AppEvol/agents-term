@@ -464,7 +464,13 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     viewModel.interruptActiveTab(processQueue = true, text = draftText)
                 },
                 onRemoveQueuedMessage = { queuedId -> viewModel.removeQueuedMessage(queuedId) },
-                onRetryFullAccess = { viewModel.retryLastUserPromptWithFullAccess() },
+                onRetryFullAccess = {
+                    viewModel.retryLastUserPrompt(overridePermissionMode = "full-access")
+                },
+                onSignIn = {
+                    state.activeTab?.let { viewModel.newTabController.openSignInTab(it.id) }
+                },
+                onRetryLastPrompt = { viewModel.retryLastUserPrompt() },
                 onOpenArtifact = { artifact ->
                     activeModal = WorkspaceModal.ArtifactViewer(artifact)
                 },

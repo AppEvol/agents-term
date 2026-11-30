@@ -23,6 +23,13 @@ pub struct ModelList {
     pub models: Vec<AgentModelOption>,
 }
 
+/// Which output stream of the CLI a line came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputStream {
+    Stdout,
+    Stderr,
+}
+
 /// The strategy every coding-agent harness implements.
 pub trait Harness: Send + Sync {
     /// Agent kind used on the wire and in stored tabs (`"agy"`, `"claude"`, ...).
@@ -43,6 +50,11 @@ pub trait Harness: Send + Sync {
     fn prepare_turn(&self, req: TurnRequest) -> PreparedTurn;
     /// Fetches the signed-in account's remaining usage, as the `/api/agents/{agent}/usage` body.
     fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, AgentUsageResponse>;
+    /// Whether one line of a turn's output says the CLI is not signed in. Implemented in each
+    /// harness's `sign_in` module; it should match the CLI's own events, not tool output.
+    fn is_signed_out(&self, stream: OutputStream, line: &str) -> bool;
+    /// Shell command that signs the CLI in interactively, run in a terminal tab.
+    fn sign_in_command(&self) -> &'static str;
 }
 
 static REGISTRY: &[&dyn Harness] = &[&agy::Agy, &claude::Claude, &codex::Codex];

@@ -299,6 +299,17 @@ open class AgentsTermApiClient(
         return executeJson<SingleTabResponse>(req).tab
     }
 
+    /** Opens a terminal tab that runs the sign-in command of [tabId]'s agent. */
+    open suspend fun openSignInTab(config: ConnectionConfig, tabId: String): TabRecord {
+        val req =
+            Request.Builder()
+                .url(buildApiUrl(config, "api", "tabs", tabId, "sign-in"))
+                .withAuth(config)
+                .post(ByteArray(0).toRequestBody(jsonMediaType))
+                .build()
+        return executeJson<SingleTabResponse>(req).tab
+    }
+
     suspend fun updateTab(
         config: ConnectionConfig,
         tabId: String,

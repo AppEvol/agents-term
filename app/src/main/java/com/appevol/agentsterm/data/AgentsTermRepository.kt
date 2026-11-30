@@ -1132,6 +1132,23 @@ class AgentsTermRepository(
             }
     }
 
+    /** Opens and selects a terminal tab that signs in to [tabId]'s agent. */
+    suspend fun openSignInTab(tabId: String): Result<TabRecord> = createTabMutex.withLock {
+        val workspace = _state.value
+        val cfg = workspace.config
+        debugRecorder?.record("ui", "sign_in_tab", "Opening sign-in terminal for tab=$tabId")
+        runCatchingCancellable {
+            check(workspace.canCreateTab) {
+                "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
+            }
+            val tab = api.openSignInTab(cfg, tabId)
+            settings.saveLastTabId(tab.id)
+            _state.update { applyCreatedTab(it, tab, resolvedCwd = null) }
+            tab
+        }
+            .onFailure { err -> showBanner(err.message ?: "Failed to open the sign-in terminal") }
+    }
+
     suspend fun updateTab(tabId: String, request: UpdateTabRequest): Result<TabRecord> {
         val cfg = _state.value.config
         return runCatchingCancellable {

@@ -187,6 +187,8 @@ internal data class WorkspaceChatActions(
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},
     val onRetryFullAccess: () -> Unit = {},
+    val onSignIn: () -> Unit = {},
+    val onRetryLastPrompt: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
     val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
@@ -1098,6 +1100,8 @@ private fun ActiveTabChatContent(
                 onForceInterrupt = chatActions.onForceInterrupt,
                 onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
                 onRetryFullAccess = chatActions.onRetryFullAccess,
+                onSignIn = chatActions.onSignIn,
+                onRetryLastPrompt = chatActions.onRetryLastPrompt,
                 onOpenArtifact = chatActions.onOpenArtifact,
                 onShareArtifact = chatActions.onShareArtifact,
             )

@@ -665,6 +665,58 @@ class ChatToolCallsUiTest {
     }
 
     @Test
+    fun signedOutAgentShowsSignInCardInsteadOfTheRawError() {
+        var signIns = 0
+        var retries = 0
+        val user =
+            ChatMessage(
+                id = "msg_u1",
+                tabId = "tab_1",
+                role = "user",
+                text = "hi",
+                status = "complete",
+            )
+        val failed =
+            ChatMessage(
+                id = "msg_a1",
+                tabId = "tab_1",
+                role = "assistant",
+                status = "error",
+                error = "Antigravity is not signed in on this VM.",
+                signInCommand = "agy",
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = testTab.copy(agent = "agy", status = "blocked"),
+                    messages = listOf(user, failed),
+                    isLoading = false,
+                    isConnected = true,
+                    actions =
+                        ChatWorkspaceActions(
+                            onSignIn = { signIns++ },
+                            onRetryLastPrompt = { retries++ },
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Sign in to Antigravity").assertIsDisplayed()
+        composeRule.onNodeWithText("agy").assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodesWithText("Antigravity is not signed in on this VM.")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        composeRule.onNodeWithTag("sign_in_button").performClick()
+        composeRule.onNodeWithTag("sign_in_retry_button").performClick()
+        assertEquals(1, signIns)
+        assertEquals(1, retries)
+    }
+
+    @Test
     fun restrictedModeDeniedActionsShowRetryOnlyOnLatestNonWorkingMessage() {
         var retried = 0
         val firstUser =

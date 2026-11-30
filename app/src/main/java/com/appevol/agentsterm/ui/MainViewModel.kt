@@ -823,7 +823,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.sendStdin(tab.id, data = data, eof = eof) }
     }
 
-    fun retryLastUserPromptWithFullAccess() {
+    /** Sends the active tab's last prompt again, optionally with a different permission mode. */
+    fun retryLastUserPrompt(overridePermissionMode: String? = null) {
         val currentState = state.value
         val activeTab = currentState.activeTab ?: return
         val lastUser = currentState.activeMessages.lastOrNull { it.role == "user" } ?: return
@@ -832,7 +833,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.sendMessage(
                 activeTab.id,
                 lastUser.text,
-                overridePermissionMode = "full-access",
+                overridePermissionMode = overridePermissionMode,
                 attachmentIds = lastUser.attachments.map { it.id },
                 skills = retrySkills,
             )
@@ -891,6 +892,11 @@ class NewTabController(
 
     private val _isCreating = MutableStateFlow(false)
     val isCreating: StateFlow<Boolean> = _isCreating.asStateFlow()
+
+    /** Opens a terminal tab that signs in to [tabId]'s agent. */
+    fun openSignInTab(tabId: String) {
+        scope.launch { repo.openSignInTab(tabId) }
+    }
 
     fun clearError() {
         _error.value = null

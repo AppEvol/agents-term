@@ -4,10 +4,11 @@ use futures_util::future::BoxFuture;
 use std::path::Path;
 
 use super::turn::{PreparedTurn, TurnRequest};
-use super::{Harness, ModelList};
+use super::{Harness, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
 mod models;
+mod sign_in;
 mod turn;
 mod usage;
 
@@ -52,5 +53,13 @@ impl Harness for Codex {
 
     fn usage<'a>(&'a self, home: &'a Path) -> BoxFuture<'a, AgentUsageResponse> {
         Box::pin(usage::fetch_usage(home))
+    }
+
+    fn is_signed_out(&self, stream: OutputStream, line: &str) -> bool {
+        sign_in::is_signed_out(stream, line)
+    }
+
+    fn sign_in_command(&self) -> &'static str {
+        sign_in::COMMAND
     }
 }

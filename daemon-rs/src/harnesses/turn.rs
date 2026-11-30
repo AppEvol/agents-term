@@ -384,6 +384,7 @@ impl TestTurnEnv {
             artifacts: Vec::new(),
             exit_code: None,
             model: None,
+            sign_in_command: None,
         };
         store.add_message(&tab_id, msg.clone());
         let runner = Runner::new(store, Arc::new(|_| {}));

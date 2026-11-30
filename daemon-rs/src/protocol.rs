@@ -517,6 +517,10 @@ pub struct ChatMessage {
     pub exit_code: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Set when the turn failed because the agent's CLI is not signed in: the shell command
+    /// that signs it in, which the app offers to run in a terminal tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_command: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1418,6 +1422,7 @@ mod contract_tests {
             artifacts: Vec::new(),
             exit_code: None,
             model: None,
+            sign_in_command: None,
         }
     }
 
@@ -1457,6 +1462,7 @@ mod contract_tests {
             artifacts: vec![sample_artifact()],
             exit_code: Some(0),
             model: Some("sonnet".to_string()),
+            sign_in_command: None,
         }
     }
 

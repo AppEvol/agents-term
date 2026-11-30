@@ -19,7 +19,7 @@ use crate::config::{
 use crate::harnesses::turn::{
     GenerationSample, SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink,
 };
-use crate::harnesses::{self, Harness};
+use crate::harnesses::{self, Harness, OutputStream};
 use crate::log::{log_error, log_info, log_warn};
 use crate::protocol::{
     AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageSegment,
@@ -88,6 +88,8 @@ struct ActiveTurn {
     signal_on_spawn: Option<libc::c_int>,
     escalation_handle: Option<tokio::task::JoinHandle<()>>,
     stdin_rx: Option<tokio::sync::watch::Receiver<StdinState>>,
+    /// The agent CLI reported that it is not signed in; the turn is being stopped.
+    sign_in_required: bool,
 }
 
 impl ActiveTurn {
@@ -104,6 +106,7 @@ impl ActiveTurn {
             signal_on_spawn: None,
             escalation_handle: None,
             stdin_rx: None,
+            sign_in_required: false,
         }
     }
 
@@ -570,6 +573,38 @@ impl AgentRunner {
         ))
     }
 
+    /// Marks the running turn on `tab_id` as needing sign-in and stops its process, so a CLI
+    /// waiting for a sign-in code it cannot read does not hold the tab until it times out.
+    fn stop_for_sign_in(&self, tab_id: &str) {
+        let Some(turn_arc) = self.active.lock_recovered().get(tab_id).cloned() else {
+            return;
+        };
+        let mut turn = turn_arc.lock_recovered();
+        if turn.sign_in_required {
+            return;
+        }
+        turn.sign_in_required = true;
+        log_info(&format!(
+            "Agent CLI is not signed in; stopping turn tab={tab_id} msg={} pid={:?}",
+            turn.assistant_msg_id, turn.pid
+        ));
+        if turn.kill_scheduled {
+            return;
+        }
+        turn.kill_scheduled = true;
+        turn.send_signal(libc::SIGTERM);
+        let weak_turn = Arc::downgrade(&turn_arc);
+        turn.escalation_handle = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2000)).await;
+            if let Some(t_arc) = weak_turn.upgrade() {
+                let mut t = t_arc.lock_recovered();
+                if t.pid.is_some() {
+                    t.send_signal(libc::SIGKILL);
+                }
+            }
+        }));
+    }
+
     pub fn interrupt(
         &self,
         tab_id: &str,
@@ -725,6 +760,7 @@ impl AgentRunner {
             artifacts: Vec::new(),
             exit_code: None,
             model: None,
+            sign_in_command: None,
         }
     }
 
@@ -1220,10 +1256,12 @@ impl AgentRunner {
         let active_arc = self.active.lock_recovered().remove(tab_id);
         let mut drain_queue_on_exit = false;
         let mut shutdown_reason: Option<String> = None;
+        let mut sign_in_required = false;
         if let Some(ref a_arc) = active_arc {
             let mut a = a_arc.lock_recovered();
             a.cancel_escalation();
             drain_queue_on_exit = a.drain_queue_on_exit;
+            sign_in_required = a.sign_in_required;
             shutdown_reason = a.interrupt_reason.clone();
             if let Some(pid) = a.pid {
                 if interrupted {
@@ -1320,8 +1358,21 @@ impl AgentRunner {
         let mut final_error = existing_err;
         let mut tab_status = "idle";
         let mut status_detail: Option<String> = None;
+        let sign_in = sign_in_required
+            .then(|| harnesses::get(&tab.agent))
+            .flatten()
+            .filter(|_| !interrupted);
+        let mut sign_in_command: Option<String> = None;
 
-        if interrupted {
+        if let Some(harness) = sign_in {
+            // The CLI's own output (a sign-in URL it waited on, or a 401) is noise once the
+            // app offers to sign in, so it is replaced with a short explanation.
+            final_status = "error";
+            final_error = Some(format!("{} is not signed in on this VM.", harness.name()));
+            sign_in_command = Some(harness.sign_in_command().to_string());
+            tab_status = "blocked";
+            status_detail = Some("Sign-in required".to_string());
+        } else if interrupted {
             final_status = "interrupted";
             tab_status = "idle";
             if final_error.is_none() {
@@ -1381,6 +1432,7 @@ impl AgentRunner {
             m.denied_actions = denied;
             m.status = final_status.to_string();
             m.error = final_error;
+            m.sign_in_command = sign_in_command;
             if is_shell && !interrupted {
                 if let Some(code) = exit_code {
                     m.exit_code = Some(code);
@@ -1604,7 +1656,7 @@ impl AgentRunner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn spawn_json_lines<FLine, FFinish, Fut>(
+    fn spawn_json_lines<FLine, FErrLine, FFinish, Fut>(
         &self,
         tab_id: String,
         msg_arc: Arc<Mutex<ChatMessage>>,
@@ -1612,9 +1664,11 @@ impl AgentRunner {
         cwd: String,
         label: String,
         handle_line: FLine,
+        mut handle_stderr_line: FErrLine,
         finish: FFinish,
     ) where
         FLine: FnMut(&str) + Send + 'static,
+        FErrLine: FnMut(&str) + Send + 'static,
         FFinish: FnOnce(Option<i32>, bool, String, i64) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
@@ -1645,8 +1699,14 @@ impl AgentRunner {
         };
 
         let sb_err = stderr_buf.clone();
+        let mut err_line_buf = String::new();
         let on_stderr = move |chunk: String| {
             sb_err.lock_recovered().push_str(&chunk);
+            err_line_buf.push_str(&chunk);
+            while let Some(idx) = err_line_buf.find('\n') {
+                let line: String = err_line_buf.drain(..=idx).collect();
+                handle_stderr_line(line.trim_end());
+            }
         };
 
         let on_close = move |code: Option<i32>, interrupted: bool| {
@@ -1963,9 +2023,21 @@ impl AgentRunner {
         let parser = Arc::new(Mutex::new(Some(prepared.parser)));
         let sink = TurnSink::new(self.clone(), tab_id.clone(), msg_arc.clone());
         let parser_line = parser.clone();
+        let runner_out = self.clone();
+        let tid_out = tab_id.clone();
         let handle_line = move |line: &str| {
+            if harness.is_signed_out(OutputStream::Stdout, line) {
+                runner_out.stop_for_sign_in(&tid_out);
+            }
             if let Some(p) = parser_line.lock_recovered().as_mut() {
                 p.handle_line(line, &sink);
+            }
+        };
+        let runner_err = self.clone();
+        let tid_err = tab_id.clone();
+        let handle_stderr_line = move |line: &str| {
+            if harness.is_signed_out(OutputStream::Stderr, line) {
+                runner_err.stop_for_sign_in(&tid_err);
             }
         };
 
@@ -2012,6 +2084,7 @@ impl AgentRunner {
             cwd,
             harness.kind().to_string(),
             handle_line,
+            handle_stderr_line,
             finish,
         );
     }
@@ -2075,6 +2148,7 @@ mod tests {
             artifacts: Vec::new(),
             exit_code: None,
             model: Some("claude-test".to_string()),
+            sign_in_command: None,
         };
         env.store.add_message(&tab_id, msg.clone());
         let msg_arc = Arc::new(Mutex::new(msg));
@@ -2109,5 +2183,65 @@ mod tests {
         let rates = env.store.throughput_rates();
         assert_eq!(rates.len(), 1);
         assert_eq!(rates[0].tokens_per_second, 80.0);
+    }
+
+    #[tokio::test]
+    async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
+        let env = ScratchRunner::new();
+        let tab = env
+            .store
+            .create_tab("agy", None, None, None, None, None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+        let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+        env.store.add_message(&tab_id, msg.clone());
+        let msg_arc = Arc::new(Mutex::new(msg.clone()));
+        let turn = Arc::new(Mutex::new(ActiveTurn::new(
+            msg.id.clone(),
+            msg_arc.clone(),
+            "agy".to_string(),
+        )));
+        env.runner
+            .active
+            .lock_recovered()
+            .insert(tab_id.clone(), turn.clone());
+
+        env.runner.stop_for_sign_in(&tab_id);
+        {
+            let t = turn.lock_recovered();
+            assert!(t.sign_in_required);
+            // No process yet: the stop is delivered as soon as it spawns.
+            assert_eq!(t.signal_on_spawn, Some(libc::SIGTERM));
+        }
+
+        let stderr = "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?long";
+        env.runner
+            .finalize_turn(
+                &tab_id,
+                &msg_arc,
+                false,
+                None,
+                stderr,
+                500,
+                None,
+                None,
+                None,
+                Vec::new(),
+                None,
+                None,
+            )
+            .await;
+
+        let stored = env.store.get_messages(&tab_id);
+        let last = stored.last().unwrap();
+        assert_eq!(last.status, "error");
+        assert_eq!(
+            last.error.as_deref(),
+            Some("Antigravity is not signed in on this VM.")
+        );
+        assert_eq!(last.sign_in_command.as_deref(), Some("agy"));
+        let tab = env.store.get_tab(&tab_id).unwrap();
+        assert_eq!(tab.status, "blocked");
+        assert_eq!(tab.status_detail.as_deref(), Some("Sign-in required"));
     }
 }
