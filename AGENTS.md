@@ -31,7 +31,16 @@
 - Run `scripts/install-git-hooks.sh` again after changing the hook scripts. The `pre-commit` hook blocks direct commits on `main`, and the `commit-msg` hook blocks AI attribution trailers and author/committer overrides. Before a push to `origin`, the push hook tries to fast-forward local `main`. A busy, dirty, or diverged checkout skips the sync and the feature push proceeds.
 - Always do your work in your own git worktree on a dedicated work branch. Multiple agents may work in this repository on the same machine at the same time, and separate worktrees keep their changes from conflicting.
 - `main` is protected and requires a pull request and passing required CI checks (including for simple changes). Do not push directly to `origin/main` or merge locally into `main` and push `main`.
-- Push your work branch to `origin`, open a pull request targeting `main`, and once all required CI checks pass, add it to the merge queue with `gh pr merge` (or the **Merge when ready** button). The queue reruns CI on your change combined with `main` and the pull requests ahead of it, then merges it. You do not need to rebase onto `main` unless there is a conflict. If the queue run fails, the pull request is removed from the queue: fix it and queue it again.
+- Push your work branch to `origin`, open a pull request targeting `main`, and once all required CI checks pass, add it to the merge queue with `gh pr merge` (or the **Merge when ready** button). The queue reruns CI on your change combined with `main` and the pull requests ahead of it, then merges it. You do not need to rebase onto `main` unless there is a conflict.
+- After queueing a pull request, poll its queue state via GraphQL (`gh pr view --json` does not expose `isInMergeQueue`) until `state` is `MERGED`:
+
+  ```sh
+  gh api graphql -F n=<pr-number> \
+    -f query='query($n:Int!){repository(owner:"AppEvol",name:"agents-term"){pullRequest(number:$n){state isInMergeQueue mergeStateStatus mergeQueueEntry{state position}}}}' \
+    --jq '.data.repository.pullRequest'
+  ```
+
+  If `state` is still `OPEN` and `isInMergeQueue` drops to `false`, check the `merge_group` workflow run and PR timeline: if the queue run failed or hit a conflict, fix it and queue it again; if the `merge_group` run passed with no failure (GitHub's merge queue can silently drop a green entry without a `removed_from_merge_queue` event), re-queue it with `gh pr merge <pr-number>`.
 - After the pull request is merged into `main` and the work is finished, clean up your local worktree and delete the merged local branch (e.g., `git worktree remove <worktree-path>` and `git branch -d <branch>`) so stale worktrees do not pile up.
 
 ## Testing & CI
