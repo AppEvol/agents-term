@@ -2,6 +2,7 @@ use super::{prune_closed_tabs_locked, StoreInner, SAVE_DEBOUNCE, WORKSPACE_SCHEM
 use crate::config::{ensure_dir_0700, tab_dir_under};
 use crate::log::log_error;
 use crate::protocol::PersistedTab;
+use crate::trace;
 use crate::util::{lock_or_recover, now_ms};
 use serde::Serialize;
 use std::fs;
@@ -96,6 +97,7 @@ impl StoreFiles {
         state: &Mutex<StoreInner>,
         write: &impl Fn(&Path, &[u8], u32) -> io::Result<()>,
     ) -> io::Result<()> {
+        let _span = trace::span("store.save");
         let (index, throughput, messages, deletions) = {
             let mut inner = lock_or_recover(state);
             prune_closed_tabs_locked(&mut inner, now_ms());
@@ -123,6 +125,8 @@ impl StoreFiles {
         ensure_dir_0700(&self.home)?;
         ensure_dir_0700(&self.root)?;
         let write_file = |path: &Path, bytes: &[u8]| {
+            let mut span = trace::span("store.write_file");
+            span.arg_int("bytes", bytes.len() as i64);
             write(path, bytes, 0o600)
                 .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
         };

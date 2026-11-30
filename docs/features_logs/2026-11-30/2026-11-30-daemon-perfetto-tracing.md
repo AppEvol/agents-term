@@ -1,0 +1,6 @@
+- **Perfetto tracing for the VM daemon** ([PR #299](https://github.com/AppEvol/agents-term/pull/299)):
+  - Added `agentsterm-daemon trace --duration <seconds> -o <file>`, which records the running daemon and saves a trace to open at <https://ui.perfetto.dev>. No restart is needed.
+  - Added `POST /api/debug/trace?durationMs=...`, which the command uses.
+  - A trace shows HTTP requests, agent and shell turns, WebSocket broadcasts, store saves and PTY I/O, plus memory, client, turn and tab counters.
+  - Traces hold names, durations and sizes only, with no user content.
+  - Android app tracing is tracked in [#298](https://github.com/AppEvol/agents-term/issues/298).

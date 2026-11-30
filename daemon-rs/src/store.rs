@@ -249,9 +249,10 @@ impl StateStore {
         };
         let recovered = store.load(&files);
         let inner = store.inner.clone();
-        std::thread::spawn(move || {
-            persistence::run_writer(requests, || files.save(&inner, &write))
-        });
+        std::thread::Builder::new()
+            .name("store-writer".to_string())
+            .spawn(move || persistence::run_writer(requests, || files.save(&inner, &write)))
+            .expect("failed to spawn the store writer thread");
         if recovered {
             if let Err(err) = store.save_now() {
                 log_error(&format!("Startup recovery save failed: {err}"));

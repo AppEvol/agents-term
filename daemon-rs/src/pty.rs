@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::{enriched_path, resolve_binary};
+use crate::trace;
 use crate::util::{rand_hex, MutexExt};
 
 pub const PTY_PROTOCOL_VERSION: u32 = 1;
@@ -325,6 +326,8 @@ fn default_shell_command() -> (String, Vec<&'static str>) {
 }
 
 fn append_pty_chunk(state: &Mutex<PtyStreamState>, chunk: Vec<u8>) {
+    let mut span = trace::span("pty.output");
+    span.arg_int("bytes", chunk.len() as i64);
     let mut st = state.lock_recovered();
     let start_seq = st.next_seq;
     if chunk.len() >= PTY_BUFFER_BYTES {
@@ -777,6 +780,8 @@ impl PtySession {
             return true;
         }
         let len = data.len();
+        let mut span = trace::span("pty.input");
+        span.arg_int("bytes", len as i64);
         let mut cur = self.pending_input_bytes.load(Ordering::Relaxed);
         loop {
             let Some(next) = cur

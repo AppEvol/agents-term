@@ -89,6 +89,35 @@ python3 -m unittest discover -s daemon-rs/tests
 
 See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for running headless multi-distro VM daemon E2E suites and Android Emulator ↔ Docker VM instrumented tests.
 
+## Tracing the VM Daemon (Perfetto)
+
+The daemon can record a [Perfetto](https://perfetto.dev) trace of itself. Tracing is off until you ask for a trace, and needs no restart:
+
+```bash
+agentsterm-daemon trace --duration 10 -o daemon.pftrace
+```
+
+Open the file at <https://ui.perfetto.dev>. The command records the running daemon for the given number of seconds (default 10, at most 300) and prints the path of the saved file. Reproduce the slow behavior while it records.
+
+What a trace shows:
+
+| Track | Contents |
+| --- | --- |
+| `http` | One slice per request, named after the route template (`GET /api/tabs/{id}/messages`), with the response status. The slice ends when the response headers are ready. |
+| `turn` | One slice per agent or shell turn, from process start to the end of the turn. |
+| Threads | `ws.broadcast`, `turn.output_chunk`, `turn.emit_delta`, `store.save`, `store.write_file`, `pty.output`, `pty.input`, with byte counts. |
+| Counters | `memory.rss_bytes`, `ws.clients`, `turns.active`, `tabs.open`, sampled every 250 ms. |
+
+Limits:
+
+- A turn or request that began before the recording started is not in the trace. One still running when it stops is shown as unfinished.
+- The buffer holds 250,000 events. The command warns when events were left out; record a shorter trace then.
+- A trace holds names, durations and sizes only. It has no message text, prompts, paths or tokens, so it is safe to attach to an issue.
+
+Timestamps use `CLOCK_BOOTTIME`, Perfetto's default clock, so a system trace recorded on the same VM at the same time (for example with Perfetto's `tracebox`) lines up with the daemon trace when both are opened together.
+
+To trace more code, add a probe from `daemon-rs/src/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
+
 ## CI Pipeline Layout and Timing
 
 - Setup shared by several jobs lives in composite actions under `.github/actions/`: `setup-python` (the one Python pin), `setup-android` (JDK 21, Android SDK, Gradle, and optional keystore, Robolectric and libghostty-vt caches), `cache-cargo` and `run-android-emulator` (KVM plus the CI emulator profile). Change versions and cache keys there, not in each job.

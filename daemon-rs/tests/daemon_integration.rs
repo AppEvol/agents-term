@@ -4060,3 +4060,126 @@ fn daemon_resource_bounds_shell_output_dumps_attachments_and_pty_ws() {
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+fn contains_bytes(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+}
+
+#[test]
+fn debug_trace_endpoint_and_cli_record_a_perfetto_trace_of_daemon_activity() {
+    let home = make_temp_dir("agentsterm-rs-trace");
+    let daemon = TestDaemon::start(&home, None);
+    let tab_id = daemon.create_tab("shell", &home);
+    let trace_path = "/api/debug/trace";
+
+    let (status, _, _) = daemon.api_raw("POST", trace_path, None, None);
+    assert_eq!(status, 401);
+    for bad in ["0", "300001", "soon"] {
+        let (status, _, _) = daemon.api_raw(
+            "POST",
+            &format!("{trace_path}?durationMs={bad}"),
+            Some(&daemon.token),
+            None,
+        );
+        assert_eq!(status, 400, "durationMs={bad}");
+    }
+
+    let (status, head, trace) = thread::scope(|scope| {
+        let recording = scope.spawn(|| {
+            daemon.api_raw(
+                "POST",
+                &format!("{trace_path}?durationMs=3000"),
+                Some(&daemon.token),
+                None,
+            )
+        });
+
+        // A second trace is refused while the first is recording. Give the first a head
+        // start: a probe that gets in before it would make the first one the refused trace.
+        thread::sleep(Duration::from_millis(300));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let (status, _, _) = daemon.api_raw(
+                "POST",
+                &format!("{trace_path}?durationMs=1"),
+                Some(&daemon.token),
+                None,
+            );
+            if status == 409 {
+                break;
+            }
+            assert_eq!(status, 200);
+            assert!(Instant::now() < deadline, "the first trace never started");
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let (status, _) = daemon.api(
+            "POST",
+            &format!("/api/tabs/{tab_id}/messages"),
+            Some(json!({ "text": "echo traced-secret-output" })),
+        );
+        assert_eq!(status, 200);
+        daemon.wait_settled(&tab_id, 2);
+        recording.join().unwrap()
+    });
+
+    assert_eq!(status, 200);
+    assert!(
+        head.contains("content-type: application/octet-stream"),
+        "{head}"
+    );
+    assert!(head.contains("x-agentsterm-trace-dropped: 0"), "{head}");
+    for expected in [
+        "agentsterm-daemon",
+        "POST /api/tabs/{id}/messages",
+        "GET /api/tabs/{id}/messages",
+        "http",
+        "turn",
+        "shell",
+        "ws.broadcast",
+        "memory.rss_bytes",
+        "turns.active",
+    ] {
+        assert!(contains_bytes(&trace, expected), "trace lacks {expected:?}");
+    }
+    // Spans are named after route templates and carry no message content.
+    assert!(!contains_bytes(&trace, &tab_id));
+    assert!(!contains_bytes(&trace, "traced-secret-output"));
+    // The request that records the trace is not part of it.
+    assert!(!contains_bytes(&trace, trace_path));
+
+    let output = home.join("cli.pftrace");
+    let cli = Command::new(bin_path())
+        .args(["trace", "--duration", "1", "--host", "127.0.0.1", "--port"])
+        .arg(daemon.port.to_string())
+        .arg("-o")
+        .arg(&output)
+        .env("HOME", &home)
+        .env_remove("AGENTSTERM_HOME")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&cli.stderr);
+    assert!(cli.status.success(), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&cli.stdout).trim(),
+        output.to_string_lossy()
+    );
+    assert!(stderr.contains("https://ui.perfetto.dev"), "{stderr}");
+    assert!(contains_bytes(
+        &fs::read(&output).unwrap(),
+        "memory.rss_bytes"
+    ));
+
+    let bad = Command::new(bin_path())
+        .args(["trace", "--duration", "0"])
+        .env("HOME", &home)
+        .env_remove("AGENTSTERM_HOME")
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
