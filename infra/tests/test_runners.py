@@ -13,7 +13,9 @@ from typing import Any, Dict, List
 
 from infra import REPO_ROOT
 from infra.process import stream_command
+from infra.reporters.allure_model import read_results
 from infra.runners.cargo_runner import parse_cargo_test_output
+from infra.runners.native_retries import cargo_failed_targets
 
 ALLURE_RESULTS_SCRIPT = REPO_ROOT / "scripts" / "allure_results.py"
 
@@ -310,6 +312,67 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         self.assertIn("panicked at tests/daemon_integration.rs:42:9", failed["statusDetails"]["message"])
         self.assertIn("assertion `left == right` failed", failed["statusDetails"]["trace"])
         self.assertEqual(_label_map(failed)["suite"], ["tests/daemon_integration.rs"])
+
+    def test_stderr_interleaved_with_test_lines_keeps_every_result(self) -> None:
+        # A log line from another test thread can land between a test's name and its status.
+        sample_log = """\
+     Running unittests src/main.rs (target/debug/deps/agentsterm_daemon-abc)
+
+running 5 tests
+test runner::tests::before ... ok
+test runner::tests::split_ok ... 2026-12-01T00:15:38.239Z [INFO] Turn finished tab=tab_1 status=complete
+ok
+test runner::tests::split_failed ... 2026-12-01T00:15:38.240Z [INFO] first line
+2026-12-01T00:15:38.241Z [INFO] second line
+FAILED
+test runner::tests::split_ignored ... 2026-12-01T00:15:38.242Z [INFO] another
+ignored, needs a device
+test runner::tests::status_then_log ... ok2026-12-01T00:15:38.243Z [INFO] trailing
+
+test result: FAILED. 3 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+error: test failed, to rerun pass `--bin agentsterm-daemon`
+error: 1 target failed:
+"""
+        out_dir = self.tmp / "rust-interleaved"
+        count = parse_cargo_test_output(
+            output_text=sample_log,
+            output_dir=out_dir,
+            parent_suite="Rust VM Daemon",
+            exit_code=101,
+        )
+        self.assertEqual(count, 5)
+        statuses = {r["name"]: r["status"] for r in _read_results(out_dir)}
+        self.assertEqual(
+            statuses,
+            {
+                "before": "passed",
+                "split_ok": "passed",
+                "split_failed": "failed",
+                "split_ignored": "skipped",
+                "status_then_log": "passed",
+            },
+        )
+        # The CI gate compares these results with the target's own summary line.
+        self.assertEqual(
+            cargo_failed_targets(sample_log, read_results(out_dir)),
+            {"src/main.rs": ["--bin", "agentsterm-daemon"]},
+        )
+
+    def test_test_line_without_any_status_is_not_recorded(self) -> None:
+        sample_log = """\
+     Running unittests src/main.rs (target/debug/deps/agentsterm_daemon-abc)
+
+running 2 tests
+test runner::tests::lost ... 2026-12-01T00:15:38.239Z [INFO] the process died here
+test runner::tests::fine ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+"""
+        out_dir = self.tmp / "rust-lost-status"
+        count = parse_cargo_test_output(output_text=sample_log, output_dir=out_dir, parent_suite="Rust VM Daemon")
+        self.assertEqual(count, 1)
+        self.assertIsNone(cargo_failed_targets(sample_log, read_results(out_dir)))
 
     def test_compile_failure_emits_synthetic_broken_result(self) -> None:
         out_dir = self.tmp / "rust-compile-fail"
