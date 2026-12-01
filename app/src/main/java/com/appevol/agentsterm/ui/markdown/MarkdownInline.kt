@@ -7,13 +7,18 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import com.appevol.agentsterm.trace.AppTrace
@@ -95,12 +100,61 @@ internal data class BuiltInlineText(
 )
 
 /**
- * Bounded LRU cache of built [BuiltInlineText] instances keyed by inline-list object
- * identity + [InlineTextStyle]. Because [ChatMarkdownCache] preserves [MdBlock] instances across
- * LazyColumn recycling and tab switches, scrolling back over already-seen paragraphs hits O(1)
- * without rebuilding [AnnotatedString] or scanning for inline code annotations.
+ * Layout parameters beyond [AnnotatedString] identity and measured width that can change [CodeChip]
+ * geometry for the same built text (e.g. font size/family/weight, line height, alignment, or RTL
+ * layout direction).
  */
-internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
+@Immutable
+internal data class CodeChipLayoutKey(
+    val codeFontSizePx: Float,
+    val textAlign: TextAlign = TextAlign.Start,
+    val layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+    val fontFamily: FontFamily? = null,
+    val fontWeight: FontWeight? = null,
+    val lineHeight: TextUnit = TextUnit.Unspecified,
+) {
+    companion object {
+        fun from(
+            codeFontSizePx: Float,
+            textStyle: TextStyle,
+            textAlign: TextAlign,
+            layoutDirection: LayoutDirection,
+        ): CodeChipLayoutKey =
+            CodeChipLayoutKey(
+                codeFontSizePx = codeFontSizePx,
+                textAlign = textAlign,
+                layoutDirection = layoutDirection,
+                fontFamily = textStyle.fontFamily,
+                fontWeight = textStyle.fontWeight,
+                lineHeight = textStyle.lineHeight,
+            )
+
+        fun from(layout: TextLayoutResult, codeFontSizePx: Float): CodeChipLayoutKey {
+            val style = layout.layoutInput.style
+            return CodeChipLayoutKey(
+                codeFontSizePx = codeFontSizePx,
+                textAlign = style.textAlign,
+                layoutDirection = layout.layoutInput.layoutDirection,
+                fontFamily = style.fontFamily,
+                fontWeight = style.fontWeight,
+                lineHeight = style.lineHeight,
+            )
+        }
+    }
+}
+
+/**
+ * Bounded LRU cache of built [BuiltInlineText] instances (keyed by inline-list object
+ * identity + [InlineTextStyle]) and computed [CodeChip] lists (keyed by built [AnnotatedString]
+ * identity + measured layout width + [CodeChipLayoutKey]). Because [ChatMarkdownCache] preserves
+ * [MdBlock] instances across LazyColumn recycling and tab switches, scrolling back over
+ * already-seen paragraphs hits O(1) without rebuilding [AnnotatedString] or recomputing chip
+ * rectangles.
+ */
+internal class InlineTextCache(
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val maxChipEntries: Int = maxEntries,
+) {
     private val map =
         object : LinkedHashMap<IdentityKey, BuiltInlineText>(64, 0.75f, true) {
             override fun removeEldestEntry(
@@ -108,8 +162,19 @@ internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES
             ): Boolean = size > maxEntries
         }
 
+    private val chipMap =
+        object : LinkedHashMap<CodeChipKey, List<CodeChip>>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<CodeChipKey, List<CodeChip>>?,
+            ): Boolean = size > maxChipEntries
+        }
+
     /** Number of cache misses (fresh [buildInlineText] calls); exposed for tests. */
     internal var buildCount: Int = 0
+        private set
+
+    /** Number of chip cache misses (fresh [inlineCodeChips] calls); exposed for tests. */
+    internal var chipBuildCount: Int = 0
         private set
 
     fun getOrBuild(content: List<MdInline>, style: InlineTextStyle): BuiltInlineText {
@@ -123,8 +188,31 @@ internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES
         return built
     }
 
+    fun getCodeChips(
+        text: AnnotatedString,
+        widthPx: Int,
+        layoutKey: CodeChipLayoutKey,
+    ): List<CodeChip>? = chipMap[CodeChipKey(text, widthPx, layoutKey)]
+
+    fun getOrComputeCodeChips(
+        layout: TextLayoutResult,
+        codeFontSizePx: Float,
+        layoutKey: CodeChipLayoutKey = CodeChipLayoutKey.from(layout, codeFontSizePx),
+        textKey: AnnotatedString = layout.layoutInput.text,
+    ): List<CodeChip> {
+        val key = CodeChipKey(textKey, layout.size.width, layoutKey)
+        chipMap[key]?.let {
+            return it
+        }
+        chipBuildCount++
+        val chips = inlineCodeChips(layout, codeFontSizePx)
+        chipMap[key] = chips
+        return chips
+    }
+
     fun clear() {
         map.clear()
+        chipMap.clear()
     }
 
     private class IdentityKey(
@@ -135,6 +223,25 @@ internal class InlineTextCache(private val maxEntries: Int = DEFAULT_MAX_ENTRIES
             other is IdentityKey && content === other.content && style == other.style
 
         override fun hashCode(): Int = System.identityHashCode(content) * 31 + style.hashCode()
+    }
+
+    private class CodeChipKey(
+        private val text: AnnotatedString,
+        private val widthPx: Int,
+        private val layoutKey: CodeChipLayoutKey,
+    ) {
+        override fun equals(other: Any?): Boolean =
+            other is CodeChipKey &&
+                text === other.text &&
+                widthPx == other.widthPx &&
+                layoutKey == other.layoutKey
+
+        override fun hashCode(): Int {
+            var result = System.identityHashCode(text)
+            result = 31 * result + widthPx
+            result = 31 * result + layoutKey.hashCode()
+            return result
+        }
     }
 
     companion object {
