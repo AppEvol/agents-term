@@ -223,7 +223,8 @@ class DrawerBackNavigationTest {
         composeRule.waitForIdle()
 
         assertTrue("Drawer should be open", capturedDrawerState.isOpen)
-        input.assertIsNotFocused()
+        input.assertDoesNotExist()
+        composeRule.onNodeWithTag("drawer_test_input", useUnmergedTree = true).assertIsNotFocused()
         assertTrue("Opening drawer must hide the soft keyboard", hideCalls >= 1)
     }
 }
