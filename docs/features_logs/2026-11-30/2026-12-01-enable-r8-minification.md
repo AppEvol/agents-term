@@ -1,0 +1,4 @@
+- **R8 minification and resource shrinking for release and benchmark APKs** ([#291](https://github.com/AppEvol/agents-term/issues/291)):
+  - Enabled `isMinifyEnabled = true` and `isShrinkResources = true` on the `release` build type in `app/build.gradle.kts` (inherited by `benchmark` via `initWith(release)`).
+  - Added project keep rules in `app/proguard-rules.pro` preserving `SourceFile`/`LineNumberTable` stack-trace attributes, `GhosttyVtNative` and `GhosttyVtSelectionNative` JNI signatures, `mwiede/jsch` dynamic SSH crypto/kex/userauth/channel classes, and optional JVM-only missing-class suppressions for JSch and OkHttp (while relying on AGP's automatic merge of KSP-generated Moshi keep rules and library consumer rules).
+  - Reduced the `:app:benchmark` APK from 33.8 MB (3 DEX files, 49.6 MB uncompressed / 14.0 MB compressed DEX) to 22.0 MB (single `classes.dex`, 5.2 MB uncompressed / 2.5 MB compressed DEX, -89.6% uncompressed DEX size).

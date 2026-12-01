@@ -1,21 +1,62 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# Project-specific R8 / ProGuard rules for AgentsTerm.
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Applied to the `release` build type and inherited by `benchmark` via
+# `initWith(buildTypes.getByName("release"))` in app/build.gradle.kts.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve source file names and line numbers for readable crash traces and
+# `agents_term_app_cli crash` / `logcat` diagnostics.
+-keepattributes SourceFile,LineNumberTable
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# ==============================================================================
+# libghostty-vt JNI bindings
+# ==============================================================================
+# `app/src/main/jni/ghostty_vt_jni.c` exports static JNI symbol names
+# `Java_com_appevol_agentsterm_terminal_GhosttyVtNative_*` and
+# `Java_com_appevol_agentsterm_terminal_GhosttyVtSelectionNative_*`.
+# Keep both class names and all native method signatures intact.
+-keep,includedescriptorclasses class com.appevol.agentsterm.terminal.GhosttyVtNative {
+    native <methods>;
+}
+-keep,includedescriptorclasses class com.appevol.agentsterm.terminal.GhosttyVtSelectionNative {
+    native <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# ==============================================================================
+# Moshi (KSP codegen + KotlinJsonAdapterFactory fallback)
+# ==============================================================================
+# KSP (`moshi-kotlin-codegen`) emits per-model keep rules into
+# `META-INF/proguard/moshi-*.pro` (merged by AGP via
+# `merge*GeneratedProguardFiles`) covering `@JsonClass` model names, generated
+# `*JsonAdapter(Moshi)` constructors, and synthetic default-argument
+# constructors (`kotlin.jvm.internal.DefaultConstructorMarker`).
+# `moshi.pro` and `kotlin-reflect.pro` are merged automatically from their JARs.
+
+# ==============================================================================
+# JSch (com.github.mwiede:jsch) — SSH VM bootstrap client
+# ==============================================================================
+# mwiede/jsch ships no consumer ProGuard rules and instantiates all SSH key
+# exchange, cipher, MAC, signature, hash, PBKDF, userauth, channel, and
+# compression implementations via `Class.forName(...)` from `JSch.config`.
+# Keep the core, JCE, jbcrypt, jzlib, and juz packages; unused optional
+# BouncyCastle (`bc`) and Kerberos (`jgss`) packages can be stripped.
+-keep class com.jcraft.jsch.* { *; }
+-keep class com.jcraft.jsch.jce.* { *; }
+-keep class com.jcraft.jsch.jbcrypt.* { *; }
+-keep class com.jcraft.jsch.jzlib.* { *; }
+-keep class com.jcraft.jsch.juz.* { *; }
+# Optional desktop SSH-agent and logging integrations referenced by JSch classes
+# above (PageantConnector, JUnixSocketFactory, Log4j2Logger, Slf4jLogger).
+-dontwarn com.sun.jna.**
+-dontwarn org.newsclub.net.unix.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.slf4j.**
+
+# ==============================================================================
+# OkHttp — optional JVM TLS providers not bundled on Android
+# ==============================================================================
+# `okhttp3.pro` is merged from the JAR (keeping PublicSuffixDatabase), but
+# OkHttp 4.10.0's BouncyCastlePlatform / ConscryptPlatform / OpenJSSEPlatform
+# reference optional JVM TLS libraries absent from Android's runtime classpath.
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
