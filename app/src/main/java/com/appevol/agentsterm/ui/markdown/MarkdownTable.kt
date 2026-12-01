@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 private val DefaultCellPaddingHorizontal = 10.dp
@@ -519,26 +521,27 @@ private fun Density.measureColumnWidths(
     columnCount: Int,
     available: Int,
     layoutConfig: MarkdownTableLayoutConfig,
-): IntArray {
-    val minColumn = layoutConfig.minColumnWidth.roundToPx()
-    val maxColumn = layoutConfig.maxColumnWidth.roundToPx()
-    val min = IntArray(columnCount)
-    val max = IntArray(columnCount)
-    cellGroups.forEachIndexed { index, group ->
-        val column = index % columnCount
-        for (cell in group) {
-            // One extra pixel: a text measured at exactly its intrinsic width can still wrap,
-            // because the intrinsic width is rounded.
-            val wanted = cell.maxIntrinsicWidth(Constraints.Infinity) + 1
-            val narrowest = cell.minIntrinsicWidth(Constraints.Infinity) + 1
-            max[column] = maxOf(max[column], wanted)
-            // Wrapping a short cell into a sliver gains nothing: keep it whole up to minColumn.
-            min[column] = maxOf(min[column], narrowest, minOf(wanted, minColumn))
+): IntArray =
+    appTrace(AppTrace.MARKDOWN_TABLE_MEASURE) {
+        val minColumn = layoutConfig.minColumnWidth.roundToPx()
+        val maxColumn = layoutConfig.maxColumnWidth.roundToPx()
+        val min = IntArray(columnCount)
+        val max = IntArray(columnCount)
+        cellGroups.forEachIndexed { index, group ->
+            val column = index % columnCount
+            for (cell in group) {
+                // One extra pixel: a text measured at exactly its intrinsic width can still wrap,
+                // because the intrinsic width is rounded.
+                val wanted = cell.maxIntrinsicWidth(Constraints.Infinity) + 1
+                val narrowest = cell.minIntrinsicWidth(Constraints.Infinity) + 1
+                max[column] = maxOf(max[column], wanted)
+                // Wrapping a short cell into a sliver gains nothing: keep it whole up to minColumn.
+                min[column] = maxOf(min[column], narrowest, minOf(wanted, minColumn))
+            }
         }
+        for (column in 0 until columnCount) {
+            max[column] = minOf(max[column], maxColumn)
+            min[column] = minOf(min[column], max[column])
+        }
+        tableColumnWidths(min, max, available, layoutConfig.scrollColumnWidth.roundToPx())
     }
-    for (column in 0 until columnCount) {
-        max[column] = minOf(max[column], maxColumn)
-        min[column] = minOf(min[column], max[column])
-    }
-    return tableColumnWidths(min, max, available, layoutConfig.scrollColumnWidth.roundToPx())
-}

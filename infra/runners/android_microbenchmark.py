@@ -1,4 +1,4 @@
-"""Run Jetpack Microbenchmark instrumentation tests and emit Allure + JSON outputs."""
+"""Run Jetpack Microbenchmark instrumentation tests and emit Allure, JSON, and Perfetto trace outputs."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import List, Optional, Sequence, Tuple
 from infra.ci.benchmarks import find_benchmark_json_files
 from infra.process import acquire_file_lock, stream_command
 from infra.reporters.junit_converter import convert_junit_xml
+from infra.runners.android_perfetto import collect_benchmark_traces, resolve_app_trace_dir
 from infra.runners.emulator_diagnostics import (
     EmulatorBaseline,
     capture_failure_diagnostics,
@@ -29,6 +30,8 @@ MICROBENCHMARK_DIAGNOSTICS_SUITE = "android-microbenchmark"
 MICROBENCHMARK_DEVICE_MEDIA_DIRS: Tuple[str, ...] = (
     "/sdcard/Android/media/com.appevol.agentsterm.microbenchmark.test",
 )
+APP_TRACE_DIR_ENV = "APP_TRACE_DIR"
+DEFAULT_APP_TRACE_DIR = Path("app-traces/microbenchmark")
 EMULATOR_LOCK_NAME = "android-e2e"
 
 BEST_EFFORT_ADB_COMMANDS: Tuple[Tuple[str, ...], ...] = (
@@ -111,9 +114,10 @@ def run_android_microbenchmark(
     *,
     suppress_emulator_error: bool = True,
     disable_profiling: bool = True,
+    trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
 ) -> int:
-    """Acquire the VM-wide emulator lock, run microbenchmarks, emit Allure XML, and verify JSON output."""
+    """Acquire the VM-wide emulator lock, run microbenchmarks, collect Perfetto traces, and verify JSON output."""
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
         cmd = build_gradle_command(
             suppress_emulator_error=suppress_emulator_error,
@@ -169,6 +173,17 @@ def run_android_microbenchmark(
             repo_root / MICROBENCHMARK_JUNIT_DIR,
             repo_root / MICROBENCHMARK_ALLURE_DIR,
         )
+        resolved_trace_dir = (
+            trace_dir
+            if trace_dir is not None
+            else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
+        )
+        traces = collect_benchmark_traces(
+            repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+            resolved_trace_dir,
+        )
+        if traces:
+            print(f"Collected {len(traces)} Jetpack Microbenchmark Perfetto trace(s) into {resolved_trace_dir}.")
         if code != 0:
             return code
         json_files = find_benchmark_json_files(repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR)
@@ -206,9 +221,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Allow default Jetpack Benchmark profiling instead of passing profiling.mode=None.",
     )
+    parser.add_argument(
+        "--trace-dir",
+        type=Path,
+        default=None,
+        help="Directory where collected Microbenchmark Perfetto traces are copied.",
+    )
     args, extra = parser.parse_known_args(list(argv) if argv is not None else None)
     return run_android_microbenchmark(
         extra_gradle_args=extra,
         suppress_emulator_error=not args.no_suppress_emulator,
         disable_profiling=not args.enable_profiling,
+        trace_dir=args.trace_dir,
     )

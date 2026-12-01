@@ -31,6 +31,8 @@ allure-report/
 benchmark-results/
 macrobenchmark-results/
 emulator-diagnostics/
+app-traces/
+daemon-traces/
 .tmp/
 /tmp/
 /screenshot*.png

@@ -138,9 +138,28 @@ Every CI run records the daemons its tests start and uploads the traces as artif
 | `daemon-traces-docker-vm-<target>` | The Linux VM E2E suite, one artifact per distro | The VM asks its daemon to `trace start` every two seconds, because these tests install and restart the daemon the way a user's VM does. A restarted daemon is recording again within two seconds. |
 | `daemon-traces-android-e2e` | The real-VM daemon of the Android E2E tests | Same as the Linux VM suite. |
 
-**One-click viewing.** The traces of the latest `main` run are published at <https://appevol.github.io/agents-term/traces/>. Each trace there has an **Open** link that loads it straight into the Perfetto UI, with no download and no sign-in. The page is rebuilt by every `main` run. A suite that the run did not record (the Rust and Linux VM suites are skipped when the daemon did not change) keeps the traces of the last run that recorded it, and the page says which run each suite came from. Traces of pull request runs are only available as the artifacts above: GitHub serves artifacts zipped and behind a sign-in, which the Perfetto UI cannot fetch.
+**One-click viewing.** The traces of the latest `main` run (both Android app and VM daemon suites) are published at <https://appevol.github.io/agents-term/traces/>. Each trace there has an **Open** link that loads it straight into the Perfetto UI, with no download and no sign-in. The page is rebuilt by every `main` run. A suite that the run did not record (the Rust and Linux VM suites are skipped when the daemon did not change) keeps the traces of the last run that recorded it, and the page says which run each suite came from. Traces of pull request runs are only available as the artifacts above: GitHub serves artifacts zipped and behind a sign-in, which the Perfetto UI cannot fetch.
 
 To get the same traces locally, set `AGENTSTERM_TEST_TRACE_DIR=<folder>` for `cargo test`, set `E2E_TRACE_DIR=<folder>` for the Linux VM suite. A container you start yourself with `e2e/docker-vm/start_vm.sh --trace-dir <folder>` keeps its traces inside until you run `e2e/docker-vm/collect_traces.sh <container> <folder>`.
+
+## Tracing the Android App (Perfetto)
+
+The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`core-markdown/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing` + `androidx.tracing:tracing-perfetto-binary`) and `ReportDrawnWhen` for time-to-full-display.
+
+Instrumented hot paths (static names only, no user content):
+
+- **Markdown parsing:** `MarkdownParser.parseDocument`, `StreamingMarkdown.update`, `StreamingMarkdown.openFenceFastPath`, `AsyncMarkdown.bgParse`, `ChatMarkdownCache.prepareFrame`
+- **Markdown layout/rendering:** `MarkdownInline.build`, `Markdown.inlineCodeChips`, `MarkdownTable.measure`
+- **WebSocket & state:** `Ws.decodeEnvelope`, `Ws.applyEnvelope`, `Ws.reduceEvent`, `Ws.flushDeltas`
+- **Terminal:** `TerminalCanvas.draw`
+
+Every CI run also captures Android Perfetto traces as 7-day artifacts and publishes representative traces at <https://appevol.github.io/agents-term/traces/>:
+
+| Artifact | Source | Notes |
+| --- | --- | --- |
+| `app-traces-android-e2e` | `:app:connectedDebugAndroidTest` | Recorded via `adb shell perfetto` (24 MB ring buffer) around the E2E suite (`scripts/ci/run_android_e2e.py`). |
+| `app-traces-macrobenchmark` | `:macrobenchmark:connectedBenchmarkAndroidTest` | Full Perfetto + Compose composable tracing (`androidx.benchmark.fullTracing.enable=true`) and `TraceSectionMetric` measurements. Pages publishes the final iteration per benchmark (gzipped). |
+| `app-traces-microbenchmark` | `:microbenchmark:connectedReleaseAndroidTest` | `MicrobenchmarkConfig(traceAppTagEnabled = true)` captures `core-markdown` trace sections. |
 
 ## CI Pipeline Layout and Timing
 

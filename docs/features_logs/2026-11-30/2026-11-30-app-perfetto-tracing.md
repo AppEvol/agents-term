@@ -1,0 +1,5 @@
+# Android App Perfetto Tracing & CI Trace Capture
+
+- Added `androidx.tracing:tracing-ktx` and `appTrace` sections across Markdown parsing (`MarkdownParser`, `StreamingMarkdownState`, `AsyncMarkdownParser`), Markdown rendering (`MarkdownInline`, `CodeChip`, `MarkdownTable`), WebSocket decoding/reduction (`AgentsTermApiClient`, `AgentsTermRepository`), and terminal rendering (`TerminalCanvas`), plus Compose composable tracing (`runtime-tracing` + `tracing-perfetto-binary`) and `ReportDrawnWhen` for time-to-full-display ([#298](https://github.com/AppEvol/agents-term/issues/298)).
+- Added `TraceSectionMetric` reporting and `fullTracing.enable=true` to the Jetpack Macrobenchmarks, enabled `traceAppTagEnabled` in the Jetpack Microbenchmarks, and added bounded `adb shell perfetto` capture around the Android E2E instrumented suite.
+- Uploaded `app-traces-android-e2e`, `app-traces-macrobenchmark`, and `app-traces-microbenchmark` CI artifacts and extended GitHub Pages `/traces/` to publish both Android app and VM daemon traces with one-click Perfetto UI links.

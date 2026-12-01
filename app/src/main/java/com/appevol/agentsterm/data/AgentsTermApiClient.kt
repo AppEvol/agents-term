@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.data
 
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -712,7 +714,11 @@ open class AgentsTermApiClient(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    runCatching { decodeAgentsTermJson<WsServerEnvelope>(text) }
+                    runCatching {
+                        appTrace(AppTrace.WS_DECODE_ENVELOPE) {
+                            decodeAgentsTermJson<WsServerEnvelope>(text)
+                        }
+                    }
                         .onSuccess { env ->
                             frameLogAggregator.onFrame(env, text)
                             onEvent(env)

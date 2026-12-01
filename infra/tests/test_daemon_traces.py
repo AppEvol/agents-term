@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import subprocess
@@ -195,6 +196,45 @@ class StageDaemonTracesTest(unittest.TestCase):
         self.assertIn("| Rust integration tests | 1 | this run |", summary.read_text(encoding="utf-8"))
         manifest = json.loads((self.out / "index.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["suites"][0]["run_url"], "https://github.com/o/r/actions/runs/200")
+
+    def test_stages_app_traces_selects_final_iteration_and_gzips(self) -> None:
+        macro = self.artifacts / "app-traces-macrobenchmark" / "macrobenchmark"
+        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter000_2026-11-30.perfetto-trace", b"iter0")
+        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace", b"iter2-payload")
+        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter001_2026-11-30.perfetto-trace", b"iter1")
+        _write(macro / "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace", b"startup0")
+        _write(self.artifacts / "app-traces-android-e2e" / "android-e2e" / "android-e2e.pftrace", b"e2e-data")
+        _write(self.artifacts / "daemon-traces-android-e2e" / "android-e2e" / "daemon.pftrace", b"daemon-data")
+
+        manifest = daemon_traces.stage_traces(
+            self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=self._published({}, None)
+        )
+
+        by_suite = {s["suite"]: s for s in manifest["suites"]}
+        self.assertEqual(sorted(by_suite), ["android-e2e", "app-android-e2e", "app-macrobenchmark"])
+        macro_paths = [f["path"] for f in by_suite["app-macrobenchmark"]["files"]]
+        self.assertEqual(
+            macro_paths,
+            [
+                "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace.gz",
+                "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace.gz",
+            ],
+        )
+        compressed = (
+            self.out
+            / "app-macrobenchmark"
+            / "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace.gz"
+        ).read_bytes()
+        self.assertEqual(gzip.decompress(compressed), b"iter2-payload")
+
+        e2e_compressed = (self.out / "app-android-e2e" / "android-e2e.pftrace.gz").read_bytes()
+        self.assertEqual(gzip.decompress(e2e_compressed), b"e2e-data")
+        self.assertEqual((self.out / "android-e2e" / "daemon.pftrace").read_bytes(), b"daemon-data")
+
+        page = (self.out / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Android App: Macrobenchmarks", page)
+        self.assertIn("Android App: E2E instrumented tests", page)
+        self.assertIn("Android E2E (real VM daemon)", page)
 
 
 if __name__ == "__main__":

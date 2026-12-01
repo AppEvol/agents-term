@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.data
 
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -154,204 +156,211 @@ fun reduceWorkspaceEvent(
     state: WorkspaceState,
     event: WsServerEnvelope,
     preferredTabId: String? = null,
-): WorkspaceState {
-    return when (event.type) {
-        "snapshot" -> {
-            val incomingTabs = event.tabs.orEmpty()
-            val validCurrent =
-                state.selectedTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
-            val validPreferred = preferredTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
-            val validServerActive =
-                event.activeTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
-            val nextSelected =
-                validCurrent
-                    ?: validPreferred
-                    ?: validServerActive
-                    ?: incomingTabs.firstOrNull()?.id
-            val nextServer = event.server ?: state.serverInfo
-            val nextUpdateStatus =
-                when {
-                    nextServer == null -> null
-                    state.daemonUpdateStatus?.isRestarting == true -> null
-                    else -> state.daemonUpdateStatus
+): WorkspaceState =
+    appTrace(AppTrace.WS_REDUCE_EVENT) {
+        when (event.type) {
+            "snapshot" -> {
+                val incomingTabs = event.tabs.orEmpty()
+                val validCurrent =
+                    state.selectedTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+                val validPreferred = preferredTabId?.takeIf { id ->
+                    incomingTabs.any { it.id == id }
                 }
-            state.copy(
-                connectionState = ConnectionState.CONNECTED,
-                connectionError = null,
-                serverInfo = nextServer,
-                throughput = event.throughput.orEmpty(),
-                tabs = incomingTabs,
-                closedTabs = event.closedTabs.orEmpty(),
-                selectedTabId = nextSelected,
-                daemonUpdateStatus = nextUpdateStatus,
-            )
-        }
-
-        "model_throughput" -> state.copy(throughput = event.throughput.orEmpty())
-
-        "tab_created" -> {
-            val tab = event.tab ?: return state
-            val updated =
-                if (state.tabs.any { it.id == tab.id }) {
-                    state.tabs.map { if (it.id == tab.id) tab else it }
-                } else {
-                    state.tabs + tab
-                }
-            val nextClosed = state.closedTabs.filterNot { it.id == tab.id }
-            state.copy(
-                tabs = updated,
-                closedTabs = nextClosed,
-                selectedTabId = state.selectedTabId ?: tab.id,
-            )
-        }
-
-        "tab_updated" -> {
-            val tab = event.tab ?: return state
-            val updated =
-                if (state.tabs.any { it.id == tab.id }) {
-                    state.tabs.map { if (it.id == tab.id) tab else it }
-                } else {
-                    state.tabs + tab
-                }
-            val nextReopened =
-                if (tab.status == "working" || tab.status == "done") {
-                    state.reopenedTabIds - tab.id
-                } else {
-                    state.reopenedTabIds
-                }
-            state.copy(tabs = updated, reopenedTabIds = nextReopened)
-        }
-
-        "tab_deleted" -> {
-            val id = event.tabId ?: return state
-            applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
-        }
-
-        "message_created" -> {
-            val tabId = event.tabId ?: return state
-            val msg = event.message ?: return state
-            val existing = state.messagesByTab[tabId].orEmpty()
-            val updated =
-                if (existing.any { it.id == msg.id }) {
-                    existing.map { if (it.id == msg.id) msg else it }
-                } else {
-                    existing + msg
-                }
-            state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
-        }
-
-        "message_delta" -> {
-            val tabId = event.tabId ?: return state
-            val msgId = event.messageId ?: return state
-            val existing = state.messagesByTab[tabId] ?: return state
-            val updated = existing.map { msg ->
-                if (msg.id == msgId) {
-                    msg.copy(
-                        text =
-                            if (event.textDelta != null) msg.text + event.textDelta else msg.text,
-                        thinking =
-                            if (event.thinkingDelta != null) {
-                                (msg.thinking.orEmpty()) + event.thinkingDelta
-                            } else {
-                                msg.thinking
-                            },
-                        segments =
-                            if (event.textDelta != null) {
-                                appendTextDeltaToSegments(msg.segments, event.textDelta)
-                            } else {
-                                msg.segments
-                            },
-                    )
-                } else {
-                    msg
-                }
-            }
-            state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
-        }
-
-        "tool_update" -> {
-            val tabId = event.tabId ?: return state
-            val msgId = event.messageId ?: return state
-            val tc = event.toolCall ?: return state
-            val existing = state.messagesByTab[tabId] ?: return state
-            val updated = existing.map { msg ->
-                if (msg.id == msgId) {
-                    val tools =
-                        if (msg.toolCalls.any { it.id == tc.id }) {
-                            msg.toolCalls.map { if (it.id == tc.id) tc else it }
-                        } else {
-                            msg.toolCalls + tc
-                        }
-                    msg.copy(
-                        toolCalls = tools,
-                        segments = appendToolToSegments(msg.segments, tc.id),
-                    )
-                } else {
-                    msg
-                }
-            }
-            state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
-        }
-
-        "message_updated" -> {
-            val tabId = event.tabId ?: return state
-            val msg = event.message ?: return state
-            val existing = state.messagesByTab[tabId].orEmpty()
-            val updated =
-                if (existing.any { it.id == msg.id }) {
-                    existing.map { cur ->
-                        if (cur.id == msg.id) {
-                            val reconciled = reconcileUpdatedMessageSegments(cur, msg)
-                            if (reconciled.artifacts.isEmpty() && cur.artifacts.isNotEmpty()) {
-                                reconciled.copy(artifacts = cur.artifacts)
-                            } else {
-                                reconciled
-                            }
-                        } else {
-                            cur
-                        }
+                val validServerActive =
+                    event.activeTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+                val nextSelected =
+                    validCurrent
+                        ?: validPreferred
+                        ?: validServerActive
+                        ?: incomingTabs.firstOrNull()?.id
+                val nextServer = event.server ?: state.serverInfo
+                val nextUpdateStatus =
+                    when {
+                        nextServer == null -> null
+                        state.daemonUpdateStatus?.isRestarting == true -> null
+                        else -> state.daemonUpdateStatus
                     }
-                } else {
-                    existing + msg
+                state.copy(
+                    connectionState = ConnectionState.CONNECTED,
+                    connectionError = null,
+                    serverInfo = nextServer,
+                    throughput = event.throughput.orEmpty(),
+                    tabs = incomingTabs,
+                    closedTabs = event.closedTabs.orEmpty(),
+                    selectedTabId = nextSelected,
+                    daemonUpdateStatus = nextUpdateStatus,
+                )
+            }
+
+            "model_throughput" -> state.copy(throughput = event.throughput.orEmpty())
+
+            "tab_created" -> {
+                val tab = event.tab ?: return state
+                val updated =
+                    if (state.tabs.any { it.id == tab.id }) {
+                        state.tabs.map { if (it.id == tab.id) tab else it }
+                    } else {
+                        state.tabs + tab
+                    }
+                val nextClosed = state.closedTabs.filterNot { it.id == tab.id }
+                state.copy(
+                    tabs = updated,
+                    closedTabs = nextClosed,
+                    selectedTabId = state.selectedTabId ?: tab.id,
+                )
+            }
+
+            "tab_updated" -> {
+                val tab = event.tab ?: return state
+                val updated =
+                    if (state.tabs.any { it.id == tab.id }) {
+                        state.tabs.map { if (it.id == tab.id) tab else it }
+                    } else {
+                        state.tabs + tab
+                    }
+                val nextReopened =
+                    if (tab.status == "working" || tab.status == "done") {
+                        state.reopenedTabIds - tab.id
+                    } else {
+                        state.reopenedTabIds
+                    }
+                state.copy(tabs = updated, reopenedTabIds = nextReopened)
+            }
+
+            "tab_deleted" -> {
+                val id = event.tabId ?: return state
+                applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
+            }
+
+            "message_created" -> {
+                val tabId = event.tabId ?: return state
+                val msg = event.message ?: return state
+                val existing = state.messagesByTab[tabId].orEmpty()
+                val updated =
+                    if (existing.any { it.id == msg.id }) {
+                        existing.map { if (it.id == msg.id) msg else it }
+                    } else {
+                        existing + msg
+                    }
+                state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+            }
+
+            "message_delta" -> {
+                val tabId = event.tabId ?: return state
+                val msgId = event.messageId ?: return state
+                val existing = state.messagesByTab[tabId] ?: return state
+                val updated = existing.map { msg ->
+                    if (msg.id == msgId) {
+                        msg.copy(
+                            text =
+                                if (event.textDelta != null) msg.text + event.textDelta
+                                else msg.text,
+                            thinking =
+                                if (event.thinkingDelta != null) {
+                                    (msg.thinking.orEmpty()) + event.thinkingDelta
+                                } else {
+                                    msg.thinking
+                                },
+                            segments =
+                                if (event.textDelta != null) {
+                                    appendTextDeltaToSegments(msg.segments, event.textDelta)
+                                } else {
+                                    msg.segments
+                                },
+                        )
+                    } else {
+                        msg
+                    }
                 }
-            val nextArtifacts =
-                if (msg.artifacts.isNotEmpty()) {
-                    val normalized =
-                        msg.artifacts.map { art ->
-                            if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
+                state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+            }
+
+            "tool_update" -> {
+                val tabId = event.tabId ?: return state
+                val msgId = event.messageId ?: return state
+                val tc = event.toolCall ?: return state
+                val existing = state.messagesByTab[tabId] ?: return state
+                val updated = existing.map { msg ->
+                    if (msg.id == msgId) {
+                        val tools =
+                            if (msg.toolCalls.any { it.id == tc.id }) {
+                                msg.toolCalls.map { if (it.id == tc.id) tc else it }
+                            } else {
+                                msg.toolCalls + tc
+                            }
+                        msg.copy(
+                            toolCalls = tools,
+                            segments = appendToolToSegments(msg.segments, tc.id),
+                        )
+                    } else {
+                        msg
+                    }
+                }
+                state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+            }
+
+            "message_updated" -> {
+                val tabId = event.tabId ?: return state
+                val msg = event.message ?: return state
+                val existing = state.messagesByTab[tabId].orEmpty()
+                val updated =
+                    if (existing.any { it.id == msg.id }) {
+                        existing.map { cur ->
+                            if (cur.id == msg.id) {
+                                val reconciled = reconcileUpdatedMessageSegments(cur, msg)
+                                if (reconciled.artifacts.isEmpty() && cur.artifacts.isNotEmpty()) {
+                                    reconciled.copy(artifacts = cur.artifacts)
+                                } else {
+                                    reconciled
+                                }
+                            } else {
+                                cur
+                            }
                         }
-                    state.artifactsByTab +
-                        (tabId to
-                            mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), normalized))
-                } else {
-                    state.artifactsByTab
-                }
-            state.copy(
-                messagesByTab = state.messagesByTab + (tabId to updated),
-                artifactsByTab = nextArtifacts,
-            )
-        }
+                    } else {
+                        existing + msg
+                    }
+                val nextArtifacts =
+                    if (msg.artifacts.isNotEmpty()) {
+                        val normalized =
+                            msg.artifacts.map { art ->
+                                if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
+                            }
+                        state.artifactsByTab +
+                            (tabId to
+                                mergeArtifactLists(
+                                    state.artifactsByTab[tabId].orEmpty(),
+                                    normalized,
+                                ))
+                    } else {
+                        state.artifactsByTab
+                    }
+                state.copy(
+                    messagesByTab = state.messagesByTab + (tabId to updated),
+                    artifactsByTab = nextArtifacts,
+                )
+            }
 
-        "daemon_update_status" -> {
-            val update = event.update ?: return state
-            state.copy(
-                daemonUpdateStatus = if (update.state == "idle") null else update,
-            )
-        }
+            "daemon_update_status" -> {
+                val update = event.update ?: return state
+                state.copy(
+                    daemonUpdateStatus = if (update.state == "idle") null else update,
+                )
+            }
 
-        "artifact_created",
-        "artifact_updated" -> {
-            val artifact = event.artifact ?: return state
-            val tabId =
-                event.tabId?.takeIf { it.isNotBlank() }
-                    ?: artifact.tabId.takeIf { it.isNotBlank() }
-                    ?: return state
-            upsertArtifactInWorkspace(state, tabId, artifact)
-        }
+            "artifact_created",
+            "artifact_updated" -> {
+                val artifact = event.artifact ?: return state
+                val tabId =
+                    event.tabId?.takeIf { it.isNotBlank() }
+                        ?: artifact.tabId.takeIf { it.isNotBlank() }
+                        ?: return state
+                upsertArtifactInWorkspace(state, tabId, artifact)
+            }
 
-        else -> state
+            else -> state
+        }
     }
-}
 
 private fun mergeArtifactLists(
     existing: List<HtmlArtifact>,
@@ -596,27 +605,31 @@ private fun applyWorkspaceEnvelope(
     pendingDeltas: PendingDeltaBuffer,
     envelope: WsServerEnvelope,
     preferredTabId: String?,
-): EnvelopeTransition {
-    val prepped = pendingDeltas.prepareStateForEvent(current, envelope)
-    val reduced = reduceWorkspaceEvent(prepped, envelope, preferredTabId = preferredTabId)
-    val visibleId = reduced.activeTab?.takeIf { it.unread }?.id
-    val next =
-        if (visibleId == null) {
-            reduced
-        } else {
-            // Cleared locally too, so later events do not ask again while the
-            // daemon's own update is still on its way.
-            reduced.copy(
-                tabs = reduced.tabs.map { if (it.id == visibleId) it.copy(unread = false) else it },
-            )
-        }
-    return EnvelopeTransition(
-        nextState = next,
-        selectedBefore = current.selectedTabId,
-        selectedAfter = reduced.selectedTabId,
-        unreadVisibleTabId = visibleId,
-    )
-}
+): EnvelopeTransition =
+    appTrace(AppTrace.WS_APPLY_ENVELOPE) {
+        val prepped = pendingDeltas.prepareStateForEvent(current, envelope)
+        val reduced = reduceWorkspaceEvent(prepped, envelope, preferredTabId = preferredTabId)
+        val visibleId = reduced.activeTab?.takeIf { it.unread }?.id
+        val next =
+            if (visibleId == null) {
+                reduced
+            } else {
+                // Cleared locally too, so later events do not ask again while the
+                // daemon's own update is still on its way.
+                reduced.copy(
+                    tabs =
+                        reduced.tabs.map {
+                            if (it.id == visibleId) it.copy(unread = false) else it
+                        },
+                )
+            }
+        EnvelopeTransition(
+            nextState = next,
+            selectedBefore = current.selectedTabId,
+            selectedAfter = reduced.selectedTabId,
+            unreadVisibleTabId = visibleId,
+        )
+    }
 
 private fun applyTabMessagesLoaded(
     state: WorkspaceState,
@@ -730,17 +743,19 @@ class AgentsTermRepository(
         }
 
     private fun flushActiveTabDeltas(expectedGeneration: Long) {
-        synchronized(socketLock) {
-            pendingDeltas.onScheduledFlushEntered()
-            if (expectedGeneration != socketGeneration || !shouldStayConnected) return
-            val activeTabId = _state.value.activeTab?.id ?: return
-            var flushed = false
-            _state.update { current ->
-                val next = pendingDeltas.applyTo(current, tabId = activeTabId, consume = true)
-                if (next !== current) flushed = true
-                next
+        appTrace(AppTrace.WS_FLUSH_DELTAS) {
+            synchronized(socketLock) {
+                pendingDeltas.onScheduledFlushEntered()
+                if (expectedGeneration != socketGeneration || !shouldStayConnected) return@appTrace
+                val activeTabId = _state.value.activeTab?.id ?: return@appTrace
+                var flushed = false
+                _state.update { current ->
+                    val next = pendingDeltas.applyTo(current, tabId = activeTabId, consume = true)
+                    if (next !== current) flushed = true
+                    next
+                }
+                if (flushed) pendingDeltas.markActiveFlushed()
             }
-            if (flushed) pendingDeltas.markActiveFlushed()
         }
     }
 
@@ -751,7 +766,11 @@ class AgentsTermRepository(
                 envelope = envelope,
                 activeTabId = _state.value.activeTab?.id,
                 flushNow = { id ->
-                    _state.update { cur -> pendingDeltas.applyTo(cur, tabId = id, consume = true) }
+                    appTrace(AppTrace.WS_FLUSH_DELTAS) {
+                        _state.update { cur ->
+                            pendingDeltas.applyTo(cur, tabId = id, consume = true)
+                        }
+                    }
                 },
                 onScheduledFlush = { flushActiveTabDeltas(generation) },
             )

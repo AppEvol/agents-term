@@ -51,6 +51,8 @@ import com.appevol.agentsterm.terminal.TerminalFrame
 import com.appevol.agentsterm.terminal.TerminalLinkDetector
 import com.appevol.agentsterm.terminal.TerminalLinkMatch
 import com.appevol.agentsterm.terminal.TerminalSelection
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -316,72 +318,74 @@ internal fun TerminalGridCanvas(
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val f = frame ?: return@Canvas
-            val canvas = drawContext.canvas.nativeCanvas
-            val drawEnv =
-                TerminalCanvasDrawEnv(
-                    canvas = canvas,
-                    metrics = metrics,
-                    textPaint = textPaint,
-                    bgPaint = bgPaint,
-                    decoPaint = decoPaint,
-                    padPx = padPx,
-                )
-            val cw = metrics.cellWidthPx
-            val ch = metrics.cellHeightPx
-
-            bgPaint.color = f.defaultBgArgb
-            canvas.drawRect(0f, 0f, size.width, size.height, bgPaint)
-
-            val runBuilder = StringBuilder(f.cols)
-            val selection = f.selection
-
-            for (rowIdx in f.grid.indices) {
-                val row = f.grid[rowIdx]
-                val cells = row.cells
-                val topY = padPx + rowIdx * ch
-                val bottomY = topY + ch
-
-                // Pass 1: coalesce contiguous cell backgrounds.
-                drawRowBackgrounds(drawEnv, cells, topY, bottomY)
-
-                // Pass 1.5: selection highlight fill for this row.
-                val rowSel = selection?.boundsForRow(rowIdx)
-                if (rowSel != null && f.cols > 0) {
-                    val startCol = rowSel.first.coerceIn(0, f.cols - 1)
-                    val endCol = rowSel.last.coerceIn(startCol, f.cols - 1)
-                    bgPaint.color = selectionFillArgb
-                    canvas.drawRect(
-                        padPx + startCol * cw,
-                        topY,
-                        padPx + (endCol + 1) * cw,
-                        bottomY,
-                        bgPaint,
+            appTrace(AppTrace.TERMINAL_CANVAS_DRAW) {
+                val canvas = drawContext.canvas.nativeCanvas
+                val drawEnv =
+                    TerminalCanvasDrawEnv(
+                        canvas = canvas,
+                        metrics = metrics,
+                        textPaint = textPaint,
+                        bgPaint = bgPaint,
+                        decoPaint = decoPaint,
+                        padPx = padPx,
                     )
+                val cw = metrics.cellWidthPx
+                val ch = metrics.cellHeightPx
+
+                bgPaint.color = f.defaultBgArgb
+                canvas.drawRect(0f, 0f, size.width, size.height, bgPaint)
+
+                val runBuilder = StringBuilder(f.cols)
+                val selection = f.selection
+
+                for (rowIdx in f.grid.indices) {
+                    val row = f.grid[rowIdx]
+                    val cells = row.cells
+                    val topY = padPx + rowIdx * ch
+                    val bottomY = topY + ch
+
+                    // Pass 1: coalesce contiguous cell backgrounds.
+                    drawRowBackgrounds(drawEnv, cells, topY, bottomY)
+
+                    // Pass 1.5: selection highlight fill for this row.
+                    val rowSel = selection?.boundsForRow(rowIdx)
+                    if (rowSel != null && f.cols > 0) {
+                        val startCol = rowSel.first.coerceIn(0, f.cols - 1)
+                        val endCol = rowSel.last.coerceIn(startCol, f.cols - 1)
+                        bgPaint.color = selectionFillArgb
+                        canvas.drawRect(
+                            padPx + startCol * cw,
+                            topY,
+                            padPx + (endCol + 1) * cw,
+                            bottomY,
+                            bgPaint,
+                        )
+                    }
+
+                    // Pass 2: draw coalesced styled text runs and decorations.
+                    drawRowTextAndDecorations(drawEnv, cells, runBuilder, topY)
+
+                    // Pass 2.5a: subtle underline for OSC 8 hyperlink cells.
+                    drawOsc8LinkUnderlines(drawEnv, cells, linkAccentArgb, topY)
                 }
 
-                // Pass 2: draw coalesced styled text runs and decorations.
-                drawRowTextAndDecorations(drawEnv, cells, runBuilder, topY)
+                // Pass 2.5b: subtle underlines for detected plain-text URLs.
+                drawDetectedLinkUnderlines(drawEnv, detectedLinks, linkAccentArgb, f.grid.size)
 
-                // Pass 2.5a: subtle underline for OSC 8 hyperlink cells.
-                drawOsc8LinkUnderlines(drawEnv, cells, linkAccentArgb, topY)
-            }
+                // Pass 3: cursor.
+                drawTerminalCursor(drawEnv, f)
 
-            // Pass 2.5b: subtle underlines for detected plain-text URLs.
-            drawDetectedLinkUnderlines(drawEnv, detectedLinks, linkAccentArgb, f.grid.size)
-
-            // Pass 3: cursor.
-            drawTerminalCursor(drawEnv, f)
-
-            // Pass 4: selection teardrop handles.
-            if (selection != null) {
-                drawSelectionHandles(
-                    canvas = canvas,
-                    paint = handlePaint,
-                    path = handlePath,
-                    selection = selection,
-                    geom = handleGeom,
-                    handleArgb = selectionHandleArgb,
-                )
+                // Pass 4: selection teardrop handles.
+                if (selection != null) {
+                    drawSelectionHandles(
+                        canvas = canvas,
+                        paint = handlePaint,
+                        path = handlePath,
+                        selection = selection,
+                        geom = handleGeom,
+                        handleArgb = selectionHandleArgb,
+                    )
+                }
             }
         }
     }

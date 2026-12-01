@@ -1,9 +1,10 @@
-"""Stage the daemon's Perfetto traces for GitHub Pages, with one-click links into the Perfetto UI.
+"""Stage daemon and Android app Perfetto traces for GitHub Pages, with one-click Perfetto UI links.
 
-CI jobs upload the traces of the daemons their tests start as ``daemon-traces-<suite>`` artifacts.
+CI jobs upload Perfetto traces as ``daemon-traces-<suite>`` and ``app-traces-<suite>`` artifacts.
 Artifacts need a GitHub sign-in and arrive zipped, so the Perfetto UI cannot open them from a link.
 GitHub Pages serves plain files that any site may fetch, which is what ``ui.perfetto.dev/#!/?url=``
-needs. This module copies the traces into the Pages bundle and writes an index page of links.
+needs. This module copies the traces into the Pages bundle (selecting the final iteration per
+macrobenchmark and gzip-compressing Android system traces) and writes an index page of links.
 
 Pages holds one deployment, and a run whose daemon did not change records only some suites. So a
 suite missing from this run is carried over from the published site, labelled with the run it
@@ -13,20 +14,28 @@ came from.
 from __future__ import annotations
 
 import argparse
+import gzip
 import html
 import json
 import os
+import re
 import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from infra.reporters.benchmarks_page import SHARED_CSS
 
 ARTIFACT_PREFIX = "daemon-traces-"
-TRACE_SUFFIX = ".pftrace"
+APP_ARTIFACT_PREFIX = "app-traces-"
+VALID_TRACE_SUFFIXES: Tuple[str, ...] = (
+    ".pftrace",
+    ".pftrace.gz",
+    ".perfetto-trace",
+    ".perfetto-trace.gz",
+)
 INDEX_JSON = "index.json"
 INDEX_HTML = "index.html"
 PERFETTO_UI = "https://ui.perfetto.dev/#!/?url="
@@ -34,11 +43,21 @@ SCHEMA_VERSION = 1
 # Carried-over traces are downloaded from the published site; keep that bounded.
 MAX_CARRY_OVER_BYTES = 64 * 1024 * 1024
 
+_ITER_TRACE_RE = re.compile(r"^(?P<base>.+?)_iter(?P<iter>\d+)(?:_.*)?$")
+
 Fetcher = Callable[[str], Optional[bytes]]
 
 
 def suite_title(suite: str) -> str:
-    """Return the heading shown for a suite (the artifact name without its prefix)."""
+    """Return the heading shown for a suite."""
+    if suite == "app-android-e2e":
+        return "Android App: E2E instrumented tests"
+    if suite == "app-macrobenchmark":
+        return "Android App: Macrobenchmarks"
+    if suite == "app-microbenchmark":
+        return "Android App: Microbenchmarks"
+    if suite.startswith("app-"):
+        return f"Android App: {suite.removeprefix('app-')}"
     if suite == "rust-tests":
         return "Rust integration tests"
     if suite == "android-e2e":
@@ -57,12 +76,51 @@ def fetch_url(url: str, *, timeout: int = 30) -> Optional[bytes]:
         return None
 
 
+def _is_trace_filename(name: str) -> bool:
+    return any(name.endswith(suffix) for suffix in VALID_TRACE_SUFFIXES)
+
+
+def _strip_trace_suffix(name: str) -> str:
+    for suffix in sorted(VALID_TRACE_SUFFIXES, key=len, reverse=True):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
 def _safe_relative(path: str) -> Optional[Path]:
     """Return ``path`` as a relative trace path, or ``None`` if it could leave its folder."""
     candidate = Path(path)
-    if candidate.is_absolute() or ".." in candidate.parts or candidate.suffix != TRACE_SUFFIX:
+    if candidate.is_absolute() or ".." in candidate.parts or not _is_trace_filename(candidate.name):
         return None
     return candidate
+
+
+def _parse_artifact_suite(artifact_name: str) -> Optional[Tuple[str, bool]]:
+    """Return ``(suite_key, is_app_suite)`` for recognized trace artifact directories."""
+    if artifact_name.startswith(ARTIFACT_PREFIX):
+        return artifact_name.removeprefix(ARTIFACT_PREFIX), False
+    if artifact_name.startswith(APP_ARTIFACT_PREFIX):
+        return f"app-{artifact_name.removeprefix(APP_ARTIFACT_PREFIX)}", True
+    return None
+
+
+def _select_representative_traces(sources: Sequence[Path]) -> List[Path]:
+    """Keep the final iteration trace per benchmark when ``_iterNNN`` files are present."""
+    grouped: Dict[Tuple[Path, str], Tuple[int, Path]] = {}
+    passthrough: List[Path] = []
+    for src in sources:
+        stem = _strip_trace_suffix(src.name)
+        match = _ITER_TRACE_RE.match(stem)
+        if not match:
+            passthrough.append(src)
+            continue
+        key = (src.parent, match.group("base"))
+        iteration = int(match.group("iter"))
+        prev = grouped.get(key)
+        if prev is None or iteration >= prev[0]:
+            grouped[key] = (iteration, src)
+    selected = passthrough + [path for _, path in grouped.values()]
+    return sorted(selected)
 
 
 def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[str, str]) -> List[Dict[str, Any]]:
@@ -71,22 +129,34 @@ def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[s
     if not artifacts_dir.is_dir():
         return suites
     for artifact in sorted(p for p in artifacts_dir.iterdir() if p.is_dir()):
-        if not artifact.name.startswith(ARTIFACT_PREFIX):
+        parsed = _parse_artifact_suite(artifact.name)
+        if parsed is None:
             continue
-        suite = artifact.name.removeprefix(ARTIFACT_PREFIX)
+        suite, is_app = parsed
+        raw_sources = [
+            src
+            for src in sorted(artifact.rglob("*"))
+            if src.is_file() and _is_trace_filename(src.name) and src.stat().st_size > 0
+        ]
+        sources = _select_representative_traces(raw_sources) if is_app else raw_sources
         files: List[Dict[str, Any]] = []
-        for src in sorted(artifact.rglob(f"*{TRACE_SUFFIX}")):
-            size = src.stat().st_size
-            # A daemon killed before its first write leaves an empty file.
-            if size == 0:
-                continue
+        for src in sources:
             relative = src.relative_to(artifact)
             # Every artifact holds one folder named after its suite; drop that level.
             if len(relative.parts) > 1:
                 relative = Path(*relative.parts[1:])
-            dst = output_dir / suite / relative
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
+            if is_app and not relative.name.endswith(".gz"):
+                relative = relative.with_name(relative.name + ".gz")
+                dst = output_dir / suite / relative
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                compressed = gzip.compress(src.read_bytes(), compresslevel=6, mtime=0)
+                dst.write_bytes(compressed)
+                size = len(compressed)
+            else:
+                dst = output_dir / suite / relative
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+                size = dst.stat().st_size
             files.append({"path": relative.as_posix(), "bytes": size})
         if files:
             suites.append({"suite": suite, **run, "files": files})
@@ -157,13 +227,14 @@ def render_index_html(suites: Sequence[Mapping[str, Any]], pages_url: str, curre
     parts = [
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>Daemon Perfetto Traces</title><style>{SHARED_CSS}</style></head><body><main>"
+        f"<title>Perfetto Traces</title><style>{SHARED_CSS}</style></head><body><main>"
         "<nav><a href='../'>Allure report</a><a href='../flakiness.html'>CI flakiness</a>"
         "<a href='../benchmarks.html'>Microbenchmarks</a><a href='../macrobenchmarks.html'>Macrobenchmarks</a>"
         f"<a href='./{INDEX_JSON}'>{INDEX_JSON}</a></nav>"
-        "<h1>Daemon Perfetto Traces</h1>"
-        "<p class='note'>Traces of the VM daemons started by the latest E2E test runs on <code>main</code>. "
-        "<b>Open</b> loads a trace in the Perfetto UI in your browser; nothing is uploaded. "
+        "<h1>Perfetto Traces</h1>"
+        "<p class='note'>Perfetto traces of the Android app (E2E tests and benchmarks) and VM daemons "
+        "recorded by the latest runs on <code>main</code>. "
+        "<b>Open</b> loads a trace directly in the Perfetto UI in your browser; nothing is uploaded. "
         "A suite that the latest run did not record keeps the traces of the last run that did.</p>"
     ]
     if not suites:
@@ -236,7 +307,7 @@ def stage_traces(
 def render_summary(manifest: Mapping[str, Any], pages_url: str, current_run_id: str) -> str:
     """Render the Markdown step summary: where the traces are and which suites this run recorded."""
     lines = [
-        "### Daemon Perfetto traces",
+        "### Perfetto traces",
         "",
         f"Open any trace in the Perfetto UI with one click: {pages_url.rstrip('/')}/traces/",
         "",
@@ -252,7 +323,9 @@ def render_summary(manifest: Mapping[str, Any], pages_url: str, current_run_id: 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--artifacts-dir", required=True, help="Folder holding the downloaded daemon-traces-* artifacts."
+        "--artifacts-dir",
+        required=True,
+        help="Folder holding downloaded daemon-traces-* and app-traces-* artifacts.",
     )
     parser.add_argument("--output-dir", required=True, help="The traces/ folder of the GitHub Pages bundle.")
     parser.add_argument("--pages-url", required=True, help="Published GitHub Pages base URL.")

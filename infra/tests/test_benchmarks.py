@@ -688,12 +688,18 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
             default_cmd,
         )
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.fullTracing.enable=true",
+            default_cmd,
+        )
 
         device_cmd = android_macrobenchmark.build_gradle_command(
             suppress_errors="",
+            enable_full_tracing=False,
             extra_gradle_args=("--info",),
         )
         self.assertFalse(any("suppressErrors" in arg for arg in device_cmd))
+        self.assertFalse(any("fullTracing" in arg for arg in device_cmd))
         self.assertEqual(device_cmd[-1], "--info")
 
     def test_retries_once_on_transient_adb_sync_error(self) -> None:
@@ -752,6 +758,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                     json.dumps(SAMPLE_MACRO_JSON),
                     encoding="utf-8",
                 )
+                (out_dir / "ChatScrollMacrobenchmark_heavyChatScroll_iter000.perfetto-trace").write_bytes(b"trace")
                 return 0, "ok\n"
 
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
@@ -765,6 +772,8 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             diag_mock.assert_not_called()
             allure_files = list((root / android_macrobenchmark.MACROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
             self.assertEqual(len(allure_files), 1)
+            trace_files = list((root / android_macrobenchmark.DEFAULT_APP_TRACE_DIR).glob("*.perfetto-trace"))
+            self.assertEqual(len(trace_files), 1)
 
     def test_run_android_macrobenchmark_fails_if_no_json_produced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

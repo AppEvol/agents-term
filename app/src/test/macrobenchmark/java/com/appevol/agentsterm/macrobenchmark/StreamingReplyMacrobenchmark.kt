@@ -2,9 +2,11 @@ package com.appevol.agentsterm.macrobenchmark
 
 import android.content.Intent
 import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.StartupMode
+import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
@@ -17,6 +19,7 @@ private const val EXTRA_BENCHMARK_MODE = "mode"
 private const val MODE_STREAMING_REPLY = "streaming_reply"
 private const val STREAM_COMPLETE_TIMEOUT_MS = 30_000L
 
+@OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
 class StreamingReplyMacrobenchmark {
     @get:Rule val benchmarkRule = MacrobenchmarkRule()
@@ -25,7 +28,30 @@ class StreamingReplyMacrobenchmark {
     fun streamingReply() =
         benchmarkRule.measureRepeated(
             packageName = TARGET_PACKAGE_NAME,
-            metrics = listOf(FrameTimingMetric()),
+            metrics =
+                listOf(
+                    FrameTimingMetric(),
+                    TraceSectionMetric(
+                        sectionName = "StreamingMarkdown.update",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "streamingMarkdownUpdate",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownParser.parseDocument",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownParseDocument",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownInline.build",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownInlineBuild",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "Ws.reduceEvent",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "wsReduceEvent",
+                    ),
+                ),
             compilationMode = CompilationMode.None(),
             iterations = 3,
             startupMode = StartupMode.WARM,
