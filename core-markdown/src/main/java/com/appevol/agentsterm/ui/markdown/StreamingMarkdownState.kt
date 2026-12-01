@@ -18,7 +18,8 @@ class StreamingMarkdownState {
     private var lastMarkdown: String = ""
     private var wasStreaming: Boolean = false
     private var frozenOffset: Int = 0
-    private var frozenBlocks: List<MdBlock> = emptyList()
+    private val frozenBlocks = ArrayList<MdBlock>()
+    private var frozenSnapshot: List<MdBlock>? = null
     private var cachedBlocks: List<MdBlock> = emptyList()
     private var hasLinkRefDef: Boolean = false
     private var activeOpenFence: ActiveOpenFence? = null
@@ -89,7 +90,8 @@ class StreamingMarkdownState {
             cachedBlocks = MarkdownParser.parse(markdown)
         }
         frozenOffset = 0
-        frozenBlocks = emptyList()
+        frozenBlocks.clear()
+        frozenSnapshot = null
         hasLinkRefDef = false
         activeOpenFence = null
         lastMarkdown = markdown
@@ -112,7 +114,7 @@ class StreamingMarkdownState {
                 }
             if (fastBlock != null) {
                 openFenceFastPathHits++
-                cachedBlocks = combineBlocks(frozenBlocks, listOf(fastBlock))
+                cachedBlocks = combineWithSingle(fastBlock)
                 lastMarkdown = markdown
                 wasStreaming = true
                 return cachedBlocks
@@ -123,6 +125,7 @@ class StreamingMarkdownState {
 
         val tail = if (frozenOffset == 0) markdown else markdown.substring(frozenOffset)
         val parsed = MarkdownParser.parseDocument(tail)
+        val parsedBlocks = parsed.blocks
         if (parsed.hasLinkReferenceDefinition) {
             // A link reference definition can retroactively resolve `[ref]` links in earlier
             // blocks.
@@ -133,36 +136,32 @@ class StreamingMarkdownState {
             }
             hasLinkRefDef = true
             activeOpenFence = null
-            cachedBlocks = parsed.blocks.map { it.block }
+            cachedBlocks = extractBlocks(parsedBlocks, fromIndex = 0)
             lastMarkdown = markdown
             wasStreaming = true
             return cachedBlocks
         }
 
-        val freezeCount = findSafeFreezeCount(tail, parsed.blocks)
+        val parsedTailBaseOffset = frozenOffset
+        val freezeCount = findSafeFreezeCount(tail, parsedBlocks)
         if (freezeCount > 0) {
-            val newlyFrozen = parsed.blocks.subList(0, freezeCount).map { it.block }
-            frozenBlocks = if (frozenBlocks.isEmpty()) newlyFrozen else frozenBlocks + newlyFrozen
-            frozenOffset += parsed.blocks[freezeCount].startOffset
+            for (i in 0 until freezeCount) {
+                frozenBlocks.add(parsedBlocks[i].block)
+            }
+            frozenSnapshot = null
+            frozenOffset += parsedBlocks[freezeCount].startOffset
         }
 
-        val tailBlocks =
-            if (freezeCount == 0) {
-                parsed.blocks.map { it.block }
-            } else {
-                parsed.blocks.subList(freezeCount, parsed.blocks.size).map { it.block }
-            }
+        val tailBlockCount = parsedBlocks.size - freezeCount
         activeOpenFence =
             maybeCreateOpenFence(
                 markdown = markdown,
                 tailStartOffset = frozenOffset,
-                tailBlockCount = tailBlocks.size,
-                parsedTailBaseOffset =
-                    frozenOffset -
-                        if (freezeCount > 0) parsed.blocks[freezeCount].startOffset else 0,
+                tailBlockCount = tailBlockCount,
+                parsedTailBaseOffset = parsedTailBaseOffset,
                 openFenceInfo = parsed.trailingOpenFence,
             )
-        cachedBlocks = combineBlocks(frozenBlocks, tailBlocks)
+        cachedBlocks = combineWithTail(parsedBlocks, fromIndex = freezeCount)
         lastMarkdown = markdown
         wasStreaming = true
         return cachedBlocks
@@ -178,10 +177,33 @@ class StreamingMarkdownState {
 
     private fun reset() {
         frozenOffset = 0
-        frozenBlocks = emptyList()
+        frozenBlocks.clear()
+        frozenSnapshot = null
         cachedBlocks = emptyList()
         hasLinkRefDef = false
         activeOpenFence = null
+    }
+
+    private fun combineWithSingle(tailBlock: MdBlock): List<MdBlock> {
+        if (frozenBlocks.isEmpty()) return listOf(tailBlock)
+        val combined = ArrayList<MdBlock>(frozenBlocks.size + 1)
+        combined.addAll(frozenBlocks)
+        combined.add(tailBlock)
+        return combined
+    }
+
+    private fun combineWithTail(blocks: List<TopLevelBlock>, fromIndex: Int): List<MdBlock> {
+        val tailCount = blocks.size - fromIndex
+        if (frozenBlocks.isEmpty()) return extractBlocks(blocks, fromIndex)
+        if (tailCount <= 0) {
+            return frozenSnapshot ?: ArrayList(frozenBlocks).also { frozenSnapshot = it }
+        }
+        val combined = ArrayList<MdBlock>(frozenBlocks.size + tailCount)
+        combined.addAll(frozenBlocks)
+        for (i in fromIndex until blocks.size) {
+            combined.add(blocks[i].block)
+        }
+        return combined
     }
 
     /**
@@ -194,21 +216,22 @@ class StreamingMarkdownState {
         private val indent: Int,
         private val language: String,
         bodyStartOffset: Int,
+        initialCapacity: Int,
     ) {
-        private val codeBuilder = StringBuilder()
+        private val codeBuilder = StringBuilder(initialCapacity)
         var lineStartOffset: Int = bodyStartOffset
             private set
 
         private var currentLineCodeStart: Int = 0
 
         /**
-         * Scans newly arrived lines from [lineStartOffset] to `markdown.length`. Returns the
-         * updated [MdBlock.CodeBlock], or `null` if a candidate closing fence or uncommon case
-         * requires falling back to commonmark-java.
+         * Scans newly arrived lines from [lineStartOffset] to `markdown.length`. Returns `true` if
+         * all lines were accepted into [codeBuilder], or `false` if a candidate closing fence or
+         * uncommon case requires falling back to commonmark-java.
          */
-        fun tryAppend(markdown: String): MdBlock.CodeBlock? {
+        fun scanAppend(markdown: String): Boolean {
             if (markdown.isNotEmpty() && markdown[markdown.length - 1] == '\r') {
-                return null
+                return false
             }
             codeBuilder.setLength(currentLineCodeStart)
             var pos = lineStartOffset
@@ -220,7 +243,7 @@ class StreamingMarkdownState {
                 val contentEnd =
                     if (lineEnd > pos && markdown[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
                 if (!appendCodeLine(markdown, pos, contentEnd, hasNewline)) {
-                    return null
+                    return false
                 }
                 if (hasNewline) {
                     pos = nlIdx + 1
@@ -230,10 +253,23 @@ class StreamingMarkdownState {
                     pos = len
                 }
             }
-            return MdBlock.CodeBlock(
-                language = language,
-                code = codeBuilder.toString().trimEnd('\n'),
-            )
+            return true
+        }
+
+        /**
+         * Scans newly arrived lines from [lineStartOffset] to `markdown.length`. Returns the
+         * updated [MdBlock.CodeBlock], or `null` if a candidate closing fence or uncommon case
+         * requires falling back to commonmark-java.
+         */
+        fun tryAppend(markdown: String): MdBlock.CodeBlock? {
+            if (!scanAppend(markdown)) return null
+            return MdBlock.CodeBlock(language = language, code = buildTrimmedCode())
+        }
+
+        private fun buildTrimmedCode(): String {
+            var end = codeBuilder.length
+            while (end > 0 && codeBuilder[end - 1] == '\n') end--
+            return if (end == 0) "" else codeBuilder.substring(0, end)
         }
 
         private fun appendCodeLine(
@@ -277,13 +313,18 @@ class StreamingMarkdownState {
 
     companion object {
         private const val MAX_CLOSING_FENCE_INDENT = 3
+        private const val MIN_FENCE_BUILDER_CAPACITY = 64
 
-        private fun combineBlocks(prefix: List<MdBlock>, tail: List<MdBlock>): List<MdBlock> =
-            when {
-                prefix.isEmpty() -> tail
-                tail.isEmpty() -> prefix
-                else -> prefix + tail
+        private fun extractBlocks(blocks: List<TopLevelBlock>, fromIndex: Int): List<MdBlock> {
+            val count = blocks.size - fromIndex
+            if (count <= 0) return emptyList()
+            if (count == 1) return listOf(blocks[fromIndex].block)
+            val result = ArrayList<MdBlock>(count)
+            for (i in fromIndex until blocks.size) {
+                result.add(blocks[i].block)
             }
+            return result
+        }
 
         /**
          * Returns how many leading blocks of [blocks] are permanently finalized and safe to freeze.
@@ -321,6 +362,8 @@ class StreamingMarkdownState {
             val absBlockStart = parsedTailBaseOffset + openFenceInfo.blockStartOffset
             if (absBlockStart < tailStartOffset) return null
             val absBodyStart = parsedTailBaseOffset + relBodyStart
+            val initialCapacity =
+                (markdown.length - absBodyStart).coerceAtLeast(MIN_FENCE_BUILDER_CAPACITY)
             val fence =
                 ActiveOpenFence(
                     fenceChar = openFenceInfo.fenceChar,
@@ -328,8 +371,9 @@ class StreamingMarkdownState {
                     indent = openFenceInfo.indent,
                     language = openFenceInfo.language,
                     bodyStartOffset = absBodyStart,
+                    initialCapacity = initialCapacity,
                 )
-            return if (fence.tryAppend(markdown) != null) fence else null
+            return if (fence.scanAppend(markdown)) fence else null
         }
 
         private fun containsSpecialChar(text: String, start: Int, end: Int): Boolean {

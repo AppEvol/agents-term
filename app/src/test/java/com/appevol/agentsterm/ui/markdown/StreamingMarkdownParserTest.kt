@@ -254,6 +254,75 @@ class StreamingMarkdownParserTest {
     }
 
     @Test
+    fun returnedBlockSnapshotsRemainImmutableAcrossSubsequentUpdatesAndReset() {
+        val state = StreamingMarkdownState()
+        val snapshots = mutableListOf<Pair<List<MdBlock>, List<MdBlock>>>()
+
+        val steps =
+            listOf(
+                "# Title\n\nFirst para.\n",
+                "# Title\n\nFirst para.\n\nSecond para.\n",
+                "# Title\n\nFirst para.\n\nSecond para.\n\n```kotlin\n",
+                "# Title\n\nFirst para.\n\nSecond para.\n\n```kotlin\nval a = 1\n",
+                "# Title\n\nFirst para.\n\nSecond para.\n\n```kotlin\nval a = 1\nval b = 2\n",
+                "# Title\n\nFirst para.\n\nSecond para.\n\n```kotlin\nval a = 1\nval b = 2\n```\n\n",
+            )
+        var frozenHeading: MdBlock? = null
+        for (step in steps) {
+            val returned = state.update(step, isStreaming = true)
+            snapshots.add(returned to returned.toList())
+            if (state.frozenBlockCount > 0) {
+                if (frozenHeading == null) {
+                    frozenHeading = returned[0]
+                } else {
+                    assertSame(frozenHeading, returned[0])
+                }
+            }
+        }
+        val finalized = state.update(steps.last(), isStreaming = false)
+        snapshots.add(finalized to finalized.toList())
+        state.update("Replacement text", isStreaming = true)
+        state.update("", isStreaming = false)
+
+        for ((index, pair) in snapshots.withIndex()) {
+            val (returnedRef, expectedCopy) = pair
+            assertEquals(
+                "Previously returned snapshot #$index was mutated by later updates",
+                expectedCopy,
+                returnedRef,
+            )
+        }
+    }
+
+    @Test
+    fun openFenceFastPathHandlesEmptyPartialAndTrailingBlankLines() {
+        val state = StreamingMarkdownState()
+        val prefixes =
+            listOf(
+                "Header\n\n```kotlin\n",
+                "Header\n\n```kotlin\nval a = 1",
+                "Header\n\n```kotlin\nval a = 1\n",
+                "Header\n\n```kotlin\nval a = 1\n\n\n",
+                "Header\n\n```kotlin\nval a = 1\n\n\nval b = 2",
+                "Header\n\n```kotlin\nval a = 1\n\n\nval b = 2\n```\n",
+            )
+        for (prefix in prefixes) {
+            assertEquals(
+                MarkdownParser.parse(prefix),
+                state.update(prefix, isStreaming = true),
+            )
+        }
+        assertTrue(
+            "Expected open-fence fast path hits, got ${state.openFenceFastPathHits}",
+            state.openFenceFastPathHits >= 4,
+        )
+        assertEquals(
+            MarkdownParser.parse(prefixes.last()),
+            state.update(prefixes.last(), isStreaming = false),
+        )
+    }
+
+    @Test
     fun asyncSessionParsesSmallDocsSyncAndCoalescesLargeBackgroundParsesWithMonotonicRevisions() =
         runTest {
             val bgDispatcher = StandardTestDispatcher(testScheduler)
