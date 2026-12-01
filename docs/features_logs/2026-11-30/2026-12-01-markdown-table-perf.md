@@ -1,4 +1,4 @@
-- **Markdown table layout and rendering performance**:
+- **Markdown table layout and rendering performance** ([PR #317](https://github.com/AppEvol/agents-term/pull/317)):
   - Eliminated double measurement per table by capturing parent max width on the same `LayoutNode` before `horizontalScroll` via a plain width holder instead of writing snapshot state during measure.
   - Added a bounded LRU `MarkdownTableColumnWidthCache` keyed by table identity, available width, density, font scale, and `MarkdownTableStyle` so scrolling back over tables reuses computed column widths without re-measuring cell intrinsics.
   - Replaced `totalRows + columnCount` header and divider `Box` `LayoutNode`s with a single `Modifier.drawBehind` pass painting the header backdrop and grid lines directly.
