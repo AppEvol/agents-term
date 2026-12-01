@@ -634,6 +634,19 @@ data class TabRecord(
     val isCommandShell: Boolean
         get() = agent == "shell" && !isPtyShell
 
+    /**
+     * True when tab metadata indicates a freshly created tab with no conversation history yet. Used
+     * to render the empty chat state immediately instead of a blocking loading spinner while an
+     * initial background sync runs.
+     */
+    val isLikelyEmpty: Boolean
+        get() =
+            status == "idle" &&
+                lastMessagePreview.isNullOrBlank() &&
+                taskSummary.isNullOrBlank() &&
+                sessionRef == null &&
+                queuedMessages.isEmpty()
+
     val folderName: String
         get() = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
 

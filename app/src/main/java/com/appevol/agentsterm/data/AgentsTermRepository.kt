@@ -509,6 +509,7 @@ private fun applyDeletedTab(
         selectedTabId = nextSelected,
         messagesByTab = state.messagesByTab - tabId,
         artifactsByTab = state.artifactsByTab - tabId,
+        loadingTabIds = state.loadingTabIds - tabId,
         reopenedTabIds = state.reopenedTabIds - tabId,
     )
 }
@@ -631,7 +632,7 @@ private fun applyWorkspaceEnvelope(
         )
     }
 
-private fun applyTabMessagesLoaded(
+internal fun applyTabMessagesLoaded(
     state: WorkspaceState,
     tabId: String,
     res: TabMessagesResponse,
@@ -721,6 +722,16 @@ class AgentsTermRepository(
     private val socketLock = Any()
     private val createTabMutex = Mutex()
     private val pendingDeltas = PendingDeltaBuffer(scope, deltaFlushIntervalMs, clockMs)
+    private val tabMessageSync =
+        TabMessageSyncTracker(
+            scope,
+            socketLock,
+            _state,
+            pendingDeltas,
+            api,
+            debugRecorder,
+            currentGeneration = { socketGeneration },
+        )
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var shouldStayConnected = false
@@ -835,6 +846,7 @@ class AgentsTermRepository(
             reconnectJob?.cancel()
             reconnectJob = null
             pendingDeltas.clear()
+            tabMessageSync.resetLocked()
             socketToClose = webSocket
             webSocket = null
             _state.update {
@@ -871,7 +883,8 @@ class AgentsTermRepository(
             }
         when (action) {
             ForegroundAction.RECONNECT -> connect(s.config)
-            ForegroundAction.REFRESH_ACTIVE_TAB -> s.selectedTabId?.let { refreshTabMessages(it) }
+            ForegroundAction.REFRESH_ACTIVE_TAB ->
+                s.selectedTabId?.let { refreshTabMessages(it, force = true) }
             ForegroundAction.NONE -> Unit
         }
     }
@@ -892,6 +905,7 @@ class AgentsTermRepository(
             reconnectJob?.cancel()
             reconnectJob = null
             pendingDeltas.clear()
+            tabMessageSync.resetLocked()
             generation = ++socketGeneration
             lastConnectAttemptMs = clockMs()
             previousSocket = webSocket
@@ -941,6 +955,7 @@ class AgentsTermRepository(
                     var transition: EnvelopeTransition? = null
                     synchronized(socketLock) {
                         if (generation == socketGeneration && shouldStayConnected) {
+                            tabMessageSync.onEnvelopeLocked(envelope)
                             _state.update { current ->
                                 applyWorkspaceEnvelope(
                                         current,
@@ -959,7 +974,7 @@ class AgentsTermRepository(
                         // the
                         // app announces its reporter status (the socket is assigned by then).
                         sendAppHello()
-                        applied.selectedAfter?.let { refreshTabMessages(it) }
+                        applied.selectedAfter?.let { refreshTabMessages(it, force = true) }
                     } else if (envelope.type == "tab_created" && applied.selectedBefore == null) {
                         applied.selectedAfter?.let { refreshTabMessages(it) }
                     }
@@ -1066,15 +1081,7 @@ class AgentsTermRepository(
     fun selectTab(tabId: String) {
         debugRecorder?.record("ui", "select_tab", "Selected tab $tabId")
         settings.saveLastTabId(tabId)
-        synchronized(socketLock) {
-            pendingDeltas.cancelScheduledFlush()
-            _state.update { current ->
-                val flushed = pendingDeltas.applyTo(current, tabId = tabId, consume = true)
-                flushed.copy(selectedTabId = tabId)
-            }
-            pendingDeltas.markActiveFlushed()
-        }
-        refreshTabMessages(tabId)
+        tabMessageSync.selectTab(tabId)
         markTabRead(_state.value.config, tabId)
     }
 
@@ -1085,32 +1092,8 @@ class AgentsTermRepository(
         }
     }
 
-    fun refreshTabMessages(tabId: String) {
-        val cfg = _state.value.config
-        if (!cfg.isValid) return
-        scope.launch {
-            _state.update { it.copy(loadingTabIds = it.loadingTabIds + tabId) }
-            runCatchingCancellable { api.getTabMessages(cfg, tabId) }
-                .onSuccess { res ->
-                    debugRecorder?.record(
-                        "state",
-                        "refresh_tab_messages_ok",
-                        "Loaded ${res.messages.size} messages for tab $tabId (status=${res.tab.status})",
-                    )
-                    synchronized(socketLock) {
-                        pendingDeltas.clear(tabId = tabId)
-                        _state.update { applyTabMessagesLoaded(it, tabId, res) }
-                    }
-                }
-                .onFailure { err ->
-                    debugRecorder?.record(
-                        "error",
-                        "refresh_tab_messages_failed",
-                        "Failed to load messages for tab $tabId: ${err.message ?: err::class.java.simpleName}",
-                    )
-                    _state.update { it.copy(loadingTabIds = it.loadingTabIds - tabId) }
-                }
-        }
+    fun refreshTabMessages(tabId: String, force: Boolean = false) {
+        tabMessageSync.refresh(tabId, force = force)
     }
 
     suspend fun createTab(request: CreateTabRequest): Result<TabRecord> = createTabMutex.withLock {
@@ -1130,7 +1113,7 @@ class AgentsTermRepository(
             settings.saveLastTabId(tab.id)
             val resolvedCwd = tab.cwd.trim().takeIf { it.isNotEmpty() }
             if (resolvedCwd != null) settings.saveLastCwd(cfg.host, resolvedCwd)
-            _state.update { applyCreatedTab(it, tab, resolvedCwd) }
+            tabMessageSync.markSyncedAndUpdate(tab.id) { applyCreatedTab(it, tab, resolvedCwd) }
             tab
         }
             .onFailure { err ->
@@ -1149,7 +1132,9 @@ class AgentsTermRepository(
             }
             val tab = api.openSignInTab(cfg, tabId)
             settings.saveLastTabId(tab.id)
-            _state.update { applyCreatedTab(it, tab, resolvedCwd = null) }
+            tabMessageSync.markSyncedAndUpdate(tab.id) {
+                applyCreatedTab(it, tab, resolvedCwd = null)
+            }
             tab
         }
             .onFailure { err -> showBanner(err.message ?: "Failed to open the sign-in terminal") }
@@ -1235,6 +1220,7 @@ class AgentsTermRepository(
             var nextSelected: String? = null
             synchronized(socketLock) {
                 pendingDeltas.clear(tabId = tabId)
+                tabMessageSync.onTabDeletedLocked(tabId)
                 _state.update { cur ->
                     applyDeletedTabWithPendingFlush(cur, pendingDeltas, tabId, resp).also {
                         nextSelected = it.selectedTabId
@@ -1270,7 +1256,7 @@ class AgentsTermRepository(
             }
             val resp = api.reviveClosedTab(cfg, tabId)
             settings.saveLastTabId(resp.tab.id)
-            _state.update { applyRevivedTab(it, resp) }
+            tabMessageSync.markSyncedAndUpdate(resp.tab.id) { applyRevivedTab(it, resp) }
             resp.tab
         }
             .onFailure { err ->

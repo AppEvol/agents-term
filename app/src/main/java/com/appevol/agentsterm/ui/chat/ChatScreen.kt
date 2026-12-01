@@ -828,7 +828,9 @@ fun ChatWorkspace(
             }
 
             if (isLoading && messages.isEmpty() && artifacts.isEmpty()) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center).testTag("chat_loading_indicator"),
+                )
             } else if (messages.isEmpty() && artifacts.isEmpty()) {
                 EmptyChatState(
                     tab = tab,
