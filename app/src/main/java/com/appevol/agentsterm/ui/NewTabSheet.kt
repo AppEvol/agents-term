@@ -194,7 +194,7 @@ internal fun NewTabSheetContent(
         mutableStateOf(effectiveAgents.firstOrNull { it.available }?.type ?: "agy")
     }
     var selectedModel by remember { mutableStateOf<String?>(null) }
-    var selectedShellMode by remember { mutableStateOf(SHELL_MODE_COMMAND) }
+    var selectedShellMode by remember { mutableStateOf(SHELL_MODE_PTY) }
     var cwdField by remember {
         mutableStateOf(
             TextFieldValue(
@@ -354,7 +354,7 @@ internal fun NewTabSheetContent(
             }
         }
 
-        // Shell mode selector (opt-in PTY on capable daemons) and capability description
+        // Shell mode selector (PTY default on capable daemons) and capability description
         if (selectedAgent == "shell") {
             val effectiveShellMode = if (ptySupported) selectedShellMode else SHELL_MODE_COMMAND
             val isPtyMode = effectiveShellMode == SHELL_MODE_PTY
@@ -367,16 +367,16 @@ internal fun NewTabSheetContent(
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemedFilterChip(
-                            selected = !isPtyMode,
-                            onClick = { selectedShellMode = SHELL_MODE_COMMAND },
-                            label = { Text(stringResource(R.string.new_tab_shell_mode_command)) },
-                            modifier = Modifier.testTag("new_tab_shell_mode_command"),
-                        )
-                        ThemedFilterChip(
                             selected = isPtyMode,
                             onClick = { selectedShellMode = SHELL_MODE_PTY },
                             label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
                             modifier = Modifier.testTag("new_tab_shell_mode_pty"),
+                        )
+                        ThemedFilterChip(
+                            selected = !isPtyMode,
+                            onClick = { selectedShellMode = SHELL_MODE_COMMAND },
+                            label = { Text(stringResource(R.string.new_tab_shell_mode_command)) },
+                            modifier = Modifier.testTag("new_tab_shell_mode_command"),
                         )
                     }
                 }

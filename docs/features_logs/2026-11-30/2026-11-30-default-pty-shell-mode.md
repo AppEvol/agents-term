@@ -1,0 +1,2 @@
+- **Interactive PTY default for new Shell tabs** ([PR #307](https://github.com/AppEvol/agents-term/pull/307)):
+  - Reordered the New Tab sheet shell mode selector so **Interactive terminal (PTY)** appears first and is selected by default on PTY-capable daemons, with Command mode remaining available as the second option.

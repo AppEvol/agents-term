@@ -299,7 +299,7 @@ class NewTabSheetTest {
     }
 
     @Test
-    fun shellModeDefaultsToCommandAndAllowsPtyOptInOnCapableDaemon() {
+    fun shellModeDefaultsToPtyFirstAndAllowsCommandModeOnCapableDaemon() {
         var createdAgent: String? = null
         var createdShellMode: String? = null
         composeRule.setContent {
@@ -322,28 +322,43 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("agent_option_shell").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("new_tab_shell_mode_command").assertIsDisplayed()
-        composeRule.onNodeWithTag("new_tab_shell_mode_pty").assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("new_tab_shell_description")
-            .assertTextContains("Stdin mode", substring = true)
-
-        // Default selection is Command mode.
-        composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals("shell", createdAgent)
-        assertEquals(SHELL_MODE_COMMAND, createdShellMode)
-
-        // Opting into Interactive terminal (PTY) updates description and passes shellMode="pty".
-        composeRule.onNodeWithTag("new_tab_shell_mode_pty").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        val ptyBounds =
+            composeRule
+                .onNodeWithTag("new_tab_shell_mode_pty")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val commandBounds =
+            composeRule
+                .onNodeWithTag("new_tab_shell_mode_command")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Expected PTY chip before Command chip, got pty=$ptyBounds command=$commandBounds",
+            ptyBounds.top < commandBounds.top ||
+                (ptyBounds.top == commandBounds.top && ptyBounds.left < commandBounds.left),
+        )
         composeRule
             .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Interactive Bash terminal (PTY)", substring = true)
+
+        // Default selection is Interactive terminal (PTY).
         composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("shell", createdAgent)
         assertEquals(SHELL_MODE_PTY, createdShellMode)
+
+        // Switching to Command mode updates description and passes shellMode="command".
+        composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("new_tab_shell_description")
+            .assertTextContains("Stdin mode", substring = true)
+        composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("shell", createdAgent)
+        assertEquals(SHELL_MODE_COMMAND, createdShellMode)
     }
 
     @Test
