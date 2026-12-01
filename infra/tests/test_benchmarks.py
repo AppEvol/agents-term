@@ -308,6 +308,7 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
         default_cmd = android_microbenchmark.build_gradle_command()
         self.assertIn(":microbenchmark:connectedReleaseAndroidTest", default_cmd)
         self.assertIn("-Pagentsterm.disableUtpAdditionalTestOutput=true", default_cmd)
+        self.assertIn("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true", default_cmd)
         self.assertIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR",
             default_cmd,
@@ -324,6 +325,7 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
             extra_gradle_args=("--info",),
         )
         self.assertNotIn("-Pagentsterm.disableUtpAdditionalTestOutput=true", device_cmd)
+        self.assertNotIn("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true", device_cmd)
         self.assertNotIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR",
             device_cmd,
@@ -758,6 +760,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
         default_cmd = android_macrobenchmark.build_gradle_command()
         self.assertIn(":macrobenchmark:connectedBenchmarkAndroidTest", default_cmd)
         self.assertIn("-Pagentsterm.disableUtpAdditionalTestOutput=true", default_cmd)
+        self.assertIn("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true", default_cmd)
         self.assertIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
             default_cmd,
@@ -774,6 +777,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             extra_gradle_args=("--info",),
         )
         self.assertNotIn("-Pagentsterm.disableUtpAdditionalTestOutput=true", device_cmd)
+        self.assertNotIn("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true", device_cmd)
         self.assertFalse(any("suppressErrors" in arg for arg in device_cmd))
         self.assertFalse(any("fullTracing" in arg for arg in device_cmd))
         self.assertEqual(device_cmd[-1], "--info")

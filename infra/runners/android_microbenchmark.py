@@ -108,6 +108,9 @@ def build_gradle_command(
     cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", MICROBENCHMARK_TASK, "--rerun"]
     if disable_utp_additional_test_output:
         cmd.append("-Pagentsterm.disableUtpAdditionalTestOutput=true")
+        # Keep the test APK installed after UTP finishes so Android does not wipe
+        # `/sdcard/Android/media/<test-package>` before post-run `adb pull` runs.
+        cmd.append("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true")
     if suppress_emulator_error:
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR")
     if disable_profiling:
