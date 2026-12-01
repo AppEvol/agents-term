@@ -12,6 +12,10 @@ from typing import List, Optional, Sequence, Tuple
 from infra.ci.benchmarks import find_benchmark_json_files
 from infra.process import acquire_file_lock, stream_command
 from infra.reporters.junit_converter import convert_junit_xml
+from infra.runners.android_benchmark_outputs import (
+    clean_device_benchmark_outputs,
+    pull_benchmark_outputs,
+)
 from infra.runners.android_perfetto import collect_benchmark_traces, resolve_app_trace_dir
 from infra.runners.emulator_diagnostics import (
     EmulatorBaseline,
@@ -97,10 +101,13 @@ def build_gradle_command(
     *,
     suppress_emulator_error: bool = True,
     disable_profiling: bool = True,
+    disable_utp_additional_test_output: bool = True,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for running `:microbenchmark:connectedReleaseAndroidTest`."""
     cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", MICROBENCHMARK_TASK, "--rerun"]
+    if disable_utp_additional_test_output:
+        cmd.append("-Pandroid.enableAdditionalTestOutput=false")
     if suppress_emulator_error:
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR")
     if disable_profiling:
@@ -114,6 +121,7 @@ def run_android_microbenchmark(
     *,
     suppress_emulator_error: bool = True,
     disable_profiling: bool = True,
+    disable_utp_additional_test_output: bool = True,
     trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
 ) -> int:
@@ -122,6 +130,7 @@ def run_android_microbenchmark(
         cmd = build_gradle_command(
             suppress_emulator_error=suppress_emulator_error,
             disable_profiling=disable_profiling,
+            disable_utp_additional_test_output=disable_utp_additional_test_output,
             extra_gradle_args=extra_gradle_args,
         )
         log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
@@ -131,6 +140,8 @@ def run_android_microbenchmark(
         code = 1
         for attempt in (1, 2):
             prepare_device()
+            if disable_utp_additional_test_output:
+                clean_device_benchmark_outputs(MICROBENCHMARK_DEVICE_MEDIA_DIRS)
             baseline = safe_capture_baseline()
             _clean_previous_outputs(repo_root)
             log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,6 +180,35 @@ def run_android_microbenchmark(
                 junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
             )
             break
+        if code == 0 and disable_utp_additional_test_output:
+            pull_result = pull_benchmark_outputs(
+                MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                wait_fn=wait_for_device,
+            )
+            if pull_result.pulled:
+                print(
+                    f"Pulled {len(pull_result.pulled)} Jetpack Microbenchmark output file(s) via adb pull.",
+                )
+            if pull_result.failed:
+                for remote_path, detail in pull_result.failed:
+                    print(
+                        f"ERROR: Failed to pull microbenchmark output {remote_path}: {detail}",
+                        file=sys.stderr,
+                    )
+                capture_failure_diagnostics(
+                    diagnostics_dir=diagnostics_dir,
+                    suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                    label="adb-pull-failure",
+                    reason=f"Failed to pull {len(pull_result.failed)} microbenchmark output file(s) via adb pull",
+                    baseline=baseline,
+                    wait_timeout_seconds=15,
+                    device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                    additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                    gradle_log=log_path,
+                    junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+                )
+                code = 1
         _publish_allure_results(
             repo_root / MICROBENCHMARK_JUNIT_DIR,
             repo_root / MICROBENCHMARK_ALLURE_DIR,
@@ -222,6 +262,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Allow default Jetpack Benchmark profiling instead of passing profiling.mode=None.",
     )
     parser.add_argument(
+        "--use-utp-output-pull",
+        action="store_true",
+        help="Let UTP pull additional test outputs via ddmlib instead of post-run native adb pull.",
+    )
+    parser.add_argument(
         "--trace-dir",
         type=Path,
         default=None,
@@ -232,5 +277,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         extra_gradle_args=extra,
         suppress_emulator_error=not args.no_suppress_emulator,
         disable_profiling=not args.enable_profiling,
+        disable_utp_additional_test_output=not args.use_utp_output_pull,
         trace_dir=args.trace_dir,
     )

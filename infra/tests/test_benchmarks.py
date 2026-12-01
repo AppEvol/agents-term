@@ -7,13 +7,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
 from infra import REPO_ROOT
 from infra.ci import benchmarks
 from infra.reporters import benchmarks_page
-from infra.runners import android_macrobenchmark, android_microbenchmark
+from infra.runners import (
+    android_benchmark_outputs,
+    android_macrobenchmark,
+    android_microbenchmark,
+)
 
 SAMPLE_JETPACK_JSON = {
     "context": {
@@ -302,6 +307,7 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
     def test_build_gradle_command_flags(self) -> None:
         default_cmd = android_microbenchmark.build_gradle_command()
         self.assertIn(":microbenchmark:connectedReleaseAndroidTest", default_cmd)
+        self.assertIn("-Pandroid.enableAdditionalTestOutput=false", default_cmd)
         self.assertIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR",
             default_cmd,
@@ -314,8 +320,10 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
         device_cmd = android_microbenchmark.build_gradle_command(
             suppress_emulator_error=False,
             disable_profiling=False,
+            disable_utp_additional_test_output=False,
             extra_gradle_args=("--info",),
         )
+        self.assertNotIn("-Pandroid.enableAdditionalTestOutput=false", device_cmd)
         self.assertNotIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR",
             device_cmd,
@@ -337,13 +345,19 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 self.assertTrue(log_path.parent.is_dir())
                 if calls["count"] == 1:
                     return 1, "E/Device: Error during Sync: Writing local file failed!"
-                out_dir = root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "release"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / "microbenchmark-benchmarkData.json").write_text(
-                    json.dumps(SAMPLE_JETPACK_JSON),
-                    encoding="utf-8",
-                )
                 return 0, "ok\n"
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                json_path = destination_dir / "microbenchmark-benchmarkData.json"
+                json_path.write_text(json.dumps(SAMPLE_JETPACK_JSON), encoding="utf-8")
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_path,), failed=())
 
             def fake_capture(**kwargs: object) -> None:
                 wait_fn = kwargs.get("wait_fn")
@@ -351,17 +365,28 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                     wait_fn()
 
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(
                 android_microbenchmark, "capture_failure_diagnostics", side_effect=fake_capture
             )
             patch_wait = mock.patch.object(android_microbenchmark, "wait_for_device")
             patch_stream = mock.patch.object(android_microbenchmark, "stream_command", side_effect=flaky_stream)
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_wait as wait_mock, patch_stream:
+            patch_pull = mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+            with ExitStack() as stack:
+                stack.enter_context(patch_prep)
+                clean_mock = stack.enter_context(patch_clean)
+                stack.enter_context(patch_base)
+                diag_mock = stack.enter_context(patch_diag)
+                wait_mock = stack.enter_context(patch_wait)
+                stack.enter_context(patch_stream)
+                pull_mock = stack.enter_context(patch_pull)
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
             self.assertEqual(calls["count"], 2)
+            self.assertEqual(clean_mock.call_count, 2)
+            pull_mock.assert_called_once()
             wait_mock.assert_called_once()
             diag_mock.assert_called_once()
             self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-transient-adb-drop")
@@ -370,18 +395,28 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
             patch_wait = mock.patch.object(android_microbenchmark, "wait_for_device")
+            patch_pull = mock.patch.object(android_microbenchmark, "pull_benchmark_outputs")
             patch_stream = mock.patch.object(
                 android_microbenchmark, "stream_command", return_value=(1, "AssertionError: boom")
             )
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_wait as wait_mock, patch_stream as stream_mock:
+            with ExitStack() as stack:
+                stack.enter_context(patch_prep)
+                stack.enter_context(patch_clean)
+                stack.enter_context(patch_base)
+                diag_mock = stack.enter_context(patch_diag)
+                wait_mock = stack.enter_context(patch_wait)
+                pull_mock = stack.enter_context(patch_pull)
+                stream_mock = stack.enter_context(patch_stream)
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
 
             self.assertEqual(rc, 1)
             self.assertEqual(stream_mock.call_count, 1)
             wait_mock.assert_not_called()
+            pull_mock.assert_not_called()
             diag_mock.assert_called_once()
             self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-failure")
 
@@ -396,34 +431,72 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 junit_dir = root / android_microbenchmark.MICROBENCHMARK_JUNIT_DIR / "release"
                 junit_dir.mkdir(parents=True, exist_ok=True)
                 (junit_dir / "TEST-MarkdownMicrobenchmark.xml").write_text(SAMPLE_JUNIT_XML, encoding="utf-8")
-                out_dir = root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "release"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / "microbenchmark-benchmarkData.json").write_text(
-                    json.dumps(SAMPLE_JETPACK_JSON),
-                    encoding="utf-8",
-                )
                 return 0, "ok\n"
 
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                json_path = destination_dir / "microbenchmark-benchmarkData.json"
+                json_path.write_text(json.dumps(SAMPLE_JETPACK_JSON), encoding="utf-8")
+                trace_path = destination_dir / "MarkdownMicrobenchmark_parse.perfetto-trace"
+                trace_path.write_bytes(b"trace")
+                return android_benchmark_outputs.BenchmarkOutputPullResult(
+                    pulled=(json_path, trace_path),
+                    failed=(),
+                )
+
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_microbenchmark, "stream_command", side_effect=fake_stream)
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
+            patch_pull = mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+            with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
             diag_mock.assert_not_called()
             allure_files = list((root / android_microbenchmark.MICROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
             self.assertEqual(len(allure_files), 1)
+            trace_files = list((root / android_microbenchmark.DEFAULT_APP_TRACE_DIR).glob("*.perfetto-trace"))
+            self.assertEqual(len(trace_files), 1)
+
+    def test_run_android_microbenchmark_fails_if_adb_pull_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failed_result = android_benchmark_outputs.BenchmarkOutputPullResult(
+                pulled=(),
+                failed=(("/sdcard/Android/media/pkg/trace.perfetto-trace", "exit=1, bytes=-1: offline"),),
+            )
+            patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs")
+            patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
+            patch_stream = mock.patch.object(android_microbenchmark, "stream_command", return_value=(0, "ok\n"))
+            patch_pull = mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", return_value=failed_result)
+            with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
+                rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
+
+            self.assertEqual(rc, 1)
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "adb-pull-failure")
 
     def test_run_android_microbenchmark_fails_if_no_json_produced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            empty_result = android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(), failed=())
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_microbenchmark, "stream_command", return_value=(0, "ok\n"))
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
+            patch_pull = mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", return_value=empty_result)
+            with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
@@ -684,6 +757,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
     def test_build_gradle_command_flags(self) -> None:
         default_cmd = android_macrobenchmark.build_gradle_command()
         self.assertIn(":macrobenchmark:connectedBenchmarkAndroidTest", default_cmd)
+        self.assertIn("-Pandroid.enableAdditionalTestOutput=false", default_cmd)
         self.assertIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
             default_cmd,
@@ -696,8 +770,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
         device_cmd = android_macrobenchmark.build_gradle_command(
             suppress_errors="",
             enable_full_tracing=False,
+            disable_utp_additional_test_output=False,
             extra_gradle_args=("--info",),
         )
+        self.assertNotIn("-Pandroid.enableAdditionalTestOutput=false", device_cmd)
         self.assertFalse(any("suppressErrors" in arg for arg in device_cmd))
         self.assertFalse(any("fullTracing" in arg for arg in device_cmd))
         self.assertEqual(device_cmd[-1], "--info")
@@ -713,13 +789,19 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 self.assertTrue(log_path.parent.is_dir())
                 if calls["count"] == 1:
                     return 1, "AdbCommandRejectedException: device offline"
-                out_dir = root / android_macrobenchmark.MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / "macrobenchmark-benchmarkData.json").write_text(
-                    json.dumps(SAMPLE_MACRO_JSON),
-                    encoding="utf-8",
-                )
                 return 0, "ok\n"
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                json_path = destination_dir / "macrobenchmark-benchmarkData.json"
+                json_path.write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_path,), failed=())
 
             def fake_capture(**kwargs: object) -> None:
                 wait_fn = kwargs.get("wait_fn")
@@ -727,17 +809,28 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                     wait_fn()
 
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(
                 android_macrobenchmark, "capture_failure_diagnostics", side_effect=fake_capture
             )
             patch_wait = mock.patch.object(android_macrobenchmark, "wait_for_device")
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=flaky_stream)
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_wait as wait_mock, patch_stream:
+            patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+            with ExitStack() as stack:
+                stack.enter_context(patch_prep)
+                clean_mock = stack.enter_context(patch_clean)
+                stack.enter_context(patch_base)
+                diag_mock = stack.enter_context(patch_diag)
+                wait_mock = stack.enter_context(patch_wait)
+                stack.enter_context(patch_stream)
+                pull_mock = stack.enter_context(patch_pull)
                 rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
             self.assertEqual(calls["count"], 2)
+            self.assertEqual(clean_mock.call_count, 2)
+            pull_mock.assert_called_once()
             wait_mock.assert_called_once()
             diag_mock.assert_called_once()
             self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-transient-adb-drop")
@@ -752,20 +845,32 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 junit_dir = root / android_macrobenchmark.MACROBENCHMARK_JUNIT_DIR / "benchmark"
                 junit_dir.mkdir(parents=True, exist_ok=True)
                 (junit_dir / "TEST-ChatScrollMacrobenchmark.xml").write_text(SAMPLE_MACRO_JUNIT_XML, encoding="utf-8")
-                out_dir = root / android_macrobenchmark.MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                (out_dir / "macrobenchmark-benchmarkData.json").write_text(
-                    json.dumps(SAMPLE_MACRO_JSON),
-                    encoding="utf-8",
-                )
-                (out_dir / "ChatScrollMacrobenchmark_heavyChatScroll_iter000.perfetto-trace").write_bytes(b"trace")
                 return 0, "ok\n"
 
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                json_path = destination_dir / "macrobenchmark-benchmarkData.json"
+                json_path.write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
+                trace_path = destination_dir / "ChatScrollMacrobenchmark_heavyChatScroll_iter000.perfetto-trace"
+                trace_path.write_bytes(b"trace")
+                return android_benchmark_outputs.BenchmarkOutputPullResult(
+                    pulled=(json_path, trace_path),
+                    failed=(),
+                )
+
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
+            patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+            with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
                 rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
@@ -775,14 +880,37 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             trace_files = list((root / android_macrobenchmark.DEFAULT_APP_TRACE_DIR).glob("*.perfetto-trace"))
             self.assertEqual(len(trace_files), 1)
 
-    def test_run_android_macrobenchmark_fails_if_no_json_produced(self) -> None:
+    def test_run_android_macrobenchmark_fails_if_adb_pull_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            failed_result = android_benchmark_outputs.BenchmarkOutputPullResult(
+                pulled=(),
+                failed=(("/sdcard/Android/media/pkg/profile-baseline-prof.txt", "exit=1, bytes=-1: offline"),),
+            )
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs")
             patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
             patch_diag = mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", return_value=(0, "ok\n"))
-            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
+            patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", return_value=failed_result)
+            with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
+                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+
+            self.assertEqual(rc, 1)
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "adb-pull-failure")
+
+    def test_run_android_macrobenchmark_fails_if_no_json_produced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            empty_result = android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(), failed=())
+            patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_clean = mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs")
+            patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
+            patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", return_value=(0, "ok\n"))
+            patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", return_value=empty_result)
+            with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
                 rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
@@ -816,3 +944,146 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             self.assertTrue(
                 (out_dir / "baseline-profile" / "BaselineProfileGenerator_generate-baseline-prof.txt").is_file()
             )
+
+
+class AndroidBenchmarkOutputsTests(unittest.TestCase):
+    def test_list_device_benchmark_outputs_filters_prioritizes_and_retries(self) -> None:
+        listing = "\n".join(
+            [
+                "/sdcard/Android/media/pkg/trace_config.pb",
+                "/sdcard/Android/media/pkg/Microbenchmark",
+                "/sdcard/Android/media/pkg/Test_parse.perfetto-trace\r",
+                "/sdcard/Android/media/pkg/BaselineProfileGenerator-baseline-prof-2026-12-01.txt",
+                "/sdcard/Android/media/pkg/BaselineProfileGenerator-baseline-prof.txt",
+                "/sdcard/Android/media/pkg/pkg-benchmarkData.json",
+                "/sdcard/Android/media/pkg/pkg-benchmarkData.json",
+            ]
+        )
+        calls = {"count": 0}
+        wait_calls = {"count": 0}
+
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls["count"] += 1
+            self.assertEqual(cmd[:2], ["adb", "shell"])
+            self.assertEqual(len(cmd), 3)
+            if calls["count"] == 1:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="adb: device offline")
+            return subprocess.CompletedProcess(cmd, 0, stdout=listing, stderr="")
+
+        def fake_wait() -> None:
+            wait_calls["count"] += 1
+
+        with mock.patch.object(android_benchmark_outputs.subprocess, "run", side_effect=fake_run):
+            paths, error = android_benchmark_outputs.list_device_benchmark_outputs(
+                ["/sdcard/Android/media/pkg/"],
+                wait_fn=fake_wait,
+            )
+
+        self.assertIsNone(error)
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(wait_calls["count"], 1)
+        self.assertEqual(
+            paths,
+            [
+                "/sdcard/Android/media/pkg/pkg-benchmarkData.json",
+                "/sdcard/Android/media/pkg/BaselineProfileGenerator-baseline-prof.txt",
+                "/sdcard/Android/media/pkg/Test_parse.perfetto-trace",
+            ],
+        )
+
+    def test_pull_benchmark_outputs_retries_single_file_after_transient_drop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "out"
+            pull_attempts: dict[str, int] = {}
+            wait_calls = {"count": 0}
+
+            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["adb", "shell"]:
+                    stdout = (
+                        "/sdcard/Android/media/pkg/a.perfetto-trace\n/sdcard/Android/media/pkg/pkg-benchmarkData.json\n"
+                    )
+                    return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+                self.assertEqual(cmd[:2], ["adb", "pull"])
+                remote = cmd[2]
+                local = Path(cmd[3])
+                pull_attempts[remote] = pull_attempts.get(remote, 0) + 1
+                if remote.endswith(".perfetto-trace") and pull_attempts[remote] == 1:
+                    local.write_bytes(b"partial")
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="adb: error: device offline")
+                local.write_bytes(b"complete-payload")
+                return subprocess.CompletedProcess(cmd, 0, stdout="1 file pulled", stderr="")
+
+            def fake_wait() -> None:
+                wait_calls["count"] += 1
+
+            with mock.patch.object(android_benchmark_outputs.subprocess, "run", side_effect=fake_run):
+                result = android_benchmark_outputs.pull_benchmark_outputs(
+                    ["/sdcard/Android/media/pkg"],
+                    dest,
+                    wait_fn=fake_wait,
+                )
+
+            self.assertEqual(result.failed, ())
+            self.assertEqual(
+                [p.name for p in result.pulled],
+                ["pkg-benchmarkData.json", "a.perfetto-trace"],
+            )
+            self.assertEqual(pull_attempts["/sdcard/Android/media/pkg/pkg-benchmarkData.json"], 1)
+            self.assertEqual(pull_attempts["/sdcard/Android/media/pkg/a.perfetto-trace"], 2)
+            self.assertEqual(wait_calls["count"], 1)
+            self.assertEqual((dest / "a.perfetto-trace").read_bytes(), b"complete-payload")
+
+    def test_pull_benchmark_outputs_reports_exhausted_file_failure_and_cleans_partial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "out"
+            wait_calls = {"count": 0}
+
+            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["adb", "shell"]:
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        stdout="/sdcard/Android/media/pkg/pkg-benchmarkData.json\n"
+                        "/sdcard/Android/media/pkg/bad.perfetto-trace\n",
+                        stderr="",
+                    )
+                remote = cmd[2]
+                local = Path(cmd[3])
+                if remote.endswith(".json"):
+                    local.write_text("{}", encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+                local.write_bytes(b"partial")
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="protocol fault")
+
+            def fake_wait() -> None:
+                wait_calls["count"] += 1
+
+            with mock.patch.object(android_benchmark_outputs.subprocess, "run", side_effect=fake_run):
+                result = android_benchmark_outputs.pull_benchmark_outputs(
+                    ["/sdcard/Android/media/pkg"],
+                    dest,
+                    wait_fn=fake_wait,
+                    max_attempts=3,
+                )
+
+            self.assertEqual([p.name for p in result.pulled], ["pkg-benchmarkData.json"])
+            self.assertEqual(len(result.failed), 1)
+            self.assertEqual(result.failed[0][0], "/sdcard/Android/media/pkg/bad.perfetto-trace")
+            self.assertIn("protocol fault", result.failed[0][1])
+            self.assertEqual(wait_calls["count"], 2)
+            self.assertFalse((dest / "bad.perfetto-trace").exists())
+
+    def test_clean_device_benchmark_outputs_uses_single_shell_arg_and_handles_timeout(self) -> None:
+        seen_cmds: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            seen_cmds.append(cmd)
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+
+        with mock.patch.object(android_benchmark_outputs.subprocess, "run", side_effect=fake_run):
+            android_benchmark_outputs.clean_device_benchmark_outputs(["/sdcard/Android/media/pkg"])
+
+        self.assertEqual(len(seen_cmds), 1)
+        self.assertEqual(seen_cmds[0][:2], ["adb", "shell"])
+        self.assertEqual(len(seen_cmds[0]), 3)
+        self.assertIn("/sdcard/Android/media/pkg", seen_cmds[0][2])
