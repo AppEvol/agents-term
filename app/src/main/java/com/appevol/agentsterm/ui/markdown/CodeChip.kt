@@ -17,6 +17,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 
 /*
  * Inline code is drawn as a rounded "chip" behind the text, following the approach of Saket
@@ -45,37 +47,38 @@ private const val CODE_DESCENT = 0.3f
  * Ranges come from the layout's own text, so a layout that is one frame behind the latest streamed
  * text can never be indexed out of bounds.
  */
-internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): List<CodeChip> {
-    val text = layout.layoutInput.text
-    val chips = mutableListOf<CodeChip>()
-    for (range in text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length)) {
-        if (range.end <= range.start) continue
-        val firstLine = layout.getLineForOffset(range.start)
-        val lastLine = layout.getLineForOffset(range.end - 1)
-        for (line in firstLine..lastLine) {
-            val from = maxOf(range.start, layout.getLineStart(line))
-            val to = minOf(range.end, layout.getLineEnd(line, visibleEnd = true))
-            if (to <= from) continue
-            val first = layout.getBoundingBox(from)
-            val last = layout.getBoundingBox(to - 1)
-            val baseline = layout.getLineBaseline(line)
-            chips.add(
-                CodeChip(
-                    rect =
-                        Rect(
-                            left = minOf(first.left, last.left),
-                            top = baseline - codeFontSizePx * CODE_ASCENT,
-                            right = maxOf(first.right, last.right),
-                            bottom = baseline + codeFontSizePx * CODE_DESCENT,
-                        ),
-                    openStart = from > range.start,
-                    openEnd = to < range.end,
-                ),
-            )
+internal fun inlineCodeChips(layout: TextLayoutResult, codeFontSizePx: Float): List<CodeChip> =
+    appTrace(AppTrace.MARKDOWN_CODE_CHIPS) {
+        val text = layout.layoutInput.text
+        val chips = mutableListOf<CodeChip>()
+        for (range in text.getStringAnnotations(INLINE_CODE_TAG, 0, text.length)) {
+            if (range.end <= range.start) continue
+            val firstLine = layout.getLineForOffset(range.start)
+            val lastLine = layout.getLineForOffset(range.end - 1)
+            for (line in firstLine..lastLine) {
+                val from = maxOf(range.start, layout.getLineStart(line))
+                val to = minOf(range.end, layout.getLineEnd(line, visibleEnd = true))
+                if (to <= from) continue
+                val first = layout.getBoundingBox(from)
+                val last = layout.getBoundingBox(to - 1)
+                val baseline = layout.getLineBaseline(line)
+                chips.add(
+                    CodeChip(
+                        rect =
+                            Rect(
+                                left = minOf(first.left, last.left),
+                                top = baseline - codeFontSizePx * CODE_ASCENT,
+                                right = maxOf(first.right, last.right),
+                                bottom = baseline + codeFontSizePx * CODE_DESCENT,
+                            ),
+                        openStart = from > range.start,
+                        openEnd = to < range.end,
+                    ),
+                )
+            }
         }
+        chips
     }
-    return chips
-}
 
 private class CodeChipCache {
     var lastLayout: TextLayoutResult? = null

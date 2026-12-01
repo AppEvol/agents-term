@@ -16,6 +16,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import java.net.URLDecoder
 import java.util.LinkedHashMap
 
@@ -340,13 +342,14 @@ internal fun buildInlineText(
 internal fun buildInlineTextWithMeta(
     content: List<MdInline>,
     style: InlineTextStyle,
-): BuiltInlineText {
-    var hasCode = false
-    val text = buildAnnotatedString {
-        hasCode = appendInlines(content, style)
+): BuiltInlineText =
+    appTrace(AppTrace.MARKDOWN_INLINE_BUILD) {
+        var hasCode = false
+        val text = buildAnnotatedString {
+            hasCode = appendInlines(content, style)
+        }
+        BuiltInlineText(text = text, hasCode = hasCode)
     }
-    return BuiltInlineText(text = text, hasCode = hasCode)
-}
 
 /** What the user should get when copying [text]: the message without padding and break hints. */
 internal fun withoutLayoutOnlyChars(text: String): String =

@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.DrawerValue
@@ -149,6 +150,25 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onOpenAppSettings = { viewModel.openAppSettings() },
             )
         }
+
+    val isFirstContentReady =
+        when (route) {
+            is AppRoute.Connect,
+            is AppRoute.Settings -> true
+
+            AppRoute.Workspace -> {
+                val active = state.activeTab
+                when {
+                    active != null -> active.id !in state.loadingTabIds
+                    state.connectionState == ConnectionState.CONNECTED -> true
+                    state.connectionState == ConnectionState.ERROR ||
+                        state.connectionState == ConnectionState.AUTH_ERROR -> true
+
+                    else -> false
+                }
+            }
+        }
+    ReportDrawnWhen { isFirstContentReady }
 
     when (val currentRoute = route) {
         is AppRoute.Settings -> {

@@ -1,5 +1,8 @@
 package com.appevol.agentsterm.ui.markdown
 
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
+
 /**
  * Incrementally parses streaming chat Markdown using parser-provided
  * [org.commonmark.node.SourceSpan] boundaries so earlier completed top-level blocks are parsed once
@@ -70,10 +73,12 @@ class StreamingMarkdownState {
             wasStreaming = isStreaming
             return emptyList()
         }
-        return if (isStreaming) {
-            updateStreaming(markdown)
-        } else {
-            updateStatic(markdown)
+        return appTrace(AppTrace.STREAMING_MARKDOWN_UPDATE) {
+            if (isStreaming) {
+                updateStreaming(markdown)
+            } else {
+                updateStatic(markdown)
+            }
         }
     }
 
@@ -101,7 +106,10 @@ class StreamingMarkdownState {
         }
         val fence = activeOpenFence
         if (fence != null) {
-            val fastBlock = fence.tryAppend(markdown)
+            val fastBlock =
+                appTrace(AppTrace.STREAMING_MARKDOWN_OPEN_FENCE) {
+                    fence.tryAppend(markdown)
+                }
             if (fastBlock != null) {
                 openFenceFastPathHits++
                 cachedBlocks = combineBlocks(frozenBlocks, listOf(fastBlock))

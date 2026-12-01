@@ -1,4 +1,4 @@
-"""Run Jetpack Macrobenchmark instrumentation tests and emit Allure + JSON outputs."""
+"""Run Jetpack Macrobenchmark instrumentation tests and emit Allure, JSON, and Perfetto trace outputs."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from infra.runners.android_microbenchmark import (
     prepare_device,
     wait_for_device,
 )
+from infra.runners.android_perfetto import collect_benchmark_traces, resolve_app_trace_dir
 from infra.runners.emulator_diagnostics import (
     EmulatorBaseline,
     capture_failure_diagnostics,
@@ -32,6 +33,8 @@ MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR = MACROBENCHMARK_BUILD / "outputs/connected
 MACROBENCHMARK_ALLURE_DIR = Path("allure-results/android-macrobenchmark")
 MACROBENCHMARK_DIAGNOSTICS_SUITE = "android-macrobenchmark"
 MACROBENCHMARK_DEVICE_MEDIA_DIRS: Tuple[str, ...] = ("/sdcard/Android/media/com.appevol.agentsterm.macrobenchmark",)
+APP_TRACE_DIR_ENV = "APP_TRACE_DIR"
+DEFAULT_APP_TRACE_DIR = Path("app-traces/macrobenchmark")
 DEFAULT_SUPPRESSED_ERRORS = "EMULATOR,LOW-BATTERY"
 
 
@@ -68,12 +71,15 @@ def _publish_allure_results(junit_dir: Path, allure_dir: Path) -> int:
 def build_gradle_command(
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
+    enable_full_tracing: bool = True,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for running `:macrobenchmark:connectedBenchmarkAndroidTest`."""
     cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", MACROBENCHMARK_TASK, "--rerun"]
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
+    if enable_full_tracing:
+        cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.fullTracing.enable=true")
     cmd.extend(extra_gradle_args)
     return cmd
 
@@ -82,12 +88,15 @@ def run_android_macrobenchmark(
     extra_gradle_args: Sequence[str] = (),
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
+    enable_full_tracing: bool = True,
+    trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
 ) -> int:
-    """Acquire the VM-wide emulator lock, run macrobenchmarks, emit Allure XML, and verify JSON output."""
+    """Acquire the VM-wide emulator lock, run macrobenchmarks, collect Perfetto traces, and verify JSON output."""
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
         cmd = build_gradle_command(
             suppress_errors=suppress_errors,
+            enable_full_tracing=enable_full_tracing,
             extra_gradle_args=extra_gradle_args,
         )
         log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/gradle.log"
@@ -139,6 +148,17 @@ def run_android_macrobenchmark(
             repo_root / MACROBENCHMARK_JUNIT_DIR,
             repo_root / MACROBENCHMARK_ALLURE_DIR,
         )
+        resolved_trace_dir = (
+            trace_dir
+            if trace_dir is not None
+            else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
+        )
+        traces = collect_benchmark_traces(
+            repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+            resolved_trace_dir,
+        )
+        if traces:
+            print(f"Collected {len(traces)} Jetpack Macrobenchmark Perfetto trace(s) into {resolved_trace_dir}.")
         if code != 0:
             return code
         json_files = find_benchmark_json_files(repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR)
@@ -176,9 +196,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=DEFAULT_SUPPRESSED_ERRORS,
         help="Comma-separated Jetpack Benchmark suppressErrors tokens (default: EMULATOR,LOW-BATTERY).",
     )
+    parser.add_argument(
+        "--no-full-tracing",
+        action="store_true",
+        help="Disable androidx.benchmark.fullTracing.enable (Compose / Perfetto SDK tracing).",
+    )
+    parser.add_argument(
+        "--trace-dir",
+        type=Path,
+        default=None,
+        help="Directory where collected Macrobenchmark Perfetto traces are copied.",
+    )
     args, extra = parser.parse_known_args(list(argv) if argv is not None else None)
     suppress_errors = "" if args.no_suppress_emulator else args.suppress_errors
     return run_android_macrobenchmark(
         extra_gradle_args=extra,
         suppress_errors=suppress_errors,
+        enable_full_tracing=not args.no_full_tracing,
+        trace_dir=args.trace_dir,
     )

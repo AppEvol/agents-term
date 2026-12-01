@@ -14,6 +14,8 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -200,7 +202,9 @@ internal class AsyncMarkdownSession(
                     if (request.revision < latestRevision.get()) {
                         null
                     } else {
-                        state.update(request.markdown, request.isStreaming)
+                        appTrace(AppTrace.ASYNC_MARKDOWN_BG_PARSE) {
+                            state.update(request.markdown, request.isStreaming)
+                        }
                     }
                 } ?: continue
             if (request.revision >= committedRevision) {
@@ -307,24 +311,26 @@ internal class ChatMarkdownCache(
      * overflows onto [parseDispatcher] instead of stalling a tab switch on the UI thread.
      */
     fun prepareFrame(messages: List<ChatMessage>) {
-        var remainingBudget = syncThresholdChars.coerceAtLeast(0)
-        for (msgIndex in messages.lastIndex downTo 0) {
-            val message = messages[msgIndex]
-            if (message.role == "user") continue
-            val isStreaming = message.status == "streaming"
-            val displayBlocks = displayBlocksFor(message)
-            for (blockIndex in displayBlocks.lastIndex downTo 0) {
-                val block =
-                    displayBlocks[blockIndex] as? AssistantDisplayBlock.TextBlock ?: continue
-                val key = "${message.id}:text:$blockIndex"
-                val session = sessionFor(key)
-                session.requestBlocks(
-                    markdown = block.text,
-                    isStreaming = isStreaming && blockIndex == displayBlocks.lastIndex,
-                    maxSyncChars = remainingBudget,
-                )
-                remainingBudget = (remainingBudget - session.lastSyncWorkChars).coerceAtLeast(0)
-                pendingLaunches.add(session)
+        appTrace(AppTrace.CHAT_MARKDOWN_PREPARE_FRAME) {
+            var remainingBudget = syncThresholdChars.coerceAtLeast(0)
+            for (msgIndex in messages.lastIndex downTo 0) {
+                val message = messages[msgIndex]
+                if (message.role == "user") continue
+                val isStreaming = message.status == "streaming"
+                val displayBlocks = displayBlocksFor(message)
+                for (blockIndex in displayBlocks.lastIndex downTo 0) {
+                    val block =
+                        displayBlocks[blockIndex] as? AssistantDisplayBlock.TextBlock ?: continue
+                    val key = "${message.id}:text:$blockIndex"
+                    val session = sessionFor(key)
+                    session.requestBlocks(
+                        markdown = block.text,
+                        isStreaming = isStreaming && blockIndex == displayBlocks.lastIndex,
+                        maxSyncChars = remainingBudget,
+                    )
+                    remainingBudget = (remainingBudget - session.lastSyncWorkChars).coerceAtLeast(0)
+                    pendingLaunches.add(session)
+                }
             }
         }
     }

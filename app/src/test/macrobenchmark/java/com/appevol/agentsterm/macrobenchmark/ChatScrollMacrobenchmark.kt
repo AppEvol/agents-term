@@ -2,9 +2,11 @@ package com.appevol.agentsterm.macrobenchmark
 
 import android.content.Intent
 import androidx.benchmark.macro.CompilationMode
+import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.StartupMode
+import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
@@ -21,6 +23,7 @@ internal const val UI_WAIT_TIMEOUT_MS = 15_000L
 internal const val FLING_SETTLE_TIMEOUT_MS = 1_500L
 private const val GESTURE_MARGIN_DIVISOR = 5
 
+@OptIn(ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
 class ChatScrollMacrobenchmark {
     @get:Rule val benchmarkRule = MacrobenchmarkRule()
@@ -29,7 +32,25 @@ class ChatScrollMacrobenchmark {
     fun heavyChatScroll() =
         benchmarkRule.measureRepeated(
             packageName = TARGET_PACKAGE_NAME,
-            metrics = listOf(FrameTimingMetric()),
+            metrics =
+                listOf(
+                    FrameTimingMetric(),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownInline.build",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownInlineBuild",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "Markdown.inlineCodeChips",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownCodeChips",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownTable.measure",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownTableMeasure",
+                    ),
+                ),
             compilationMode = CompilationMode.None(),
             iterations = 3,
             startupMode = StartupMode.WARM,
@@ -64,7 +85,25 @@ class ChatScrollMacrobenchmark {
     fun tabSwitchingAndScroll() =
         benchmarkRule.measureRepeated(
             packageName = TARGET_PACKAGE_NAME,
-            metrics = listOf(FrameTimingMetric()),
+            metrics =
+                listOf(
+                    FrameTimingMetric(),
+                    TraceSectionMetric(
+                        sectionName = "ChatMarkdownCache.prepareFrame",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "chatMarkdownPrepareFrame",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownParser.parseDocument",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownParseDocument",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownInline.build",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownInlineBuild",
+                    ),
+                ),
             compilationMode = CompilationMode.None(),
             iterations = 3,
             startupMode = StartupMode.WARM,

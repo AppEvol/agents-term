@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.ui.markdown
 
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import org.commonmark.ext.autolink.AutolinkExtension
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
@@ -116,33 +118,35 @@ object MarkdownParser {
                 trailingOpenFence = null,
             )
         }
-        val normalized = normalizeBullets(markdown)
-        val document = parser.parse(normalized)
-        val state = ConversionState()
-        val topLevel = mutableListOf<TopLevelBlock>()
-        var lastAstNode: Node? = null
+        return appTrace(AppTrace.MARKDOWN_PARSE_DOCUMENT) {
+            val normalized = normalizeBullets(markdown)
+            val document = parser.parse(normalized)
+            val state = ConversionState()
+            val topLevel = mutableListOf<TopLevelBlock>()
+            var lastAstNode: Node? = null
 
-        for (child in document.children()) {
-            lastAstNode = child
-            val converted = block(child, state) ?: continue
-            topLevel.add(
-                TopLevelBlock(
-                    block = converted,
-                    startOffset = blockLineStartOffset(normalized, child),
-                ),
-            )
-        }
-
-        val openFence =
-            (lastAstNode as? FencedCodeBlock)?.let { fence ->
-                extractOpenFenceInfo(normalized, fence)
+            for (child in document.children()) {
+                lastAstNode = child
+                val converted = block(child, state) ?: continue
+                topLevel.add(
+                    TopLevelBlock(
+                        block = converted,
+                        startOffset = blockLineStartOffset(normalized, child),
+                    ),
+                )
             }
 
-        return ParsedDocument(
-            blocks = topLevel,
-            hasLinkReferenceDefinition = state.hasLinkReferenceDefinition,
-            trailingOpenFence = openFence,
-        )
+            val openFence =
+                (lastAstNode as? FencedCodeBlock)?.let { fence ->
+                    extractOpenFenceInfo(normalized, fence)
+                }
+
+            ParsedDocument(
+                blocks = topLevel,
+                hasLinkReferenceDefinition = state.hasLinkReferenceDefinition,
+                trailingOpenFence = openFence,
+            )
+        }
     }
 
     private class ConversionState {
