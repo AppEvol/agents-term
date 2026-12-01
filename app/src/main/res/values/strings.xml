@@ -312,6 +312,16 @@
     <string name="pty_action_restart">Restart</string>
     <string name="pty_action_paste">Paste</string>
     <string name="pty_action_copy_screen">Copy screen</string>
+    <string name="pty_action_copy_selection">Copy selection</string>
+    <string name="pty_selection_copied">Copied</string>
+    <string name="pty_selection_selected">Selected</string>
+    <string name="pty_selection_line">Line</string>
+    <string name="pty_selection_all">All</string>
+    <string name="pty_selection_copy">Copy</string>
+    <string name="pty_selection_clear">Clear selection</string>
+    <string name="pty_copied_selection">Copied selection</string>
+    <string name="pty_copied_screen">Copied terminal screen</string>
+    <string name="pty_link_open_failed">Could not open link</string>
     <string name="pty_action_zoom_in">Increase terminal font size</string>
     <string name="pty_action_zoom_out">Decrease terminal font size</string>
     <string name="pty_action_keyboard">Toggle keyboard</string>

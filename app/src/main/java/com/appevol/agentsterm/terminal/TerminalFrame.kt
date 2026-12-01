@@ -10,6 +10,7 @@ data class TerminalCell(
     val bgArgb: Int,
     val styleFlags: Int,
     val wide: Int,
+    val hasHyperlink: Boolean = false,
 ) {
     val isBold: Boolean
         get() = (styleFlags and GhosttyStyleFlags.BOLD) != 0
@@ -36,6 +37,8 @@ data class TerminalCell(
 @Immutable
 data class TerminalRow(
     val cells: List<TerminalCell>,
+    val isWrapped: Boolean = false,
+    val isWrapContinuation: Boolean = false,
 ) {
     /**
      * Plain-text rendering of this row (trailing spaces trimmed), useful for
@@ -90,6 +93,21 @@ data class TerminalScrollbar(
 }
 
 @Immutable
+data class TerminalCellPoint(
+    val col: Int,
+    val row: Int,
+)
+
+@Immutable
+data class TerminalSelection(
+    val startHandle: TerminalCellPoint?,
+    val endHandle: TerminalCellPoint?,
+    val rowBounds: List<IntRange?>,
+) {
+    fun boundsForRow(row: Int): IntRange? = rowBounds.getOrNull(row)
+}
+
+@Immutable
 data class TerminalFrame(
     val cols: Int,
     val rows: Int,
@@ -103,6 +121,7 @@ data class TerminalFrame(
     val scrollbar: TerminalScrollbar,
     val grid: List<TerminalRow>,
     val revision: Long,
+    val selection: TerminalSelection? = null,
 ) {
     /**
      * Plain text of the visible viewport rows joined by newlines (trailing blank lines trimmed).

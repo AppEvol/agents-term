@@ -756,6 +756,9 @@ class PtyTabSession(
                 if (closed) return
                 val updatedFrame =
                     if (snapToBottom && engine != null) {
+                        if (_uiState.value.frame?.selection != null) {
+                            engine?.clearSelection()
+                        }
                         engine?.scrollViewportBottom()
                         engine?.captureFrame(forceFull = false)
                     } else {
@@ -863,6 +866,64 @@ class PtyTabSession(
             publishFrame(frame)
         }
     }
+
+    private inline fun mutateSelection(action: (GhosttyTerminalEngine) -> Boolean): Boolean {
+        val (ok, frame) =
+            synchronized(stateLock) {
+                if (closed) return false
+                val eng = engine ?: return false
+                val changed = action(eng)
+                changed to if (changed) eng.captureFrame(forceFull = false) else null
+            }
+        if (frame != null) publishFrame(frame)
+        return ok
+    }
+
+    fun selectWord(col: Int, row: Int): Boolean = mutateSelection { it.selectWord(col, row) }
+
+    fun selectLine(col: Int, row: Int): Boolean = mutateSelection { it.selectLine(col, row) }
+
+    fun selectAll(): Boolean = mutateSelection { it.selectAll() }
+
+    fun beginSelectionHandleDrag(isStartHandle: Boolean): Boolean =
+        synchronized(stateLock) {
+            !closed && engine?.beginSelectionHandleDrag(isStartHandle) == true
+        }
+
+    fun extendSelection(col: Int, row: Int): Boolean = mutateSelection {
+        it.extendSelection(col, row)
+    }
+
+    fun clearSelection() {
+        mutateSelection { eng ->
+            eng.clearSelection()
+            true
+        }
+    }
+
+    fun getSelectionText(): String? =
+        synchronized(stateLock) { if (closed) null else engine?.getSelectionText() }
+
+    fun getViewportPlainText(): String =
+        synchronized(stateLock) {
+            if (closed) ""
+            else engine?.getViewportPlainText() ?: _uiState.value.frame?.toPlainText().orEmpty()
+        }
+
+    /**
+     * Resolves a clickable `http://` or `https://` URL at viewport cell ([col], [row]), checking
+     * OSC 8 hyperlinks first and then the full unwrapped logical line (including off-screen
+     * soft-wrapped continuations).
+     */
+    fun resolveLinkAt(col: Int, row: Int): String? =
+        synchronized(stateLock) {
+            if (closed) return null
+            val eng = engine ?: return null
+            val osc8 = eng.getHyperlinkUri(col, row)
+            if (osc8 != null && TerminalLinkDetector.isSafeTerminalLinkUrl(osc8)) return osc8
+            val line = eng.getLogicalLineAtViewport(col, row) ?: return null
+            TerminalLinkDetector.extractUrlAtCharOffset(line.text, line.charOffset)
+        }
 
     override fun close() {
         val socketToClose =

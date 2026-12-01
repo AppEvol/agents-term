@@ -8,9 +8,11 @@
 #include <string.h>
 
 #define JNI_CLASS_PREFIX Java_com_appevol_agentsterm_terminal_GhosttyVtNative_
+#define JNI_SEL_CLASS_PREFIX Java_com_appevol_agentsterm_terminal_GhosttyVtSelectionNative_
 #define JNI_CONCAT_INNER(a, b) a##b
 #define JNI_CONCAT(a, b) JNI_CONCAT_INNER(a, b)
 #define JNI_FN(name) JNI_CONCAT(JNI_CLASS_PREFIX, name)
+#define JNI_SEL_FN(name) JNI_CONCAT(JNI_SEL_CLASS_PREFIX, name)
 
 typedef struct {
   uint8_t* data;
@@ -89,6 +91,7 @@ typedef struct {
   bool suppress_pty_writes;
   bool bell_rung;
   bool title_changed;
+  bool selection_dirty;
 } GhosttyHandle;
 
 static void on_write_pty(GhosttyTerminal terminal,
@@ -198,6 +201,7 @@ JNIEXPORT void JNICALL JNI_FN(nativeReset)(JNIEnv* env, jclass clazz, jlong hand
   GhosttyHandle* h = from_jlong(handle_ptr);
   if (h == NULL || h->terminal == NULL) return;
   ghostty_terminal_reset(h->terminal);
+  h->selection_dirty = true;
 }
 
 JNIEXPORT jboolean JNICALL JNI_FN(nativeResize)(JNIEnv* env,
@@ -489,8 +493,389 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeSnapshotDecode)(JNIEnv* env,
     ghostty_terminal_free(h->terminal);
   }
   h->terminal = decoded;
+  h->selection_dirty = true;
   configure_terminal_callbacks(h, h->max_scrollback_bytes);
   return JNI_TRUE;
+}
+
+static bool viewport_grid_ref(GhosttyTerminal terminal,
+                              jint col,
+                              jint row,
+                              bool clamp,
+                              GhosttyGridRef* out_ref,
+                              GhosttyPoint* out_point) {
+  if (terminal == NULL || out_ref == NULL) return false;
+  uint16_t cols = 0;
+  uint16_t rows = 0;
+  if (ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows) != GHOSTTY_SUCCESS ||
+      cols == 0 || rows == 0) {
+    return false;
+  }
+  if (!clamp && (col < 0 || row < 0 || col >= (jint)cols || row >= (jint)rows)) {
+    return false;
+  }
+  uint16_t clamped_col =
+      col < 0 ? 0u : (col >= (jint)cols ? (uint16_t)(cols - 1u) : (uint16_t)col);
+  uint32_t clamped_row =
+      row < 0 ? 0u : (row >= (jint)rows ? (uint32_t)(rows - 1u) : (uint32_t)row);
+  GhosttyPoint pt;
+  memset(&pt, 0, sizeof(pt));
+  pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+  pt.value.coordinate.x = clamped_col;
+  pt.value.coordinate.y = clamped_row;
+  if (out_point != NULL) *out_point = pt;
+  memset(out_ref, 0, sizeof(*out_ref));
+  return ghostty_terminal_grid_ref(terminal, pt, out_ref) == GHOSTTY_SUCCESS;
+}
+
+static jbyteArray format_selection_utf8(JNIEnv* env,
+                                        GhosttyTerminal terminal,
+                                        const GhosttySelection* sel,
+                                        bool unwrap,
+                                        bool trim) {
+  if (terminal == NULL) return NULL;
+  GhosttyFormatter fmt = NULL;
+  if (ghostty_formatter_terminal_new(NULL, &fmt, terminal) != GHOSTTY_SUCCESS || fmt == NULL) {
+    return NULL;
+  }
+  GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_EMIT, &emit);
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
+  if (sel != NULL) {
+    if (ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_SELECTION, sel) != GHOSTTY_SUCCESS) {
+      ghostty_formatter_free(fmt);
+      return NULL;
+    }
+  }
+  uint8_t* ptr = NULL;
+  size_t len = 0;
+  GhosttyResult res = ghostty_formatter_format_alloc(fmt, NULL, &ptr, &len);
+  ghostty_formatter_free(fmt);
+  if (res != GHOSTTY_SUCCESS || ptr == NULL || len == 0) {
+    if (ptr != NULL) ghostty_free(NULL, ptr, len);
+    return NULL;
+  }
+  jbyteArray arr = bytes_to_jbytearray(env, ptr, len);
+  ghostty_free(NULL, ptr, len);
+  return arr;
+}
+
+JNIEXPORT jboolean JNICALL JNI_SEL_FN(nativeSelectWord)(JNIEnv* env,
+                                                        jclass clazz,
+                                                        jlong handle_ptr,
+                                                        jint col,
+                                                        jint row) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return JNI_FALSE;
+
+  GhosttyGridRef ref;
+  if (!viewport_grid_ref(h->terminal, col, row, true, &ref, NULL)) return JNI_FALSE;
+
+  GhosttyTerminalSelectWordOptions opts = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectWordOptions);
+  opts.ref = ref;
+
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (ghostty_terminal_select_word(h->terminal, &opts, &sel) != GHOSTTY_SUCCESS) {
+    sel.start = ref;
+    sel.end = ref;
+    sel.rectangle = false;
+  }
+  if (ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  h->selection_dirty = true;
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_SEL_FN(nativeSelectLine)(JNIEnv* env,
+                                                        jclass clazz,
+                                                        jlong handle_ptr,
+                                                        jint col,
+                                                        jint row) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return JNI_FALSE;
+
+  GhosttyGridRef ref;
+  if (!viewport_grid_ref(h->terminal, col, row, true, &ref, NULL)) return JNI_FALSE;
+
+  GhosttyTerminalSelectLineOptions opts = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectLineOptions);
+  opts.ref = ref;
+  opts.semantic_prompt_boundary = false;
+
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (ghostty_terminal_select_line(h->terminal, &opts, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  if (ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  h->selection_dirty = true;
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_SEL_FN(nativeSelectAll)(JNIEnv* env, jclass clazz, jlong handle_ptr) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return JNI_FALSE;
+
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (ghostty_terminal_select_all(h->terminal, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  if (ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  h->selection_dirty = true;
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_SEL_FN(nativeSetSelectionRange)(JNIEnv* env,
+                                                               jclass clazz,
+                                                               jlong handle_ptr,
+                                                               jint start_col,
+                                                               jint start_row,
+                                                               jint end_col,
+                                                               jint end_row) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return JNI_FALSE;
+
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (!viewport_grid_ref(h->terminal, start_col, start_row, true, &sel.start, NULL) ||
+      !viewport_grid_ref(h->terminal, end_col, end_row, true, &sel.end, NULL)) {
+    return JNI_FALSE;
+  }
+  sel.rectangle = false;
+  if (ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  h->selection_dirty = true;
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_SEL_FN(nativeBeginSelectionHandleDrag)(JNIEnv* env,
+                                                                      jclass clazz,
+                                                                      jlong handle_ptr,
+                                                                      jboolean is_start_handle) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return JNI_FALSE;
+
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (ghostty_terminal_get(h->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  GhosttySelection ordered;
+  memset(&ordered, 0, sizeof(ordered));
+  GhosttySelectionOrder desired = is_start_handle == JNI_TRUE ? GHOSTTY_SELECTION_ORDER_REVERSE
+                                                              : GHOSTTY_SELECTION_ORDER_FORWARD;
+  if (ghostty_terminal_selection_ordered(h->terminal, &sel, desired, &ordered) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  if (ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &ordered) !=
+      GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_SEL_FN(nativeExtendSelection)(JNIEnv* env,
+                                                             jclass clazz,
+                                                             jlong handle_ptr,
+                                                             jint col,
+                                                             jint row) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return JNI_FALSE;
+
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (ghostty_terminal_get(h->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  GhosttyGridRef next_end;
+  if (!viewport_grid_ref(h->terminal, col, row, true, &next_end, NULL)) return JNI_FALSE;
+  sel.end = next_end;
+  if (ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return JNI_FALSE;
+  }
+  h->selection_dirty = true;
+  return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL JNI_SEL_FN(nativeClearSelection)(JNIEnv* env,
+                                                        jclass clazz,
+                                                        jlong handle_ptr) {
+  (void)env;
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return;
+  (void)ghostty_terminal_set(h->terminal, GHOSTTY_TERMINAL_OPT_SELECTION, NULL);
+  h->selection_dirty = true;
+}
+
+JNIEXPORT jbyteArray JNICALL JNI_SEL_FN(nativeGetSelectionTextUtf8)(JNIEnv* env,
+                                                                    jclass clazz,
+                                                                    jlong handle_ptr) {
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return NULL;
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (ghostty_terminal_get(h->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) != GHOSTTY_SUCCESS) {
+    return NULL;
+  }
+  return format_selection_utf8(env, h->terminal, &sel, true, true);
+}
+
+JNIEXPORT jbyteArray JNICALL JNI_SEL_FN(nativeGetViewportTextUtf8)(JNIEnv* env,
+                                                                   jclass clazz,
+                                                                   jlong handle_ptr) {
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return NULL;
+  uint16_t cols = 0;
+  uint16_t rows = 0;
+  if (ghostty_terminal_get(h->terminal, GHOSTTY_TERMINAL_DATA_COLS, &cols) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_get(h->terminal, GHOSTTY_TERMINAL_DATA_ROWS, &rows) != GHOSTTY_SUCCESS ||
+      cols == 0 || rows == 0) {
+    return NULL;
+  }
+  GhosttySelection sel;
+  memset(&sel, 0, sizeof(sel));
+  if (!viewport_grid_ref(h->terminal, 0, 0, false, &sel.start, NULL) ||
+      !viewport_grid_ref(h->terminal, (jint)(cols - 1u), (jint)(rows - 1u), false, &sel.end,
+                         NULL)) {
+    return NULL;
+  }
+  sel.rectangle = false;
+  return format_selection_utf8(env, h->terminal, &sel, true, true);
+}
+
+JNIEXPORT jbyteArray JNICALL JNI_SEL_FN(nativeGetHyperlinkUriUtf8)(JNIEnv* env,
+                                                                   jclass clazz,
+                                                                   jlong handle_ptr,
+                                                                   jint col,
+                                                                   jint row) {
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return NULL;
+  GhosttyGridRef ref;
+  if (!viewport_grid_ref(h->terminal, col, row, false, &ref, NULL)) return NULL;
+
+  size_t needed = 0;
+  GhosttyResult res = ghostty_grid_ref_hyperlink_uri(&ref, NULL, 0, &needed);
+  if (res != GHOSTTY_OUT_OF_SPACE || needed == 0 || needed > 8192u) {
+    return NULL;
+  }
+  uint8_t* buf = (uint8_t*)malloc(needed);
+  if (buf == NULL) return NULL;
+  size_t written = 0;
+  res = ghostty_grid_ref_hyperlink_uri(&ref, buf, needed, &written);
+  if (res != GHOSTTY_SUCCESS || written == 0) {
+    free(buf);
+    return NULL;
+  }
+  jbyteArray out = bytes_to_jbytearray(env, buf, written);
+  free(buf);
+  return out;
+}
+
+JNIEXPORT jbyteArray JNICALL JNI_SEL_FN(nativeGetLogicalLineAtViewport)(JNIEnv* env,
+                                                                        jclass clazz,
+                                                                        jlong handle_ptr,
+                                                                        jint col,
+                                                                        jint row) {
+  (void)clazz;
+  GhosttyHandle* h = from_jlong(handle_ptr);
+  if (h == NULL || h->terminal == NULL) return NULL;
+
+  GhosttyGridRef ref;
+  GhosttyPoint pt;
+  if (!viewport_grid_ref(h->terminal, col, row, false, &ref, &pt)) return NULL;
+
+  GhosttyTerminalSelectLineOptions opts = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectLineOptions);
+  opts.ref = ref;
+  opts.semantic_prompt_boundary = false;
+
+  GhosttySelection line_sel;
+  memset(&line_sel, 0, sizeof(line_sel));
+  if (ghostty_terminal_select_line(h->terminal, &opts, &line_sel) != GHOSTTY_SUCCESS) {
+    return NULL;
+  }
+  bool contains = false;
+  if (ghostty_terminal_selection_contains(h->terminal, &line_sel, pt, &contains) !=
+          GHOSTTY_SUCCESS ||
+      !contains) {
+    return NULL;
+  }
+
+  GhosttySelection ordered;
+  memset(&ordered, 0, sizeof(ordered));
+  if (ghostty_terminal_selection_ordered(h->terminal, &line_sel, GHOSTTY_SELECTION_ORDER_FORWARD,
+                                         &ordered) != GHOSTTY_SUCCESS) {
+    return NULL;
+  }
+
+  GhosttyFormatter fmt = NULL;
+  if (ghostty_formatter_terminal_new(NULL, &fmt, h->terminal) != GHOSTTY_SUCCESS || fmt == NULL) {
+    return NULL;
+  }
+  GhosttyFormatterFormat emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
+  bool unwrap = true;
+  bool trim_true = true;
+  bool trim_false = false;
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_EMIT, &emit);
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_TRIM, &trim_true);
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_SELECTION, &ordered);
+
+  uint8_t* full_ptr = NULL;
+  size_t full_len = 0;
+  GhosttyResult full_res = ghostty_formatter_format_alloc(fmt, NULL, &full_ptr, &full_len);
+  if (full_res != GHOSTTY_SUCCESS || full_ptr == NULL || full_len == 0) {
+    if (full_ptr != NULL) ghostty_free(NULL, full_ptr, full_len);
+    ghostty_formatter_free(fmt);
+    return NULL;
+  }
+
+  GhosttySelection prefix_sel = {.start = ordered.start, .end = ref, .rectangle = false};
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_TRIM, &trim_false);
+  (void)ghostty_formatter_set(fmt, GHOSTTY_FORMATTER_OPT_SELECTION, &prefix_sel);
+  uint8_t* prefix_ptr = NULL;
+  size_t prefix_len = 0;
+  if (ghostty_formatter_format_alloc(fmt, NULL, &prefix_ptr, &prefix_len) != GHOSTTY_SUCCESS) {
+    prefix_len = 0;
+  }
+  if (prefix_ptr != NULL) ghostty_free(NULL, prefix_ptr, prefix_len);
+  ghostty_formatter_free(fmt);
+
+  if (prefix_len > full_len) prefix_len = full_len;
+
+  ByteBuf packed = {0};
+  jbyteArray arr = NULL;
+  if (bytebuf_u32_be(&packed, (uint32_t)prefix_len) &&
+      bytebuf_append(&packed, full_ptr, full_len)) {
+    arr = bytes_to_jbytearray(env, packed.data, packed.len);
+  }
+  free(packed.data);
+  ghostty_free(NULL, full_ptr, full_len);
+  return arr;
 }
 
 JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
@@ -507,11 +892,13 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
 
   GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
   (void)ghostty_render_state_get(h->render_state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+  bool selection_dirty = h->selection_dirty;
   if (force_full == JNI_TRUE) {
     dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
-  } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
+  } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE && !selection_dirty) {
     return NULL;
   }
+  h->selection_dirty = false;
 
   uint16_t cols = 0;
   uint16_t rows = 0;
@@ -560,6 +947,87 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
     return NULL;
   }
 
+  // Selection snapshot (endpoint viewport positions + per-row selected column bounds).
+  GhosttySelection active_sel;
+  memset(&active_sel, 0, sizeof(active_sel));
+  bool has_selection =
+      (ghostty_terminal_get(h->terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &active_sel) ==
+       GHOSTTY_SUCCESS);
+  if (!has_selection) {
+    if (!bytebuf_u8(out, 0u)) return NULL;
+  } else {
+    GhosttySelection ordered_sel = active_sel;
+    (void)ghostty_terminal_selection_ordered(h->terminal, &active_sel,
+                                             GHOSTTY_SELECTION_ORDER_FORWARD, &ordered_sel);
+    GhosttyPointCoordinate start_pt = {0, 0};
+    GhosttyPointCoordinate end_pt = {0, 0};
+    bool start_visible =
+        (ghostty_terminal_point_from_grid_ref(h->terminal, &ordered_sel.start,
+                                              GHOSTTY_POINT_TAG_VIEWPORT, &start_pt) ==
+         GHOSTTY_SUCCESS);
+    bool end_visible =
+        (ghostty_terminal_point_from_grid_ref(h->terminal, &ordered_sel.end,
+                                              GHOSTTY_POINT_TAG_VIEWPORT, &end_pt) ==
+         GHOSTTY_SUCCESS);
+    if (start_visible && start_pt.x > 0) {
+      GhosttyCell start_cell = 0;
+      GhosttyCellWide start_wide = GHOSTTY_CELL_WIDE_NARROW;
+      if (ghostty_grid_ref_cell(&ordered_sel.start, &start_cell) == GHOSTTY_SUCCESS &&
+          ghostty_cell_get(start_cell, GHOSTTY_CELL_DATA_WIDE, &start_wide) == GHOSTTY_SUCCESS &&
+          start_wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) {
+        start_pt.x -= 1u;
+      }
+    }
+    if (end_visible && (uint32_t)end_pt.x + 1u < (uint32_t)cols) {
+      GhosttyCell end_cell = 0;
+      GhosttyCellWide end_wide = GHOSTTY_CELL_WIDE_NARROW;
+      if (ghostty_grid_ref_cell(&ordered_sel.end, &end_cell) == GHOSTTY_SUCCESS &&
+          ghostty_cell_get(end_cell, GHOSTTY_CELL_DATA_WIDE, &end_wide) == GHOSTTY_SUCCESS &&
+          end_wide == GHOSTTY_CELL_WIDE_WIDE) {
+        end_pt.x += 1u;
+      }
+    }
+
+    uint8_t sel_flags = 1u;
+    if (start_visible) sel_flags |= (1u << 1);
+    if (end_visible) sel_flags |= (1u << 2);
+
+    if (!bytebuf_u8(out, sel_flags) ||
+        !bytebuf_u16_be(out, start_visible ? start_pt.x : 0u) ||
+        !bytebuf_u16_be(out, start_visible ? (uint16_t)start_pt.y : 0u) ||
+        !bytebuf_u16_be(out, end_visible ? end_pt.x : 0u) ||
+        !bytebuf_u16_be(out, end_visible ? (uint16_t)end_pt.y : 0u)) {
+      return NULL;
+    }
+
+    size_t row_sel_count_pos = out->len;
+    if (!bytebuf_u16_be(out, 0)) return NULL;
+
+    uint16_t row_sel_count = 0;
+    if (ghostty_render_state_get(
+            h->render_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &h->row_iter) ==
+        GHOSTTY_SUCCESS) {
+      uint16_t sel_row_y = 0;
+      while (ghostty_render_state_row_iterator_next(h->row_iter)) {
+        GhosttyRenderStateRowSelection row_sel =
+            GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+        if (ghostty_render_state_row_get(
+                h->row_iter, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &row_sel) ==
+            GHOSTTY_SUCCESS) {
+          if (!bytebuf_u16_be(out, sel_row_y) ||
+              !bytebuf_u16_be(out, row_sel.start_x) ||
+              !bytebuf_u16_be(out, row_sel.end_x)) {
+            return NULL;
+          }
+          row_sel_count++;
+        }
+        sel_row_y++;
+      }
+    }
+    out->data[row_sel_count_pos] = (uint8_t)(row_sel_count >> 8);
+    out->data[row_sel_count_pos + 1] = (uint8_t)(row_sel_count & 0xFFu);
+  }
+
   size_t dirty_count_pos = out->len;
   if (!bytebuf_u16_be(out, 0)) return NULL;
 
@@ -573,7 +1041,7 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
   uint16_t row_y = 0;
   bool use_all_rows = (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL);
 
-  while (true) {
+  while (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
     if (use_all_rows) {
       if (!ghostty_render_state_row_iterator_next(h->row_iter)) break;
     } else {
@@ -586,7 +1054,19 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
       continue;
     }
 
-    if (!bytebuf_u16_be(out, row_y)) return NULL;
+    uint8_t row_flags = 0u;
+    GhosttyRow raw_row = 0;
+    if (ghostty_render_state_row_get(
+            h->row_iter, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &raw_row) == GHOSTTY_SUCCESS) {
+      bool is_wrapped = false;
+      bool is_wrap_cont = false;
+      (void)ghostty_row_get(raw_row, GHOSTTY_ROW_DATA_WRAP, &is_wrapped);
+      (void)ghostty_row_get(raw_row, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, &is_wrap_cont);
+      if (is_wrapped) row_flags |= (1u << 0);
+      if (is_wrap_cont) row_flags |= (1u << 1);
+    }
+
+    if (!bytebuf_u16_be(out, row_y) || !bytebuf_u8(out, row_flags)) return NULL;
     size_t cell_count_pos = out->len;
     if (!bytebuf_u16_be(out, 0)) return NULL;
 
@@ -596,10 +1076,12 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
     while (ghostty_render_state_row_cells_next(h->row_cells)) {
       GhosttyCell raw_cell = 0;
       GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+      bool has_hyperlink = false;
       if (ghostty_render_state_row_cells_get(
               h->row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw_cell) ==
           GHOSTTY_SUCCESS) {
         (void)ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+        (void)ghostty_cell_get(raw_cell, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &has_hyperlink);
       }
 
       GhosttyStyle style;
@@ -639,10 +1121,12 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeCaptureFrame)(JNIEnv* env,
       size_t ulen = (ures == GHOSTTY_SUCCESS) ? utf8_buf.len : 0u;
       if (ulen > sizeof(utf8_tmp)) ulen = 0u;
 
+      uint8_t wide_and_flags = ((uint8_t)wide & 0x03u) | (has_hyperlink ? 0x80u : 0u);
+
       if (!bytebuf_u32_be(out, fg_argb) ||
           !bytebuf_u32_be(out, bg_argb) ||
           !bytebuf_u16_be(out, style.flags) ||
-          !bytebuf_u8(out, (uint8_t)wide) ||
+          !bytebuf_u8(out, wide_and_flags) ||
           !bytebuf_u8(out, (uint8_t)ulen) ||
           !bytebuf_append(out, utf8_tmp, ulen)) {
         return NULL;

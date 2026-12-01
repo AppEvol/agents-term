@@ -229,4 +229,105 @@ class GhosttyVtEngineTest {
             }
         }
     }
+
+    @Test
+    fun selectionWordLineRangeHandlesUnwrapAndScrollbackPersistence() {
+        GhosttyTerminalEngine(initialCols = 20, initialRows = 5).use { engine ->
+            // Line 0 wraps across rows 0 and 1 ("0123456789abcdefghij" + "klmnop").
+            engine.writeVt("0123456789abcdefghijklmnop\r\n".encodeToByteArray())
+            engine.writeVt("hello world today\r\n".encodeToByteArray())
+            engine.writeVt("final line\r\n".encodeToByteArray())
+            val initial = engine.captureFrame(forceFull = true)!!
+            assertTrue(initial.grid[0].isWrapped)
+            assertTrue(initial.grid[1].isWrapContinuation)
+            assertNull(initial.selection)
+
+            // Word selection on "world" (row 2, col 7).
+            assertTrue(engine.selectWord(col = 7, row = 2))
+            assertEquals("world", engine.getSelectionText())
+            val wordFrame = engine.captureFrame(forceFull = false)!!
+            val wordSelection = wordFrame.selection!!
+            assertEquals(6..10, wordSelection.boundsForRow(2))
+            assertEquals(TerminalCellPoint(6, 2), wordSelection.startHandle)
+            assertEquals(TerminalCellPoint(10, 2), wordSelection.endHandle)
+
+            // Drag end handle rightward to include " today".
+            assertTrue(engine.beginSelectionHandleDrag(isStartHandle = false))
+            assertTrue(engine.extendSelection(col = 16, row = 2))
+            assertEquals("world today", engine.getSelectionText())
+
+            // Drag start handle leftward to include "hello ".
+            assertTrue(engine.beginSelectionHandleDrag(isStartHandle = true))
+            assertTrue(engine.extendSelection(col = 0, row = 2))
+            assertEquals("hello world today", engine.getSelectionText())
+
+            // Line selection on soft-wrapped row unwraps seamlessly without spurious newline.
+            assertTrue(engine.selectLine(col = 2, row = 1))
+            assertEquals("0123456789abcdefghijklmnop", engine.getSelectionText())
+
+            // Viewport plain text also unwraps wrapped rows.
+            val viewportText = engine.getViewportPlainText()!!
+            assertTrue(viewportText.contains("0123456789abcdefghijklmnop\nhello world today"))
+
+            // Push enough lines to scroll the wrapped line into scrollback while keeping selection.
+            for (i in 1..6) {
+                engine.writeVt("extra-$i\r\n".encodeToByteArray())
+            }
+            val scrolledFrame = engine.captureFrame(forceFull = false)!!
+            assertNotNull(scrolledFrame.selection)
+            // Original selected line scrolled off the viewport, so handles are off-screen,
+            // yet the tracked selection still holds the full text.
+            assertNull(scrolledFrame.selection!!.startHandle)
+            assertEquals("0123456789abcdefghijklmnop", engine.getSelectionText())
+
+            // Select all covers scrollback and active rows.
+            assertTrue(engine.selectAll())
+            val allText = engine.getSelectionText()!!
+            assertTrue(allText.contains("0123456789abcdefghijklmnop"))
+            assertTrue(allText.contains("extra-6"))
+
+            // Clear selection removes highlight and returns null text.
+            engine.clearSelection()
+            val clearedFrame = engine.captureFrame(forceFull = false)!!
+            assertNull(clearedFrame.selection)
+            assertNull(engine.getSelectionText())
+        }
+    }
+
+    @Test
+    fun osc8HyperlinksAndOffscreenWrappedUrlResolutionWork() {
+        GhosttyTerminalEngine(initialCols = 24, initialRows = 4).use { engine ->
+            val oauthUrl = "https://auth.example.com/oauth2/authorize?client_id=abc123&scope=openid"
+            engine.writeVt("Visit $oauthUrl\r\n".encodeToByteArray())
+            engine.writeVt(
+                "\u001b]8;;https://docs.example.com/login\u001b\\Click here\u001b]8;;\u001b\\\r\n"
+                    .encodeToByteArray(),
+            )
+            // Push one more line so the first row of the wrapped OAuth URL scrolls above viewport.
+            engine.writeVt("ready\r\n".encodeToByteArray())
+
+            val frame = engine.captureFrame(forceFull = true)!!
+            // Row 0 is now a continuation of the wrapped OAuth URL whose start is in scrollback.
+            assertTrue(frame.grid[0].isWrapContinuation)
+
+            val logicalLine = engine.getLogicalLineAtViewport(col = 4, row = 0)
+            assertNotNull(logicalLine)
+            val resolvedUrl =
+                TerminalLinkDetector.extractUrlAtCharOffset(
+                    logicalLine!!.text,
+                    logicalLine.charOffset,
+                )
+            assertEquals(oauthUrl, resolvedUrl)
+
+            // Find the row containing "Click here" and verify OSC 8 hyperlink metadata & URI.
+            val oscRowIdx = frame.grid.indexOfFirst { it.toPlainText().contains("Click here") }
+            assertTrue("Expected OSC 8 row in viewport", oscRowIdx >= 0)
+            assertTrue(frame.grid[oscRowIdx].cells[0].hasHyperlink)
+            assertEquals(
+                "https://docs.example.com/login",
+                engine.getHyperlinkUri(col = 0, row = oscRowIdx),
+            )
+            assertNull(engine.getHyperlinkUri(col = 20, row = oscRowIdx))
+        }
+    }
 }

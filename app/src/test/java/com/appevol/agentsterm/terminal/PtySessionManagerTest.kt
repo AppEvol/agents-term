@@ -536,4 +536,82 @@ class PtySessionManagerTest {
             serverSocket?.close(1000, null)
         }
     }
+
+    @Test
+    fun selectionAndLinkResolutionWorkEndToEndAndTypingClearsSelection() {
+        val opened = CountDownLatch(1)
+        var serverSocket: WebSocket? = null
+        val wrappedLoginUrl = "https://login.example.com/device?user_code=ABCD-1234"
+        val oscUrl = "https://docs.example.com/auth"
+        val replayText =
+            "Sign in: $wrappedLoginUrl\r\n" +
+                "\u001b]8;;$oscUrl\u001b\\Docs Link\u001b]8;;\u001b\\\r\n" +
+                "hello terminal copy\r\n"
+        val replayLen = replayText.encodeToByteArray().size.toLong()
+
+        server.enqueue(
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_sel","cols":32,"rows":8,""" +
+                                    """"baseSeq":0,"nextSeq":$replayLen,"replayFrom":0,""" +
+                                    """"truncated":false,"running":true}""",
+                            )
+                            webSocket.send(packOutput(0L, replayText))
+                            webSocket.send("""{"type":"replay_end","seq":$replayLen}""")
+                            opened.countDown()
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
+        )
+
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_sel",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+            )
+
+        try {
+            session.resize(cols = 32, rows = 8)
+            session.connect()
+            assertTrue(opened.await(5, TimeUnit.SECONDS))
+            waitUntil {
+                session.uiState.value.frame?.toPlainText()?.contains("hello terminal copy") == true
+            }
+
+            // Resolve wrapped plain-text login URL from its wrapped continuation on row 1.
+            assertEquals(wrappedLoginUrl, session.resolveLinkAt(col = 5, row = 1))
+            // Resolve OSC 8 hyperlink on row 2.
+            assertEquals(oscUrl, session.resolveLinkAt(col = 2, row = 2))
+            // Non-link text returns null.
+            assertEquals(null, session.resolveLinkAt(col = 1, row = 3))
+
+            // Word selection and drag extension on row 3 ("hello terminal copy").
+            assertTrue(session.selectWord(col = 7, row = 3))
+            assertEquals("terminal", session.getSelectionText())
+            assertTrue(session.uiState.value.frame?.selection != null)
+
+            assertTrue(session.extendSelection(col = 18, row = 3))
+            assertEquals("terminal copy", session.getSelectionText())
+
+            // Sending user input automatically clears active selection.
+            session.sendText("ls\n")
+            assertEquals(null, session.uiState.value.frame?.selection)
+            assertEquals(null, session.getSelectionText())
+        } finally {
+            session.close()
+            serverSocket?.close(1000, null)
+        }
+    }
 }
