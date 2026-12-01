@@ -162,6 +162,11 @@ Every CI run also captures Android Perfetto traces as 7-day artifacts and publis
 | `app-traces-macrobenchmark` | `:macrobenchmark:connectedBenchmarkAndroidTest` | Full Perfetto + Compose composable tracing (`androidx.benchmark.fullTracing.enable=true`) and `TraceSectionMetric` measurements. Pages publishes the final iteration per benchmark (gzipped). |
 | `app-traces-microbenchmark` | `:microbenchmark:connectedReleaseAndroidTest` | `MicrobenchmarkConfig(traceAppTagEnabled = true)` captures `core-markdown` trace sections. |
 
+### Real-Device JankStats & Baseline Profiles
+
+- **JankStats (`androidx.metrics:metrics-performance`)**: `MainActivity` tracks UI frame jank tagged with the active screen (`connect`, `settings`, `workspace:chat`, `workspace:terminal`, `workspace:empty`). Aggregated counters, per-screen breakdown, and recent jank samples are surfaced via `agents_term_app_cli state` (`ui.jankStats`), severe jank frames (>= 50 ms, rate-limited) are logged to `DebugRecorder`, and debug dumps record a `jank_summary` event.
+- **Baseline Profiles (`androidx.profileinstaller:profileinstaller`)**: `app/src/main/baseline-prof.txt` ships a checked-in ART Baseline Profile compiled into `assets/dexopt/baseline.prof`. `BaselineProfileGenerator` in `:macrobenchmark` runs in CI and exports fresh `*-baseline-prof.txt` profiles into the `macrobenchmark-results/baseline-profile/` artifact for refreshing it. Both `StartupMacrobenchmark` and `ChatScrollMacrobenchmark` measure `CompilationMode.None()` alongside `CompilationMode.Partial(BaselineProfileMode.Require)` to verify the packaged Baseline Profile in CI.
+
 ## CI Pipeline Layout and Timing
 
 - Setup shared by several jobs lives in composite actions under `.github/actions/`: `setup-python` (the one Python pin), `setup-android` (JDK 21, Android SDK, Gradle, and optional keystore, Robolectric and libghostty-vt caches), `cache-cargo` and `run-android-emulator` (KVM plus the CI emulator profile). Change versions and cache keys there, not in each job.

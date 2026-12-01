@@ -787,3 +787,32 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
             self.assertEqual(diag_mock.call_args.kwargs["label"], "missing-json")
+
+    def test_copy_baseline_profiles_exports_generated_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            in_dir = root / "in"
+            out_dir = root / "out"
+            (in_dir / "nested").mkdir(parents=True)
+            (in_dir / "nested" / "BaselineProfileGenerator_generate-baseline-prof.txt").write_text(
+                "HSPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V\n",
+                encoding="utf-8",
+            )
+            (in_dir / "nested" / "BaselineProfileGenerator_generate-startup-prof.txt").write_text(
+                "PLcom/appevol/agentsterm/MainActivity;\n",
+                encoding="utf-8",
+            )
+            (in_dir / "nested" / "empty-baseline-prof.txt").write_text("", encoding="utf-8")
+            (in_dir / "nested" / "unrelated.txt").write_text("ignore", encoding="utf-8")
+
+            copied = benchmarks.copy_baseline_profiles(in_dir, out_dir)
+            self.assertEqual(
+                sorted(p.name for p in copied),
+                [
+                    "BaselineProfileGenerator_generate-baseline-prof.txt",
+                    "BaselineProfileGenerator_generate-startup-prof.txt",
+                ],
+            )
+            self.assertTrue(
+                (out_dir / "baseline-profile" / "BaselineProfileGenerator_generate-baseline-prof.txt").is_file()
+            )

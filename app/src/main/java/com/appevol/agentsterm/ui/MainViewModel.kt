@@ -38,6 +38,7 @@ import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
 import com.appevol.agentsterm.data.HostKeyMismatchException
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.HtmlArtifactController
+import com.appevol.agentsterm.data.JankStatsTracker
 import com.appevol.agentsterm.data.PtyTheme
 import com.appevol.agentsterm.data.ScreenRecordingCommands
 import com.appevol.agentsterm.data.ScreenRecordingService
@@ -59,6 +60,7 @@ import com.appevol.agentsterm.data.generateDebugDumpId
 import com.appevol.agentsterm.data.isDifferentVmHost
 import com.appevol.agentsterm.data.parseSshSetupUri
 import com.appevol.agentsterm.data.sanitizeDebugText
+import com.appevol.agentsterm.data.toJsonText
 import com.appevol.agentsterm.skills.SkillController
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtySessionManager
@@ -83,6 +85,7 @@ import kotlinx.coroutines.withContext
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = SettingsStore(application)
     val debugRecorder = DebugRecorder()
+    val jankStatsTracker = JankStatsTracker(debugRecorder = debugRecorder)
 
     private val lastAutoUploadMs = AtomicLong(0L)
     private val lastControlNoticeMs = AtomicLong(0L)
@@ -436,8 +439,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun buildDebugDumpRequest(
         note: String?,
         screenshotBase64: String?,
-    ): DebugDumpUploadRequest =
-        buildDebugDumpPayload(
+    ): DebugDumpUploadRequest {
+        val jankSnapshot = jankStatsTracker.snapshot()
+        if (jankSnapshot.totalFrames > 0L) {
+            debugRecorder.record(
+                category = "perf",
+                event = "jank_summary",
+                detail = jankSnapshot.summaryLine(),
+                payload = toJsonText(jankSnapshot.toMap()),
+            )
+        }
+        return buildDebugDumpPayload(
             app = getApplication(),
             cfg = _debugSettings.value,
             wsState = repo.snapshotStateWithPendingDeltas(),
@@ -446,6 +458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             note = note,
             screenshotBase64 = screenshotBase64,
         )
+    }
 
     fun uploadDebugDumpToVm(
         note: String? = null,
@@ -531,7 +544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             debugEventCount = debugRecorder.count,
             hasLastCrash = CrashLogStore.hasLastCrash(getApplication()),
             upload = _debugUploadState.value,
-        )
+        ) + ("jankStats" to jankStatsTracker.snapshot().toMap())
 
     suspend fun createOfflineDebugZip(
         note: String? = null,
