@@ -43,9 +43,13 @@ import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -96,6 +100,42 @@ class FakeAgentsTermDaemon(
     val recordedDaemonRollbackRequests = CopyOnWriteArrayList<DaemonRollbackRequest>()
     val webSocketUpgradeCount = AtomicInteger(0)
     val usageFetchCount = AtomicInteger(0)
+
+    private class FetchGate {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+    }
+
+    private val messageFetchGates = ConcurrentHashMap<String, FetchGate>()
+    private val wildcardMessageFetchGate = AtomicReference<FetchGate?>(null)
+    private val messageFetchCounts = ConcurrentHashMap<String, AtomicInteger>()
+
+    fun tabMessagesFetchCount(tabId: String): Int = messageFetchCounts[tabId]?.get() ?: 0
+
+    fun pauseTabMessagesFetch(tabId: String) {
+        messageFetchGates.put(tabId, FetchGate())?.release?.countDown()
+    }
+
+    fun pauseAllTabMessagesFetches() {
+        wildcardMessageFetchGate.getAndSet(FetchGate())?.release?.countDown()
+    }
+
+    fun awaitTabMessagesFetchStarted(tabId: String, timeoutMs: Long = 10_000L): Boolean {
+        val gate = messageFetchGates[tabId] ?: wildcardMessageFetchGate.get() ?: return false
+        return gate.entered.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    fun releaseTabMessagesFetch(tabId: String) {
+        messageFetchGates.remove(tabId)?.release?.countDown()
+    }
+
+    fun releaseAllTabMessagesFetches() {
+        wildcardMessageFetchGate.getAndSet(null)?.release?.countDown()
+        val keys = messageFetchGates.keys.toList()
+        for (key in keys) {
+            messageFetchGates.remove(key)?.release?.countDown()
+        }
+    }
 
     /** Raw text frames the app sent over the WebSocket (app_hello, app_state_response). */
     val receivedAppFrames = CopyOnWriteArrayList<String>()
@@ -757,6 +797,12 @@ class FakeAgentsTermDaemon(
     }
 
     private fun handleGetMessages(tabId: String): MockResponse {
+        messageFetchCounts.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
+        val gate = messageFetchGates[tabId] ?: wildcardMessageFetchGate.get()
+        if (gate != null) {
+            gate.entered.countDown()
+            gate.release.await(15, TimeUnit.SECONDS)
+        }
         val resp =
             synchronized(lock) {
                 val tab =
@@ -1524,6 +1570,7 @@ class FakeAgentsTermDaemon(
             .setBody(body)
 
     override fun close() {
+        releaseAllTabMessagesFetches()
         for (ws in activeSockets) {
             runCatching { ws.close(1000, "test finished") }
         }

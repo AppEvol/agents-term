@@ -621,4 +621,177 @@ class WorkspaceFeaturesE2ETest {
             activeDaemon.tabModel("tab_usage") == "claude-exp-preview"
         }
     }
+
+    @Test
+    fun emptyTabsOpenAndSwitchWithoutLoadingSpinnerWhileUnloadedPopulatedTabShowsSpinner() {
+        val alpha =
+            TabRecord(
+                id = "tab_alpha",
+                title = "Alpha Agent",
+                agent = "agy",
+                cwd = "/home/ci/projects",
+                status = "done",
+                lastMessagePreview = "Hello from Alpha",
+            )
+        val empty =
+            TabRecord(
+                id = "tab_empty",
+                title = "Empty Agent",
+                agent = "claude",
+                cwd = "/home/ci/projects",
+                status = "idle",
+            )
+        val beta =
+            TabRecord(
+                id = "tab_beta",
+                title = "Beta Agent",
+                agent = "codex",
+                cwd = "/home/ci/projects",
+                status = "done",
+                lastMessagePreview = "Earlier Beta reply",
+            )
+        val alphaMsg =
+            ChatMessage(
+                id = "m_alpha_1",
+                tabId = "tab_alpha",
+                role = "assistant",
+                text = "Hello from Alpha",
+                status = "complete",
+            )
+        val betaMsg =
+            ChatMessage(
+                id = "m_beta_1",
+                tabId = "tab_beta",
+                role = "assistant",
+                text = "Earlier Beta reply",
+                status = "complete",
+            )
+        val activeDaemon =
+            FakeAgentsTermDaemon(
+                    initialTabs = listOf(alpha, empty, beta),
+                    initialMessages =
+                        mapOf(
+                            "tab_alpha" to listOf(alphaMsg),
+                            "tab_beta" to listOf(betaMsg),
+                        ),
+                )
+                .also {
+                    it.start()
+                    daemon = it
+                }
+
+        launchWithPairingUri(activeDaemon)
+        waitForText("Hello from Alpha")
+
+        // Cold-start switch to an unloaded empty tab renders EmptyChatState immediately even while
+        // the background sync request is held open.
+        activeDaemon.pauseTabMessagesFetch("tab_empty")
+        composeRule.onNodeWithTag("quick_tab_tab_empty").performClick()
+        assertTrue(
+            "Expected background message sync for unloaded empty tab",
+            activeDaemon.awaitTabMessagesFetchStarted("tab_empty"),
+        )
+        waitForTag("empty_chat_agent_icon")
+        assertTrue(
+            "Empty tab must not show a loading spinner while syncing",
+            composeRule.onAllNodesWithTag("chat_loading_indicator").fetchSemanticsNodes().isEmpty(),
+        )
+        activeDaemon.releaseTabMessagesFetch("tab_empty")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("empty_chat_agent_icon").assertIsDisplayed()
+
+        // Switching away and back to an already-synced empty tab skips redundant fetches and never
+        // flashes a loading screen.
+        composeRule.onNodeWithTag("quick_tab_tab_alpha").performClick()
+        waitForText("Hello from Alpha")
+        activeDaemon.pauseTabMessagesFetch("tab_empty")
+        composeRule.onNodeWithTag("quick_tab_tab_empty").performClick()
+        waitForTag("empty_chat_agent_icon")
+        assertTrue(
+            "Synced empty tab must not show a loading spinner",
+            composeRule.onAllNodesWithTag("chat_loading_indicator").fetchSemanticsNodes().isEmpty(),
+        )
+        assertEquals(
+            "Synced empty tab should not re-fetch messages on tab switch",
+            1,
+            activeDaemon.tabMessagesFetchCount("tab_empty"),
+        )
+        activeDaemon.releaseTabMessagesFetch("tab_empty")
+
+        // Positive control: an unloaded tab with existing conversation history DOES show the
+        // loading spinner while its fetch is blocked, then renders cached messages without a
+        // spinner on subsequent switches.
+        activeDaemon.pauseTabMessagesFetch("tab_beta")
+        composeRule.onNodeWithTag("quick_tab_tab_beta").performClick()
+        assertTrue(
+            "Expected message fetch for unloaded populated tab",
+            activeDaemon.awaitTabMessagesFetchStarted("tab_beta"),
+        )
+        waitForTag("chat_loading_indicator")
+        activeDaemon.releaseTabMessagesFetch("tab_beta")
+        waitForText("Earlier Beta reply")
+        waitForTagGone("chat_loading_indicator")
+
+        composeRule.onNodeWithTag("quick_tab_tab_alpha").performClick()
+        waitForText("Hello from Alpha")
+        activeDaemon.pauseTabMessagesFetch("tab_beta")
+        composeRule.onNodeWithTag("quick_tab_tab_beta").performClick()
+        waitForText("Earlier Beta reply")
+        assertTrue(
+            "Synced populated tab must not show a loading spinner on re-select",
+            composeRule.onAllNodesWithTag("chat_loading_indicator").fetchSemanticsNodes().isEmpty(),
+        )
+        assertEquals(
+            "Synced populated tab should not re-fetch messages on tab switch",
+            1,
+            activeDaemon.tabMessagesFetchCount("tab_beta"),
+        )
+    }
+
+    @Test
+    fun creatingFirstTabInEmptyWorkspaceOpensWithoutLoadingSpinner() {
+        val activeDaemon =
+            FakeAgentsTermDaemon(initialTabs = emptyList()).also {
+                it.start()
+                daemon = it
+            }
+        activeDaemon.pauseAllTabMessagesFetches()
+
+        launchWithPairingUri(activeDaemon)
+        waitForTag("empty_new_tab_button")
+        composeRule.onNodeWithTag("empty_new_tab_button").performClick()
+        waitForTag("create_tab_button")
+        closeSoftKeyboard()
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        waitForTagGone("create_tab_button")
+
+        // Even with GET /messages gated, the brand-new tab shows EmptyChatState with no spinner.
+        waitForTag("empty_chat_agent_icon")
+        assertTrue(
+            "Newly created first tab must not show a loading spinner",
+            composeRule.onAllNodesWithTag("chat_loading_indicator").fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Create a second tab and switch back to the first tab while GET /messages stays gated.
+        composeRule.onNodeWithTag("top_new_tab_button").performClick()
+        waitForTag("create_tab_button")
+        closeSoftKeyboard()
+        composeRule
+            .onNodeWithTag("create_tab_button")
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        waitForTagGone("create_tab_button")
+        waitForTag("quick_tab_tab_1")
+
+        composeRule.onNodeWithTag("quick_tab_tab_1").performClick()
+        waitForTag("empty_chat_agent_icon")
+        assertTrue(
+            "Switching back to a newly created empty tab must not show a loading spinner",
+            composeRule.onAllNodesWithTag("chat_loading_indicator").fetchSemanticsNodes().isEmpty(),
+        )
+        activeDaemon.releaseAllTabMessagesFetches()
+    }
 }

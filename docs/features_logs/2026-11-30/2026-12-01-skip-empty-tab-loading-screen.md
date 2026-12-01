@@ -1,0 +1,4 @@
+- **Skip loading screen on empty and already-synced tabs** ([PR #321](https://github.com/AppEvol/agents-term/pull/321)):
+  - Added `TabRecord.isLikelyEmpty` and tracked per-connection `syncedTabIds` in `AgentsTermRepository` so opening newly created or empty tabs renders `EmptyChatState` immediately instead of replacing it with a loading spinner while syncing.
+  - Stopped re-fetching full tab histories on every tab switch once a tab is synced over the live WebSocket, and cancelled superseded in-flight message fetches when switching away so slow downloads do not stall other tabs.
+  - Added deterministic gated-fetch E2E tests in `WorkspaceFeaturesE2ETest` (via `FakeAgentsTermDaemon` request latches and a `chat_loading_indicator` test tag) plus repository unit tests covering cold start, first-tab creation, tab switching, cancellation, and reconnect resync.
