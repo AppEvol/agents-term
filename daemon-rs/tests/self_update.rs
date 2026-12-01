@@ -492,6 +492,7 @@ fn spawn_installed_daemon(
 ) -> String {
     let stderr_path = iso.root.join("daemon-stderr.log");
     let stderr_file = File::create(&stderr_path).expect("create stderr log");
+    common::stub_gh(&iso.root);
     let mut cmd = Command::new(iso.installed_bin());
     cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
         .args(common::trace_args())
