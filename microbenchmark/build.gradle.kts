@@ -1,3 +1,5 @@
+import com.android.build.gradle.internal.tasks.DeviceProviderInstrumentTestTask
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.androidx.benchmark)
@@ -49,4 +51,21 @@ dependencies {
     androidTestImplementation(libs.androidx.benchmark.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.runner)
+}
+
+// Disable UTP's mid-run ddmlib SyncService file pull when benchmark runners stage outputs via
+// native `adb pull` post-run. Configuring the task property directly keeps AGP 9.1.1's
+// `additionalTestOutputDir` wired (avoiding MissingValueException on task execution).
+val disableUtpAdditionalTestOutput =
+    providers
+        .gradleProperty("agentsterm.disableUtpAdditionalTestOutput")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+
+afterEvaluate {
+    if (disableUtpAdditionalTestOutput.get()) {
+        tasks.withType<DeviceProviderInstrumentTestTask>().configureEach {
+            additionalTestOutputEnabled.set(false)
+        }
+    }
 }

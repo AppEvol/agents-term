@@ -82,7 +82,7 @@ def build_gradle_command(
     """Build the Gradle command for running `:macrobenchmark:connectedBenchmarkAndroidTest`."""
     cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", MACROBENCHMARK_TASK, "--rerun"]
     if disable_utp_additional_test_output:
-        cmd.append("-Pandroid.enableAdditionalTestOutput=false")
+        cmd.append("-Pagentsterm.disableUtpAdditionalTestOutput=true")
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
     if enable_full_tracing:

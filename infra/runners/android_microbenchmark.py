@@ -107,7 +107,7 @@ def build_gradle_command(
     """Build the Gradle command for running `:microbenchmark:connectedReleaseAndroidTest`."""
     cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", MICROBENCHMARK_TASK, "--rerun"]
     if disable_utp_additional_test_output:
-        cmd.append("-Pandroid.enableAdditionalTestOutput=false")
+        cmd.append("-Pagentsterm.disableUtpAdditionalTestOutput=true")
     if suppress_emulator_error:
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR")
     if disable_profiling:
