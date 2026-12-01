@@ -17,13 +17,14 @@ class AndroidPerfettoTest(unittest.TestCase):
         cfg = android_perfetto.build_perfetto_config(
             "com.example.app.debug",
             buffer_kb=16_384,
-            duration_ms=600_000,
+            max_file_size_bytes=8 * 1024 * 1024,
         )
         self.assertIn('atrace_apps: "com.example.app.debug"', cfg)
         self.assertIn("size_kb: 16384", cfg)
         self.assertIn("fill_policy: RING_BUFFER", cfg)
         self.assertIn("android.surfaceflinger.frametimeline", cfg)
-        self.assertIn("duration_ms: 600000", cfg)
+        self.assertIn("write_into_file: true", cfg)
+        self.assertIn(f"max_file_size_bytes: {8 * 1024 * 1024}", cfg)
 
     def test_recorder_starts_stops_and_pulls_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -48,7 +49,7 @@ class AndroidPerfettoTest(unittest.TestCase):
 
             self.assertEqual(rec.saved_path, out_path)
             self.assertEqual(out_path.read_bytes(), b"fake-perfetto-trace")
-            self.assertIn(["adb", "shell", "kill", "-INT", "4321"], calls)
+            self.assertIn(["adb", "shell", "kill", "-TERM", "4321"], calls)
             self.assertIn(["adb", "shell", "rm", "-f", rec.remote_path], calls)
 
     def test_recorder_is_best_effort_when_perfetto_fails_to_start(self) -> None:

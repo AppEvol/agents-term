@@ -12,7 +12,7 @@ from typing import List, Optional, Sequence, Tuple
 
 DEFAULT_DEBUG_PACKAGE = "com.aistudio.herdrmobile.k7x2qp.debug"
 DEFAULT_BUFFER_KB = 24_576
-DEFAULT_DURATION_MS = 1_200_000
+DEFAULT_MAX_FILE_SIZE_BYTES = 32 * 1024 * 1024
 REMOTE_TRACE_DIR = "/data/misc/perfetto-traces"
 TRACE_EXTENSIONS: Tuple[str, ...] = (".perfetto-trace", ".pftrace")
 
@@ -21,9 +21,9 @@ def build_perfetto_config(
     package_name: str = DEFAULT_DEBUG_PACKAGE,
     *,
     buffer_kb: int = DEFAULT_BUFFER_KB,
-    duration_ms: int = DEFAULT_DURATION_MS,
+    max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
 ) -> str:
-    """Return a bounded ring-buffer Perfetto text config capturing Android app + UI traces."""
+    """Return a bounded file-backed Perfetto text config capturing Android app + UI traces."""
     escaped_pkg = package_name.replace("\\", "\\\\").replace('"', '\\"')
     return f"""buffers: {{
   size_kb: {buffer_kb}
@@ -75,7 +75,11 @@ data_sources: {{
     target_buffer: 0
   }}
 }}
-duration_ms: {duration_ms}
+write_into_file: true
+file_write_period_ms: 2500
+max_file_size_bytes: {max_file_size_bytes}
+flush_period_ms: 5000
+data_source_stop_timeout_ms: 2500
 """
 
 
@@ -98,14 +102,14 @@ class AndroidPerfettoRecorder:
         *,
         package_name: str = DEFAULT_DEBUG_PACKAGE,
         buffer_kb: int = DEFAULT_BUFFER_KB,
-        duration_ms: int = DEFAULT_DURATION_MS,
+        max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
         enabled: bool = True,
-        stop_timeout_seconds: float = 10.0,
+        stop_timeout_seconds: float = 15.0,
     ) -> None:
         self.output_path = output_path
         self.package_name = package_name
         self.buffer_kb = buffer_kb
-        self.duration_ms = duration_ms
+        self.max_file_size_bytes = max_file_size_bytes
         self.enabled = enabled
         self.stop_timeout_seconds = stop_timeout_seconds
         self.remote_path = f"{REMOTE_TRACE_DIR}/{output_path.name}"
@@ -127,7 +131,7 @@ class AndroidPerfettoRecorder:
         config = build_perfetto_config(
             self.package_name,
             buffer_kb=self.buffer_kb,
-            duration_ms=self.duration_ms,
+            max_file_size_bytes=self.max_file_size_bytes,
         )
         try:
             subprocess.run(["adb", "shell", "rm", "-f", self.remote_path], check=False, timeout=10)
@@ -167,16 +171,15 @@ class AndroidPerfettoRecorder:
         return pid
 
     def stop_and_pull(self) -> Optional[Path]:
-        """Stop the background Perfetto session, pull the trace to ``output_path``, and clean up."""
+        """Stop the background Perfetto session with SIGTERM, pull the trace, and clean up."""
         pid = self.pid
         self.pid = None
         if pid is None:
             return None
 
         try:
-            subprocess.run(["adb", "shell", "kill", "-INT", str(pid)], check=False, timeout=10)
+            subprocess.run(["adb", "shell", "kill", "-TERM", str(pid)], check=False, timeout=10)
             deadline = time.monotonic() + self.stop_timeout_seconds
-            term_sent = False
             while time.monotonic() < deadline:
                 probe = subprocess.run(
                     ["adb", "shell", "kill", "-0", str(pid)],
@@ -186,9 +189,6 @@ class AndroidPerfettoRecorder:
                 )
                 if probe.returncode != 0:
                     break
-                if not term_sent and (deadline - time.monotonic()) < (self.stop_timeout_seconds / 2.0):
-                    subprocess.run(["adb", "shell", "kill", "-TERM", str(pid)], check=False, timeout=5)
-                    term_sent = True
                 time.sleep(0.25)
 
             self.output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,11 +206,13 @@ class AndroidPerfettoRecorder:
                 size = self.output_path.stat().st_size
                 print(f"Saved Android Perfetto trace: {self.output_path} ({size} bytes)")
             else:
+                size = self.output_path.stat().st_size if self.output_path.is_file() else -1
                 if self.output_path.exists():
                     self.output_path.unlink()
                 detail = (pull.stderr or pull.stdout).strip()
                 print(
-                    f"Warning: failed to pull Android Perfetto trace from {self.remote_path}: {detail}",
+                    f"Warning: failed to pull Android Perfetto trace from {self.remote_path} "
+                    f"(exit={pull.returncode}, bytes={size}): {detail}",
                     file=sys.stderr,
                 )
         except (OSError, subprocess.TimeoutExpired) as exc:
