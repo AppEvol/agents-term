@@ -107,6 +107,7 @@ impl TestDaemon {
         extra_bin: Option<&Path>,
         extra_args: &[&str],
     ) -> Self {
+        common::stub_gh(home);
         let port = free_port();
         let mut cmd = Command::new(bin_path());
         cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])

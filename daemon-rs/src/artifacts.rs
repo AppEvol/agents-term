@@ -37,6 +37,9 @@ const MAX_TITLE_CHARS: usize = 120;
 const DEFAULT_ARTIFACT_TITLE: &str = "HTML Artifact";
 const GH_AUTH_CACHE_TTL: Duration = Duration::from_secs(30);
 const GH_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Limit for the `gh auth token` probe behind `/api/info` and the WebSocket snapshot. A credential
+/// lookup can hang (for example on a keyring that never answers), and both wait for this probe.
+const GH_AUTH_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const GH_PUBLISH_TIMEOUT: Duration = Duration::from_secs(30);
 
 const EXIT_USAGE: i32 = 1;
@@ -422,17 +425,47 @@ fn check_gh_authenticated_uncached() -> bool {
     let Some(gh_bin) = resolve_binary("gh") else {
         return false;
     };
-    let output = Command::new(&gh_bin)
+    gh_prints_token_within(&gh_bin, GH_AUTH_PROBE_TIMEOUT)
+}
+
+/// Runs `gh auth token` and reports whether it printed a token, giving up after `timeout`.
+/// The token is only checked for being non-empty; it is never kept.
+fn gh_prints_token_within(gh_bin: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let spawned = Command::new(gh_bin)
         .args(["auth", "token"])
         .env("PATH", enriched_path())
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output();
-    match output {
-        Ok(out) => out.status.success() && out.stdout.iter().any(|b| !b.is_ascii_whitespace()),
-        Err(_) => false,
+        .spawn();
+    let Ok(mut child) = spawned else {
+        return false;
+    };
+    // Read on a separate thread: a helper process that outlives `gh` can keep the pipe open, and
+    // the read must not outlast the deadline either.
+    let (printed_tx, printed_rx) = std::sync::mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            let _ = printed_tx.send(bytes.iter().any(|b| !b.is_ascii_whitespace()));
+        });
+    }
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                return status.success() && printed_rx.recv_timeout(left).unwrap_or(false);
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
     }
 }
 
@@ -1293,6 +1326,56 @@ mod tests {
             create_artifact_in(&dir, "tab_1", "<h1>overflow</h1>", None, None),
             Err(ArtifactError::LimitReached)
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gh_token_probe_reads_the_answer_and_gives_up_on_a_hung_lookup() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("gh-probe");
+        fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_string_lossy().to_string()
+        };
+        let long = Duration::from_secs(30);
+
+        assert!(gh_prints_token_within(
+            &script("gh-authed", "printf 'fake-test-token\\n'"),
+            long
+        ));
+        assert!(!gh_prints_token_within(
+            &script("gh-unauthed", "exit 1"),
+            long
+        ));
+        assert!(!gh_prints_token_within(
+            &script("gh-empty", "printf '\\n'"),
+            long
+        ));
+        assert!(!gh_prints_token_within(
+            &dir.join("gh-missing").to_string_lossy(),
+            long
+        ));
+
+        // A lookup that never answers, and one whose helper keeps the output pipe open after
+        // `gh` itself has exited: both must return at the deadline.
+        for (name, body) in [
+            ("gh-hung", "exec sleep 30"),
+            ("gh-open-pipe", "sleep 5 &\nexit 0"),
+        ] {
+            let started = Instant::now();
+            assert!(!gh_prints_token_within(
+                &script(name, body),
+                Duration::from_millis(300)
+            ));
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{name} was not bounded"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

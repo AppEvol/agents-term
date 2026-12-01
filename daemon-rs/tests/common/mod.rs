@@ -1,7 +1,8 @@
 //! Helpers shared by the daemon integration test files.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 /// Arguments that make a test daemon record a Perfetto trace from startup.
 ///
@@ -16,4 +17,19 @@ pub fn trace_args() -> Vec<OsString> {
         .unwrap_or("unnamed")
         .replace("::", ".");
     vec!["--trace-dir".into(), PathBuf::from(base).join(test).into()]
+}
+
+/// Gives a test daemon's home a `gh` that reports "not signed in", unless the test has put its
+/// own there. `~/.local/bin` comes before the system folders in the daemon's `PATH`.
+///
+/// Without it the daemon runs the host's `gh auth token` with the temporary home, which on some
+/// machines waits a long time for a credential store and holds up `/api/info` and snapshots.
+pub fn stub_gh(home: &Path) {
+    let gh = home.join(".local/bin/gh");
+    if gh.exists() {
+        return;
+    }
+    std::fs::create_dir_all(gh.parent().unwrap()).unwrap();
+    std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
