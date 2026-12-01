@@ -1,0 +1,3 @@
+- **Shell PTY text selection, auto-copy, and clickable links** ([PR #306](https://github.com/AppEvol/agents-term/pull/306)):
+  - Added long-press-and-drag text selection with adjustable start/end handles, automatic copy-on-select on release, and a floating selection bar (`Line`, `All`, `Copy`, `Clear`) backed by `libghostty-vt` tracked selections and unwrapped plain-text formatting.
+  - Added clickable OSC 8 hyperlinks and soft-wrapped `http://`/`https://` URLs in PTY output with subtle underlines and single-tap browser opening.

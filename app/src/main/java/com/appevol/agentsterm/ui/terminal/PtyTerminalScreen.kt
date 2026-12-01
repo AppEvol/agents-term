@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
@@ -39,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -71,6 +76,7 @@ import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtyPasteOutcome
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.PtyTabUiState
+import com.appevol.agentsterm.terminal.TerminalLinkDetector
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -88,6 +94,7 @@ internal data class PtyTerminalDisplayState(
     val fontSizeSp: Float = DEFAULT_TERMINAL_FONT_SP,
     val ctrlLatched: Boolean = false,
     val altLatched: Boolean = false,
+    val selectionAutoCopied: Boolean = false,
     val sessionKey: Any = Unit,
 )
 
@@ -110,6 +117,16 @@ internal data class PtyTerminalActions(
     val onRestart: () -> Unit = {},
     val onPaste: () -> Unit = {},
     val onCopyScreen: () -> Unit = {},
+    val onSelectWord: (col: Int, row: Int) -> Boolean = { _, _ -> false },
+    val onBeginHandleDrag: (isStartHandle: Boolean) -> Boolean = { false },
+    val onExtendSelection: (col: Int, row: Int) -> Boolean = { _, _ -> false },
+    val onSelectionFinished: () -> Unit = {},
+    val onSelectLine: () -> Unit = {},
+    val onSelectAll: () -> Unit = {},
+    val onCopySelectionAndClear: () -> Unit = {},
+    val onClearSelection: () -> Unit = {},
+    val onResolveLinkAt: (col: Int, row: Int) -> String? = { _, _ -> null },
+    val onOpenLink: (String) -> Unit = {},
     val onZoomIn: () -> Unit = {},
     val onZoomOut: () -> Unit = {},
     val onToggleKeyboard: () -> Unit = {},
@@ -144,19 +161,38 @@ fun PtyTerminalWorkspace(
 ) {
     val uiState by session.uiState.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+    val copiedSelectionMsg = stringResource(R.string.pty_copied_selection)
+    val copiedScreenMsg = stringResource(R.string.pty_copied_screen)
+    val linkOpenFailedMsg = stringResource(R.string.pty_link_open_failed)
 
     var fontSizeSp by rememberSaveable(tab.id) { mutableFloatStateOf(DEFAULT_TERMINAL_FONT_SP) }
     var ctrlLatched by remember(tab.id) { mutableStateOf(false) }
     var altLatched by remember(tab.id) { mutableStateOf(false) }
+    var selectionAutoCopied by remember(tab.id) { mutableStateOf(false) }
     var pendingUnsafePaste by remember(tab.id) { mutableStateOf<String?>(null) }
     var inputViewRef by remember(tab.id) { mutableStateOf<TerminalImeInputView?>(null) }
 
     LaunchedEffect(session) {
         session.ensureConnected()
     }
+    LaunchedEffect(uiState.frame?.selection == null) {
+        if (uiState.frame?.selection == null) {
+            selectionAutoCopied = false
+        }
+    }
 
     val actions =
-        remember(tab.id, session, clipboard, onShowMessage) {
+        remember(
+            tab.id,
+            session,
+            clipboard,
+            uriHandler,
+            onShowMessage,
+            copiedSelectionMsg,
+            copiedScreenMsg,
+            linkOpenFailedMsg,
+        ) {
             fun consumeLatchedMods(): Int {
                 var mods = GhosttyMods.NONE
                 if (ctrlLatched) mods = mods or GhosttyMods.CTRL
@@ -166,6 +202,20 @@ fun PtyTerminalWorkspace(
                     altLatched = false
                 }
                 return mods
+            }
+
+            fun copyActiveSelection(clearAfter: Boolean): Boolean {
+                val selected = session.getSelectionText().orEmpty()
+                if (selected.isEmpty()) return false
+                clipboard.setText(AnnotatedString(selected))
+                if (clearAfter) {
+                    session.clearSelection()
+                    selectionAutoCopied = false
+                } else {
+                    selectionAutoCopied = true
+                }
+                onShowMessage(copiedSelectionMsg)
+                return true
             }
 
             PtyTerminalActions(
@@ -214,10 +264,46 @@ fun PtyTerminalWorkspace(
                     }
                 },
                 onCopyScreen = {
-                    val text = session.uiState.value.frame?.toPlainText().orEmpty()
-                    if (text.isNotEmpty()) {
-                        clipboard.setText(AnnotatedString(text))
-                        onShowMessage("Copied terminal screen")
+                    if (!copyActiveSelection(clearAfter = true)) {
+                        val text = session.getViewportPlainText()
+                        if (text.isNotEmpty()) {
+                            clipboard.setText(AnnotatedString(text))
+                            onShowMessage(copiedScreenMsg)
+                        }
+                    }
+                },
+                onSelectWord = { col, row ->
+                    selectionAutoCopied = false
+                    session.selectWord(col, row)
+                },
+                onBeginHandleDrag = { isStart ->
+                    selectionAutoCopied = false
+                    session.beginSelectionHandleDrag(isStart)
+                },
+                onExtendSelection = { col, row -> session.extendSelection(col, row) },
+                onSelectionFinished = { copyActiveSelection(clearAfter = false) },
+                onSelectLine = {
+                    val sel = session.uiState.value.frame?.selection
+                    val pt = sel?.startHandle ?: sel?.endHandle
+                    if (pt != null && session.selectLine(pt.col, pt.row)) {
+                        copyActiveSelection(clearAfter = false)
+                    }
+                },
+                onSelectAll = {
+                    if (session.selectAll()) {
+                        copyActiveSelection(clearAfter = false)
+                    }
+                },
+                onCopySelectionAndClear = { copyActiveSelection(clearAfter = true) },
+                onClearSelection = {
+                    selectionAutoCopied = false
+                    session.clearSelection()
+                },
+                onResolveLinkAt = { col, row -> session.resolveLinkAt(col, row) },
+                onOpenLink = { url ->
+                    if (TerminalLinkDetector.isSafeTerminalLinkUrl(url)) {
+                        runCatching { uriHandler.openUri(url) }
+                            .onFailure { onShowMessage(linkOpenFailedMsg) }
                     }
                 },
                 onZoomIn = { fontSizeSp = (fontSizeSp + 1.5f).coerceAtMost(MAX_TERMINAL_FONT_SP) },
@@ -238,6 +324,7 @@ fun PtyTerminalWorkspace(
                 fontSizeSp = fontSizeSp,
                 ctrlLatched = ctrlLatched,
                 altLatched = altLatched,
+                selectionAutoCopied = selectionAutoCopied,
                 sessionKey = tab.id,
             ),
         modifier = modifier,
@@ -348,14 +435,37 @@ internal fun PtyTerminalContent(
                 fallbackBgColor = bgColor,
                 fontSizeSp = display.fontSizeSp,
                 resizeKey = display.sessionKey,
-                onResize = actions.onResize,
-                onTapTerminal = actions.onRequestKeyboard,
-                onScrollLines = actions.onScrollLines,
-                onAltScreenScrollKey = altScreenScrollKey,
+                callbacks =
+                    TerminalCanvasCallbacks(
+                        onResize = actions.onResize,
+                        onTapTerminal = actions.onRequestKeyboard,
+                        onScrollLines = actions.onScrollLines,
+                        onAltScreenScrollKey = altScreenScrollKey,
+                        onSelectWord = actions.onSelectWord,
+                        onBeginHandleDrag = actions.onBeginHandleDrag,
+                        onExtendSelection = actions.onExtendSelection,
+                        onSelectionFinished = actions.onSelectionFinished,
+                        onClearSelection = actions.onClearSelection,
+                        onResolveLinkAt = actions.onResolveLinkAt,
+                        onOpenLink = actions.onOpenLink,
+                    ),
                 modifier = Modifier.fillMaxSize(),
             )
 
             val frame = uiState.frame
+            if (frame?.selection != null) {
+                PtySelectionBar(
+                    autoCopied = display.selectionAutoCopied,
+                    onSelectLine = actions.onSelectLine,
+                    onSelectAll = actions.onSelectAll,
+                    onCopy = actions.onCopySelectionAndClear,
+                    onClear = actions.onClearSelection,
+                    modifier =
+                        Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                )
+            }
+
             if (frame != null && !frame.isAlternateScreen && !frame.scrollbar.isAtBottom) {
                 SmallFloatingActionButton(
                     onClick = actions.onScrollToBottom,
@@ -407,7 +517,120 @@ internal fun PtyTerminalContent(
         PtyControlToolbar(
             ctrlLatched = display.ctrlLatched,
             altLatched = display.altLatched,
+            hasSelection = uiState.frame?.selection != null,
             actions = actions,
+        )
+    }
+}
+
+@Composable
+private fun PtySelectionBar(
+    autoCopied: Boolean,
+    onSelectLine: () -> Unit,
+    onSelectAll: () -> Unit,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = themedCorner(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("pty_selection_bar"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                if (autoCopied) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text =
+                        stringResource(
+                            if (autoCopied) R.string.pty_selection_copied
+                            else R.string.pty_selection_selected,
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                        if (autoCopied) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+            VerticalDivider(
+                modifier = Modifier.height(16.dp).padding(horizontal = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            PtySelectionChip(
+                label = stringResource(R.string.pty_selection_line),
+                tag = "pty_selection_line",
+                onClick = onSelectLine,
+            )
+            PtySelectionChip(
+                label = stringResource(R.string.pty_selection_all),
+                tag = "pty_selection_all",
+                onClick = onSelectAll,
+            )
+            PtySelectionChip(
+                label = stringResource(R.string.pty_selection_copy),
+                tag = "pty_selection_copy",
+                onClick = onCopy,
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier.size(28.dp)
+                        .clip(themedCorner(8.dp))
+                        .clickable(onClick = onClear)
+                        .testTag("pty_selection_clear"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.pty_selection_clear),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PtySelectionChip(
+    label: String,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            Modifier.defaultMinSize(minHeight = 28.dp)
+                .clip(themedCorner(8.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .testTag(tag),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -535,6 +758,7 @@ private fun PtyStatusBanner(
 private fun PtyControlToolbar(
     ctrlLatched: Boolean,
     altLatched: Boolean,
+    hasSelection: Boolean,
     actions: PtyTerminalActions,
 ) {
     Surface(
@@ -608,7 +832,11 @@ private fun PtyControlToolbar(
             )
             PtyIconKeyCap(
                 icon = Icons.Rounded.ContentCopy,
-                description = stringResource(R.string.pty_action_copy_screen),
+                description =
+                    stringResource(
+                        if (hasSelection) R.string.pty_action_copy_selection
+                        else R.string.pty_action_copy_screen,
+                    ),
                 tag = "pty_key_copy",
                 onClick = actions.onCopyScreen,
             )

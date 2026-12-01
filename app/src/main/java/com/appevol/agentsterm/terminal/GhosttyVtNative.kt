@@ -242,6 +242,45 @@ object GhosttyVtNative {
     @JvmStatic external fun nativeCaptureFrame(handle: Long, forceFull: Boolean): ByteArray?
 }
 
+/** Selection, plain-text formatting, and hyperlink JNI entry points for `libghostty-vt`. */
+object GhosttyVtSelectionNative {
+    @JvmStatic external fun nativeSelectWord(handle: Long, col: Int, row: Int): Boolean
+
+    @JvmStatic external fun nativeSelectLine(handle: Long, col: Int, row: Int): Boolean
+
+    @JvmStatic external fun nativeSelectAll(handle: Long): Boolean
+
+    @JvmStatic
+    external fun nativeSetSelectionRange(
+        handle: Long,
+        startCol: Int,
+        startRow: Int,
+        endCol: Int,
+        endRow: Int,
+    ): Boolean
+
+    @JvmStatic
+    external fun nativeBeginSelectionHandleDrag(handle: Long, isStartHandle: Boolean): Boolean
+
+    @JvmStatic external fun nativeExtendSelection(handle: Long, col: Int, row: Int): Boolean
+
+    @JvmStatic external fun nativeClearSelection(handle: Long)
+
+    @JvmStatic external fun nativeGetSelectionTextUtf8(handle: Long): ByteArray?
+
+    @JvmStatic external fun nativeGetViewportTextUtf8(handle: Long): ByteArray?
+
+    @JvmStatic external fun nativeGetHyperlinkUriUtf8(handle: Long, col: Int, row: Int): ByteArray?
+
+    @JvmStatic
+    external fun nativeGetLogicalLineAtViewport(handle: Long, col: Int, row: Int): ByteArray?
+}
+
+data class LogicalLineAtPoint(
+    val text: String,
+    val charOffset: Int,
+)
+
 /**
  * Thread-safe, `AutoCloseable` wrapper around a native `libghostty-vt` terminal instance.
  *
@@ -386,6 +425,98 @@ class GhosttyTerminalEngine(
             ok
         }
 
+    fun selectWord(col: Int, row: Int): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtSelectionNative.nativeSelectWord(handle, col, row)
+        }
+
+    fun selectLine(col: Int, row: Int): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtSelectionNative.nativeSelectLine(handle, col, row)
+        }
+
+    fun selectAll(): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtSelectionNative.nativeSelectAll(handle)
+        }
+
+    fun setSelectionRange(startCol: Int, startRow: Int, endCol: Int, endRow: Int): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtSelectionNative.nativeSetSelectionRange(
+                handle,
+                startCol,
+                startRow,
+                endCol,
+                endRow,
+            )
+        }
+
+    fun beginSelectionHandleDrag(isStartHandle: Boolean): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtSelectionNative.nativeBeginSelectionHandleDrag(handle, isStartHandle)
+        }
+
+    fun extendSelection(col: Int, row: Int): Boolean =
+        synchronized(lock) {
+            if (handle == 0L) return false
+            GhosttyVtSelectionNative.nativeExtendSelection(handle, col, row)
+        }
+
+    fun clearSelection() {
+        synchronized(lock) {
+            if (handle != 0L) {
+                GhosttyVtSelectionNative.nativeClearSelection(handle)
+            }
+        }
+    }
+
+    fun getSelectionText(): String? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            GhosttyVtSelectionNative.nativeGetSelectionTextUtf8(handle)?.decodeToString()
+        }
+
+    fun getViewportPlainText(): String? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            GhosttyVtSelectionNative.nativeGetViewportTextUtf8(handle)?.decodeToString()
+        }
+
+    fun getHyperlinkUri(col: Int, row: Int): String? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            GhosttyVtSelectionNative.nativeGetHyperlinkUriUtf8(handle, col, row)?.decodeToString()
+        }
+
+    fun getLogicalLineAtViewport(col: Int, row: Int): LogicalLineAtPoint? =
+        synchronized(lock) {
+            if (handle == 0L) return null
+            val packed =
+                GhosttyVtSelectionNative.nativeGetLogicalLineAtViewport(handle, col, row)
+                    ?: return null
+            if (packed.size <= 4) return null
+            val prefixByteLen =
+                ByteBuffer.wrap(packed, 0, 4)
+                    .order(ByteOrder.BIG_ENDIAN)
+                    .int
+                    .coerceIn(0, packed.size - 4)
+            val fullText = packed.decodeToString(startIndex = 4, endIndex = packed.size)
+            if (fullText.isEmpty()) return null
+            val prefixChars =
+                if (prefixByteLen == 0) {
+                    0
+                } else {
+                    packed.decodeToString(startIndex = 4, endIndex = 4 + prefixByteLen).length
+                }
+            val charOffset = (prefixChars - 1).coerceIn(0, fullText.length - 1)
+            LogicalLineAtPoint(text = fullText, charOffset = charOffset)
+        }
+
     /**
      * Captures the latest Ghostty render state into an immutable [TerminalFrame]. Returns `null`
      * when nothing is dirty and [forceFull] is `false`.
@@ -412,6 +543,9 @@ class GhosttyTerminalEngine(
         val scrollTotal = buf.int
         val scrollOffset = buf.int
         val scrollLen = buf.int
+
+        val selection = decodeSelection(buf, rows)
+
         val dirtyRowCount = buf.short.toInt() and 0xFFFF
 
         val titleChanged = (cursorFlags and (1 shl 7)) != 0
@@ -432,8 +566,9 @@ class GhosttyTerminalEngine(
 
         for (i in 0 until dirtyRowCount) {
             val rowY = buf.short.toInt() and 0xFFFF
+            val rowFlags = buf.get().toInt() and 0xFF
             val cellCount = buf.short.toInt() and 0xFFFF
-            val row = decodeRow(buf, cellCount)
+            val row = decodeRow(buf, cellCount, rowFlags)
             if (rowY in cachedGrid.indices) {
                 cachedGrid[rowY] = row
             }
@@ -455,16 +590,45 @@ class GhosttyTerminalEngine(
                 TerminalScrollbar(total = scrollTotal, offset = scrollOffset, len = scrollLen),
             grid = cachedGrid.toList(),
             revision = frameRevision,
+            selection = selection,
         )
     }
 
-    private fun decodeRow(buf: ByteBuffer, cellCount: Int): TerminalRow {
+    private fun decodeSelection(buf: ByteBuffer, rows: Int): TerminalSelection? {
+        val selFlags = buf.get().toInt() and 0xFF
+        if ((selFlags and 0x01) == 0) return null
+        val startVisible = (selFlags and 0x02) != 0
+        val endVisible = (selFlags and 0x04) != 0
+        val startX = buf.short.toInt() and 0xFFFF
+        val startY = buf.short.toInt() and 0xFFFF
+        val endX = buf.short.toInt() and 0xFFFF
+        val endY = buf.short.toInt() and 0xFFFF
+        val rowSelCount = buf.short.toInt() and 0xFFFF
+        val bounds = arrayOfNulls<IntRange>(rows)
+        repeat(rowSelCount) {
+            val rowY = buf.short.toInt() and 0xFFFF
+            val sx = buf.short.toInt() and 0xFFFF
+            val ex = buf.short.toInt() and 0xFFFF
+            if (rowY in bounds.indices) {
+                bounds[rowY] = sx..ex
+            }
+        }
+        return TerminalSelection(
+            startHandle = if (startVisible) TerminalCellPoint(startX, startY) else null,
+            endHandle = if (endVisible) TerminalCellPoint(endX, endY) else null,
+            rowBounds = bounds.toList(),
+        )
+    }
+
+    private fun decodeRow(buf: ByteBuffer, cellCount: Int, rowFlags: Int): TerminalRow {
         val cells = ArrayList<TerminalCell>(cellCount)
         repeat(cellCount) {
             val fg = buf.int
             val bg = buf.int
             val styleFlags = buf.short.toInt() and 0xFFFF
-            val wide = buf.get().toInt() and 0xFF
+            val wideAndFlags = buf.get().toInt() and 0xFF
+            val wide = wideAndFlags and 0x03
+            val hasHyperlink = (wideAndFlags and 0x80) != 0
             val utf8Len = buf.get().toInt() and 0xFF
             val text =
                 if (utf8Len > 0) {
@@ -481,10 +645,15 @@ class GhosttyTerminalEngine(
                     bgArgb = bg,
                     styleFlags = styleFlags,
                     wide = wide,
+                    hasHyperlink = hasHyperlink,
                 ),
             )
         }
-        return TerminalRow(cells)
+        return TerminalRow(
+            cells = cells,
+            isWrapped = (rowFlags and 0x01) != 0,
+            isWrapContinuation = (rowFlags and 0x02) != 0,
+        )
     }
 
     private fun decodeCursor(flags: Int, style: Int, x: Int, y: Int): TerminalCursor =

@@ -2,10 +2,15 @@ package com.appevol.agentsterm.ui
 
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.appevol.agentsterm.terminal.GhosttyCellWide
 import com.appevol.agentsterm.terminal.GhosttyCursorStyle
 import com.appevol.agentsterm.terminal.GhosttyKey
@@ -13,10 +18,12 @@ import com.appevol.agentsterm.terminal.GhosttyMods
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtyTabUiState
 import com.appevol.agentsterm.terminal.TerminalCell
+import com.appevol.agentsterm.terminal.TerminalCellPoint
 import com.appevol.agentsterm.terminal.TerminalCursor
 import com.appevol.agentsterm.terminal.TerminalFrame
 import com.appevol.agentsterm.terminal.TerminalRow
 import com.appevol.agentsterm.terminal.TerminalScrollbar
+import com.appevol.agentsterm.terminal.TerminalSelection
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.terminal.PtyTerminalActions
 import com.appevol.agentsterm.ui.terminal.PtyTerminalContent
@@ -204,5 +211,255 @@ class PtyTerminalScreenTest {
         assertTrue(ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
         assertTrue(ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)))
         assertEquals(listOf(GhosttyKey.ENTER), specialKeys)
+    }
+
+    @Test
+    fun longPressDragAndHandleDragAutoCopyShowSelectionBarAndTapClears() {
+        var selectWordCalls = 0
+        val beginHandleDrags = mutableListOf<Boolean>()
+        var extendCalls = 0
+        var autoCopyCount = 0
+        var lineCalls = 0
+        var allCalls = 0
+        var copyAndClearCalls = 0
+        var clearCalls = 0
+        var keyboardRequests = 0
+        var cellW = 10f
+        var cellH = 20f
+
+        var activeFrame by mutableStateOf(sampleFrame())
+        var autoCopied by mutableStateOf(false)
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                PtyTerminalContent(
+                    uiState =
+                        PtyTabUiState(
+                            connectionState = PtyConnectionState.CONNECTED,
+                            frame = activeFrame,
+                        ),
+                    display =
+                        PtyTerminalDisplayState(
+                            palette = TerminalThemePalette.Dark,
+                            fontSizeSp = 13f,
+                            selectionAutoCopied = autoCopied,
+                        ),
+                    actions =
+                        PtyTerminalActions(
+                            onResize = { _, _, cw, ch ->
+                                cellW = cw.toFloat()
+                                cellH = ch.toFloat()
+                            },
+                            onRequestKeyboard = { keyboardRequests++ },
+                            onSelectWord = { col, row ->
+                                selectWordCalls++
+                                activeFrame =
+                                    activeFrame.copy(
+                                        revision = activeFrame.revision + 1,
+                                        selection =
+                                            TerminalSelection(
+                                                startHandle = TerminalCellPoint(col, row),
+                                                endHandle = TerminalCellPoint(col + 2, row),
+                                                rowBounds =
+                                                    List(activeFrame.rows) { idx ->
+                                                        if (idx == row) col..(col + 2) else null
+                                                    },
+                                            ),
+                                    )
+                                true
+                            },
+                            onBeginHandleDrag = { isStart ->
+                                beginHandleDrags.add(isStart)
+                                true
+                            },
+                            onExtendSelection = { col, row ->
+                                extendCalls++
+                                activeFrame =
+                                    activeFrame.copy(
+                                        revision = activeFrame.revision + 1,
+                                        selection =
+                                            TerminalSelection(
+                                                startHandle = TerminalCellPoint(0, 0),
+                                                endHandle = TerminalCellPoint(col, row),
+                                                rowBounds =
+                                                    List(activeFrame.rows) { idx ->
+                                                        if (idx == 0) 0..col else null
+                                                    },
+                                            ),
+                                    )
+                                true
+                            },
+                            onSelectionFinished = {
+                                autoCopyCount++
+                                autoCopied = true
+                            },
+                            onSelectLine = { lineCalls++ },
+                            onSelectAll = { allCalls++ },
+                            onCopySelectionAndClear = { copyAndClearCalls++ },
+                            onClearSelection = {
+                                clearCalls++
+                                autoCopied = false
+                                activeFrame =
+                                    activeFrame.copy(
+                                        revision = activeFrame.revision + 1,
+                                        selection = null,
+                                    )
+                            },
+                        ),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val pad = 6f * composeRule.density.density
+        // Long-press and drag right across row 0 -> selects and automatically copies on release.
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            down(Offset(pad + 2f * cellW, pad + 0.5f * cellH))
+            advanceEventTime(700L)
+            moveTo(Offset(pad + 8f * cellW, pad + 0.5f * cellH))
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, selectWordCalls)
+        assertTrue("Expected drag to extend selection", extendCalls >= 1)
+        assertEquals(1, autoCopyCount)
+        assertEquals(0, keyboardRequests)
+
+        // Drag the end teardrop handle rightward -> triggers handle drag and re-copies on release.
+        val endHandle = activeFrame.selection!!.endHandle!!
+        val handleRadius = 8f * composeRule.density.density
+        val endHandleX = pad + (endHandle.col + 1) * cellW + handleRadius * 0.72f
+        val endHandleY = pad + (endHandle.row + 1) * cellH + handleRadius * 1.15f
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            down(Offset(endHandleX, endHandleY))
+            advanceEventTime(40L)
+            moveTo(Offset(endHandleX + 3f * cellW, endHandleY))
+            advanceEventTime(40L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(false), beginHandleDrags)
+        assertEquals(2, autoCopyCount)
+
+        // Selection bar is visible and exposes Line, All, Copy, Clear actions.
+        composeRule.onNodeWithTag("pty_selection_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("pty_selection_line").performClick()
+        composeRule.onNodeWithTag("pty_selection_all").performClick()
+        composeRule.onNodeWithTag("pty_selection_copy").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, lineCalls)
+        assertEquals(1, allCalls)
+        assertEquals(1, copyAndClearCalls)
+
+        // Tapping outside handles clears selection without popping up the keyboard.
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            down(Offset(pad + 5f * cellW, pad + 6f * cellH))
+            advanceEventTime(40L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, clearCalls)
+        assertEquals(0, keyboardRequests)
+        composeRule.onNodeWithTag("pty_selection_bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun tappingWrappedUrlOpensLinkWithoutOpeningKeyboard() {
+        val openedUrls = mutableListOf<String>()
+        var keyboardRequests = 0
+        var cellW = 10f
+        var cellH = 20f
+
+        val row0 =
+            TerminalRow(
+                cells =
+                    "Open https://auth.exam"
+                        .map { ch ->
+                            TerminalCell(
+                                text = ch.toString(),
+                                fgArgb = 0xFFE6EDF3.toInt(),
+                                bgArgb = 0,
+                                styleFlags = 0,
+                                wide = GhosttyCellWide.NARROW,
+                            )
+                        },
+                isWrapped = true,
+            )
+        val row1 =
+            TerminalRow(
+                cells =
+                    "ple.com/login?ok=1 now"
+                        .map { ch ->
+                            TerminalCell(
+                                text = ch.toString(),
+                                fgArgb = 0xFFE6EDF3.toInt(),
+                                bgArgb = 0,
+                                styleFlags = 0,
+                                wide = GhosttyCellWide.NARROW,
+                            )
+                        },
+                isWrapContinuation = true,
+            )
+        val linkFrame =
+            sampleFrame().copy(grid = listOf(row0, row1) + List(6) { TerminalRow.EMPTY })
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                PtyTerminalContent(
+                    uiState =
+                        PtyTabUiState(
+                            connectionState = PtyConnectionState.CONNECTED,
+                            frame = linkFrame,
+                        ),
+                    display = PtyTerminalDisplayState(palette = TerminalThemePalette.Dark),
+                    actions =
+                        PtyTerminalActions(
+                            onResize = { _, _, cw, ch ->
+                                cellW = cw.toFloat()
+                                cellH = ch.toFloat()
+                            },
+                            onRequestKeyboard = { keyboardRequests++ },
+                            onOpenLink = { openedUrls.add(it) },
+                        ),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val pad = 6f * composeRule.density.density
+        // Tap inside the wrapped URL on row 0 (col 8 is inside "https://auth.exam").
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            down(Offset(pad + 8.5f * cellW, pad + 0.5f * cellH))
+            advanceEventTime(40L)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        // Tap inside the wrapped continuation on row 1 (col 4 is inside "ple.com/login?ok=1").
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            down(Offset(pad + 4.5f * cellW, pad + 1.5f * cellH))
+            advanceEventTime(40L)
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf(
+                "https://auth.example.com/login?ok=1",
+                "https://auth.example.com/login?ok=1",
+            ),
+            openedUrls,
+        )
+        assertEquals(0, keyboardRequests)
+
+        // Tap on non-link area below links -> opens keyboard as usual.
+        composeRule.onNodeWithTag("pty_terminal_canvas").performTouchInput {
+            down(Offset(pad + 4.5f * cellW, pad + 5.5f * cellH))
+            advanceEventTime(40L)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, keyboardRequests)
     }
 }
