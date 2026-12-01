@@ -41,8 +41,10 @@ INDEX_HTML = "index.html"
 PERFETTO_UI = "https://ui.perfetto.dev/#!/?url="
 SCHEMA_VERSION = 1
 # Carried-over traces are downloaded from the published site; keep that bounded.
-MAX_CARRY_OVER_BYTES = 64 * 1024 * 1024
+MAX_CARRY_OVER_BYTES = 256 * 1024 * 1024
 
+_ZIP_MAGIC = b"PK\x03\x04"
+_GZIP_MAGIC = b"\x1f\x8b"
 _ITER_TRACE_RE = re.compile(r"^(?P<base>.+?)_iter(?P<iter>\d+)(?:_.*)?$")
 
 Fetcher = Callable[[str], Optional[bytes]]
@@ -123,6 +125,13 @@ def _select_representative_traces(sources: Sequence[Path]) -> List[Path]:
     return sorted(selected)
 
 
+def _is_already_compressed(path: Path) -> bool:
+    """Return True if ``path`` starts with ZIP or gzip magic bytes (Perfetto UI reads both natively)."""
+    with path.open("rb") as fh:
+        header = fh.read(4)
+    return header.startswith((_ZIP_MAGIC, _GZIP_MAGIC))
+
+
 def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[str, str]) -> List[Dict[str, Any]]:
     """Copy this run's traces into ``output_dir/<suite>/`` and describe each suite."""
     suites: List[Dict[str, Any]] = []
@@ -145,7 +154,7 @@ def collect_current_suites(artifacts_dir: Path, output_dir: Path, run: Mapping[s
             # Every artifact holds one folder named after its suite; drop that level.
             if len(relative.parts) > 1:
                 relative = Path(*relative.parts[1:])
-            if is_app and not relative.name.endswith(".gz"):
+            if is_app and not relative.name.endswith(".gz") and not _is_already_compressed(src):
                 relative = relative.with_name(relative.name + ".gz")
                 dst = output_dir / suite / relative
                 dst.parent.mkdir(parents=True, exist_ok=True)

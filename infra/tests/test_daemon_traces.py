@@ -12,6 +12,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Optional
+from unittest import mock
 
 from infra import REPO_ROOT
 from infra.ci import daemon_traces
@@ -159,9 +160,10 @@ class StageDaemonTracesTest(unittest.TestCase):
                 }
             ]
         }
-        big = b"x" * (daemon_traces.MAX_CARRY_OVER_BYTES + 1)
-        fetch = self._published({"rust-tests/big.pftrace": big, "rust-tests/small.pftrace": b"ok"}, previous)
-        manifest = daemon_traces.stage_traces(self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=fetch)
+        with mock.patch.object(daemon_traces, "MAX_CARRY_OVER_BYTES", 1024):
+            big = b"x" * 1025
+            fetch = self._published({"rust-tests/big.pftrace": big, "rust-tests/small.pftrace": b"ok"}, previous)
+            manifest = daemon_traces.stage_traces(self.artifacts, self.out, pages_url=PAGES_URL, run=RUN, fetch=fetch)
         self.assertEqual(manifest["suites"][0]["files"], [{"path": "small.pftrace", "bytes": 2}])
 
     def test_cli_entrypoint_writes_the_step_summary(self) -> None:
@@ -199,10 +201,10 @@ class StageDaemonTracesTest(unittest.TestCase):
 
     def test_stages_app_traces_selects_final_iteration_and_gzips(self) -> None:
         macro = self.artifacts / "app-traces-macrobenchmark" / "macrobenchmark"
-        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter000_2026-11-30.perfetto-trace", b"iter0")
-        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace", b"iter2-payload")
-        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter001_2026-11-30.perfetto-trace", b"iter1")
-        _write(macro / "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace", b"startup0")
+        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter000_2026-11-30.perfetto-trace", b"PK\x03\x04iter0")
+        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace", b"PK\x03\x04iter2")
+        _write(macro / "ChatScrollMacrobenchmark_heavyChatScroll_iter001_2026-11-30.perfetto-trace", b"PK\x03\x04iter1")
+        _write(macro / "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace", b"raw-startup0")
         _write(self.artifacts / "app-traces-android-e2e" / "android-e2e" / "android-e2e.pftrace", b"e2e-data")
         _write(self.artifacts / "daemon-traces-android-e2e" / "android-e2e" / "daemon.pftrace", b"daemon-data")
 
@@ -216,16 +218,22 @@ class StageDaemonTracesTest(unittest.TestCase):
         self.assertEqual(
             macro_paths,
             [
-                "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace.gz",
+                # Already-ZIP Jetpack Benchmark traces stay uncompressed (Perfetto UI opens ZIP natively).
+                "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace",
+                # Raw protobuf traces are gzipped.
                 "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace.gz",
             ],
         )
-        compressed = (
+        zip_trace = (
             self.out
             / "app-macrobenchmark"
-            / "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace.gz"
+            / "ChatScrollMacrobenchmark_heavyChatScroll_iter002_2026-11-30.perfetto-trace"
         ).read_bytes()
-        self.assertEqual(gzip.decompress(compressed), b"iter2-payload")
+        self.assertEqual(zip_trace, b"PK\x03\x04iter2")
+        raw_compressed = (
+            self.out / "app-macrobenchmark" / "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace.gz"
+        ).read_bytes()
+        self.assertEqual(gzip.decompress(raw_compressed), b"raw-startup0")
 
         e2e_compressed = (self.out / "app-android-e2e" / "android-e2e.pftrace.gz").read_bytes()
         self.assertEqual(gzip.decompress(e2e_compressed), b"e2e-data")
