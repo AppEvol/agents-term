@@ -1,0 +1,4 @@
+- **VM daemon persistence, `/api/info`, and artifact listing performance**:
+  - Split `workspace_revision` from `index_revision` in `StateStore` so `workspace.json` is only rewritten and `fsync`'d when `activeTabId` actually changes, and serialized per-tab `messages.json` as compact JSON while keeping full compatibility with legacy pretty-printed files.
+  - Added a 15-second per-daemon `ServerInfoProbeCache` (keyed by `PATH`, `HOME`, and `AGENTSTERM_HOME`) for `GET /api/info` and WebSocket snapshots to avoid repeated `tailscale`, `gh auth token`, and agent-binary scans, plus exponential poll backoff for `gh` token probes.
+  - Cached per-tab artifact listings in `AppState` with generation-guarded invalidation across create, update, gist-publish, close, and prune operations so `GET /api/tabs/{id}/messages` and `GET /api/tabs/{id}/artifacts` avoid repeated disk scans.

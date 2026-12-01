@@ -36,8 +36,9 @@ use crate::attachments::{
     MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
 use crate::config::{
-    build_server_info, daemon_commit, debug_dumps_root, ensure_config_dir, ensure_debugging_docs,
-    ensure_dir_0700, home_dir, next_atomic_seq, traces_dir, SERVER_VERSION,
+    build_server_info, build_server_info_with_probes, daemon_commit, debug_dumps_root,
+    ensure_config_dir, ensure_debugging_docs, ensure_dir_0700, home_dir, next_atomic_seq,
+    traces_dir, ServerInfoProbeCache, SERVER_VERSION,
 };
 use crate::log::{log_info, log_warn};
 use crate::models::{get_agent_models, warm_agent_models_cache};
@@ -45,12 +46,12 @@ use crate::protocol::{
     AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse, ClosedTabsResponse,
     CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
     DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse, DebugDumpsListResponse,
-    DeleteTabResponse, ErrorResponse, FsDirectoryEntry, FsListResponse, InterruptTabRequest,
-    MessageAttachment, MessageSkillInput, OkResponse, PatchOption, PtyClientCommand,
-    PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
-    ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
-    SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch, TabRecord,
-    UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse, WsClientMessage,
+    DeleteTabResponse, ErrorResponse, FsDirectoryEntry, FsListResponse, HtmlArtifact,
+    InterruptTabRequest, MessageAttachment, MessageSkillInput, OkResponse, PatchOption,
+    PtyClientCommand, PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse,
+    QueueActionResponse, ReviveTabResponse, SendMessageRequest, SendStdinRequest,
+    SingleArtifactResponse, SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch,
+    TabRecord, UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse, WsClientMessage,
     WsServerEvent,
 };
 use crate::pty::{
@@ -438,6 +439,63 @@ pub fn list_directories(requested: Option<&str>) -> FsListResponse {
     }
 }
 
+#[derive(Default)]
+struct ArtifactCacheInner {
+    generation: u64,
+    by_tab: HashMap<String, Vec<HtmlArtifact>>,
+}
+
+/// Per-daemon cache of tab artifact listings, eliminating repeated directory scans and JSON reads
+/// on `GET /api/tabs/{id}/messages` and `GET /api/tabs/{id}/artifacts`.
+///
+/// Every artifact mutation goes through this daemon's HTTP handlers (single-writer invariant on
+/// `$AGENTSTERM_HOME`), which invalidate the affected tab entry and bump `generation` so an
+/// in-flight disk scan cannot re-insert stale metadata.
+#[derive(Default)]
+struct TabArtifactsCache {
+    inner: Mutex<ArtifactCacheInner>,
+}
+
+impl TabArtifactsCache {
+    fn get(&self, tab_id: &str) -> Option<Vec<HtmlArtifact>> {
+        lock_or_recover(&self.inner).by_tab.get(tab_id).cloned()
+    }
+
+    fn generation(&self) -> u64 {
+        lock_or_recover(&self.inner).generation
+    }
+
+    fn insert_if_current(&self, tab_id: String, expected_gen: u64, items: Vec<HtmlArtifact>) {
+        let mut inner = lock_or_recover(&self.inner);
+        if inner.generation == expected_gen {
+            inner.by_tab.insert(tab_id, items);
+        }
+    }
+
+    fn seed_empty(&self, tab_id: String) {
+        let mut inner = lock_or_recover(&self.inner);
+        inner.generation += 1;
+        inner.by_tab.insert(tab_id, Vec::new());
+    }
+
+    fn invalidate(&self, tab_id: &str) {
+        let mut inner = lock_or_recover(&self.inner);
+        inner.generation += 1;
+        inner.by_tab.remove(tab_id);
+    }
+
+    fn invalidate_many(&self, tab_ids: &[String]) {
+        if tab_ids.is_empty() {
+            return;
+        }
+        let mut inner = lock_or_recover(&self.inner);
+        inner.generation += 1;
+        for id in tab_ids {
+            inner.by_tab.remove(id);
+        }
+    }
+}
+
 struct WsClientHandle {
     tx: mpsc::Sender<String>,
     evicted: Arc<AtomicBool>,
@@ -452,6 +510,8 @@ struct AppState {
     runner: AgentRunner,
     pty: PtyManager,
     update_manager: Arc<UpdateManager>,
+    info_probe_cache: Arc<ServerInfoProbeCache>,
+    artifacts_cache: TabArtifactsCache,
     ws_shutdown: tokio::sync::watch::Receiver<bool>,
     ws_clients: Mutex<HashMap<u64, WsClientHandle>>,
 }
@@ -518,6 +578,37 @@ impl AppState {
             self.broadcast_raw(raw);
         }
     }
+
+    async fn server_info(&self) -> crate::protocol::ServerInfo {
+        if let Some(probes) = self.info_probe_cache.get_fresh() {
+            return build_server_info_with_probes(Some(&self.host), &probes);
+        }
+        let host = self.host.clone();
+        let cache = Arc::clone(&self.info_probe_cache);
+        tokio::task::spawn_blocking(move || {
+            let probes = cache.get_or_probe();
+            build_server_info_with_probes(Some(&host), &probes)
+        })
+        .await
+        .unwrap_or_else(|_| build_server_info(None))
+    }
+
+    async fn list_tab_artifacts(&self, tab_id: &str) -> Vec<HtmlArtifact> {
+        if let Some(cached) = self.artifacts_cache.get(tab_id) {
+            return cached;
+        }
+        let expected_gen = self.artifacts_cache.generation();
+        let tid = tab_id.to_string();
+        let loaded = tokio::task::spawn_blocking(move || {
+            let _span = trace::span("artifacts.list");
+            list_artifacts(&tid)
+        })
+        .await
+        .unwrap_or_default();
+        self.artifacts_cache
+            .insert_if_current(tab_id.to_string(), expected_gen, loaded.clone());
+        loaded
+    }
 }
 
 fn unauthorized() -> Response {
@@ -554,11 +645,7 @@ async fn get_info(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Respon
     if !st.authorized(&headers, None, false) {
         return unauthorized();
     }
-    let host = st.host.clone();
-    let info = tokio::task::spawn_blocking(move || build_server_info(Some(&host)))
-        .await
-        .unwrap_or_else(|_| build_server_info(None));
-    json_status(StatusCode::OK, info)
+    json_status(StatusCode::OK, st.server_info().await)
 }
 
 async fn get_daemon_update(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -816,6 +903,7 @@ async fn post_tabs(
             );
         }
     };
+    st.artifacts_cache.seed_empty(tab.id.clone());
     st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
@@ -933,6 +1021,8 @@ async fn delete_tab(
     st.runner.kill_if_running(&tab_id);
     let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
     let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
+    st.artifacts_cache.invalidate(&tab_id);
+    st.artifacts_cache.invalidate_many(&pruned_tab_ids);
     st.pty.kill_and_remove(&tab_id);
     st.broadcast_event(&WsServerEvent::TabDeleted {
         tab_id,
@@ -972,10 +1062,7 @@ async fn post_revive_closed_tab(
     match st.store.revive_tab(&tab_id) {
         Ok(tab) => {
             let messages = st.store.get_messages(&tab_id);
-            let tid_for_art = tab_id.clone();
-            let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tid_for_art))
-                .await
-                .unwrap_or_default();
+            let artifacts = st.list_tab_artifacts(&tab_id).await;
             st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
             json_status(
                 StatusCode::OK,
@@ -1008,9 +1095,7 @@ async fn get_tab_messages(
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
     let messages = st.store.get_messages(&tab_id);
-    let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tab_id))
-        .await
-        .unwrap_or_default();
+    let artifacts = st.list_tab_artifacts(&tab_id).await;
     json_status(
         StatusCode::OK,
         TabMessagesResponse {
@@ -1195,9 +1280,7 @@ async fn get_tab_artifacts(
     if st.store.get_tab(&tab_id).is_none() {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let artifacts = tokio::task::spawn_blocking(move || list_artifacts(&tab_id))
-        .await
-        .unwrap_or_default();
+    let artifacts = st.list_tab_artifacts(&tab_id).await;
     json_status(StatusCode::OK, ArtifactsResponse { artifacts })
 }
 
@@ -1247,6 +1330,7 @@ async fn post_tab_artifact(
 
     match created {
         Ok(artifact) => {
+            st.artifacts_cache.invalidate(&tab_id);
             if let Some(ref mid) = resolved_message_id {
                 st.runner
                     .attach_artifact_to_message(&tab_id, mid, artifact.clone());
@@ -1347,6 +1431,7 @@ async fn put_tab_artifact(
 
     match updated {
         Ok(artifact) => {
+            st.artifacts_cache.invalidate(&tab_id);
             st.runner.refresh_artifact_in_messages(&tab_id, &artifact);
             if let Some(ref mid) = reply_message_id {
                 st.runner
@@ -1459,6 +1544,8 @@ async fn post_tab_artifact_publish_gist(
     match publish_artifact_to_gist(&tab_id, &artifact_id, force).await {
         Ok((artifact, already_published)) => {
             if !already_published {
+                st.artifacts_cache.invalidate(&tab_id);
+                st.info_probe_cache.invalidate();
                 if let Some(mid) = artifact.message_id.as_deref().filter(|s| !s.is_empty()) {
                     st.runner
                         .attach_artifact_to_message(&tab_id, mid, artifact.clone());
@@ -1484,20 +1571,26 @@ async fn post_tab_artifact_publish_gist(
         Err(PublishGistError::NotFound) => {
             error_status(StatusCode::NOT_FOUND, "Artifact not found")
         }
-        Err(PublishGistError::GhNotInstalled) => json_status(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ErrorResponse::with_code(
-                "GitHub CLI (gh) is not installed on the VM",
-                "gh_not_installed",
-            ),
-        ),
-        Err(PublishGistError::GhNotAuthenticated) => json_status(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ErrorResponse::with_code(
-                "GitHub CLI (gh) is not authenticated on the VM. Run `gh auth login` first.",
-                "gh_not_authenticated",
-            ),
-        ),
+        Err(PublishGistError::GhNotInstalled) => {
+            st.info_probe_cache.invalidate();
+            json_status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse::with_code(
+                    "GitHub CLI (gh) is not installed on the VM",
+                    "gh_not_installed",
+                ),
+            )
+        }
+        Err(PublishGistError::GhNotAuthenticated) => {
+            st.info_probe_cache.invalidate();
+            json_status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorResponse::with_code(
+                    "GitHub CLI (gh) is not authenticated on the VM. Run `gh auth login` first.",
+                    "gh_not_authenticated",
+                ),
+            )
+        }
         Err(PublishGistError::Failed(msg)) => json_status(
             StatusCode::BAD_GATEWAY,
             ErrorResponse::with_code(msg, "gist_publish_failed"),
@@ -1567,6 +1660,7 @@ async fn post_tab_sign_in(
     };
     st.pty
         .set_startup_command(&tab.id, harness.sign_in_command());
+    st.artifacts_cache.seed_empty(tab.id.clone());
     st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
     json_status(StatusCode::OK, SingleTabResponse { tab })
 }
@@ -1712,10 +1806,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
     let disconnect = Arc::new(Notify::new());
 
     let listing = st.store.list_tabs();
-    let host = st.host.clone();
-    let server_info = tokio::task::spawn_blocking(move || build_server_info(Some(&host)))
-        .await
-        .unwrap_or_else(|_| build_server_info(None));
+    let server_info = st.server_info().await;
     let rates = st.store.throughput_rates();
     let snapshot = WsServerEvent::Snapshot {
         server: server_info,
@@ -2357,6 +2448,8 @@ pub async fn run_daemon(
             runner,
             pty: PtyManager::new(),
             update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
             ws_shutdown: ws_shutdown_rx.clone(),
             ws_clients: Mutex::new(HashMap::new()),
         }
@@ -2531,6 +2624,8 @@ mod tests {
             runner,
             pty: PtyManager::new(),
             update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
             ws_shutdown: ws_shutdown_rx,
             ws_clients: Mutex::new(HashMap::new()),
         };
@@ -2627,5 +2722,45 @@ mod tests {
         assert!(root.join("latest").symlink_metadata().is_ok());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tab_artifacts_cache_hits_invalidates_and_rejects_stale_scans() {
+        let cache = TabArtifactsCache::default();
+        let sample = HtmlArtifact {
+            id: "art_0123456789abcdef".to_string(),
+            tab_id: "tab_a".to_string(),
+            message_id: None,
+            title: "Chart".to_string(),
+            mime_type: "text/html".to_string(),
+            bytes: 42,
+            sha256: None,
+            created_at: 1,
+            updated_at: None,
+            gist_id: None,
+            gist_url: None,
+        };
+
+        assert!(cache.get("tab_a").is_none());
+        cache.seed_empty("tab_a".to_string());
+        assert_eq!(cache.get("tab_a"), Some(Vec::new()));
+
+        let gen_before_invalidation = cache.generation();
+        cache.invalidate("tab_a");
+        assert!(cache.get("tab_a").is_none());
+
+        // A stale scan that started before invalidation must not repopulate the cache.
+        cache.insert_if_current("tab_a".to_string(), gen_before_invalidation, Vec::new());
+        assert!(cache.get("tab_a").is_none());
+
+        // A fresh scan at the current generation populates the cache.
+        let current_gen = cache.generation();
+        cache.insert_if_current("tab_a".to_string(), current_gen, vec![sample.clone()]);
+        assert_eq!(cache.get("tab_a"), Some(vec![sample.clone()]));
+
+        cache.seed_empty("tab_b".to_string());
+        cache.invalidate_many(&["tab_a".to_string(), "tab_b".to_string()]);
+        assert!(cache.get("tab_a").is_none());
+        assert!(cache.get("tab_b").is_none());
     }
 }

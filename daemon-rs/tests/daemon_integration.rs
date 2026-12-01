@@ -1224,12 +1224,15 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
     assert_eq!(ws_json["schemaVersion"].as_u64(), Some(1));
     assert_eq!(ws_json["activeTabId"].as_str(), Some(tab_b.as_str()));
 
-    // Updating Tab B must NOT rewrite Tab A's messages.json (atomic rename would change inode).
-    // Keep both pre-update files open across the rename so the filesystem cannot reuse freed inodes.
+    // Updating Tab B must NOT rewrite Tab A's messages.json or workspace.json (atomic rename
+    // would change inode). Keep pre-update files open across the rename so freed inodes aren't
+    // reused.
     let tab_a_file_before = fs::File::open(&tab_a_msgs).unwrap();
     let tab_b_file_before = fs::File::open(&tab_b_msgs).unwrap();
+    let ws_file_before = fs::File::open(&ws_file).unwrap();
     let tab_a_ino_before = tab_a_file_before.metadata().unwrap().ino();
     let tab_b_ino_before = tab_b_file_before.metadata().unwrap().ino();
+    let ws_ino_before = ws_file_before.metadata().unwrap().ino();
 
     assert_eq!(
         daemon
@@ -1267,8 +1270,20 @@ fn split_per_tab_storage_rewrites_only_dirty_tab_and_cleans_orphans() {
         tab_b_ino_before,
         "Tab B's messages.json should have been atomically replaced"
     );
+    assert_eq!(
+        fs::metadata(&ws_file).unwrap().ino(),
+        ws_ino_before,
+        "Streaming updates in Tab B must not rewrite workspace.json"
+    );
+    let raw_b_msgs = fs::read_to_string(&tab_b_msgs).unwrap();
+    assert_eq!(
+        raw_b_msgs.trim_end().lines().count(),
+        1,
+        "messages.json should be written as compact single-line JSON"
+    );
     drop(tab_a_file_before);
     drop(tab_b_file_before);
+    drop(ws_file_before);
 
     // Closing Tab A marks it state=closed in tabs.jsonl while keeping its messages.json for revive.
     assert_eq!(
@@ -4266,5 +4281,113 @@ fn serve_trace_dir_records_from_startup_and_survives_sigkill() {
         .unwrap();
     assert_eq!(misuse.status.code(), Some(2));
 
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn info_probe_cache_avoids_repeated_gh_subprocesses_and_artifact_cache_stays_coherent() {
+    let home = make_temp_dir("agentsterm-rs-info-art-cache");
+    let local_bin = home.join(".local/bin");
+    fs::create_dir_all(&local_bin).unwrap();
+    let probe_count_file = home.join("gh-probe-count.txt");
+    fs::write(&probe_count_file, "0").unwrap();
+
+    write_exec(
+        &local_bin.join("gh"),
+        &format!(
+            r#"#!/usr/bin/env sh
+set -eu
+if [ "$1" = "auth" ] && [ "$2" = "token" ]; then
+  c=$(cat "{count}")
+  c=$((c + 1))
+  printf '%s' "$c" > "{count}"
+  printf 'fake-test-token\n'
+  exit 0
+fi
+if [ "$1" = "gist" ] && [ "$2" = "create" ]; then
+  cat > /dev/null
+  printf 'https://gist.github.com/octocat/a1b2c3d4e5f60718293a4b5c6d7e8f90\n'
+  exit 0
+fi
+exit 1
+"#,
+            count = probe_count_file.display(),
+        ),
+    );
+
+    let daemon = TestDaemon::start(&home, None);
+
+    // Repeated /api/info calls and WS snapshots within the TTL reuse the cached probe result.
+    for _ in 0..3 {
+        let (st, info) = daemon.api("GET", "/api/info", None);
+        assert_eq!(st, 200);
+        assert_eq!(info["artifacts"]["gistPublishAvailable"], json!(true));
+    }
+    let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let snap = read_ws_event_of_type(&mut ws, "snapshot");
+    assert_eq!(
+        snap["server"]["artifacts"]["gistPublishAvailable"],
+        json!(true)
+    );
+    assert_eq!(
+        fs::read_to_string(&probe_count_file).unwrap().trim(),
+        "1",
+        "gh auth token should only be probed once across repeated /api/info and WS snapshot calls"
+    );
+
+    // Artifact listing cache stays coherent across create, update, gist publish, close, and revive.
+    let tab_id = daemon.create_tab("shell", &home);
+    let (st, msgs0) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+    assert_eq!(st, 200);
+    assert_eq!(msgs0["artifacts"].as_array().unwrap().len(), 0);
+
+    let (st, created) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/artifacts"),
+        Some(json!({ "html": "<h1>v1</h1>", "title": "First" })),
+    );
+    assert_eq!(st, 200);
+    let art_id = created["artifact"]["id"].as_str().unwrap().to_string();
+
+    let (st, msgs1) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+    assert_eq!(st, 200);
+    assert_eq!(msgs1["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(msgs1["artifacts"][0]["title"].as_str(), Some("First"));
+
+    let (st, _) = daemon.api(
+        "PUT",
+        &format!("/api/tabs/{tab_id}/artifacts/{art_id}"),
+        Some(json!({ "html": "<h1>v2 updated</h1>", "title": "Second" })),
+    );
+    assert_eq!(st, 200);
+
+    let (st, msgs2) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+    assert_eq!(st, 200);
+    assert_eq!(msgs2["artifacts"][0]["title"].as_str(), Some("Second"));
+    assert_eq!(msgs2["artifacts"][0]["bytes"].as_u64(), Some(19));
+
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/artifacts/{art_id}/publish-gist"),
+        Some(json!({})),
+    );
+    assert_eq!(st, 200);
+
+    let (st, msgs3) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+    assert_eq!(st, 200);
+    assert_eq!(
+        msgs3["artifacts"][0]["gistId"].as_str(),
+        Some("a1b2c3d4e5f60718293a4b5c6d7e8f90")
+    );
+
+    let (st, _) = daemon.api("DELETE", &format!("/api/tabs/{tab_id}"), None);
+    assert_eq!(st, 200);
+    let (st, revived) = daemon.api("POST", &format!("/api/tabs/closed/{tab_id}/revive"), None);
+    assert_eq!(st, 200);
+    assert_eq!(revived["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(revived["artifacts"][0]["title"].as_str(), Some("Second"));
+
+    drop(ws);
+    drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }

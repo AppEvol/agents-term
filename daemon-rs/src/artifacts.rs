@@ -408,6 +408,7 @@ pub fn parse_gist_url(stdout: &str) -> Option<(String, String)> {
 
 struct GhAuthCache {
     at: Option<Instant>,
+    search_path: String,
     available: bool,
 }
 
@@ -416,6 +417,7 @@ fn gh_auth_cache() -> &'static Mutex<GhAuthCache> {
     CACHE.get_or_init(|| {
         Mutex::new(GhAuthCache {
             at: None,
+            search_path: String::new(),
             available: false,
         })
     })
@@ -453,13 +455,17 @@ fn gh_prints_token_within(gh_bin: &str, timeout: Duration) -> bool {
             let _ = printed_tx.send(bytes.iter().any(|b| !b.is_ascii_whitespace()));
         });
     }
+    let mut poll_delay = Duration::from_millis(1);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 let left = deadline.saturating_duration_since(Instant::now());
                 return status.success() && printed_rx.recv_timeout(left).unwrap_or(false);
             }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(poll_delay);
+                poll_delay = (poll_delay * 2).min(Duration::from_millis(10));
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -472,10 +478,11 @@ fn gh_prints_token_within(gh_bin: &str, timeout: Duration) -> bool {
 /// Reports whether `gh` is installed and authenticated on the VM (cached for 30 seconds).
 /// Never stores or logs the returned token.
 pub fn gist_publish_available(use_cache: bool) -> bool {
+    let search_path = enriched_path();
     if use_cache {
         if let Ok(guard) = gh_auth_cache().lock() {
             if let Some(at) = guard.at {
-                if at.elapsed() < GH_AUTH_CACHE_TTL {
+                if at.elapsed() < GH_AUTH_CACHE_TTL && guard.search_path == search_path {
                     return guard.available;
                 }
             }
@@ -484,6 +491,7 @@ pub fn gist_publish_available(use_cache: bool) -> bool {
     let available = check_gh_authenticated_uncached();
     if let Ok(mut guard) = gh_auth_cache().lock() {
         guard.at = Some(Instant::now());
+        guard.search_path = search_path;
         guard.available = available;
     }
     available
@@ -562,11 +570,12 @@ async fn publish_artifact_to_gist_with_timeout(
         Ok(Ok(out)) => out.status.success() && out.stdout.iter().any(|b| !b.is_ascii_whitespace()),
         _ => false,
     };
+    if let Ok(mut guard) = gh_auth_cache().lock() {
+        guard.at = Some(Instant::now());
+        guard.search_path = enriched_path();
+        guard.available = is_authed;
+    }
     if !is_authed {
-        if let Ok(mut guard) = gh_auth_cache().lock() {
-            guard.at = Some(Instant::now());
-            guard.available = false;
-        }
         return Err(PublishGistError::GhNotAuthenticated);
     }
 
