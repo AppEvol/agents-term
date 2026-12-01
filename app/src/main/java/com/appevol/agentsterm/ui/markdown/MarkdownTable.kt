@@ -1,25 +1,35 @@
 package com.appevol.agentsterm.ui.markdown
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -31,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.theme.themedCorner
+import java.lang.ref.WeakReference
+import java.util.LinkedHashMap
 
 private val DefaultCellPaddingHorizontal = 10.dp
 private val DefaultCellPaddingVertical = 7.dp
@@ -228,6 +240,125 @@ internal fun tableRowMetrics(
     return TableRowMetrics(cellTopOffsets = cellTopOffsets, rowHeights = rowHeights)
 }
 
+/**
+ * Bounded LRU cache of computed column widths ([IntArray]) for default-rendered [MarkdownTable]s.
+ *
+ * Keyed by [MdBlock.Table] object identity (held weakly so closed tabs are never retained),
+ * available parent width in pixels, display density, font scale, and [MarkdownTableStyle]. Because
+ * parsed [MdBlock.Table] instances are preserved across `LazyColumn` recycling and tab switches,
+ * scrolling back over a table reuses its column widths in O(1) without recomputing cell intrinsics.
+ */
+internal class MarkdownTableColumnWidthCache(
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
+    private val map =
+        object : LinkedHashMap<CacheKey, IntArray>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<CacheKey, IntArray>?,
+            ): Boolean = size > maxEntries
+        }
+
+    /** Number of cache hits; exposed for tests. */
+    internal var hitCount: Int = 0
+        private set
+
+    /** Number of cache misses (fresh column-width measurements); exposed for tests. */
+    internal var missCount: Int = 0
+        private set
+
+    /** Current number of cached entries; exposed for tests. */
+    internal val size: Int
+        get() = synchronized(this) { map.size }
+
+    fun getOrCompute(
+        table: MdBlock.Table,
+        availableWidthPx: Int,
+        density: Float,
+        fontScale: Float,
+        tableStyle: MarkdownTableStyle,
+        compute: () -> IntArray,
+    ): IntArray {
+        val key =
+            CacheKey(
+                table = table,
+                availableWidthPx = availableWidthPx,
+                density = density,
+                fontScale = fontScale,
+                tableStyle = tableStyle,
+            )
+        synchronized(this) {
+            map[key]?.let { cached ->
+                hitCount++
+                return cached
+            }
+        }
+        val computed = compute()
+        synchronized(this) {
+            missCount++
+            map[key] = computed
+        }
+        return computed
+    }
+
+    fun clear() {
+        synchronized(this) {
+            map.clear()
+            hitCount = 0
+            missCount = 0
+        }
+    }
+
+    private class CacheKey(
+        table: MdBlock.Table,
+        private val availableWidthPx: Int,
+        private val density: Float,
+        private val fontScale: Float,
+        private val tableStyle: MarkdownTableStyle,
+    ) {
+        private val tableRef = WeakReference(table)
+        private val tableIdentityHash = System.identityHashCode(table)
+        private val cachedHashCode: Int = computeHashCode()
+
+        private fun computeHashCode(): Int {
+            var result = tableIdentityHash
+            result = 31 * result + availableWidthPx
+            result = 31 * result + density.hashCode()
+            result = 31 * result + fontScale.hashCode()
+            result = 31 * result + tableStyle.hashCode()
+            return result
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CacheKey) return false
+            if (cachedHashCode != other.cachedHashCode) return false
+            val table = tableRef.get() ?: return false
+            val otherTable = other.tableRef.get() ?: return false
+            return table === otherTable &&
+                availableWidthPx == other.availableWidthPx &&
+                density == other.density &&
+                fontScale == other.fontScale &&
+                tableStyle == other.tableStyle
+        }
+
+        override fun hashCode(): Int = cachedHashCode
+    }
+
+    companion object {
+        private const val DEFAULT_MAX_ENTRIES = 128
+        private const val INITIAL_CAPACITY = 64
+        private const val LOAD_FACTOR = 0.75f
+    }
+}
+
+internal val LocalMarkdownTableColumnWidthCache = staticCompositionLocalOf {
+    MarkdownTableColumnWidthCache()
+}
+
 private val DefaultMarkdownTableHeaderCell:
     @Composable
     MarkdownTableCellScope.(columnIndex: Int, content: List<MdInline>, alignment: MdAlign) -> Unit =
@@ -258,9 +389,9 @@ private val DefaultMarkdownTableBodyCell:
     }
 
 /**
- * A GitHub-style Markdown table. It delegates grid sizing, baseline alignment, scrolling, and
- * border chrome to [MarkdownTableLayout], while delegating cell rendering to [headerCell] and
- * [bodyCell] so either side can be customized independently.
+ * A GitHub-style Markdown table. Default cell rendering runs through a flattened single-pass layout
+ * with column-width caching; custom [headerCell] or [bodyCell] renderers delegate to
+ * [MarkdownTableLayout] so arbitrary multi-node or empty cells stay aligned.
  */
 @Composable
 internal fun MarkdownTable(
@@ -288,6 +419,17 @@ internal fun MarkdownTable(
 ) {
     val columnCount = table.header.cells.size
     if (columnCount == 0) return
+    if (
+        headerCell === DefaultMarkdownTableHeaderCell && bodyCell === DefaultMarkdownTableBodyCell
+    ) {
+        DefaultMarkdownTable(
+            table = table,
+            style = style,
+            tableStyle = tableStyle,
+            modifier = modifier,
+        )
+        return
+    }
     val cellScope =
         remember(style, tableStyle) {
             MarkdownTableCellScope(style = style, tableStyle = tableStyle)
@@ -317,6 +459,136 @@ internal fun MarkdownTable(
                 table.alignments.getOrNull(columnIndex) ?: MdAlign.Start,
             )
         },
+    )
+}
+
+@Composable
+private fun DefaultMarkdownTable(
+    table: MdBlock.Table,
+    style: MarkdownStyle,
+    tableStyle: MarkdownTableStyle,
+    modifier: Modifier = Modifier,
+) {
+    val columnCount = table.header.cells.size
+    val bodyRowCount = table.rows.size
+    val totalRows = 1 + bodyRowCount
+    val cellCount = totalRows * columnCount
+    val columnWidthCache = LocalMarkdownTableColumnWidthCache.current
+    val availableWidthHolder = remember { AvailableWidthHolder() }
+    val gridMetricsState = remember { mutableStateOf<TableGridMetrics?>(null) }
+    val cellPaddingModifier =
+        remember(tableStyle.cellPadding) { Modifier.padding(tableStyle.cellPadding) }
+    val shape = themedCorner(tableStyle.cornerRadius)
+    val scrollState = rememberScrollState()
+    val chromeModifier =
+        remember(
+            availableWidthHolder,
+            gridMetricsState,
+            shape,
+            scrollState,
+            tableStyle.headerBackground,
+            tableStyle.borderColor,
+            tableStyle.borderWidth,
+        ) {
+            Modifier.tableContainer(
+                availableWidthHolder = availableWidthHolder,
+                gridMetricsState = gridMetricsState,
+                shape = shape,
+                scrollState = scrollState,
+                headerBackground = tableStyle.headerBackground,
+                borderColor = tableStyle.borderColor,
+                borderWidth = tableStyle.borderWidth,
+            )
+        }
+    val tableModifier = modifier.then(chromeModifier)
+
+    val measurePolicy =
+        remember(table, tableStyle, columnCount, bodyRowCount, columnWidthCache) {
+            MeasurePolicy { measurables, _ ->
+                val available = availableWidthHolder.widthPx
+                val widths =
+                    columnWidthCache.getOrCompute(
+                        table = table,
+                        availableWidthPx = available,
+                        density = density,
+                        fontScale = fontScale,
+                        tableStyle = tableStyle,
+                    ) {
+                        measureFlatColumnWidths(
+                            measurables = measurables,
+                            columnCount = columnCount,
+                            available = available,
+                            layoutConfig = tableStyle.layoutConfig,
+                        )
+                    }
+                val cellPlaceables =
+                    Array(cellCount) { index ->
+                        measurables[index].measure(
+                            Constraints.fixedWidth(widths[index % columnCount]),
+                        )
+                    }
+                val cellHeights = IntArray(cellCount) { index -> cellPlaceables[index].height }
+                val cellBaselines =
+                    IntArray(cellCount) { index -> cellPlaceables[index][FirstBaseline] }
+                val rowMetrics = tableRowMetrics(totalRows, columnCount, cellHeights, cellBaselines)
+                val width = widths.sum()
+                val height = rowMetrics.rowHeights.sum()
+                val line = tableStyle.borderWidth.roundToPx()
+                updateGridMetrics(
+                    gridMetricsState,
+                    widths,
+                    rowMetrics.rowHeights,
+                    width,
+                    height,
+                    line,
+                )
+                layout(width, height) {
+                    var y = 0
+                    for (row in 0 until totalRows) {
+                        var x = 0
+                        val rowOffset = row * columnCount
+                        for (column in 0 until columnCount) {
+                            val cell = rowOffset + column
+                            cellPlaceables[cell].place(x, y + rowMetrics.cellTopOffsets[cell])
+                            x += widths[column]
+                        }
+                        y += rowMetrics.rowHeights[row]
+                    }
+                }
+            }
+        }
+
+    Layout(
+        modifier = tableModifier,
+        content = {
+            val alignments = table.alignments
+            val headerCells = table.header.cells
+            for (column in 0 until columnCount) {
+                val align = (alignments.getOrNull(column) ?: MdAlign.Start).toTextAlign()
+                MarkdownInlineText(
+                    content = headerCells.getOrNull(column).orEmpty(),
+                    textStyle = tableStyle.headerTextStyle,
+                    style = style,
+                    textAlign = align,
+                    modifier = cellPaddingModifier,
+                )
+            }
+            val rows = table.rows
+            for (row in 0 until bodyRowCount) {
+                val rowCells = rows[row].cells
+                for (column in 0 until columnCount) {
+                    val align = (alignments.getOrNull(column) ?: MdAlign.Start).toTextAlign()
+                    MarkdownInlineText(
+                        content = rowCells.getOrNull(column).orEmpty(),
+                        textStyle = tableStyle.bodyTextStyle,
+                        style = style,
+                        textAlign = align,
+                        modifier = cellPaddingModifier,
+                    )
+                }
+            }
+        },
+        measurePolicy = measurePolicy,
     )
 }
 
@@ -381,8 +653,9 @@ internal fun MarkdownTableCell(
 
 /**
  * Pure table grid layout and chrome: captures parent width before horizontal scrolling (without
- * `BoxWithConstraints`), sizes columns from cell intrinsics via [tableColumnWidths], aligns each
- * row on a common [FirstBaseline], and draws the header backdrop and grid dividers.
+ * `BoxWithConstraints` or snapshot-state double measurement), sizes columns from cell intrinsics
+ * via [tableColumnWidths], aligns each row on a common [FirstBaseline], and paints the header
+ * backdrop and grid dividers in `drawBehind`.
  */
 @Composable
 internal fun MarkdownTableLayout(
@@ -401,14 +674,34 @@ internal fun MarkdownTableLayout(
     require(bodyRowCount >= 0) { "bodyRowCount must be non-negative" }
     val totalRows = 1 + bodyRowCount
     val cellCount = totalRows * columnCount
+    val availableWidthHolder = remember { AvailableWidthHolder() }
+    val gridMetricsState = remember { mutableStateOf<TableGridMetrics?>(null) }
     val shape = themedCorner(cornerRadius)
-    // Capture the parent's max width before horizontalScroll replaces it with Infinity, without
-    // using BoxWithConstraints (whose layout-phase subcomposition blocks LazyColumn prefetching).
-    // Backing this with snapshot state invalidates inner Layout measurement on width resizes.
-    val availableWidthState = remember { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
+    val chromeModifier =
+        remember(
+            availableWidthHolder,
+            gridMetricsState,
+            shape,
+            scrollState,
+            headerBackground,
+            borderColor,
+            borderWidth,
+        ) {
+            Modifier.tableContainer(
+                availableWidthHolder = availableWidthHolder,
+                gridMetricsState = gridMetricsState,
+                shape = shape,
+                scrollState = scrollState,
+                headerBackground = headerBackground,
+                borderColor = borderColor,
+                borderWidth = borderWidth,
+            )
+        }
+    val tableModifier = modifier.then(chromeModifier)
     val contents =
-        remember(columnCount, bodyRowCount, headerCell, bodyCell, headerBackground, borderColor) {
-            buildList<@Composable () -> Unit>(cellCount + 3) {
+        remember(columnCount, bodyRowCount, headerCell, bodyCell) {
+            buildList<@Composable () -> Unit>(cellCount) {
                 for (column in 0 until columnCount) {
                     add { headerCell(column) }
                 }
@@ -417,104 +710,224 @@ internal fun MarkdownTableLayout(
                         add { bodyCell(row, column) }
                     }
                 }
-                add { Box(Modifier.background(headerBackground)) }
-                add { repeat(totalRows - 1) { Box(Modifier.background(borderColor)) } }
-                add { repeat(columnCount - 1) { Box(Modifier.background(borderColor)) } }
             }
         }
-    Layout(
-        modifier = modifier,
-        content = {
-            Box(
-                modifier =
-                    Modifier.clip(shape)
-                        .then(
-                            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape)
-                            else Modifier,
-                        )
-                        .horizontalScroll(rememberScrollState()),
-            ) {
-                Layout(contents = contents) { measurables, _ ->
-                    val available = availableWidthState.intValue
-                    val cellGroups = measurables.subList(0, cellCount)
-                    val headerBackgroundMeasurable = measurables[cellCount].single()
-                    val rowLines = measurables[cellCount + 1]
-                    val columnLines = measurables[cellCount + 2]
-
-                    val widths =
-                        measureColumnWidths(cellGroups, columnCount, available, layoutConfig)
-                    val cellPlaceables =
-                        Array(cellCount) { index ->
-                            val cellConstraints =
-                                Constraints.fixedWidth(widths[index % columnCount])
-                            cellGroups[index].map { it.measure(cellConstraints) }
-                        }
-                    val cellHeights =
-                        IntArray(cellCount) { index ->
-                            cellPlaceables[index].maxOfOrNull { it.height } ?: 0
-                        }
-                    val cellBaselines =
-                        IntArray(cellCount) { index ->
-                            var baseline = AlignmentLine.Unspecified
-                            for (placeable in cellPlaceables[index]) {
-                                val line = placeable[FirstBaseline]
-                                if (line != AlignmentLine.Unspecified) {
-                                    baseline =
-                                        if (baseline == AlignmentLine.Unspecified) line
-                                        else minOf(baseline, line)
-                                }
+    val measurePolicy =
+        remember(columnCount, bodyRowCount, borderWidth, layoutConfig) {
+            MultiContentMeasurePolicy { cellGroups, _ ->
+                val available = availableWidthHolder.widthPx
+                val widths = measureColumnWidths(cellGroups, columnCount, available, layoutConfig)
+                val cellPlaceables =
+                    Array(cellCount) { index ->
+                        val cellConstraints = Constraints.fixedWidth(widths[index % columnCount])
+                        cellGroups[index].map { it.measure(cellConstraints) }
+                    }
+                val cellHeights =
+                    IntArray(cellCount) { index ->
+                        cellPlaceables[index].maxOfOrNull { it.height } ?: 0
+                    }
+                val cellBaselines =
+                    IntArray(cellCount) { index ->
+                        var baseline = AlignmentLine.Unspecified
+                        for (placeable in cellPlaceables[index]) {
+                            val line = placeable[FirstBaseline]
+                            if (line != AlignmentLine.Unspecified) {
+                                baseline =
+                                    if (baseline == AlignmentLine.Unspecified) line
+                                    else minOf(baseline, line)
                             }
-                            baseline
                         }
-                    val rowMetrics =
-                        tableRowMetrics(totalRows, columnCount, cellHeights, cellBaselines)
-                    val width = widths.sum()
-                    val height = rowMetrics.rowHeights.sum()
-                    val line = borderWidth.roundToPx()
-
-                    val header =
-                        headerBackgroundMeasurable.measure(
-                            Constraints.fixed(width, rowMetrics.rowHeights[0]),
-                        )
-                    val horizontal = rowLines.map { it.measure(Constraints.fixed(width, line)) }
-                    val vertical = columnLines.map { it.measure(Constraints.fixed(line, height)) }
-
-                    layout(width, height) {
-                        header.place(0, 0, zIndex = -1f)
-                        var y = 0
-                        for (row in 0 until totalRows) {
-                            var x = 0
-                            for (column in 0 until columnCount) {
-                                val cell = row * columnCount + column
-                                val cellY = y + rowMetrics.cellTopOffsets[cell]
-                                for (placeable in cellPlaceables[cell]) {
-                                    placeable.place(x, cellY)
-                                }
-                                x += widths[column]
-                            }
-                            y += rowMetrics.rowHeights[row]
-                            horizontal.getOrNull(row)?.place(0, y)
-                        }
+                        baseline
+                    }
+                val rowMetrics = tableRowMetrics(totalRows, columnCount, cellHeights, cellBaselines)
+                val width = widths.sum()
+                val height = rowMetrics.rowHeights.sum()
+                val line = borderWidth.roundToPx()
+                updateGridMetrics(
+                    gridMetricsState,
+                    widths,
+                    rowMetrics.rowHeights,
+                    width,
+                    height,
+                    line,
+                )
+                layout(width, height) {
+                    var y = 0
+                    for (row in 0 until totalRows) {
                         var x = 0
-                        for (column in 0 until columnCount - 1) {
+                        val rowOffset = row * columnCount
+                        for (column in 0 until columnCount) {
+                            val cell = rowOffset + column
+                            val cellY = y + rowMetrics.cellTopOffsets[cell]
+                            for (placeable in cellPlaceables[cell]) {
+                                placeable.place(x, cellY)
+                            }
                             x += widths[column]
-                            vertical[column].place(x, 0)
                         }
+                        y += rowMetrics.rowHeights[row]
                     }
                 }
             }
-        },
-    ) { measurables, constraints ->
-        val maxWidth = constraints.maxWidth
-        if (Snapshot.withoutReadObservation { availableWidthState.intValue } != maxWidth) {
-            availableWidthState.intValue = maxWidth
         }
-        val placeable = measurables[0].measure(constraints)
-        layout(placeable.width, placeable.height) {
-            placeable.place(0, 0)
-        }
+    Layout(
+        contents = contents,
+        modifier = tableModifier,
+        measurePolicy = measurePolicy,
+    )
+}
+
+private class AvailableWidthHolder {
+    var widthPx: Int = 0
+}
+
+private class TableGridMetrics(
+    val columnWidths: IntArray,
+    val rowHeights: IntArray,
+    val tableWidth: Int,
+    val tableHeight: Int,
+    val lineWidthPx: Int,
+) {
+    fun matches(
+        columnWidths: IntArray,
+        rowHeights: IntArray,
+        tableWidth: Int,
+        tableHeight: Int,
+        lineWidthPx: Int,
+    ): Boolean =
+        this.tableWidth == tableWidth &&
+            this.tableHeight == tableHeight &&
+            this.lineWidthPx == lineWidthPx &&
+            this.columnWidths.contentEquals(columnWidths) &&
+            this.rowHeights.contentEquals(rowHeights)
+}
+
+private fun updateGridMetrics(
+    state: MutableState<TableGridMetrics?>,
+    columnWidths: IntArray,
+    rowHeights: IntArray,
+    tableWidth: Int,
+    tableHeight: Int,
+    lineWidthPx: Int,
+) {
+    val current = Snapshot.withoutReadObservation { state.value }
+    if (
+        current == null ||
+            !current.matches(columnWidths, rowHeights, tableWidth, tableHeight, lineWidthPx)
+    ) {
+        state.value =
+            TableGridMetrics(
+                columnWidths = columnWidths,
+                rowHeights = rowHeights,
+                tableWidth = tableWidth,
+                tableHeight = tableHeight,
+                lineWidthPx = lineWidthPx,
+            )
     }
 }
+
+private fun Modifier.tableContainer(
+    availableWidthHolder: AvailableWidthHolder,
+    gridMetricsState: State<TableGridMetrics?>,
+    shape: Shape,
+    scrollState: ScrollState,
+    headerBackground: Color,
+    borderColor: Color,
+    borderWidth: Dp,
+): Modifier =
+    // Capturing maxWidth on the same LayoutNode before horizontalScroll avoids snapshot-state
+    // writes during measure (single-pass layout) while still re-running the inner measure policy
+    // whenever incoming width constraints change.
+    this.layout { measurable, constraints ->
+            availableWidthHolder.widthPx = constraints.maxWidth
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) {
+                placeable.place(0, 0)
+            }
+        }
+        .clip(shape)
+        .then(
+            if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier,
+        )
+        .horizontalScroll(scrollState)
+        .drawBehind {
+            drawTableChrome(
+                metrics = gridMetricsState.value,
+                headerBackground = headerBackground,
+                borderColor = borderColor,
+            )
+        }
+
+private fun DrawScope.drawTableChrome(
+    metrics: TableGridMetrics?,
+    headerBackground: Color,
+    borderColor: Color,
+) {
+    if (metrics == null) return
+    val width = metrics.tableWidth.toFloat()
+    val height = metrics.tableHeight.toFloat()
+    if (width <= 0f || height <= 0f) return
+
+    val headerHeight = metrics.rowHeights[0].toFloat()
+    if (headerHeight > 0f) {
+        drawRect(
+            color = headerBackground,
+            topLeft = Offset.Zero,
+            size = Size(width, headerHeight),
+        )
+    }
+
+    val line = metrics.lineWidthPx
+    if (line <= 0) return
+    val lineF = line.toFloat()
+
+    var y = 0
+    val rowHeights = metrics.rowHeights
+    for (row in 0 until rowHeights.size - 1) {
+        y += rowHeights[row]
+        drawRect(
+            color = borderColor,
+            topLeft = Offset(0f, y.toFloat()),
+            size = Size(width, lineF),
+        )
+    }
+
+    var x = 0
+    val columnWidths = metrics.columnWidths
+    for (column in 0 until columnWidths.size - 1) {
+        x += columnWidths[column]
+        drawRect(
+            color = borderColor,
+            topLeft = Offset(x.toFloat(), 0f),
+            size = Size(lineF, height),
+        )
+    }
+}
+
+private fun Density.measureFlatColumnWidths(
+    measurables: List<Measurable>,
+    columnCount: Int,
+    available: Int,
+    layoutConfig: MarkdownTableLayoutConfig,
+): IntArray =
+    appTrace(AppTrace.MARKDOWN_TABLE_MEASURE) {
+        val minColumn = layoutConfig.minColumnWidth.roundToPx()
+        val maxColumn = layoutConfig.maxColumnWidth.roundToPx()
+        val min = IntArray(columnCount)
+        val max = IntArray(columnCount)
+        for (index in measurables.indices) {
+            val column = index % columnCount
+            val cell = measurables[index]
+            // One extra pixel: a text measured at exactly its intrinsic width can still wrap,
+            // because the intrinsic width is rounded.
+            val wanted = cell.maxIntrinsicWidth(Constraints.Infinity) + 1
+            val narrowest = cell.minIntrinsicWidth(Constraints.Infinity) + 1
+            if (wanted > max[column]) max[column] = wanted
+            // Wrapping a short cell into a sliver gains nothing: keep it whole up to minColumn.
+            val minCandidate = maxOf(narrowest, minOf(wanted, minColumn))
+            if (minCandidate > min[column]) min[column] = minCandidate
+        }
+        finalizeColumnWidths(min, max, maxColumn, available, layoutConfig)
+    }
 
 private fun Density.measureColumnWidths(
     cellGroups: List<List<Measurable>>,
@@ -534,14 +947,25 @@ private fun Density.measureColumnWidths(
                 // because the intrinsic width is rounded.
                 val wanted = cell.maxIntrinsicWidth(Constraints.Infinity) + 1
                 val narrowest = cell.minIntrinsicWidth(Constraints.Infinity) + 1
-                max[column] = maxOf(max[column], wanted)
+                if (wanted > max[column]) max[column] = wanted
                 // Wrapping a short cell into a sliver gains nothing: keep it whole up to minColumn.
-                min[column] = maxOf(min[column], narrowest, minOf(wanted, minColumn))
+                val minCandidate = maxOf(narrowest, minOf(wanted, minColumn))
+                if (minCandidate > min[column]) min[column] = minCandidate
             }
         }
-        for (column in 0 until columnCount) {
-            max[column] = minOf(max[column], maxColumn)
-            min[column] = minOf(min[column], max[column])
-        }
-        tableColumnWidths(min, max, available, layoutConfig.scrollColumnWidth.roundToPx())
+        finalizeColumnWidths(min, max, maxColumn, available, layoutConfig)
     }
+
+private fun Density.finalizeColumnWidths(
+    min: IntArray,
+    max: IntArray,
+    maxColumn: Int,
+    available: Int,
+    layoutConfig: MarkdownTableLayoutConfig,
+): IntArray {
+    for (column in min.indices) {
+        max[column] = minOf(max[column], maxColumn)
+        min[column] = minOf(min[column], max[column])
+    }
+    return tableColumnWidths(min, max, available, layoutConfig.scrollColumnWidth.roundToPx())
+}

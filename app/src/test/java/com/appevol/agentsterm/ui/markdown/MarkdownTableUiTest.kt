@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -411,6 +413,163 @@ class MarkdownTableUiTest {
         val bodyCol1 = boundsForTag("omit_b_1")
         assertEquals(headerCol1.left, bodyCol1.left, 1f)
         assertEquals(headerCol1.width, bodyCol1.width, 1f)
+    }
+
+    @Test
+    fun defaultMarkdownTableMeasuresOnceAndReusesColumnWidthCacheAcrossRemount() {
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Center, MdAlign.End),
+                header = textRow("Column", "Metric", "Notes"),
+                rows =
+                    listOf(
+                        textRow("Alpha", "12ms", "First row of table content"),
+                        textRow("Beta", "18ms", "Second row with longer description"),
+                    ),
+            )
+        val cache = MarkdownTableColumnWidthCache()
+        var showTable by mutableStateOf(true)
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                CompositionLocalProvider(LocalMarkdownTableColumnWidthCache provides cache) {
+                    val style =
+                        rememberMarkdownStyle(textColor = MaterialTheme.colorScheme.onSurface)
+                    Box(modifier = Modifier.width(420.dp).testTag("cached_table_host")) {
+                        if (showTable) {
+                            MarkdownTable(table = table, style = style)
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Single-pass measurement on first appearance (no snapshot-state double measure).
+        assertEquals("Expected single initial column-width measure", 1, cache.missCount)
+        assertEquals("Expected no cache hit on initial measure", 0, cache.hitCount)
+        val initialBounds = boundsForTag("cached_table_host")
+        assertTrue("Expected positive table height", initialBounds.height > 0f)
+
+        // Simulate LazyColumn scrolling the table off screen and back on screen.
+        showTable = false
+        composeRule.waitForIdle()
+        showTable = true
+        composeRule.waitForIdle()
+
+        assertEquals(
+            "Remounting the same table must reuse cached widths without re-measuring intrinsics",
+            1,
+            cache.missCount,
+        )
+        assertEquals("Expected single cache hit on remount", 1, cache.hitCount)
+        assertEquals(initialBounds.height, boundsForTag("cached_table_host").height, 1f)
+    }
+
+    @Test
+    fun defaultMarkdownTableRemeasuresOnceOnWidthChangeAndHitsCacheWhenRestored() {
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Start),
+                header = textRow("Column One", "Column Two"),
+                rows =
+                    listOf(
+                        textRow("Alpha beta gamma delta", "Epsilon zeta eta theta"),
+                        textRow("Iota kappa lambda mu", "Nu xi omicron pi"),
+                    ),
+            )
+        val cache = MarkdownTableColumnWidthCache()
+        var containerWidth by mutableStateOf(420.dp)
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                CompositionLocalProvider(LocalMarkdownTableColumnWidthCache provides cache) {
+                    val style =
+                        rememberMarkdownStyle(textColor = MaterialTheme.colorScheme.onSurface)
+                    Box(modifier = Modifier.width(containerWidth).testTag("resize_table_host")) {
+                        MarkdownTable(table = table, style = style)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, cache.missCount)
+        assertEquals(0, cache.hitCount)
+        val wideHeight = boundsForTag("resize_table_host").height
+
+        // Narrow parent width: remeasures once for the new width and wraps taller.
+        containerWidth = 220.dp
+        composeRule.waitForIdle()
+        val narrowHeight = boundsForTag("resize_table_host").height
+        assertTrue(
+            "Expected taller table after narrowing (wide=$wideHeight, narrow=$narrowHeight)",
+            narrowHeight > wideHeight,
+        )
+        assertEquals(2, cache.missCount)
+        assertEquals(0, cache.hitCount)
+
+        // Restore original width: hits cached column widths in a single pass.
+        containerWidth = 420.dp
+        composeRule.waitForIdle()
+        assertEquals(wideHeight, boundsForTag("resize_table_host").height, 1f)
+        assertEquals(2, cache.missCount)
+        assertEquals(1, cache.hitCount)
+    }
+
+    @Test
+    fun customCellMarkdownTableMeasuresOnceOnInitialRender() {
+        val table =
+            MdBlock.Table(
+                alignments = listOf(MdAlign.Start, MdAlign.Start),
+                header = textRow("Key", "Value"),
+                rows = listOf(textRow("alpha", "beta")),
+            )
+        var fixedWidthMeasureCount = 0
+        var intrinsicProbeCount = 0
+
+        setTableContent(width = 360.dp) { style ->
+            MarkdownTable(
+                table = table,
+                style = style,
+                bodyCell = { rowIndex, columnIndex, content, alignment ->
+                    val countingModifier =
+                        if (rowIndex == 0 && columnIndex == 0) {
+                            Modifier.layout { measurable, constraints ->
+                                if (constraints.hasFixedWidth) {
+                                    fixedWidthMeasureCount++
+                                } else {
+                                    intrinsicProbeCount++
+                                }
+                                val placeable = measurable.measure(constraints)
+                                layout(placeable.width, placeable.height) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    MarkdownTableBodyCell(
+                        content = content,
+                        alignment = alignment,
+                        tableStyle = tableStyle,
+                        style = style,
+                        modifier = countingModifier,
+                    )
+                },
+            )
+        }
+
+        assertEquals(
+            "Expected single fixed-width measure pass per cell on initial render",
+            1,
+            fixedWidthMeasureCount,
+        )
+        assertEquals(
+            "Expected exactly one minIntrinsicWidth and one maxIntrinsicWidth probe per cell",
+            2,
+            intrinsicProbeCount,
+        )
     }
 
     private fun setTableContent(width: Dp, content: @Composable (MarkdownStyle) -> Unit) {
