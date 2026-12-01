@@ -221,6 +221,75 @@ class WorkspaceFeaturesE2ETest {
         }
     }
 
+    private fun enableAppControl(activeDaemon: FakeAgentsTermDaemon) {
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("menu_app_settings").performClick()
+        for (tag in
+            listOf(
+                "debug_sharing_switch",
+                "debug_remote_inspection_switch",
+                "debug_remote_control_switch",
+            )) {
+            waitForTag(tag)
+            composeRule.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        waitForCondition("remote control enabled") {
+            activeDaemon.latestAppHello()?.get("controlEnabled") == true
+        }
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+    }
+
+    private fun appCommand(command: String, argsJson: String): Map<*, *> {
+        val response = checkNotNull(daemon).requestAppState(command, argsJson)
+        composeRule.waitForIdle()
+        assertEquals("$command failed: $response", true, response["ok"])
+        return response["result"] as Map<*, *>
+    }
+
+    @Test
+    fun controlBackHidesNewTabSheetKeyboardAndKeepsSheetOpen() {
+        val activeDaemon =
+            FakeAgentsTermDaemon().also {
+                daemon = it
+                it.start()
+            }
+        launchWithPairingUri(activeDaemon)
+        waitForTag("empty_new_tab_button")
+        enableAppControl(activeDaemon)
+        composeRule.onNodeWithTag("empty_new_tab_button").performClick()
+        waitForTag("new_tab_name_input")
+
+        val setting = shell("settings get secure show_ime_with_hard_keyboard").trim()
+        try {
+            shell("settings put secure show_ime_with_hard_keyboard 1")
+            composeRule.onNodeWithTag("new_tab_name_input").performScrollTo().performClick()
+            waitForSheetIme(true)
+            assertEquals("keyboard_hidden", appCommand("key", """{"key":"back"}""")["outcome"])
+            waitForSheetIme(false)
+            composeRule.onNodeWithTag("new_tab_name_input").assertIsDisplayed()
+        } finally {
+            if (setting == "null") shell("settings delete secure show_ime_with_hard_keyboard")
+            else shell("settings put secure show_ime_with_hard_keyboard $setting")
+        }
+    }
+
+    private fun waitForSheetIme(visible: Boolean) {
+        waitForCondition("sheet window IME visible=$visible") {
+            var matches = false
+            checkNotNull(scenario).onActivity { activity ->
+                val sheet =
+                    appWindowRoots(activity).lastOrNull {
+                        it !== activity.window.decorView && it.hasWindowFocus()
+                    }
+                matches =
+                    sheet?.let {
+                        ViewCompat.getRootWindowInsets(it)?.isVisible(WindowInsetsCompat.Type.ime())
+                    } == visible
+            }
+            matches
+        }
+    }
+
     @Test
     fun recentlyClosedTabsSearchAndReviveRestoresTranscriptEndToEnd() {
         val now = System.currentTimeMillis()
@@ -435,11 +504,17 @@ class WorkspaceFeaturesE2ETest {
         activeDaemon.completeBackgroundReply("tab_beta", "Background build finished cleanly.")
         waitForTag("quick_tab_unread_tab_beta", useUnmergedTree = true)
 
+        enableAppControl(activeDaemon)
         composeRule.onNodeWithTag("open_drawer_button").performClick()
         waitForTag("drawer_tab_unread_tab_beta", useUnmergedTree = true)
 
         // Selecting Beta loads its transcript, sends mark-read, and clears its unread indicator.
-        composeRule.onNodeWithTag("drawer_tab_tab_beta").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            0,
+            (appCommand("ui", """{"tag":"quick_tab_tab_beta"}""")["nodeCount"] as Number).toInt(),
+        )
+        appCommand("tap", """{"text":"Beta Agent"}""")
         waitForText("Background build finished cleanly.")
         waitForCondition("tab_beta to be marked read") {
             activeDaemon.markedReadTabIds.contains("tab_beta")
