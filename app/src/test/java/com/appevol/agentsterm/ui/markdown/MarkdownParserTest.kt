@@ -176,5 +176,122 @@ class MarkdownParserTest {
     fun emptyAndBlankInput() {
         assertEquals(emptyList<MdBlock>(), parse(""))
         assertEquals(emptyList<MdBlock>(), parse("  \n\n"))
+        assertEquals(emptyList<TopLevelBlock>(), MarkdownParser.parseDocument("").blocks)
+        assertEquals(emptyList<TopLevelBlock>(), MarkdownParser.parseDocument("  \n\n").blocks)
+    }
+
+    @Test
+    fun htmlBreakVariantsAndRawHtmlMerging() {
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Text("a"),
+                        LineBreak,
+                        Text("b"),
+                        LineBreak,
+                        Text("c"),
+                        LineBreak,
+                        Text("d"),
+                        LineBreak,
+                        Text("e"),
+                    ),
+                ),
+            ),
+            parse("a<br>b<BR/>c<Br />d<br  \t />e"),
+        )
+        assertEquals(
+            listOf(Paragraph(text("x <br//> y <br/ > z <br x> <span>ok</span>"))),
+            parse("x <br//> y <br/ > z <br x> <span>ok</span>"),
+        )
+    }
+
+    @Test
+    fun adjacentTextNodesMergeAcrossSpecialCharactersAndInlineStyles() {
+        val doc = "foo_bar_baz[0] **bold_text** middle_part `code` tail_1_2_3"
+        assertEquals(
+            listOf(
+                Paragraph(
+                    listOf(
+                        Text("foo_bar_baz[0] "),
+                        Styled(MdEmphasis.Bold, text("bold_text")),
+                        Text(" middle_part "),
+                        Code("code"),
+                        Text(" tail_1_2_3"),
+                    ),
+                ),
+            ),
+            parse(doc),
+        )
+    }
+
+    @Test
+    fun imageAltTextFormattingAndFallbacks() {
+        val doc =
+            "![plain](https://e.com/1.png) " +
+                "![**bold** and `code`<br>end](https://e.com/2.png) " +
+                "![](https://e.com/3.png) " +
+                "![   ](https://e.com/4.png) " +
+                "![outer ![inner](https://e.com/a.png)](https://e.com/5.png)"
+        val inlines = (parse(doc).single() as Paragraph).content
+        assertEquals(
+            listOf(
+                Link("https://e.com/1.png", text("plain")),
+                Text(" "),
+                Link("https://e.com/2.png", text("bold and code end")),
+                Text(" "),
+                Link("https://e.com/3.png", text("https://e.com/3.png")),
+                Text(" "),
+                Link("https://e.com/4.png", text("https://e.com/4.png")),
+                Text(" "),
+                Link("https://e.com/5.png", text("outer inner")),
+            ),
+            inlines,
+        )
+    }
+
+    @Test
+    fun fencedCodeInfoTrimmingTrailingNewlinesAndParseDocumentParity() {
+        val closed =
+            """
+            ```  kotlin extra-arg  
+            val a = 1
+
+
+            ```
+
+            ```   
+            ```
+            """
+                .trimIndent()
+        val blocks = parse(closed)
+        assertEquals(listOf(CodeBlock("kotlin", "val a = 1"), CodeBlock("", "")), blocks)
+        assertEquals(blocks, MarkdownParser.parseDocument(closed).blocks.map { it.block })
+
+        val open = "Intro\n\n```  python title=demo  \nx = 1\n"
+        val parsedDoc = MarkdownParser.parseDocument(open)
+        assertEquals(parse(open), parsedDoc.blocks.map { it.block })
+        val openFence = requireNotNull(parsedDoc.trailingOpenFence)
+        assertEquals("python", openFence.language)
+        assertEquals('`', openFence.fenceChar)
+        assertEquals(3, openFence.openingLength)
+        assertEquals(open.indexOf("```"), openFence.blockStartOffset)
+        assertEquals(open.indexOf("x = 1"), openFence.bodyStartOffset)
+    }
+
+    @Test
+    fun tableHeaderOnlyAndDefaultAlignments() {
+        val headerOnly =
+            parse(
+                    """
+                    | A | B |
+                    | --- | :---: |
+                    """
+                        .trimIndent(),
+                )
+                .single() as Table
+        assertEquals(listOf(MdAlign.Start, MdAlign.Center), headerOnly.alignments)
+        assertEquals(MdTableRow(listOf(text("A"), text("B"))), headerOnly.header)
+        assertEquals(emptyList<MdTableRow>(), headerOnly.rows)
     }
 }
