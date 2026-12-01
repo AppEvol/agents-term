@@ -98,17 +98,15 @@ impl StoreFiles {
         write: &impl Fn(&Path, &[u8], u32) -> io::Result<()>,
     ) -> io::Result<()> {
         let _span = trace::span("store.save");
-        let (index, throughput, messages, deletions) = {
+        let (workspace, index, throughput, messages, deletions) = {
             let mut inner = lock_or_recover(state);
             prune_closed_tabs_locked(&mut inner, now_ms());
-            let index = inner.index_revision.map(|revision| {
-                (
-                    revision,
-                    inner.active_tab_id.clone(),
-                    inner.tabs.clone(),
-                    inner.closed_tabs.clone(),
-                )
-            });
+            let workspace = inner
+                .workspace_revision
+                .map(|revision| (revision, inner.active_tab_id.clone()));
+            let index = inner
+                .index_revision
+                .map(|revision| (revision, inner.tabs.clone(), inner.closed_tabs.clone()));
             let messages: Vec<_> = inner
                 .dirty_message_tabs
                 .iter()
@@ -117,9 +115,20 @@ impl StoreFiles {
             let throughput = inner
                 .throughput_revision
                 .map(|revision| (revision, inner.throughput.clone()));
-            (index, throughput, messages, inner.deleted_tab_dirs.clone())
+            (
+                workspace,
+                index,
+                throughput,
+                messages,
+                inner.deleted_tab_dirs.clone(),
+            )
         };
-        if index.is_none() && throughput.is_none() && messages.is_empty() && deletions.is_empty() {
+        if workspace.is_none()
+            && index.is_none()
+            && throughput.is_none()
+            && messages.is_empty()
+            && deletions.is_empty()
+        {
             return Ok(());
         }
         ensure_dir_0700(&self.home)?;
@@ -156,7 +165,7 @@ impl StoreFiles {
                 continue;
             };
             let write_res = ensure_dir_0700(&dir).and_then(|()| {
-                let mut bytes = serde_json::to_vec_pretty(&history)?;
+                let mut bytes = serde_json::to_vec(&history)?;
                 bytes.push(b'\n');
                 write_file(&dir.join("messages.json"), &bytes)
             });
@@ -173,14 +182,30 @@ impl StoreFiles {
             }
         }
 
-        if let Some((revision, active, tabs, closed)) = index {
-            let mut ws_bytes = serde_json::to_vec_pretty(&WorkspaceFile {
+        if let Some((revision, active)) = workspace {
+            let write_res = serde_json::to_vec_pretty(&WorkspaceFile {
                 schema_version: WORKSPACE_SCHEMA_VERSION,
                 active_tab_id: active.as_deref(),
-            })?;
-            ws_bytes.push(b'\n');
-            write_file(&self.workspace_path(), &ws_bytes)?;
+            })
+            .map_err(io::Error::from)
+            .and_then(|mut ws_bytes| {
+                ws_bytes.push(b'\n');
+                write_file(&self.workspace_path(), &ws_bytes)
+            });
+            match write_res {
+                Ok(()) => {
+                    let mut inner = lock_or_recover(state);
+                    if inner.workspace_revision == Some(revision) {
+                        inner.workspace_revision = None;
+                    }
+                }
+                Err(err) => {
+                    first_error.get_or_insert(err);
+                }
+            }
+        }
 
+        if let Some((revision, tabs, closed)) = index {
             let mut lines = Vec::new();
             for mut tab in tabs {
                 tab.closed_at = None;

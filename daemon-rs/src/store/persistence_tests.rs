@@ -298,3 +298,152 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
         ]
     );
 }
+
+#[test]
+fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
+    let home = TestHome::new();
+    let written = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let written_cb = Arc::clone(&written);
+    let store = StateStore::open(home.files(), move |path, bytes, mode| {
+        write_atomic_file(path, bytes, mode)?;
+        written_cb.lock().unwrap().push(path.to_owned());
+        Ok(())
+    });
+
+    let ws_path = home.files().workspace_path();
+    let index_path = home.files().index_path();
+
+    let tab_a = create_tab(&store);
+    store.save_now().unwrap();
+    {
+        let log = written.lock().unwrap();
+        assert!(
+            log.contains(&ws_path),
+            "initial tab should write workspace.json"
+        );
+        assert!(
+            log.contains(&index_path),
+            "initial tab should write tabs.jsonl"
+        );
+    }
+
+    // Tab metadata, queue, and message updates must NOT rewrite workspace.json.
+    written.lock().unwrap().clear();
+    store
+        .update_tab(
+            &tab_a,
+            TabPatch {
+                title: Some("Renamed".to_string()),
+                status: Some("working".to_string()),
+                unread: Some(true),
+                last_message_preview: Some(Some("hi".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .enqueue_message(&tab_a, "queued", None, &[], &[])
+        .unwrap();
+    let _ = store.pop_next_queued_message(&tab_a).unwrap();
+    store.add_message(&tab_a, sample_msg("m1", "hello"));
+    assert!(store.append_message_delta(&tab_a, "m1", Some(" world"), None, 42));
+    store.save_now().unwrap();
+    {
+        let log = written.lock().unwrap();
+        assert!(
+            !log.contains(&ws_path),
+            "workspace.json must not be rewritten when active_tab_id did not change: {log:?}"
+        );
+        assert!(log.contains(&index_path));
+        assert!(log.contains(&home.files().messages_path(&tab_a).unwrap()));
+    }
+
+    // Creating a second tab changes active_tab_id -> workspace.json IS rewritten.
+    written.lock().unwrap().clear();
+    let tab_b = create_tab(&store);
+    store.save_now().unwrap();
+    assert!(written.lock().unwrap().contains(&ws_path));
+
+    // Closing the non-active tab does NOT change active_tab_id -> workspace.json is NOT rewritten.
+    written.lock().unwrap().clear();
+    store.delete_tab(&tab_a).unwrap();
+    store.save_now().unwrap();
+    {
+        let log = written.lock().unwrap();
+        assert!(log.contains(&index_path));
+        assert!(
+            !log.contains(&ws_path),
+            "deleting non-active tab must not rewrite workspace.json: {log:?}"
+        );
+    }
+
+    // Closing the active tab changes active_tab_id to None -> workspace.json IS rewritten.
+    written.lock().unwrap().clear();
+    store.delete_tab(&tab_b).unwrap();
+    store.save_now().unwrap();
+    assert!(written.lock().unwrap().contains(&ws_path));
+    let ws: Value = serde_json::from_slice(&fs::read(&ws_path).unwrap()).unwrap();
+    assert_eq!(ws["activeTabId"], Value::Null);
+
+    // Reviving a closed tab changes active_tab_id -> workspace.json IS rewritten.
+    written.lock().unwrap().clear();
+    store.revive_tab(&tab_a).unwrap();
+    store.save_now().unwrap();
+    assert!(written.lock().unwrap().contains(&ws_path));
+    let ws: Value = serde_json::from_slice(&fs::read(&ws_path).unwrap()).unwrap();
+    assert_eq!(ws["activeTabId"].as_str(), Some(tab_a.as_str()));
+}
+
+#[test]
+fn compact_messages_json_roundtrips_and_reads_legacy_pretty_files() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    let msg = sample_msg("m1", "compact payload");
+    store.add_message(&tab_id, msg.clone());
+    store.save_now().unwrap();
+
+    let mpath = home.files().messages_path(&tab_id).unwrap();
+    let raw = fs::read_to_string(&mpath).unwrap();
+    assert!(raw.ends_with('\n'));
+    assert_eq!(
+        raw.trim_end().lines().count(),
+        1,
+        "messages.json should be compact single-line JSON, got:\n{raw}"
+    );
+
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    assert_eq!(reopened.get_messages(&tab_id), std::slice::from_ref(&msg));
+
+    // Legacy pretty-printed messages.json still deserializes identically.
+    let legacy_pretty = format!("{}\n", serde_json::to_string_pretty(&[&msg]).unwrap());
+    assert!(legacy_pretty.lines().count() > 5);
+    fs::write(&mpath, legacy_pretty).unwrap();
+    let reopened_legacy = StateStore::open(home.files(), write_atomic_file);
+    assert_eq!(reopened_legacy.get_messages(&tab_id), [msg]);
+}
+
+#[test]
+fn startup_recovery_heals_stale_workspace_json() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    store.save_now().unwrap();
+    drop(store);
+
+    // Corrupt workspace.json to point at a nonexistent tab.
+    fs::write(
+        home.files().workspace_path(),
+        r#"{"schemaVersion":1,"activeTabId":"tab_nonexistent"}"#,
+    )
+    .unwrap();
+
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    assert_eq!(
+        reopened.list_tabs().active_tab_id.as_deref(),
+        Some(tab_id.as_str())
+    );
+    let ws: Value =
+        serde_json::from_slice(&fs::read(home.files().workspace_path()).unwrap()).unwrap();
+    assert_eq!(ws["activeTabId"].as_str(), Some(tab_id.as_str()));
+}

@@ -41,6 +41,7 @@ static EMBEDDED_BUILD_HASH_MARKER_ANCHOR: &[u8] = EMBEDDED_BUILD_HASH_MARKER.as_
 pub const EMBEDDED_LIVE_DEBUGGING_MD: &str = include_str!("../../docs/live-debugging.md");
 
 const TAILSCALE_CACHE_TTL: Duration = Duration::from_secs(30);
+pub const SERVER_INFO_CACHE_TTL: Duration = Duration::from_secs(15);
 static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn next_atomic_seq() -> u64 {
@@ -405,21 +406,46 @@ pub fn hostname() -> String {
     env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProbeEnvKey {
+    path: String,
+    home: String,
+    agents_term_home: String,
+}
+
+impl ProbeEnvKey {
+    fn current() -> Self {
+        Self {
+            path: env::var("PATH").unwrap_or_default(),
+            home: env::var("HOME").unwrap_or_default(),
+            agents_term_home: env::var("AGENTSTERM_HOME").unwrap_or_default(),
+        }
+    }
+}
+
 struct TailscaleCache {
     at: Option<Instant>,
+    env_key: Option<ProbeEnvKey>,
     ip: Option<String>,
 }
 
 fn ts_cache() -> &'static Mutex<TailscaleCache> {
     static CACHE: OnceLock<Mutex<TailscaleCache>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(TailscaleCache { at: None, ip: None }))
+    CACHE.get_or_init(|| {
+        Mutex::new(TailscaleCache {
+            at: None,
+            env_key: None,
+            ip: None,
+        })
+    })
 }
 
 pub fn detect_tailscale_ip(use_cache: bool) -> Option<String> {
+    let env_key = ProbeEnvKey::current();
     if use_cache {
         if let Ok(guard) = ts_cache().lock() {
             if let Some(at) = guard.at {
-                if at.elapsed() < TAILSCALE_CACHE_TTL {
+                if at.elapsed() < TAILSCALE_CACHE_TTL && guard.env_key.as_ref() == Some(&env_key) {
                     return guard.ip.clone();
                 }
             }
@@ -428,6 +454,7 @@ pub fn detect_tailscale_ip(use_cache: bool) -> Option<String> {
     let ip = detect_tailscale_ip_uncached();
     if let Ok(mut guard) = ts_cache().lock() {
         guard.at = Some(Instant::now());
+        guard.env_key = Some(env_key);
         guard.ip = ip.clone();
     }
     ip
@@ -516,22 +543,61 @@ pub fn agent_specs() -> Vec<AgentSpec> {
         .collect()
 }
 
-pub fn detect_available_agents() -> Vec<crate::protocol::AvailableAgentInfo> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedAgentBinary {
+    pub kind: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub binary: &'static str,
+    pub binary_path: Option<String>,
+}
+
+pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
+    let search_path = enriched_path();
+    let dirs: Vec<&Path> = search_path.split(':').map(Path::new).collect();
+    let resolve_in = |binary: &str| -> Option<String> {
+        for d in &dirs {
+            let candidate = d.join(binary);
+            if let Ok(meta) = fs::metadata(&candidate) {
+                if meta.is_file() && (meta.permissions().mode() & 0o111 != 0) {
+                    return Some(candidate.to_string_lossy().to_string());
+                }
+            }
+        }
+        None
+    };
     agent_specs()
-        .iter()
+        .into_iter()
         .map(|spec| {
             let (binary, binary_path) = if spec.kind == "shell" {
-                if let Some(p) = resolve_binary(spec.binary) {
+                if let Some(p) = resolve_in(spec.binary) {
                     (spec.binary, Some(p))
-                } else if let Some(p) = resolve_binary("sh") {
+                } else if let Some(p) = resolve_in("sh") {
                     ("sh", Some(p))
                 } else {
                     (spec.binary, None)
                 }
             } else {
-                (spec.binary, resolve_binary(spec.binary))
+                (spec.binary, resolve_in(spec.binary))
             };
-            let available = binary_path.is_some();
+            ResolvedAgentBinary {
+                kind: spec.kind,
+                name: spec.name,
+                description: spec.description,
+                binary,
+                binary_path,
+            }
+        })
+        .collect()
+}
+
+fn available_agents_from_binaries(
+    binaries: &[ResolvedAgentBinary],
+) -> Vec<crate::protocol::AvailableAgentInfo> {
+    binaries
+        .iter()
+        .map(|spec| {
+            let available = spec.binary_path.is_some();
             let discovered = if available {
                 get_cached_agent_models(spec.kind)
             } else {
@@ -541,9 +607,9 @@ pub fn detect_available_agents() -> Vec<crate::protocol::AvailableAgentInfo> {
                 agent_type: spec.kind.to_string(),
                 name: spec.name.to_string(),
                 description: spec.description.to_string(),
-                binary: binary.to_string(),
+                binary: spec.binary.to_string(),
                 available,
-                binary_path,
+                binary_path: spec.binary_path.clone(),
                 default_model: discovered.default_model,
                 models: discovered.models,
             }
@@ -551,8 +617,125 @@ pub fn detect_available_agents() -> Vec<crate::protocol::AvailableAgentInfo> {
         .collect()
 }
 
-pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo {
-    let tailscale_ip = detect_tailscale_ip(true).or_else(|| {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CachedServerProbes {
+    pub tailscale_ip: Option<String>,
+    pub agent_binaries: Vec<ResolvedAgentBinary>,
+    pub gist_publish_available: bool,
+}
+
+struct CachedProbesEntry {
+    fetched_at: Instant,
+    env_key: ProbeEnvKey,
+    probes: CachedServerProbes,
+}
+
+#[derive(Default)]
+struct ProbeCacheInner {
+    generation: u64,
+    entry: Option<CachedProbesEntry>,
+}
+
+/// Short-TTL per-daemon cache for the host/subprocess capability probes used by
+/// `GET /api/info` and the WebSocket `snapshot` event.
+///
+/// Keyed by `(PATH, HOME, AGENTSTERM_HOME)` so environment changes bust the cache immediately.
+pub struct ServerInfoProbeCache {
+    ttl: Duration,
+    inner: Mutex<ProbeCacheInner>,
+    probe_lock: Mutex<()>,
+}
+
+impl Default for ServerInfoProbeCache {
+    fn default() -> Self {
+        Self::new(SERVER_INFO_CACHE_TTL)
+    }
+}
+
+impl ServerInfoProbeCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            inner: Mutex::new(ProbeCacheInner::default()),
+            probe_lock: Mutex::new(()),
+        }
+    }
+
+    /// Returns cached probes if present, within TTL, and matching the current environment.
+    pub fn get_fresh(&self) -> Option<CachedServerProbes> {
+        let env_key = ProbeEnvKey::current();
+        self.get_fresh_for(&env_key)
+    }
+
+    fn get_fresh_for(&self, env_key: &ProbeEnvKey) -> Option<CachedServerProbes> {
+        let guard = crate::util::lock_or_recover(&self.inner);
+        guard.entry.as_ref().and_then(|cached| {
+            if cached.fetched_at.elapsed() < self.ttl && cached.env_key == *env_key {
+                Some(cached.probes.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Clears any cached probes and bumps the generation so an in-flight probe cannot overwrite
+    /// the invalidation with stale results.
+    pub fn invalidate(&self) {
+        let mut guard = crate::util::lock_or_recover(&self.inner);
+        guard.generation += 1;
+        guard.entry = None;
+    }
+
+    /// Returns fresh cached probes, or probes the host once (coalescing concurrent callers).
+    pub fn get_or_probe(&self) -> CachedServerProbes {
+        self.get_or_probe_with(|| {
+            let _span = crate::trace::span("server_info.probe");
+            CachedServerProbes {
+                tailscale_ip: detect_tailscale_ip(false),
+                agent_binaries: probe_agent_binaries(),
+                gist_publish_available: gist_publish_available(false),
+            }
+        })
+    }
+
+    pub fn get_or_probe_with(
+        &self,
+        probe: impl FnOnce() -> CachedServerProbes,
+    ) -> CachedServerProbes {
+        self.get_or_probe_for(ProbeEnvKey::current(), probe)
+    }
+
+    fn get_or_probe_for(
+        &self,
+        env_key: ProbeEnvKey,
+        probe: impl FnOnce() -> CachedServerProbes,
+    ) -> CachedServerProbes {
+        if let Some(cached) = self.get_fresh_for(&env_key) {
+            return cached;
+        }
+        let _probe_guard = crate::util::lock_or_recover(&self.probe_lock);
+        if let Some(cached) = self.get_fresh_for(&env_key) {
+            return cached;
+        }
+        let generation = crate::util::lock_or_recover(&self.inner).generation;
+        let probes = probe();
+        let mut guard = crate::util::lock_or_recover(&self.inner);
+        if guard.generation == generation {
+            guard.entry = Some(CachedProbesEntry {
+                fetched_at: Instant::now(),
+                env_key,
+                probes: probes.clone(),
+            });
+        }
+        probes
+    }
+}
+
+pub fn build_server_info_with_probes(
+    bind_host: Option<&str>,
+    probes: &CachedServerProbes,
+) -> crate::protocol::ServerInfo {
+    let tailscale_ip = probes.tailscale_ip.clone().or_else(|| {
         bind_host
             .filter(|h| !h.is_empty() && !is_wildcard_host(h))
             .map(str::to_string)
@@ -569,7 +752,7 @@ pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo
         default_cwd: home_dir().to_string_lossy().into_owned(),
         default_system_prompt: default_system_prompt(Some("default")),
         default_system_prompt_full_access: default_system_prompt(Some("full-access")),
-        agents: detect_available_agents(),
+        agents: available_agents_from_binaries(&probes.agent_binaries),
         attachments: crate::protocol::AttachmentLimits {
             max_bytes: MAX_ATTACHMENT_BYTES as u64,
             max_per_message: MAX_ATTACHMENTS_PER_MESSAGE,
@@ -582,7 +765,7 @@ pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo
             max_bytes: MAX_ARTIFACT_BYTES as u64,
             max_per_tab: MAX_ARTIFACTS_PER_TAB,
             mime_types: vec![ARTIFACT_MIME_TYPE.to_string()],
-            gist_publish_available: gist_publish_available(true),
+            gist_publish_available: probes.gist_publish_available,
         },
         skills: crate::protocol::SkillsCapabilities {
             max_per_message: MAX_SKILLS_PER_MESSAGE,
@@ -596,6 +779,15 @@ pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo
         },
         self_update: crate::update::self_update_info(),
     }
+}
+
+pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo {
+    let probes = CachedServerProbes {
+        tailscale_ip: detect_tailscale_ip(true),
+        agent_binaries: probe_agent_binaries(),
+        gist_publish_available: gist_publish_available(true),
+    };
+    build_server_info_with_probes(bind_host, &probes)
 }
 
 pub fn pairing_uri(host: &str, port: u16, token: &str) -> String {
@@ -635,5 +827,97 @@ mod tests {
         );
         let expected = String::from_utf8(output.stdout).expect("utf-8 hash output");
         assert_eq!(BUILD_HASH, expected.trim());
+    }
+
+    #[test]
+    fn server_info_probe_cache_hits_expires_invalidates_and_tracks_env_key() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = ServerInfoProbeCache::new(Duration::from_millis(60));
+        let calls = AtomicUsize::new(0);
+        let calls_ref = &calls;
+        let env_a = ProbeEnvKey {
+            path: "/bin:/usr/bin".to_string(),
+            home: "/tmp/home-a".to_string(),
+            agents_term_home: String::new(),
+        };
+        let env_b = ProbeEnvKey {
+            path: "/custom/bin:/bin".to_string(),
+            home: "/tmp/home-a".to_string(),
+            agents_term_home: String::new(),
+        };
+        let make_probe = |ip: &str, gist: bool| {
+            let ip = ip.to_string();
+            move || {
+                calls_ref.fetch_add(1, Ordering::SeqCst);
+                CachedServerProbes {
+                    tailscale_ip: Some(ip),
+                    agent_binaries: Vec::new(),
+                    gist_publish_available: gist,
+                }
+            }
+        };
+
+        let first = cache.get_or_probe_for(env_a.clone(), make_probe("100.64.0.1", false));
+        assert_eq!(first.tailscale_ip.as_deref(), Some("100.64.0.1"));
+        assert!(!first.gist_publish_available);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Cache hit within TTL for same env key.
+        let second = cache.get_or_probe_for(env_a.clone(), make_probe("100.64.0.99", true));
+        assert_eq!(second, first);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Changing PATH busts the cache immediately.
+        let env_changed = cache.get_or_probe_for(env_b.clone(), make_probe("100.64.0.2", true));
+        assert_eq!(env_changed.tailscale_ip.as_deref(), Some("100.64.0.2"));
+        assert!(env_changed.gist_publish_available);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Explicit invalidation forces re-probe.
+        cache.invalidate();
+        let after_inv = cache.get_or_probe_for(env_b.clone(), make_probe("100.64.0.3", false));
+        assert_eq!(after_inv.tailscale_ip.as_deref(), Some("100.64.0.3"));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        // Waiting past TTL forces re-probe.
+        std::thread::sleep(Duration::from_millis(80));
+        let after_ttl = cache.get_or_probe_for(env_b, make_probe("100.64.0.4", true));
+        assert_eq!(after_ttl.tailscale_ip.as_deref(), Some("100.64.0.4"));
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn server_info_probe_cache_discards_in_flight_probe_after_invalidation() {
+        use std::sync::{mpsc, Arc};
+
+        let cache = Arc::new(ServerInfoProbeCache::new(Duration::from_secs(30)));
+        let env_key = ProbeEnvKey::current();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        let cache_bg = Arc::clone(&cache);
+        let env_bg = env_key.clone();
+        let handle = std::thread::spawn(move || {
+            cache_bg.get_or_probe_for(env_bg, || {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                CachedServerProbes {
+                    tailscale_ip: Some("100.64.0.10".to_string()),
+                    agent_binaries: Vec::new(),
+                    gist_publish_available: false,
+                }
+            })
+        });
+
+        entered_rx.recv().unwrap();
+        cache.invalidate();
+        release_tx.send(()).unwrap();
+        let _ = handle.join().unwrap();
+
+        assert!(
+            cache.get_fresh_for(&env_key).is_none(),
+            "in-flight probe result must not repopulate cache after invalidation"
+        );
     }
 }

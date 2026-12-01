@@ -147,6 +147,7 @@ struct StoreInner {
     /// Persisted `QueuedMessage` records keep only lightweight `{id, name}` badges.
     queued_skill_instructions: HashMap<String, Vec<MessageSkillInput>>,
     revision: u64,
+    workspace_revision: Option<u64>,
     index_revision: Option<u64>,
     throughput_revision: Option<u64>,
     dirty_message_tabs: HashMap<String, u64>,
@@ -157,6 +158,18 @@ impl StoreInner {
     fn mark_throughput_dirty(&mut self) {
         self.revision += 1;
         self.throughput_revision = Some(self.revision);
+    }
+
+    fn mark_workspace_dirty(&mut self) {
+        self.revision += 1;
+        self.workspace_revision = Some(self.revision);
+    }
+
+    fn set_active_tab_id(&mut self, next: Option<String>) {
+        if self.active_tab_id != next {
+            self.active_tab_id = next;
+            self.mark_workspace_dirty();
+        }
     }
 
     fn mark_index_dirty(&mut self) {
@@ -406,8 +419,14 @@ impl StateStore {
         }
 
         let active_tab_id = saved_active_tab_id
-            .filter(|id| tabs.iter().any(|t| t.id == *id))
+            .as_ref()
+            .filter(|id| tabs.iter().any(|t| t.id == **id))
+            .cloned()
             .or_else(|| tabs.first().map(|t| t.id.clone()));
+        let workspace_dirty = saved_active_tab_id != active_tab_id;
+        if workspace_dirty {
+            recovered_any = true;
+        }
 
         let mut known_ids: HashSet<String> = HashSet::new();
         for tab in tabs.iter().chain(closed_tabs.iter()) {
@@ -494,6 +513,9 @@ impl StateStore {
         inner.closed_tabs = closed_tabs;
         inner.active_tab_id = active_tab_id;
         inner.messages_by_tab = messages_by_tab;
+        if workspace_dirty {
+            inner.mark_workspace_dirty();
+        }
         if index_dirty {
             inner.mark_index_dirty();
         }
@@ -705,7 +727,7 @@ impl StateStore {
             }
             inner.tabs.push(tab.clone());
             inner.messages_by_tab.insert(tab_id.clone(), Vec::new());
-            inner.active_tab_id = Some(tab_id.clone());
+            inner.set_active_tab_id(Some(tab_id.clone()));
             inner.mark_index_dirty();
             inner.mark_messages_dirty(&tab_id);
             inner.deleted_tab_dirs.remove(&tab_id);
@@ -881,7 +903,8 @@ impl StateStore {
             let pos = inner.tabs.iter().position(|t| t.id == tab_id)?;
             let mut tab = inner.tabs.remove(pos);
             if inner.active_tab_id.as_deref() == Some(tab_id) {
-                inner.active_tab_id = inner.tabs.last().map(|t| t.id.clone());
+                let next_active = inner.tabs.last().map(|t| t.id.clone());
+                inner.set_active_tab_id(next_active);
             }
             let now = now_ms();
             let mut interrupted_any = false;
@@ -956,7 +979,7 @@ impl StateStore {
             }
             tab.updated_at = now;
             inner.tabs.push(tab.clone());
-            inner.active_tab_id = Some(tab_id.to_string());
+            inner.set_active_tab_id(Some(tab_id.to_string()));
             inner.messages_by_tab.entry(tab_id.to_string()).or_default();
             inner.mark_index_dirty();
             inner.deleted_tab_dirs.remove(tab_id);
