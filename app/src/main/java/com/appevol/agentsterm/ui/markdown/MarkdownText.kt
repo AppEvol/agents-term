@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,8 +78,12 @@ fun MarkdownText(
 ) {
     val blocks = rememberParsedMarkdownBlocks(markdown = markdown, isStreaming = isStreaming)
     val measurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
+    val iconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val style = rememberMarkdownStyle(textColor = textColor, measurer = measurer)
-    CompositionLocalProvider(LocalMarkdownTextMeasurer provides measurer) {
+    CompositionLocalProvider(
+        LocalMarkdownTextMeasurer provides measurer,
+        LocalMarkdownIconPainters provides iconPainters,
+    ) {
         MarkdownSelectionContainer {
             MarkdownBlocks(blocks = blocks, style = style, modifier = modifier)
         }
@@ -422,10 +427,17 @@ private fun MarkdownList(list: MdBlock.ItemList, style: MarkdownStyle, listDepth
 /** A task list checkbox, as tall as one line of text so it centers on the item's first line. */
 @Composable
 private fun TaskMarker(checked: Boolean, style: MarkdownStyle, lineHeight: Dp) {
+    val iconPainters = LocalMarkdownIconPainters.current
+    val painter =
+        if (checked) {
+            iconPainters?.checkBox ?: rememberVectorPainter(Icons.Rounded.CheckBox)
+        } else {
+            iconPainters?.checkBoxOutlineBlank
+                ?: rememberVectorPainter(Icons.Rounded.CheckBoxOutlineBlank)
+        }
     Box(modifier = Modifier.height(lineHeight), contentAlignment = Alignment.Center) {
         Icon(
-            imageVector =
-                if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+            painter = painter,
             contentDescription =
                 stringResource(
                     if (checked) R.string.markdown_task_done else R.string.markdown_task_open,

@@ -37,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,8 +77,10 @@ internal fun ThinkingAccordionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val iconPainters = LocalChatIconPainters.current
                 Icon(
-                    imageVector = Icons.Rounded.Psychology,
+                    painter =
+                        iconPainters?.psychology ?: rememberVectorPainter(Icons.Rounded.Psychology),
                     contentDescription = null,
                     tint = AppTheme.colors.accent,
                     modifier = Modifier.size(18.dp),
@@ -94,8 +97,14 @@ internal fun ThinkingAccordionCard(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector =
-                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    painter =
+                        if (expanded) {
+                            iconPainters?.expandLess18
+                                ?: rememberVectorPainter(Icons.Rounded.ExpandLess)
+                        } else {
+                            iconPainters?.expandMore18
+                                ?: rememberVectorPainter(Icons.Rounded.ExpandMore)
+                        },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
@@ -214,6 +223,7 @@ private fun ToolCallRunHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val iconPainters = LocalChatIconPainters.current
         // Same box for the spinner and the icons, so the label does not shift when they swap.
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
             when {
@@ -225,21 +235,27 @@ private fun ToolCallRunHeader(
 
                 hasError ->
                     Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
+                        painter =
+                            iconPainters?.toolStatus?.errorOutline
+                                ?: rememberVectorPainter(Icons.Rounded.ErrorOutline),
                         contentDescription = null,
                         tint = AppTheme.colors.danger,
                     )
 
                 hasDenied ->
                     Icon(
-                        imageVector = Icons.Rounded.Shield,
+                        painter =
+                            iconPainters?.toolStatus?.shield
+                                ?: rememberVectorPainter(Icons.Rounded.Shield),
                         contentDescription = null,
                         tint = AppTheme.colors.warning,
                     )
 
                 else ->
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        painter =
+                            iconPainters?.toolStatus?.checkCircle
+                                ?: rememberVectorPainter(Icons.Rounded.CheckCircle),
                         contentDescription = null,
                         tint = AppTheme.colors.success.copy(alpha = 0.78f),
                     )
@@ -271,7 +287,12 @@ private fun ToolCallRunHeader(
         }
 
         Icon(
-            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            painter =
+                if (expanded) {
+                    iconPainters?.expandLess18 ?: rememberVectorPainter(Icons.Rounded.ExpandLess)
+                } else {
+                    iconPainters?.expandMore18 ?: rememberVectorPainter(Icons.Rounded.ExpandMore)
+                },
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             modifier = Modifier.size(18.dp),
@@ -302,18 +323,23 @@ private fun ToolCallRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val iconPainters = LocalChatIconPainters.current
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
                 when (toolCall.status) {
                     "running" ->
                         Icon(
-                            imageVector = Icons.Rounded.Build,
+                            painter =
+                                iconPainters?.toolStatus?.build
+                                    ?: rememberVectorPainter(Icons.Rounded.Build),
                             contentDescription = null,
                             tint = AppTheme.colors.info,
                         )
 
                     "done" ->
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
+                            painter =
+                                iconPainters?.toolStatus?.checkCircle
+                                    ?: rememberVectorPainter(Icons.Rounded.CheckCircle),
                             contentDescription = null,
                             tint =
                                 AppTheme.colors.success.copy(alpha = if (emphasized) 1f else 0.72f),
@@ -321,21 +347,27 @@ private fun ToolCallRow(
 
                     "denied" ->
                         Icon(
-                            imageVector = Icons.Rounded.Shield,
+                            painter =
+                                iconPainters?.toolStatus?.shield
+                                    ?: rememberVectorPainter(Icons.Rounded.Shield),
                             contentDescription = null,
                             tint = AppTheme.colors.warning,
                         )
 
                     "error" ->
                         Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
+                            painter =
+                                iconPainters?.toolStatus?.errorOutline
+                                    ?: rememberVectorPainter(Icons.Rounded.ErrorOutline),
                             contentDescription = null,
                             tint = AppTheme.colors.danger,
                         )
 
                     else ->
                         Icon(
-                            imageVector = Icons.Rounded.Build,
+                            painter =
+                                iconPainters?.toolStatus?.build
+                                    ?: rememberVectorPainter(Icons.Rounded.Build),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -383,7 +415,14 @@ private fun ToolCallRow(
             }
 
             Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                painter =
+                    if (expanded) {
+                        iconPainters?.expandLess16
+                            ?: rememberVectorPainter(Icons.Rounded.ExpandLess)
+                    } else {
+                        iconPainters?.expandMore16
+                            ?: rememberVectorPainter(Icons.Rounded.ExpandMore)
+                    },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 modifier = Modifier.size(16.dp),
@@ -471,8 +510,11 @@ internal fun BlockedPermissionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val iconPainters = LocalChatIconPainters.current
                 Icon(
-                    imageVector = Icons.Rounded.Shield,
+                    painter =
+                        iconPainters?.permissionShield
+                            ?: rememberVectorPainter(Icons.Rounded.Shield),
                     contentDescription = null,
                     tint = AppTheme.colors.warning,
                     modifier = Modifier.size(20.dp),
