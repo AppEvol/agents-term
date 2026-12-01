@@ -297,6 +297,10 @@ class RealVmDockerE2ETest {
         }
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_$agentType").performScrollTo().performClick()
+        if (agentType == "shell") {
+            waitForTag("new_tab_shell_mode_command")
+            composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
+        }
         composeRule
             .onNodeWithTag("new_tab_name_input")
             .performScrollTo()
@@ -472,7 +476,7 @@ class RealVmDockerE2ETest {
     fun test04_interactivePtyShellTabSupportsAutocompleteAndCtrlC() {
         bootstrapOverRealSsh()
 
-        // Create a Shell tab opting into Interactive terminal (PTY).
+        // Create a Shell tab using the default Interactive terminal (PTY) mode.
         val hasEmptyButton =
             composeRule
                 .onAllNodes(hasTestTag("empty_new_tab_button"))
@@ -486,7 +490,6 @@ class RealVmDockerE2ETest {
         waitForText("New Persistent Agent Tab")
         composeRule.onNodeWithTag("agent_option_shell").performScrollTo().performClick()
         waitForTag("new_tab_shell_mode_pty")
-        composeRule.onNodeWithTag("new_tab_shell_mode_pty").performScrollTo().performClick()
         composeRule
             .onNodeWithTag("new_tab_name_input")
             .performScrollTo()
