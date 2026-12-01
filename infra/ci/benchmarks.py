@@ -588,6 +588,29 @@ def _copy_raw_files(raw_files: Sequence[Path], output_dir: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def copy_baseline_profiles(search_dir: Path, output_dir: Path) -> List[Path]:
+    """Copy generated ``*-baseline-prof.txt`` / ``*-startup-prof.txt`` files into ``baseline-profile/``."""
+    if not search_dir.is_dir():
+        return []
+    profiles = sorted(
+        p
+        for p in search_dir.rglob("*.txt")
+        if p.is_file() and p.stat().st_size > 0 and p.name.endswith(("-baseline-prof.txt", "-startup-prof.txt"))
+    )
+    if not profiles:
+        return []
+    dest_dir = output_dir / "baseline-profile"
+    if dest_dir.is_dir():
+        shutil.rmtree(dest_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    copied: List[Path] = []
+    for src in profiles:
+        dst = dest_dir / src.name
+        shutil.copy2(src, dst)
+        copied.append(dst)
+    return copied
+
+
 def _update_history_lines(
     history_lines: Sequence[str],
     new_entry: Mapping[str, Any],
@@ -753,6 +776,7 @@ def process_ci_benchmarks(
             append_history=True,
             max_history_entries=max_history,
         )
+        copy_baseline_profiles(input_dir, output_dir)
         dashboard_url = f"{pages_url.rstrip('/')}/macrobenchmarks.html" if pages_url else ""
         markdown = build_macrobenchmark_markdown(report, baseline=baseline, dashboard_url=dashboard_url)
     else:

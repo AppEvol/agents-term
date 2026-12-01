@@ -14,11 +14,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.metrics.performance.JankStats
+import androidx.metrics.performance.PerformanceMetricsState
 import com.appevol.agentsterm.data.ForegroundActivityTracker
+import com.appevol.agentsterm.data.JankStatsTracker
 import com.appevol.agentsterm.data.ScreenCaptureConsent
 import com.appevol.agentsterm.data.ScreenCaptureConsentHost
 import com.appevol.agentsterm.ui.AgentsTermApp
+import com.appevol.agentsterm.ui.AppRoute
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -26,6 +31,7 @@ import com.appevol.agentsterm.ui.theme.AppTheme
 
 class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
     private val viewModel: MainViewModel by viewModels()
+    private var jankStats: JankStats? = null
 
     private val screenCaptureConsent =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -46,12 +52,48 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
             val theme by viewModel.appTheme.collectAsStateWithLifecycle()
             AgentsTermTheme(theme = theme) {
                 SystemBarIcons()
+                JankScreenStateEffect()
                 CompositionLocalProvider(
                     LocalAttachmentImages provides viewModel.attachmentImages,
                 ) {
                     AgentsTermApp(viewModel = viewModel)
                 }
             }
+        }
+        jankStats =
+            JankStats.createAndTrack(window) { frameData ->
+                val states = frameData.states.associate { it.key to it.value }
+                viewModel.jankStatsTracker.recordFrame(
+                    durationMs = frameData.frameDurationUiNanos / NANOS_PER_MS,
+                    isJank = frameData.isJank,
+                    states = states,
+                )
+            }
+    }
+
+    /** Tags JankStats frames with the current screen/tab type so jank can be attributed. */
+    @Composable
+    private fun JankScreenStateEffect() {
+        val view = LocalView.current
+        val route by viewModel.route.collectAsStateWithLifecycle()
+        val chromeState by viewModel.chromeState.collectAsStateWithLifecycle()
+        val screenTag =
+            when (route) {
+                is AppRoute.Connect -> "connect"
+                is AppRoute.Settings -> "settings"
+                AppRoute.Workspace -> {
+                    val tab = chromeState.activeTab
+                    when {
+                        tab == null -> "workspace:empty"
+                        tab.agent == "shell" && tab.shellMode == "pty" -> "workspace:terminal"
+                        else -> "workspace:chat"
+                    }
+                }
+            }
+        LaunchedEffect(view, screenTag) {
+            PerformanceMetricsState.getHolderForHierarchy(view)
+                .state
+                ?.putState(JankStatsTracker.STATE_KEY_SCREEN, screenTag)
         }
     }
 
@@ -82,11 +124,13 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
 
     override fun onResume() {
         super.onResume()
+        jankStats?.isTrackingEnabled = true
         ForegroundActivityTracker.onResumed(this)
         viewModel.onForegroundChanged(inForeground = true)
     }
 
     override fun onPause() {
+        jankStats?.isTrackingEnabled = false
         ForegroundActivityTracker.onPaused(this)
         super.onPause()
     }
@@ -103,5 +147,9 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
         if (data.startsWith("agentsterm://", ignoreCase = true)) {
             viewModel.handleIncomingPairingUri(data)
         }
+    }
+
+    private companion object {
+        const val NANOS_PER_MS = 1_000_000.0
     }
 }

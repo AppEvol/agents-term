@@ -1,0 +1,4 @@
+# Android JankStats Debug Sharing & Baseline Profile Support
+
+- Added `androidx.metrics:metrics-performance` (`JankStats`) tracking in `MainActivity` with per-screen state tagging (`connect`, `settings`, `workspace:chat`, `workspace:terminal`) and a thread-safe `JankStatsTracker` exposed via `agents_term_app_cli state` (`ui.jankStats`), rate-limited `perf` events, and debug dump summaries ([#298](https://github.com/AppEvol/agents-term/issues/298)).
+- Added `androidx.profileinstaller:profileinstaller`, a `BaselineProfileGenerator` test in `:macrobenchmark` (covering cold startup, heavy chat scroll, tab switching, and streaming reply), `CompilationMode.Partial(...)` macrobenchmark variants, and automatic export of generated `*-baseline-prof.txt` profiles in `macrobenchmark-results/baseline-profile/`.

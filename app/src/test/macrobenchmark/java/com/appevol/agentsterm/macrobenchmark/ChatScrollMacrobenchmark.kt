@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.macrobenchmark
 
 import android.content.Intent
+import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -28,8 +29,18 @@ private const val GESTURE_MARGIN_DIVISOR = 5
 class ChatScrollMacrobenchmark {
     @get:Rule val benchmarkRule = MacrobenchmarkRule()
 
+    @Test fun heavyChatScroll() = runHeavyChatScroll(CompilationMode.None())
+
     @Test
-    fun heavyChatScroll() =
+    fun heavyChatScrollWithBaselineProfile() =
+        runHeavyChatScroll(
+            CompilationMode.Partial(
+                baselineProfileMode = BaselineProfileMode.UseIfAvailable,
+                warmupIterations = 2,
+            ),
+        )
+
+    private fun runHeavyChatScroll(compilationMode: CompilationMode) =
         benchmarkRule.measureRepeated(
             packageName = TARGET_PACKAGE_NAME,
             metrics =
@@ -51,7 +62,7 @@ class ChatScrollMacrobenchmark {
                         label = "markdownTableMeasure",
                     ),
                 ),
-            compilationMode = CompilationMode.None(),
+            compilationMode = compilationMode,
             iterations = 3,
             startupMode = StartupMode.WARM,
             setupBlock = {
