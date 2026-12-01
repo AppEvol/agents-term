@@ -499,6 +499,15 @@ jobs:
           path: allure-results/android-e2e/
           if-no-files-found: ignore
 
+      - name: Upload emulator diagnostics (Android E2E)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-diagnostics-android-e2e
+          path: emulator-diagnostics/android-e2e/
+          retention-days: 7
+          if-no-files-found: ignore
+
   android-microbenchmark:
     name: Android Microbenchmarks
     runs-on: ubuntu-latest
@@ -544,6 +553,15 @@ jobs:
         with:
           name: allure-results-android-microbenchmark
           path: allure-results/android-microbenchmark/
+          if-no-files-found: ignore
+
+      - name: Upload emulator diagnostics (Android Microbenchmarks)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-diagnostics-android-microbenchmark
+          path: emulator-diagnostics/android-microbenchmark/
+          retention-days: 7
           if-no-files-found: ignore
 
   android-macrobenchmark:
@@ -626,6 +644,15 @@ jobs:
         with:
           name: allure-results-android-macrobenchmark
           path: allure-results/android-macrobenchmark/
+          if-no-files-found: ignore
+
+      - name: Upload emulator diagnostics (Android Macrobenchmarks)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-diagnostics-android-macrobenchmark
+          path: emulator-diagnostics/android-macrobenchmark/
+          retention-days: 7
           if-no-files-found: ignore
 
   allure-report:

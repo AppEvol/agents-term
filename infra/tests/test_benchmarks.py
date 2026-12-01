@@ -345,30 +345,45 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 )
                 return 0, "ok\n"
 
+            def fake_capture(**kwargs: object) -> None:
+                wait_fn = kwargs.get("wait_fn")
+                if callable(wait_fn):
+                    wait_fn()
+
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(
+                android_microbenchmark, "capture_failure_diagnostics", side_effect=fake_capture
+            )
             patch_wait = mock.patch.object(android_microbenchmark, "wait_for_device")
             patch_stream = mock.patch.object(android_microbenchmark, "stream_command", side_effect=flaky_stream)
-            with patch_prep, patch_wait as wait_mock, patch_stream:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_wait as wait_mock, patch_stream:
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
             self.assertEqual(calls["count"], 2)
             wait_mock.assert_called_once()
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-transient-adb-drop")
 
     def test_does_not_retry_regular_test_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
             patch_wait = mock.patch.object(android_microbenchmark, "wait_for_device")
             patch_stream = mock.patch.object(
                 android_microbenchmark, "stream_command", return_value=(1, "AssertionError: boom")
             )
-            with patch_prep, patch_wait as wait_mock, patch_stream as stream_mock:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_wait as wait_mock, patch_stream as stream_mock:
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
 
             self.assertEqual(rc, 1)
             self.assertEqual(stream_mock.call_count, 1)
             wait_mock.assert_not_called()
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-failure")
 
     def test_run_android_microbenchmark_publishes_allure_and_checks_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -390,11 +405,14 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 return 0, "ok\n"
 
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_microbenchmark, "stream_command", side_effect=fake_stream)
-            with patch_prep, patch_stream:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
+            diag_mock.assert_not_called()
             allure_files = list((root / android_microbenchmark.MICROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
             self.assertEqual(len(allure_files), 1)
 
@@ -402,10 +420,14 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             patch_prep = mock.patch.object(android_microbenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_microbenchmark, "stream_command", return_value=(0, "ok\n"))
-            with patch_prep, patch_stream:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
             self.assertEqual(rc, 1)
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "missing-json")
 
     def test_cli_wrappers_accept_help(self) -> None:
         for rel in (
@@ -693,15 +715,26 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 )
                 return 0, "ok\n"
 
+            def fake_capture(**kwargs: object) -> None:
+                wait_fn = kwargs.get("wait_fn")
+                if callable(wait_fn):
+                    wait_fn()
+
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(
+                android_macrobenchmark, "capture_failure_diagnostics", side_effect=fake_capture
+            )
             patch_wait = mock.patch.object(android_macrobenchmark, "wait_for_device")
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=flaky_stream)
-            with patch_prep, patch_wait as wait_mock, patch_stream:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_wait as wait_mock, patch_stream:
                 rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
             self.assertEqual(calls["count"], 2)
             wait_mock.assert_called_once()
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-transient-adb-drop")
 
     def test_run_android_macrobenchmark_publishes_allure_and_checks_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -722,11 +755,14 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 return 0, "ok\n"
 
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
-            with patch_prep, patch_stream:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
                 rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
 
             self.assertEqual(rc, 0)
+            diag_mock.assert_not_called()
             allure_files = list((root / android_macrobenchmark.MACROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
             self.assertEqual(len(allure_files), 1)
 
@@ -734,7 +770,11 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             patch_prep = mock.patch.object(android_macrobenchmark, "prepare_device")
+            patch_base = mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+            patch_diag = mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", return_value=(0, "ok\n"))
-            with patch_prep, patch_stream:
+            with patch_prep, patch_base, patch_diag as diag_mock, patch_stream:
                 rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
             self.assertEqual(rc, 1)
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "missing-json")
