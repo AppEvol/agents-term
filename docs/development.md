@@ -42,6 +42,7 @@ adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sl
 - Install a debug build with `adb install -r app/build/outputs/apk/debug/*.apk`, and look at the screen with `adb exec-out screencap -p > /tmp/screen.png`.
 - Inside the emulator, the VM's own `127.0.0.1` is `10.0.2.2`; alternatively `adb reverse tcp:7599 tcp:7599` makes a daemon on that port reachable as `127.0.0.1:7599`.
 - Stop it with `adb emu kill`. Only one agent at a time can use the virtual device: check `adb devices` before starting it.
+- With software graphics (`-gpu swiftshader_indirect`), the whole emulator can freeze when pixels are read back (`adb exec-out screencap`, `UiAutomation.takeScreenshot()`, `PixelCopy`, `agents_term_app_cli screenshot`, `agentsterm-daemon artifact preview`) while a WebView is drawing a very heavy page, such as a full-screen 60 fps canvas combined with CSS 3D transforms. `adb` then loses the device, and the app's data is gone after the restart. This is the emulator, not the code under test: try such pages on a phone, or take the screenshot while a simpler page is showing.
 
 ## Debug Signing Keystore
 
