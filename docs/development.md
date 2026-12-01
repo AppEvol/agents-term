@@ -234,7 +234,7 @@ While the two are equal, every green `main` build also attaches `AgentsTerm-rele
 - **Newest official APK:** `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk`
 - The debug app has the application ID suffix `.debug`, so it installs next to the official app. The two are signed with different keys and do not share data.
 - The official app only offers updates to official builds. It reads the tag of the newest one from `official-release-tag.txt` on the `official` release. The debug app keeps following GitHub's Latest release.
-- R8 minification is not enabled yet ([#291](https://github.com/AppEvol/agents-term/issues/291)).
+- Official release builds (and `benchmark` builds, which inherit from `release`) run with R8 minification and resource shrinking enabled (`app/proguard-rules.pro`, [#291](https://github.com/AppEvol/agents-term/issues/291)).
 
 The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and needs these environment secrets when the series is official:
 
