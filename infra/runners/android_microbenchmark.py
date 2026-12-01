@@ -12,12 +12,23 @@ from typing import List, Optional, Sequence, Tuple
 from infra.ci.benchmarks import find_benchmark_json_files
 from infra.process import acquire_file_lock, stream_command
 from infra.reporters.junit_converter import convert_junit_xml
+from infra.runners.emulator_diagnostics import (
+    EmulatorBaseline,
+    capture_failure_diagnostics,
+    clean_diagnostics_dir,
+    diagnostics_dir_for,
+    safe_capture_baseline,
+)
 
 MICROBENCHMARK_TASK = ":microbenchmark:connectedReleaseAndroidTest"
 MICROBENCHMARK_BUILD = Path("microbenchmark/build")
 MICROBENCHMARK_JUNIT_DIR = MICROBENCHMARK_BUILD / "outputs/androidTest-results/connected"
 MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR = MICROBENCHMARK_BUILD / "outputs/connected_android_test_additional_output"
 MICROBENCHMARK_ALLURE_DIR = Path("allure-results/android-microbenchmark")
+MICROBENCHMARK_DIAGNOSTICS_SUITE = "android-microbenchmark"
+MICROBENCHMARK_DEVICE_MEDIA_DIRS: Tuple[str, ...] = (
+    "/sdcard/Android/media/com.appevol.agentsterm.microbenchmark.test",
+)
 EMULATOR_LOCK_NAME = "android-e2e"
 
 BEST_EFFORT_ADB_COMMANDS: Tuple[Tuple[str, ...], ...] = (
@@ -110,9 +121,13 @@ def run_android_microbenchmark(
             extra_gradle_args=extra_gradle_args,
         )
         log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
+        diagnostics_dir = diagnostics_dir_for(repo_root, MICROBENCHMARK_DIAGNOSTICS_SUITE)
+        clean_diagnostics_dir(diagnostics_dir)
+        baseline: Optional[EmulatorBaseline] = None
         code = 1
         for attempt in (1, 2):
             prepare_device()
+            baseline = safe_capture_baseline()
             _clean_previous_outputs(repo_root)
             log_path.parent.mkdir(parents=True, exist_ok=True)
             code, log_text = stream_command(cmd, log_path=log_path, cwd=repo_root)
@@ -121,11 +136,34 @@ def run_android_microbenchmark(
             if attempt == 1 and is_transient_adb_sync_error(log_text):
                 print(
                     "Transient ADB sync/offline error during microbenchmark output pull; "
-                    "waiting for device and retrying once.",
+                    "capturing emulator diagnostics, waiting for device, and retrying once.",
                     file=sys.stderr,
                 )
-                wait_for_device()
+                capture_failure_diagnostics(
+                    diagnostics_dir=diagnostics_dir,
+                    suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                    label=f"attempt-{attempt}-transient-adb-drop",
+                    reason=f"Transient ADB sync/offline error on attempt {attempt} (exit {code})",
+                    baseline=baseline,
+                    wait_fn=wait_for_device,
+                    device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                    additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                    gradle_log=log_path,
+                    junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+                )
                 continue
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                label=f"attempt-{attempt}-failure",
+                reason=f"{MICROBENCHMARK_TASK} failed on attempt {attempt} (exit {code})",
+                baseline=baseline,
+                wait_timeout_seconds=15,
+                device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                gradle_log=log_path,
+                junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+            )
             break
         _publish_allure_results(
             repo_root / MICROBENCHMARK_JUNIT_DIR,
@@ -135,6 +173,17 @@ def run_android_microbenchmark(
             return code
         json_files = find_benchmark_json_files(repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR)
         if not json_files:
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                label="missing-json",
+                reason=f"{MICROBENCHMARK_TASK} exited 0 without producing *-benchmarkData.json",
+                baseline=baseline,
+                device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                gradle_log=log_path,
+                junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+            )
             print(
                 f"ERROR: {MICROBENCHMARK_TASK} succeeded but produced no *-benchmarkData.json under "
                 f"{repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR}",

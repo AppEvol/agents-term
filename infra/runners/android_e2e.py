@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
 from infra.runners.android_retries import run_suite_locked
+from infra.runners.emulator_diagnostics import (
+    capture_failure_diagnostics,
+    clean_diagnostics_dir,
+    diagnostics_dir_for,
+    safe_capture_baseline,
+)
+
+E2E_DIAGNOSTICS_SUITE = "android-e2e"
 
 REQUIRED_ADB_COMMANDS: Tuple[Tuple[str, ...], ...] = (
     ("adb", "reverse", "tcp:2222", "tcp:2222"),
@@ -37,11 +46,35 @@ def prepare_emulator() -> None:
         subprocess.run(list(cmd), check=False)
 
 
-def run_android_e2e(extra_gradle_args: Sequence[str] = ()) -> int:
+def run_android_e2e(extra_gradle_args: Sequence[str] = (), *, repo_root: Path = Path(".")) -> int:
     """Prepare the emulator and run the locked android-e2e Gradle suite with isolated retries."""
-    prepare_emulator()
+    diagnostics_dir = diagnostics_dir_for(repo_root, E2E_DIAGNOSTICS_SUITE)
+    clean_diagnostics_dir(diagnostics_dir)
+    try:
+        prepare_emulator()
+    except subprocess.CalledProcessError as exc:
+        capture_failure_diagnostics(
+            diagnostics_dir=diagnostics_dir,
+            suite=E2E_DIAGNOSTICS_SUITE,
+            label="prepare-failed",
+            reason=f"prepare_emulator failed (exit {exc.returncode})",
+            baseline=None,
+            wait_timeout_seconds=15,
+        )
+        raise
+    baseline = safe_capture_baseline()
     gradle_args = [*DEFAULT_INSTRUMENTATION_ARGS, *extra_gradle_args]
-    return 0 if run_suite_locked("android-e2e", gradle_args) else 1
+    if run_suite_locked("android-e2e", gradle_args):
+        return 0
+    capture_failure_diagnostics(
+        diagnostics_dir=diagnostics_dir,
+        suite=E2E_DIAGNOSTICS_SUITE,
+        label="e2e-failure",
+        reason="android-e2e suite failed",
+        baseline=baseline,
+        wait_timeout_seconds=15,
+    )
+    return 1
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
