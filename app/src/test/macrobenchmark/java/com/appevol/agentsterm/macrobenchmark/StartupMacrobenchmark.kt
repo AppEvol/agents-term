@@ -22,8 +22,7 @@ class StartupMacrobenchmark {
     fun coldStartupWithBaselineProfile() =
         runColdStartup(
             CompilationMode.Partial(
-                baselineProfileMode = BaselineProfileMode.UseIfAvailable,
-                warmupIterations = 2,
+                baselineProfileMode = BaselineProfileMode.Require,
             ),
         )
 

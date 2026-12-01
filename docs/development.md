@@ -164,7 +164,7 @@ Every CI run also captures Android Perfetto traces as 7-day artifacts and publis
 ### Real-Device JankStats & Baseline Profiles
 
 - **JankStats (`androidx.metrics:metrics-performance`)**: `MainActivity` tracks UI frame jank tagged with the active screen (`connect`, `settings`, `workspace:chat`, `workspace:terminal`, `workspace:empty`). Aggregated counters, per-screen breakdown, and recent jank samples are surfaced via `agents_term_app_cli state` (`ui.jankStats`), severe jank frames (>= 50 ms, rate-limited) are logged to `DebugRecorder`, and debug dumps record a `jank_summary` event.
-- **Baseline Profiles (`androidx.profileinstaller:profileinstaller`)**: `BaselineProfileGenerator` in `:macrobenchmark` runs in CI and exports `*-baseline-prof.txt` / `*-startup-prof.txt` into the `macrobenchmark-results/baseline-profile/` artifact. Both `StartupMacrobenchmark` and `ChatScrollMacrobenchmark` measure `CompilationMode.None()` alongside a `CompilationMode.Partial(...)` variant.
+- **Baseline Profiles (`androidx.profileinstaller:profileinstaller`)**: `app/src/main/baseline-prof.txt` ships a checked-in ART Baseline Profile compiled into `assets/dexopt/baseline.prof`. `BaselineProfileGenerator` in `:macrobenchmark` runs in CI and exports fresh `*-baseline-prof.txt` profiles into the `macrobenchmark-results/baseline-profile/` artifact for refreshing it. Both `StartupMacrobenchmark` and `ChatScrollMacrobenchmark` measure `CompilationMode.None()` alongside `CompilationMode.Partial(BaselineProfileMode.Require)` to verify the packaged Baseline Profile in CI.
 
 ## CI Pipeline Layout and Timing
 

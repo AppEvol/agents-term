@@ -34,7 +34,7 @@ class BaselineProfileGenerator {
             packageName = TARGET_PACKAGE_NAME,
             maxIterations = 3,
             stableIterations = 1,
-            includeInStartupProfile = true,
+            includeInStartupProfile = false,
         ) {
             // 1. Cold startup path.
             pressHome()

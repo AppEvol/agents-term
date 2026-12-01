@@ -35,8 +35,7 @@ class ChatScrollMacrobenchmark {
     fun heavyChatScrollWithBaselineProfile() =
         runHeavyChatScroll(
             CompilationMode.Partial(
-                baselineProfileMode = BaselineProfileMode.UseIfAvailable,
-                warmupIterations = 2,
+                baselineProfileMode = BaselineProfileMode.Require,
             ),
         )
 
