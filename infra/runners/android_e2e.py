@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
 from infra.runners.android_perfetto import AndroidPerfettoRecorder, resolve_app_trace_dir
-from infra.runners.android_retries import BUILD, acquire_suite_lock, run_suite
+from infra.runners.android_retries import run_suite_locked
 from infra.runners.emulator_diagnostics import (
     capture_failure_diagnostics,
     clean_diagnostics_dir,
@@ -66,37 +66,35 @@ def run_android_e2e(
         if trace_dir is not None
         else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
     )
-    folder = BUILD / "ci-test-attempts" / "android-e2e"
-    with acquire_suite_lock("android-e2e"):
-        try:
-            prepare_emulator()
-        except subprocess.CalledProcessError as exc:
-            capture_failure_diagnostics(
-                diagnostics_dir=diagnostics_dir,
-                suite=E2E_DIAGNOSTICS_SUITE,
-                label="prepare-failed",
-                reason=f"prepare_emulator failed (exit {exc.returncode})",
-                baseline=None,
-                wait_timeout_seconds=15,
-            )
-            raise
-        baseline = safe_capture_baseline()
-        with AndroidPerfettoRecorder(
-            output_path=resolved_trace_dir / TRACE_FILENAME,
-            enabled=record_perfetto,
-        ):
-            passed = run_suite("android-e2e", gradle_args, folder)
-        if passed:
-            return 0
+    try:
+        prepare_emulator()
+    except subprocess.CalledProcessError as exc:
         capture_failure_diagnostics(
             diagnostics_dir=diagnostics_dir,
             suite=E2E_DIAGNOSTICS_SUITE,
-            label="e2e-failure",
-            reason="android-e2e suite failed",
-            baseline=baseline,
+            label="prepare-failed",
+            reason=f"prepare_emulator failed (exit {exc.returncode})",
+            baseline=None,
             wait_timeout_seconds=15,
         )
-        return 1
+        raise
+    baseline = safe_capture_baseline()
+    with AndroidPerfettoRecorder(
+        output_path=resolved_trace_dir / TRACE_FILENAME,
+        enabled=record_perfetto,
+    ):
+        passed = run_suite_locked("android-e2e", gradle_args)
+    if passed:
+        return 0
+    capture_failure_diagnostics(
+        diagnostics_dir=diagnostics_dir,
+        suite=E2E_DIAGNOSTICS_SUITE,
+        label="e2e-failure",
+        reason="android-e2e suite failed",
+        baseline=baseline,
+        wait_timeout_seconds=15,
+    )
+    return 1
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

@@ -48,23 +48,16 @@ data_sources: {{
     name: "linux.ftrace"
     target_buffer: 0
     ftrace_config {{
-      ftrace_events: "sched/sched_waking"
       ftrace_events: "sched/sched_process_exit"
       ftrace_events: "sched/sched_process_free"
       ftrace_events: "task/task_newtask"
       ftrace_events: "task/task_rename"
       ftrace_events: "ftrace/print"
-      compact_sched {{
-        enabled: true
-      }}
       atrace_categories: "gfx"
       atrace_categories: "input"
       atrace_categories: "view"
       atrace_categories: "wm"
       atrace_categories: "am"
-      atrace_categories: "res"
-      atrace_categories: "dalvik"
-      atrace_categories: "binder_driver"
       atrace_apps: "{escaped_pkg}"
     }}
   }}
