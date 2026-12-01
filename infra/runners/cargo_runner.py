@@ -12,6 +12,14 @@ from infra.reporters.allure_model import build_result, now_ms, write_result, wri
 CARGO_RUNNING_RE = re.compile(r"^\s*Running\s+(.+?)\s+\(([^)]+)\)\s*$")
 CARGO_DOCTEST_RE = re.compile(r"^\s*Doc-tests\s+(.+?)\s*$")
 CARGO_TEST_LINE_RE = re.compile(r"^test\s+(.+?)\s+\.\.\.\s+(ok|FAILED|ignored)(?:,\s*(.*))?$")
+# libtest writes "test <name> ... " and the status as separate writes, and the runner merges
+# stderr into the same stream, so a log line from another test thread can land between them:
+#   test a::b ... 2026-12-01T00:15:38Z [INFO] something
+#   ok
+# or directly after the status and before its newline ("test a::b ... ok2026-12-01T...").
+CARGO_TEST_START_RE = re.compile(r"^test\s+(.+?)\s+\.\.\.\s?(.*)$")
+CARGO_STATUS_ONLY_RE = re.compile(r"^(ok|FAILED|ignored)(?:,\s*(.*))?$")
+CARGO_STATUS_PREFIX_RE = re.compile(r"^(ok|FAILED|ignored)")
 CARGO_SECTION_HEADER_RE = re.compile(r"^----\s+(.+?)\s+(stdout|stderr)\s+----$")
 CARGO_SUMMARY_RE = re.compile(r"^test result:\s+(ok|FAILED)\..*?finished in\s+([0-9]+(?:\.[0-9]+)?)s\s*$")
 
@@ -65,8 +73,28 @@ def parse_cargo_test_output(
         active_output_test = None
         active_output_lines = []
 
+    # A "test <name> ... " line whose status was pushed off the line by interleaved stderr.
+    pending_test: Optional[Tuple[Dict[str, Any], str, str]] = None
+
+    def record_test(target: Dict[str, Any], raw_name: str, raw_status: str, extra: str) -> None:
+        clean_name = raw_name.replace(" - should panic", "").strip()
+        target["tests"].append((clean_name, raw_status, extra))
+
+    def flush_pending_test() -> None:
+        """Settle a split test line that never got a status line of its own."""
+        nonlocal pending_test
+        if pending_test is not None:
+            target, raw_name, rest = pending_test
+            pending_test = None
+            # The status may sit directly before the interleaved text. Without one the test stays
+            # unrecorded, and the per-target count check in native_retries reports the mismatch.
+            prefix = CARGO_STATUS_PREFIX_RE.match(rest)
+            if prefix:
+                record_test(target, raw_name, prefix.group(1), "")
+
     def ensure_target(name: str) -> Dict[str, Any]:
         nonlocal current_target, section_mode
+        flush_pending_test()
         flush_output_block()
         section_mode = None
         target: Dict[str, Any] = {
@@ -96,10 +124,12 @@ def parse_cargo_test_output(
         stripped = line.strip()
         if current_target is not None:
             if stripped == "successes:":
+                flush_pending_test()
                 flush_output_block()
                 section_mode = "successes"
                 continue
             if stripped == "failures:":
+                flush_pending_test()
                 flush_output_block()
                 section_mode = "failures"
                 continue
@@ -113,6 +143,7 @@ def parse_cargo_test_output(
 
             summary_match = CARGO_SUMMARY_RE.match(line)
             if summary_match:
+                flush_pending_test()
                 flush_output_block()
                 section_mode = None
                 current_target["duration_ms"] = max(0, round(float(summary_match.group(2)) * 1000))
@@ -122,15 +153,29 @@ def parse_cargo_test_output(
                 active_output_lines.append(line)
                 continue
 
+        if pending_test is not None:
+            status_match = CARGO_STATUS_ONLY_RE.match(stripped)
+            if status_match:
+                pending_target, pending_name, _rest = pending_test
+                pending_test = None
+                record_test(pending_target, pending_name, status_match.group(1), (status_match.group(2) or "").strip())
+                continue
+
         test_match = CARGO_TEST_LINE_RE.match(line)
         if test_match:
+            flush_pending_test()
             test_target = current_target if current_target is not None else ensure_target("cargo test")
-            raw_test_name = test_match.group(1).strip()
-            raw_status = test_match.group(2)
             extra = (test_match.group(3) or "").strip()
-            clean_name = raw_test_name.replace(" - should panic", "").strip()
-            test_target["tests"].append((clean_name, raw_status, extra))
+            record_test(test_target, test_match.group(1).strip(), test_match.group(2), extra)
+            continue
 
+        start_match = CARGO_TEST_START_RE.match(line)
+        if start_match:
+            flush_pending_test()
+            test_target = current_target if current_target is not None else ensure_target("cargo test")
+            pending_test = (test_target, start_match.group(1).strip(), start_match.group(2).strip())
+
+    flush_pending_test()
     flush_output_block()
 
     emitted = 0
