@@ -34,6 +34,15 @@ import kotlinx.coroutines.withContext
 internal const val DEFAULT_SYNC_PARSE_THRESHOLD_CHARS = 4_096
 
 /**
+ * Tighter synchronous character budget applied while a message is actively streaming.
+ *
+ * O(1) open-fence appends estimate only the newly appended delta line (typically < 100 chars), so
+ * they stay synchronous with zero latency, while large non-fence streaming tails (e.g., growing
+ * tables or long lists) dispatch off the UI thread onto [LocalMarkdownParseDispatcher].
+ */
+internal const val DEFAULT_STREAMING_SYNC_PARSE_THRESHOLD_CHARS = 768
+
+/**
  * Dispatcher used for off-UI-thread Markdown parsing. Defaults to [Dispatchers.Default]; tests can
  * override it to drive background parses deterministically.
  */
@@ -74,6 +83,8 @@ internal class AsyncMarkdownSession(
     private val parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val syncThresholdChars: Int = DEFAULT_SYNC_PARSE_THRESHOLD_CHARS,
     private val onAsyncCommit: (List<MdBlock>) -> Unit = {},
+    private val streamingSyncThresholdChars: Int =
+        minOf(syncThresholdChars, DEFAULT_STREAMING_SYNC_PARSE_THRESHOLD_CHARS),
 ) {
     private val state = StreamingMarkdownState()
     private val latestRevision = AtomicLong(0L)
@@ -100,20 +111,35 @@ internal class AsyncMarkdownSession(
     internal var lastSyncWorkChars: Int = 0
         private set
 
+    /** Whether a background drain worker needs to be launched on the next [launchIfNeeded] call. */
+    internal val hasPendingLaunch: Boolean
+        get() = needsWorkerLaunch && !workerActive
+
+    /** Whether this session already has committed content from an earlier parse. */
+    internal val hasCommittedContent: Boolean
+        get() = committedMarkdown.isNotEmpty()
+
     val blocks: List<MdBlock>
         get() = committedBlocks
 
     /**
      * Returns blocks for `(markdown, isStreaming)`.
      *
-     * Small initial documents, small streaming tails, and O(1) open-fence appends run synchronously
-     * when no worker is active and fit within [maxSyncChars]. Otherwise queues a latest-wins async
-     * request and returns the most recently committed blocks until the background parse completes.
+     * Initial renders (up to [syncThresholdChars]), small streaming tails, and O(1) open-fence
+     * appends run synchronously when no worker is active and fit within [maxSyncChars]. Larger
+     * streaming non-fence re-parses (beyond [streamingSyncThresholdChars]) and large initial docs
+     * queue a latest-wins async request and return the most recently committed blocks until the
+     * background parse completes.
      */
     fun requestBlocks(
         markdown: String,
         isStreaming: Boolean,
-        maxSyncChars: Int = syncThresholdChars,
+        maxSyncChars: Int =
+            if (isStreaming && hasCommittedContent) {
+                streamingSyncThresholdChars
+            } else {
+                syncThresholdChars
+            },
     ): List<MdBlock> {
         lastSyncWorkChars = 0
         if (isCommittedAndIdle(markdown, isStreaming)) {
@@ -161,15 +187,17 @@ internal class AsyncMarkdownSession(
         return committedBlocks
     }
 
-    private fun isCommittedAndIdle(markdown: String, isStreaming: Boolean): Boolean {
+    internal fun isCommittedAndIdle(markdown: String, isStreaming: Boolean): Boolean {
         if (workerActive || pendingRequest.get() != null) return false
-        return markdown == committedMarkdown && isStreaming == committedStreaming
+        return isStreaming == committedStreaming &&
+            (markdown === committedMarkdown || markdown == committedMarkdown)
     }
 
     private fun hasMatchingInFlightRequest(markdown: String, isStreaming: Boolean): Boolean {
         if (!workerActive && pendingRequest.get() == null) return false
         if (requestedRevision != latestRevision.get()) return false
-        return requestedMarkdown == markdown && requestedStreaming == isStreaming
+        return requestedStreaming == isStreaming &&
+            (requestedMarkdown === markdown || requestedMarkdown == markdown)
     }
 
     /**
@@ -273,10 +301,13 @@ internal class ChatMarkdownCache(
     private val scope: CoroutineScope,
     private val parseDispatcher: CoroutineDispatcher,
     private val syncThresholdChars: Int = DEFAULT_SYNC_PARSE_THRESHOLD_CHARS,
+    private val streamingSyncThresholdChars: Int =
+        minOf(syncThresholdChars, DEFAULT_STREAMING_SYNC_PARSE_THRESHOLD_CHARS),
 ) {
     private val sessions = HashMap<String, AsyncMarkdownSession>()
     private val displayBlockCache = HashMap<String, CachedDisplayBlocks>()
     private val pendingLaunches = LinkedHashSet<AsyncMarkdownSession>()
+    private var lastRetainedMessageIds: Set<String>? = null
 
     /**
      * Per-tab LRU cache of built inline `AnnotatedString`s reused across scroll recycling and tab
@@ -288,72 +319,171 @@ internal class ChatMarkdownCache(
     var commitVersion by mutableLongStateOf(0L)
         private set
 
-    fun displayBlocksFor(message: ChatMessage): List<AssistantDisplayBlock> {
+    /** Number of committed idle messages fast-skipped by [prepareFrame]; exposed for tests. */
+    internal var prepareFrameFastSkipCount: Int = 0
+        private set
+
+    /** Number of per-block session requests executed by [prepareFrame]; exposed for tests. */
+    internal var prepareFrameSessionChecks: Int = 0
+        private set
+
+    fun displayBlocksFor(message: ChatMessage): List<AssistantDisplayBlock> =
+        displayBlockEntryFor(message).blocks
+
+    private fun displayBlockEntryFor(message: ChatMessage): CachedDisplayBlocks {
         val cached = displayBlockCache[message.id]
-        if (cached != null && cached.matches(message)) {
-            return cached.blocks
+        if (cached != null && cached.matchesFast(message)) {
+            cached.lastMessageRef = message
+            return cached
         }
         val computed = buildAssistantDisplayBlocks(message)
-        displayBlockCache[message.id] =
+        val entry =
             CachedDisplayBlocks(
                 text = message.text,
                 segments = message.segments,
                 toolCalls = message.toolCalls,
                 blocks = computed,
+                lastMessageRef = message,
             )
-        return computed
+        displayBlockCache[message.id] = entry
+        lastRetainedMessageIds = null
+        return entry
+    }
+
+    private fun sessionForBlock(
+        messageId: String,
+        entry: CachedDisplayBlocks,
+        blockIndex: Int,
+    ): AsyncMarkdownSession {
+        val cached = entry.textSessions[blockIndex]
+        if (cached != null) return cached
+        val session = sessionFor("$messageId:text:$blockIndex")
+        entry.textSessions[blockIndex] = session
+        return session
     }
 
     /**
      * Pre-warms uncached segments from newest to oldest within a single per-frame synchronous
-     * character budget ([syncThresholdChars]). Because the chat opens pinned to the bottom, visible
-     * recent messages parse synchronously for zero first-frame jump while older off-screen history
-     * overflows onto [parseDispatcher] instead of stalling a tab switch on the UI thread.
+     * character budget ([syncThresholdChars], capped to [streamingSyncThresholdChars] for active
+     * streaming tails). Already-committed idle messages are fast-skipped without allocating keys or
+     * re-checking their sessions, and older off-screen history overflows onto [parseDispatcher]
+     * instead of stalling a tab switch on the UI thread.
      */
     fun prepareFrame(messages: List<ChatMessage>) {
         appTrace(AppTrace.CHAT_MARKDOWN_PREPARE_FRAME) {
             var remainingBudget = syncThresholdChars.coerceAtLeast(0)
+            val streamingCap = streamingSyncThresholdChars.coerceAtLeast(0)
             for (msgIndex in messages.lastIndex downTo 0) {
                 val message = messages[msgIndex]
                 if (message.role == "user") continue
                 val isStreaming = message.status == "streaming"
-                val displayBlocks = displayBlocksFor(message)
-                for (blockIndex in displayBlocks.lastIndex downTo 0) {
-                    val block =
-                        displayBlocks[blockIndex] as? AssistantDisplayBlock.TextBlock ?: continue
-                    val key = "${message.id}:text:$blockIndex"
-                    val session = sessionFor(key)
-                    session.requestBlocks(
-                        markdown = block.text,
-                        isStreaming = isStreaming && blockIndex == displayBlocks.lastIndex,
-                        maxSyncChars = remainingBudget,
-                    )
-                    remainingBudget = (remainingBudget - session.lastSyncWorkChars).coerceAtLeast(0)
-                    pendingLaunches.add(session)
+                val existing = displayBlockCache[message.id]
+                if (!isStreaming && existing != null && existing.isPreparedFor(message)) {
+                    existing.lastMessageRef = message
+                    prepareFrameFastSkipCount++
+                    continue
                 }
+                remainingBudget =
+                    prepareMessage(
+                        message = message,
+                        isStreaming = isStreaming,
+                        remainingBudget = remainingBudget,
+                        streamingCap = streamingCap,
+                    )
             }
         }
+    }
+
+    private fun prepareMessage(
+        message: ChatMessage,
+        isStreaming: Boolean,
+        remainingBudget: Int,
+        streamingCap: Int,
+    ): Int {
+        var budget = remainingBudget
+        val entry = displayBlockEntryFor(message)
+        val displayBlocks = entry.blocks
+        var allCommittedAndIdle = !isStreaming
+        for (blockIndex in displayBlocks.lastIndex downTo 0) {
+            val block = displayBlocks[blockIndex] as? AssistantDisplayBlock.TextBlock ?: continue
+            val blockIsStreaming = isStreaming && blockIndex == displayBlocks.lastIndex
+            val session = sessionForBlock(message.id, entry, blockIndex)
+            prepareFrameSessionChecks++
+            val blockBudget =
+                if (blockIsStreaming && session.hasCommittedContent) {
+                    minOf(budget, streamingCap)
+                } else {
+                    budget
+                }
+            session.requestBlocks(
+                markdown = block.text,
+                isStreaming = blockIsStreaming,
+                maxSyncChars = blockBudget,
+            )
+            budget = (budget - session.lastSyncWorkChars).coerceAtLeast(0)
+            if (session.hasPendingLaunch) {
+                pendingLaunches.add(session)
+            }
+            if (allCommittedAndIdle && !session.isCommittedAndIdle(block.text, false)) {
+                allCommittedAndIdle = false
+            }
+        }
+        entry.preparedComplete = allCommittedAndIdle
+        return budget
+    }
+
+    fun textBlocksFor(
+        message: ChatMessage,
+        blockIndex: Int,
+        markdown: String,
+        isStreaming: Boolean,
+        maxSyncChars: Int = 0,
+    ): List<MdBlock> {
+        val entry = displayBlockCache[message.id]
+        if (
+            entry != null && blockIndex in entry.textSessions.indices && entry.matchesFast(message)
+        ) {
+            val session = sessionForBlock(message.id, entry, blockIndex)
+            if (!isStreaming && entry.preparedComplete) {
+                return session.blocks
+            }
+            val blocks = session.requestBlocks(markdown, isStreaming, maxSyncChars)
+            if (session.hasPendingLaunch) {
+                pendingLaunches.add(session)
+            }
+            return blocks
+        }
+        return blocksFor("${message.id}:text:$blockIndex", markdown, isStreaming, maxSyncChars)
     }
 
     fun blocksFor(
         key: String,
         markdown: String,
         isStreaming: Boolean,
-        maxSyncChars: Int = syncThresholdChars,
+        maxSyncChars: Int? = null,
     ): List<MdBlock> {
         val session = sessionFor(key)
-        val blocks = session.requestBlocks(markdown, isStreaming, maxSyncChars)
-        pendingLaunches.add(session)
+        val blocks =
+            if (maxSyncChars != null) {
+                session.requestBlocks(markdown, isStreaming, maxSyncChars)
+            } else {
+                session.requestBlocks(markdown, isStreaming)
+            }
+        if (session.hasPendingLaunch) {
+            pendingLaunches.add(session)
+        }
         return blocks
     }
 
     private fun sessionFor(key: String): AsyncMarkdownSession =
         sessions.getOrPut(key) {
+            lastRetainedMessageIds = null
             AsyncMarkdownSession(
                 scope = scope,
                 parseDispatcher = parseDispatcher,
                 syncThresholdChars = syncThresholdChars,
                 onAsyncCommit = { commitVersion++ },
+                streamingSyncThresholdChars = streamingSyncThresholdChars,
             )
         }
 
@@ -368,7 +498,9 @@ internal class ChatMarkdownCache(
             }
             pendingLaunches.clear()
         }
-        if (displayBlockCache.size > activeMessageIds.size) {
+        if (activeMessageIds == lastRetainedMessageIds) return
+        lastRetainedMessageIds = activeMessageIds.toSet()
+        if (displayBlockCache.isNotEmpty()) {
             displayBlockCache.keys.retainAll(activeMessageIds)
         }
         if (sessions.isNotEmpty()) {
@@ -386,19 +518,30 @@ internal class ChatMarkdownCache(
 
     fun cancelAll() {
         pendingLaunches.clear()
+        for (entry in displayBlockCache.values) {
+            entry.preparedComplete = false
+        }
         for (session in sessions.values) {
             session.cancel()
         }
     }
 
-    private data class CachedDisplayBlocks(
+    private class CachedDisplayBlocks(
         val text: String,
         val segments: List<MessageSegment>,
         val toolCalls: List<ToolCallItem>,
         val blocks: List<AssistantDisplayBlock>,
+        var lastMessageRef: ChatMessage? = null,
+        var preparedComplete: Boolean = false,
+        val textSessions: Array<AsyncMarkdownSession?> = arrayOfNulls(blocks.size),
     ) {
         fun matches(message: ChatMessage): Boolean =
             text == message.text && segments == message.segments && toolCalls == message.toolCalls
+
+        fun matchesFast(message: ChatMessage): Boolean =
+            lastMessageRef === message || matches(message)
+
+        fun isPreparedFor(message: ChatMessage): Boolean = preparedComplete && matchesFast(message)
     }
 }
 
@@ -411,6 +554,8 @@ internal class ChatMarkdownCacheStore(
     private val parseDispatcher: CoroutineDispatcher,
     private val syncThresholdChars: Int = DEFAULT_SYNC_PARSE_THRESHOLD_CHARS,
     private val maxTabs: Int = DEFAULT_MAX_CACHED_TABS,
+    private val streamingSyncThresholdChars: Int =
+        minOf(syncThresholdChars, DEFAULT_STREAMING_SYNC_PARSE_THRESHOLD_CHARS),
 ) {
     private val caches =
         object : LinkedHashMap<String, ChatMarkdownCache>(maxTabs + 1, 0.75f, true) {
@@ -432,6 +577,7 @@ internal class ChatMarkdownCacheStore(
                 scope = scope,
                 parseDispatcher = parseDispatcher,
                 syncThresholdChars = syncThresholdChars,
+                streamingSyncThresholdChars = streamingSyncThresholdChars,
             )
         }
 

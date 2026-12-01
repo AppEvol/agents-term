@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -77,9 +78,16 @@ internal fun CodeBlockCard(language: String, code: String) {
                         copied = true
                     },
                 ) {
+                    val iconPainters = LocalMarkdownIconPainters.current
+                    val painter =
+                        if (copied) {
+                            iconPainters?.check ?: rememberVectorPainter(Icons.Rounded.Check)
+                        } else {
+                            iconPainters?.contentCopy
+                                ?: rememberVectorPainter(Icons.Rounded.ContentCopy)
+                        }
                     Icon(
-                        imageVector =
-                            if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        painter = painter,
                         contentDescription = stringResource(R.string.action_copy_code),
                         modifier = Modifier.size(16.dp),
                         tint =

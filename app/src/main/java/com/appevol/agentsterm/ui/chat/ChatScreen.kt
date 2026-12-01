@@ -27,9 +27,15 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,8 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -81,6 +90,7 @@ import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalInlineTextCache
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTextMeasurer
@@ -91,6 +101,7 @@ import com.appevol.agentsterm.ui.markdown.MdListItem
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownBlock
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownListItem
 import com.appevol.agentsterm.ui.markdown.contentType
+import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -99,6 +110,87 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 private const val CHAT_BOTTOM_SENTINEL_KEY = "__chat_bottom_sentinel__"
+
+/** Shared 15.dp vector [Painter]s for tool call status icons in chat cards. */
+@Immutable
+internal class ToolStatusIconPainters(
+    val checkCircle: Painter,
+    val errorOutline: Painter,
+    val shield: Painter,
+    val build: Painter,
+)
+
+/**
+ * Shared pre-remembered vector [Painter]s for chat `LazyColumn` chrome so scroll recycling reuses
+ * one offscreen vector bitmap per icon size instead of calling `rememberVectorPainter` per item.
+ */
+@Immutable
+internal class ChatIconPainters(
+    val agent: Painter,
+    val psychology: Painter,
+    val expandMore18: Painter,
+    val expandLess18: Painter,
+    val expandMore16: Painter,
+    val expandLess16: Painter,
+    val toolStatus: ToolStatusIconPainters,
+    val errorBannerOutline: Painter,
+    val permissionShield: Painter,
+)
+
+/**
+ * Workspace-scoped [ChatIconPainters] provided by [ChatWorkspace]. Callers fall back to
+ * `rememberVectorPainter` when `null` so standalone previews and tests render identically.
+ */
+internal val LocalChatIconPainters = staticCompositionLocalOf<ChatIconPainters?> { null }
+
+@Composable
+internal fun rememberChatIconPainters(agent: String): ChatIconPainters {
+    val agentVector = agentIcon(agent)
+    val agentPainter = key(agentVector) { rememberVectorPainter(agentVector) }
+    val psychology = rememberVectorPainter(Icons.Rounded.Psychology)
+    val expandMore18 = rememberVectorPainter(Icons.Rounded.ExpandMore)
+    val expandLess18 = rememberVectorPainter(Icons.Rounded.ExpandLess)
+    val expandMore16 = rememberVectorPainter(Icons.Rounded.ExpandMore)
+    val expandLess16 = rememberVectorPainter(Icons.Rounded.ExpandLess)
+    val checkCircle = rememberVectorPainter(Icons.Rounded.CheckCircle)
+    val statusErrorOutline = rememberVectorPainter(Icons.Rounded.ErrorOutline)
+    val statusShield = rememberVectorPainter(Icons.Rounded.Shield)
+    val statusBuild = rememberVectorPainter(Icons.Rounded.Build)
+    val errorBannerOutline = rememberVectorPainter(Icons.Rounded.ErrorOutline)
+    val permissionShield = rememberVectorPainter(Icons.Rounded.Shield)
+    val toolStatus =
+        remember(checkCircle, statusErrorOutline, statusShield, statusBuild) {
+            ToolStatusIconPainters(
+                checkCircle = checkCircle,
+                errorOutline = statusErrorOutline,
+                shield = statusShield,
+                build = statusBuild,
+            )
+        }
+    return remember(
+        agentPainter,
+        psychology,
+        expandMore18,
+        expandLess18,
+        expandMore16,
+        expandLess16,
+        toolStatus,
+        errorBannerOutline,
+        permissionShield,
+    ) {
+        ChatIconPainters(
+            agent = agentPainter,
+            psychology = psychology,
+            expandMore18 = expandMore18,
+            expandLess18 = expandLess18,
+            expandMore16 = expandMore16,
+            expandLess16 = expandLess16,
+            toolStatus = toolStatus,
+            errorBannerOutline = errorBannerOutline,
+            permissionShield = permissionShield,
+        )
+    }
+}
 
 @Immutable
 data class ChatWorkspaceActions(
@@ -116,7 +208,7 @@ data class ChatWorkspaceActions(
 )
 
 @Immutable
-private sealed interface ChatFeedItem {
+internal sealed interface ChatFeedItem {
     val key: String
     val contentType: String
     val addMessageGap: Boolean
@@ -136,7 +228,9 @@ private sealed interface ChatFeedItem {
         override val key: String,
         override val addMessageGap: Boolean,
         val isStreaming: Boolean,
-        val model: String?,
+        val agent: String,
+        val agentLabel: String,
+        val rate: String?,
     ) : ChatFeedItem {
         override val contentType: String
             get() = "assistant_header"
@@ -224,6 +318,7 @@ private sealed interface ChatFeedItem {
     @Immutable
     data class BlockedPermissions(
         override val key: String,
+        val agent: String,
         val deniedActions: List<DeniedAction>,
         val deniedUnderFullAccess: Boolean,
         val canRetryWithFullAccess: Boolean,
@@ -238,6 +333,7 @@ private sealed interface ChatFeedItem {
     @Immutable
     data class SignInRequired(
         override val key: String,
+        val agentLabel: String,
         val command: String,
         val canAct: Boolean,
     ) : ChatFeedItem {
@@ -277,7 +373,6 @@ private sealed interface ChatFeedItem {
         val messageId: String,
         val text: String,
         val usageSummary: String?,
-        val model: String?,
         val exitCode: Int? = null,
     ) : ChatFeedItem {
         override val contentType: String
@@ -298,10 +393,11 @@ private sealed interface ChatFeedItem {
     }
 }
 
-private fun buildChatFeedItems(
+internal fun buildChatFeedItems(
     tab: TabRecord,
     messages: List<ChatMessage>,
     tabArtifacts: List<HtmlArtifact>,
+    throughput: Map<String, String>,
     markdownCache: ChatMarkdownCache,
 ): List<ChatFeedItem> {
     if (messages.isEmpty() && tabArtifacts.isEmpty()) return emptyList()
@@ -325,6 +421,7 @@ private fun buildChatFeedItems(
                 message = msg,
                 addMessageGap = addMessageGap,
                 isLatestMessage = msgIndex == messages.lastIndex,
+                throughput = throughput,
                 markdownCache = markdownCache,
             )
         }
@@ -348,15 +445,18 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     message: ChatMessage,
     addMessageGap: Boolean,
     isLatestMessage: Boolean,
+    throughput: Map<String, String>,
     markdownCache: ChatMarkdownCache,
 ) {
     val isStreaming = message.status == "streaming"
     add(
         ChatFeedItem.AssistantHeader(
             key = "${message.id}:header",
-            model = message.model,
             addMessageGap = addMessageGap,
             isStreaming = isStreaming,
+            agent = tab.agent,
+            agentLabel = tab.agentLabel,
+            rate = if (isStreaming) throughput[message.model] else null,
         ),
     )
     if (!message.thinking.isNullOrBlank()) {
@@ -377,7 +477,7 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
             ),
         )
     }
-    appendAssistantStatusAndFooter(this, tab, message, isStreaming, isLatestMessage)
+    appendAssistantStatusAndFooter(this, tab, message, isStreaming, isLatestMessage, throughput)
 }
 
 private fun appendAssistantBodyItems(
@@ -436,6 +536,7 @@ private fun appendAssistantOutcome(
         items.add(
             ChatFeedItem.SignInRequired(
                 key = "${message.id}:sign_in",
+                agentLabel = tab.agentLabel,
                 command = signInCommand,
                 canAct = isLatestMessage && !isStreaming && tab.status != "working",
             ),
@@ -453,6 +554,7 @@ private fun appendAssistantStatusAndFooter(
     message: ChatMessage,
     isStreaming: Boolean,
     isLatestMessage: Boolean,
+    throughput: Map<String, String>,
 ) {
     if (message.deniedActions.isNotEmpty()) {
         val effectivePermissionMode = message.permissionMode ?: tab.permissionMode
@@ -462,6 +564,7 @@ private fun appendAssistantStatusAndFooter(
         items.add(
             ChatFeedItem.BlockedPermissions(
                 key = "${message.id}:denied",
+                agent = tab.agent,
                 deniedActions = message.deniedActions,
                 deniedUnderFullAccess = deniedUnderFullAccess,
                 canRetryWithFullAccess = canRetryWithFullAccess,
@@ -469,17 +572,20 @@ private fun appendAssistantStatusAndFooter(
         )
     }
     appendAssistantOutcome(items, tab, message, isStreaming, isLatestMessage)
-    val usageSummary = formatUsage(message.usage)
+    val baseUsageSummary = formatUsage(message.usage)
     val hasFooterContent =
-        message.text.isNotBlank() || usageSummary != null || message.exitCode != null
+        message.text.isNotBlank() || baseUsageSummary != null || message.exitCode != null
     if (!isStreaming && hasFooterContent) {
+        val usageSummary =
+            listOfNotNull(baseUsageSummary, throughput[message.model]).joinToString(" · ").ifEmpty {
+                null
+            }
         items.add(
             ChatFeedItem.AssistantFooter(
                 key = "${message.id}:footer",
                 messageId = message.id,
                 text = message.text,
                 usageSummary = usageSummary,
-                model = message.model,
                 exitCode = message.exitCode,
             ),
         )
@@ -498,8 +604,9 @@ private fun appendAssistantDisplayBlocks(
         when (block) {
             is AssistantDisplayBlock.TextBlock -> {
                 val mdBlocks =
-                    markdownCache.blocksFor(
-                        key = "${message.id}:text:$blockIndex",
+                    markdownCache.textBlocksFor(
+                        message = message,
+                        blockIndex = blockIndex,
                         markdown = block.text,
                         isStreaming = isStreaming && isLastBlock,
                         maxSyncChars = 0,
@@ -593,6 +700,8 @@ fun ChatWorkspace(
             cacheStore?.cacheFor(tab.id) ?: requireNotNull(ownedMarkdownCache)
         }
     val textMeasurer = rememberTextMeasurer()
+    val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
+    val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
     val markdownStyle =
         rememberMarkdownStyle(
             textColor = MaterialTheme.colorScheme.onSurface,
@@ -603,15 +712,19 @@ fun ChatWorkspace(
             markdownCache,
             messages,
             artifacts,
+            tab.agent,
+            tab.agentLabel,
             tab.status,
             tab.statusDetail,
             tab.permissionMode,
+            throughput,
             markdownCache.commitVersion,
         ) {
             buildChatFeedItems(
                 tab = tab,
                 messages = messages,
                 tabArtifacts = artifacts,
+                throughput = throughput,
                 markdownCache = markdownCache,
             )
         }
@@ -628,7 +741,8 @@ fun ChatWorkspace(
         }
     }
     val isShellStdinActive = showShellStdinControls && shellComposerMode == ShellComposerMode.STDIN
-    val forceInterruptAction = actions.onForceInterrupt ?: { actions.onInterrupt() }
+    val forceInterruptAction =
+        remember(actions) { actions.onForceInterrupt ?: { actions.onInterrupt() } }
 
     val autoScroll =
         rememberChatAutoScrollState(
@@ -649,6 +763,8 @@ fun ChatWorkspace(
             CompositionLocalProvider(
                 LocalInlineTextCache provides markdownCache.inlineTextCache,
                 LocalMarkdownTextMeasurer provides textMeasurer,
+                LocalMarkdownIconPainters provides markdownIconPainters,
+                LocalChatIconPainters provides chatIconPainters,
             ) {
                 MarkdownSelectionContainer {
                     LazyColumn(
@@ -696,14 +812,8 @@ fun ChatWorkspace(
                                 ) {
                                     ChatFeedItemContent(
                                         item = item,
-                                        throughput = throughput,
-                                        tab = tab,
                                         markdownStyle = markdownStyle,
-                                        onRetryFullAccess = actions.onRetryFullAccess,
-                                        onSignIn = actions.onSignIn,
-                                        onRetryLastPrompt = actions.onRetryLastPrompt,
-                                        onOpenArtifact = actions.onOpenArtifact,
-                                        onShareArtifact = actions.onShareArtifact,
+                                        actions = actions,
                                     )
                                 }
                             }
@@ -766,33 +876,42 @@ fun ChatWorkspace(
                 shellComposerMode = shellComposerMode,
             )
         val composerActions =
-            ChatComposerActions(
-                onOpenModelPicker = actions.onOpenModelPicker,
-                onSelectShellMode = { shellComposerMode = it },
-                onSendEof = { actions.onSendStdin?.invoke(null, true) },
-                onSend = {
-                    if (isShellStdinActive) {
-                        val rawText = draft.text.toString()
-                        draft.setTextAndPlaceCursorAtEnd("")
-                        autoScroll.onUserSentMessage()
-                        actions.onSendStdin("$rawText\n", false)
-                    } else {
-                        val text = draft.text.toString().trim()
-                        if (text.isNotEmpty() || attachments?.hasReady == true) {
+            remember(
+                actions,
+                autoScroll,
+                isShellStdinActive,
+                draft,
+                attachments,
+                forceInterruptAction,
+            ) {
+                ChatComposerActions(
+                    onOpenModelPicker = actions.onOpenModelPicker,
+                    onSelectShellMode = { shellComposerMode = it },
+                    onSendEof = { actions.onSendStdin?.invoke(null, true) },
+                    onSend = {
+                        if (isShellStdinActive) {
+                            val rawText = draft.text.toString()
                             draft.setTextAndPlaceCursorAtEnd("")
                             autoScroll.onUserSentMessage()
-                            actions.onSendMessage(text)
+                            actions.onSendStdin("$rawText\n", false)
+                        } else {
+                            val text = draft.text.toString().trim()
+                            if (text.isNotEmpty() || attachments?.hasReady == true) {
+                                draft.setTextAndPlaceCursorAtEnd("")
+                                autoScroll.onUserSentMessage()
+                                actions.onSendMessage(text)
+                            }
                         }
-                    }
-                },
-                onForceInterrupt = { draftText ->
-                    if (!draftText.isNullOrBlank()) {
-                        draft.setTextAndPlaceCursorAtEnd("")
-                    }
-                    forceInterruptAction(draftText)
-                },
-                onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
-            )
+                    },
+                    onForceInterrupt = { draftText ->
+                        if (!draftText.isNullOrBlank()) {
+                            draft.setTextAndPlaceCursorAtEnd("")
+                        }
+                        forceInterruptAction(draftText)
+                    },
+                    onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
+                )
+            }
 
         ChatComposer(
             state = composerState,
@@ -943,16 +1062,10 @@ private fun UserMessageBubble(message: ChatMessage) {
 }
 
 @Composable
-private fun ChatFeedItemContent(
-    throughput: Map<String, String>,
+internal fun ChatFeedItemContent(
     item: ChatFeedItem,
-    tab: TabRecord,
     markdownStyle: MarkdownStyle,
-    onRetryFullAccess: () -> Unit,
-    onSignIn: () -> Unit,
-    onRetryLastPrompt: () -> Unit,
-    onOpenArtifact: (HtmlArtifact) -> Unit,
-    onShareArtifact: (HtmlArtifact) -> Unit,
+    actions: ChatWorkspaceActions,
 ) {
     when (item) {
         is ChatFeedItem.MarkdownBlock ->
@@ -979,8 +1092,9 @@ private fun ChatFeedItemContent(
         is ChatFeedItem.AssistantHeader ->
             DisableSelection {
                 AssistantMessageHeader(
-                    rate = throughput[item.model],
-                    tab = tab,
+                    agent = item.agent,
+                    agentLabel = item.agentLabel,
+                    rate = item.rate,
                     isStreaming = item.isStreaming,
                 )
             }
@@ -1019,22 +1133,22 @@ private fun ChatFeedItemContent(
         is ChatFeedItem.BlockedPermissions ->
             DisableSelection {
                 BlockedPermissionCard(
-                    agent = tab.agent,
+                    agent = item.agent,
                     deniedActions = item.deniedActions,
                     deniedUnderFullAccess = item.deniedUnderFullAccess,
                     canRetryWithFullAccess = item.canRetryWithFullAccess,
-                    onRetryFullAccess = onRetryFullAccess,
+                    onRetryFullAccess = actions.onRetryFullAccess,
                 )
             }
 
         is ChatFeedItem.SignInRequired ->
             DisableSelection {
                 SignInRequiredCard(
-                    agentName = tab.agentLabel,
+                    agentName = item.agentLabel,
                     command = item.command,
                     canAct = item.canAct,
-                    onSignIn = onSignIn,
-                    onRetry = onRetryLastPrompt,
+                    onSignIn = actions.onSignIn,
+                    onRetry = actions.onRetryLastPrompt,
                 )
             }
 
@@ -1057,10 +1171,7 @@ private fun ChatFeedItemContent(
                 AssistantMessageFooter(
                     messageId = item.messageId,
                     text = item.text,
-                    usageSummary =
-                        listOfNotNull(item.usageSummary, throughput[item.model])
-                            .joinToString(" · ")
-                            .ifEmpty { null },
+                    usageSummary = item.usageSummary,
                     exitCode = item.exitCode,
                 )
             }
@@ -1069,8 +1180,8 @@ private fun ChatFeedItemContent(
             DisableSelection {
                 HtmlArtifactCard(
                     artifact = item.artifact,
-                    onOpen = { onOpenArtifact(item.artifact) },
-                    onShare = { onShareArtifact(item.artifact) },
+                    onOpen = { actions.onOpenArtifact(item.artifact) },
+                    onShare = { actions.onShareArtifact(item.artifact) },
                 )
             }
     }
@@ -1078,10 +1189,13 @@ private fun ChatFeedItemContent(
 
 @Composable
 private fun AssistantMessageHeader(
+    agent: String,
+    agentLabel: String,
     rate: String?,
-    tab: TabRecord,
     isStreaming: Boolean,
 ) {
+    val agentPainter =
+        LocalChatIconPainters.current?.agent ?: rememberVectorPainter(agentIcon(agent))
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1092,14 +1206,14 @@ private fun AssistantMessageHeader(
             modifier = Modifier.size(26.dp),
         ) {
             Icon(
-                imageVector = agentIcon(tab.agent),
+                painter = agentPainter,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(5.dp).testTag("assistant_header_agent_icon"),
             )
         }
         Text(
-            text = tab.agentLabel,
+            text = agentLabel,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -1173,7 +1287,9 @@ private fun AssistantErrorBanner(error: String) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.ErrorOutline,
+                painter =
+                    LocalChatIconPainters.current?.errorBannerOutline
+                        ?: rememberVectorPainter(Icons.Rounded.ErrorOutline),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.size(18.dp),
@@ -1247,8 +1363,15 @@ private fun MessageCopyButton(
             copied = true
         },
     ) {
+        val iconPainters = LocalMarkdownIconPainters.current
+        val painter =
+            if (copied) {
+                iconPainters?.check ?: rememberVectorPainter(Icons.Rounded.Check)
+            } else {
+                iconPainters?.contentCopy ?: rememberVectorPainter(Icons.Rounded.ContentCopy)
+            }
         Icon(
-            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            painter = painter,
             contentDescription = contentDescription,
             modifier = Modifier.size(16.dp),
             tint =
