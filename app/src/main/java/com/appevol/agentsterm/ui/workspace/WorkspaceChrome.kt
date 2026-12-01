@@ -89,6 +89,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -277,12 +278,11 @@ internal fun WorkspaceNavigationShell(
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
         val view = LocalView.current
-        LaunchedEffect(drawerState.isOpen, drawerState.targetValue) {
-            if (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
-                dismissSoftKeyboard(focusManager, keyboardController, view)
-            }
+        val drawerVisible = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+        LaunchedEffect(drawerVisible) {
+            if (drawerVisible) dismissSoftKeyboard(focusManager, keyboardController, view)
         }
-        BackHandler(enabled = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) {
+        BackHandler(enabled = drawerVisible) {
             scope.launch { drawerState.close() }
         }
         ModalNavigationDrawer(
@@ -316,7 +316,11 @@ internal fun WorkspaceNavigationShell(
                     onReconnect = actions.onReconnect,
                 )
             },
-            content = content,
+            content = {
+                Box(if (drawerVisible) Modifier.clearAndSetSemantics {} else Modifier) {
+                    content()
+                }
+            },
         )
     }
 }

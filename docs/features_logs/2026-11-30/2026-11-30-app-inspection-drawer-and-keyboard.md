@@ -1,0 +1,1 @@
+- App inspection now hides the keyboard in the focused sheet and targets visible tabs while the navigation drawer is open. [#38](https://github.com/AppEvol/agents-term/issues/38)

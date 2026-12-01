@@ -21,8 +21,8 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import kotlin.coroutines.CoroutineContext
@@ -457,23 +457,19 @@ class AndroidUiDriver(
         withContext(uiContext) {
             val screen = screen()
             val decorView = screen.decorView
-            // With the keyboard up, Back only puts the keyboard away.
-            val keyboardShown = runCatching {
-                ViewCompat.getRootWindowInsets(decorView)
-                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            }
-                .getOrDefault(false)
-            if (keyboardShown) {
-                WindowCompat.getInsetsController(screen.activity.window, decorView)
-                    .hide(WindowInsetsCompat.Type.ime())
-                return@withContext BackOutcome.KEYBOARD_HIDDEN
-            }
             // Back goes to the focused window: the top-most one that takes focus.
             val top =
                 screen.roots.last {
                     it === decorView ||
                         screen.flags(it) and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
                 }
+            if (
+                ViewCompat.getRootWindowInsets(top)?.isVisible(WindowInsetsCompat.Type.ime()) ==
+                    true
+            ) {
+                SoftwareKeyboardControllerCompat(top.findFocus() ?: top).hide()
+                return@withContext BackOutcome.KEYBOARD_HIDDEN
+            }
             if (!sendKey(top, KeyEvent.KEYCODE_BACK)) {
                 // Windows that opted in to predictive back ignore the key event; ask their
                 // dispatcher.
