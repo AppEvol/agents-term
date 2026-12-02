@@ -69,6 +69,12 @@ import com.appevol.agentsterm.ui.theme.FontStyle
  */
 internal val LocalMarkdownTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
+/**
+ * Workspace-scoped [MarkdownLinkHandler] hoisted alongside `LocalChatMarkdownCacheStore` so Chat ↔
+ * PTY switches preserve `InlineTextStyle` equality and keep `InlineTextCache` warm.
+ */
+internal val LocalMarkdownLinkHandler = staticCompositionLocalOf<MarkdownLinkHandler?> { null }
+
 @Composable
 fun MarkdownText(
     markdown: String,
@@ -114,7 +120,7 @@ internal fun rememberMarkdownStyle(
 ): MarkdownStyle {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val linkHandler = rememberMarkdownLinkHandler()
+    val linkHandler = LocalMarkdownLinkHandler.current ?: rememberMarkdownLinkHandler()
     val fonts = AppTheme.spec.fonts
     val density = LocalDensity.current
     return remember(colors, typography, textColor, linkHandler, fonts, density, measurer) {
@@ -171,7 +177,7 @@ internal fun rememberMarkdownStyle(
  * Web links open in the browser; VM file links copy their path, since the phone can't open them.
  */
 @Composable
-private fun rememberMarkdownLinkHandler(): MarkdownLinkHandler {
+internal fun rememberMarkdownLinkHandler(): MarkdownLinkHandler {
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current

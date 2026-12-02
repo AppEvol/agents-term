@@ -600,4 +600,120 @@ class StreamingMarkdownParserTest {
         assertEquals(MarkdownParser.parse(doc3), session.blocks)
         assertEquals(MarkdownParser.parse(doc3), commits.last())
     }
+
+    @Test
+    fun turnCompletionWithSameTextReusesExactBlockReferencesAndZeroEstimatedWork() = runTest {
+        val doc =
+            """
+            ## Summary
+
+            Paragraph with `inline_code` and **bold** text.
+
+            - Item one with `chip_1`
+            - Item two with `chip_2`
+
+            | Metric | Before | After |
+            | :--- | ---: | ---: |
+            | P50 | 12 ms | 3 ms |
+            | P95 | 24 ms | 6 ms |
+
+            ```kotlin
+            val finalized = true
+            ```
+
+            Closing paragraph with `final_chip`.
+            """
+                .trimIndent()
+
+        val state = StreamingMarkdownState()
+        val mid = doc.length / 2
+        state.update(doc.substring(0, mid), isStreaming = true)
+        val streamed = state.update(doc, isStreaming = true)
+        assertTrue("Expected frozen prefix blocks before completion", state.frozenBlockCount >= 4)
+        assertEquals(0, state.estimatedWorkChars(doc, isStreaming = false))
+
+        val finalized = state.update(doc, isStreaming = false)
+        assertEquals(MarkdownParser.parse(doc), finalized)
+        assertSame(
+            "Expected exact block list reuse on unchanged turn completion",
+            streamed,
+            finalized,
+        )
+        for (i in streamed.indices) {
+            assertSame(
+                "Block #$i should preserve identity for downstream caches",
+                streamed[i],
+                finalized[i],
+            )
+        }
+
+        // AsyncMarkdownSession should also finalize synchronously with 0 background dispatches
+        // even when the document is larger than syncThresholdChars.
+        val bgDispatcher = StandardTestDispatcher(testScheduler)
+        val session =
+            AsyncMarkdownSession(
+                scope = this,
+                parseDispatcher = bgDispatcher,
+                syncThresholdChars = 10_000,
+                streamingSyncThresholdChars = 10_000,
+            )
+        session.requestBlocks(doc.substring(0, mid), isStreaming = true)
+        val sessionStreamed = session.requestBlocks(doc, isStreaming = true)
+        val sessionFinalized = session.requestBlocks(doc, isStreaming = false, maxSyncChars = 16)
+        assertEquals(0, session.asyncDispatchCount)
+        assertEquals(0, session.lastSyncWorkChars)
+        assertSame(sessionStreamed, sessionFinalized)
+    }
+
+    @Test
+    fun turnCompletionWithTrailingDeltaOrOpenFenceReusesFrozenPrefixAndHandlesLinkRefDefs() {
+        // 1. Trailing delta arriving simultaneously with isStreaming = false re-parses only tail.
+        val state = StreamingMarkdownState()
+        val prefix =
+            "# Header\n\nFirst para with `code`.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nTail line 1\n"
+        val streamed = state.update(prefix, isStreaming = true)
+        val frozenCount = state.frozenBlockCount
+        assertTrue("Expected header, para, and table to be frozen", frozenCount >= 3)
+
+        val finalDoc = prefix + "completed with `tail_chip`."
+        val expectedTailChars = finalDoc.length - state.frozenLength
+        assertEquals(expectedTailChars, state.estimatedWorkChars(finalDoc, isStreaming = false))
+
+        val finalized = state.update(finalDoc, isStreaming = false)
+        assertEquals(MarkdownParser.parse(finalDoc), finalized)
+        for (i in 0 until frozenCount) {
+            assertSame("Frozen block #$i should keep exact identity", streamed[i], finalized[i])
+        }
+
+        // 2. Finalizing while an open fenced code block fast path is active preserves frozen
+        // prefix.
+        val fenceState = StreamingMarkdownState()
+        val fencePrefix = "Intro with `chip`.\n\n```kotlin\nval a = 1\n"
+        fenceState.update(fencePrefix, isStreaming = true)
+        val fenceStreamed = fenceState.update(fencePrefix + "val b = 2\n", isStreaming = true)
+        assertTrue(fenceState.openFenceFastPathHits >= 1)
+        assertEquals(1, fenceState.frozenBlockCount)
+
+        val fenceFinalDoc = fencePrefix + "val b = 2\n"
+        val fenceFinalized = fenceState.update(fenceFinalDoc, isStreaming = false)
+        assertEquals(MarkdownParser.parse(fenceFinalDoc), fenceFinalized)
+        assertSame(fenceStreamed[0], fenceFinalized[0])
+
+        // 3. Finalizing with a trailing link reference definition falls back to full parse.
+        val refState = StreamingMarkdownState()
+        val refPrefix = "See [the guide][g] below.\n\nMiddle paragraph.\n\n"
+        refState.update(refPrefix, isStreaming = true)
+        assertTrue(refState.frozenLength > 0)
+
+        val refFinalDoc = refPrefix + "[g]: https://example.com/guide\n"
+        val refFinalized = refState.update(refFinalDoc, isStreaming = false)
+        assertEquals(MarkdownParser.parse(refFinalDoc), refFinalized)
+        val firstPara = refFinalized.first() as MdBlock.Paragraph
+        assertTrue(
+            "Expected link reference definition in final delta to resolve earlier [g] link",
+            firstPara.content.any {
+                it is MdInline.Link && it.target == "https://example.com/guide"
+            },
+        )
+    }
 }
