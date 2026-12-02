@@ -30,6 +30,7 @@ import androidx.lifecycle.lifecycleScope
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.MainViewModel
+import com.appevol.agentsterm.ui.applyOfflineBenchmarkDeltaBuffered
 import com.appevol.agentsterm.ui.applyOfflineBenchmarkEvent
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
 import com.appevol.agentsterm.ui.injectOfflinePtyBenchmarkOutput
@@ -57,6 +58,7 @@ class BenchmarkActivity : ComponentActivity() {
     private val ptyStarted = MutableStateFlow(false)
     private val ptyCompleted = MutableStateFlow(false)
     private var streamingPlan: StreamingReplyPlan? = null
+    private var useBufferedStreamingDeltas: Boolean = false
     private var ptyPlan: PtyOutputPlan? = null
     private var streamJob: Job? = null
     private var ptyJob: Job? = null
@@ -132,6 +134,7 @@ class BenchmarkActivity : ComponentActivity() {
                     BenchmarkWorkloads.streamingHeavyReplyPlan()
                 else -> null
             }
+        useBufferedStreamingDeltas = mode == BenchmarkWorkloads.MODE_STREAMING_HEAVY
         ptyPlan = if (isPtyMode) BenchmarkWorkloads.ptyHighThroughputPlan() else null
         viewModel.loadOfflineBenchmarkState(
             when (mode) {
@@ -205,7 +208,11 @@ class BenchmarkActivity : ComponentActivity() {
     }
 
     private fun dispatchBenchmarkStreamEvent(event: WsServerEnvelope) {
-        viewModel.applyOfflineBenchmarkEvent(event)
+        if (useBufferedStreamingDeltas && event.type == "message_delta") {
+            viewModel.applyOfflineBenchmarkDeltaBuffered(event, flushNow = true)
+        } else {
+            viewModel.applyOfflineBenchmarkEvent(event)
+        }
     }
 
     companion object {
