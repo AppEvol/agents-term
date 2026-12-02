@@ -26,9 +26,13 @@ internal fun TerminalImeInputAnchor(
     onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit,
     onBound: (TerminalImeInputView?) -> Unit,
     modifier: Modifier = Modifier,
+    onPasteFromClipboard: () -> Unit = {},
+    onPasteText: ((String) -> Unit)? = null,
 ) {
     val latestCommit by rememberUpdatedState(onCommitText)
     val latestSpecial by rememberUpdatedState(onSpecialKey)
+    val latestPasteClipboard by rememberUpdatedState(onPasteFromClipboard)
+    val latestPasteText by rememberUpdatedState(onPasteText)
     val latestOnBound by rememberUpdatedState(onBound)
 
     AndroidView(
@@ -36,12 +40,26 @@ internal fun TerminalImeInputAnchor(
             TerminalImeInputView(ctx).also { view ->
                 view.onCommitText = { latestCommit(it) }
                 view.onSpecialKey = { k, m, cp, u -> latestSpecial(k, m, cp, u) }
+                view.onPasteFromClipboard = { latestPasteClipboard() }
+                view.onPasteText =
+                    if (latestPasteText != null) {
+                        { text -> latestPasteText?.invoke(text) }
+                    } else {
+                        null
+                    }
                 latestOnBound(view)
             }
         },
         update = { view ->
             view.onCommitText = { latestCommit(it) }
             view.onSpecialKey = { k, m, cp, u -> latestSpecial(k, m, cp, u) }
+            view.onPasteFromClipboard = { latestPasteClipboard() }
+            view.onPasteText =
+                if (latestPasteText != null) {
+                    { text -> latestPasteText?.invoke(text) }
+                } else {
+                    null
+                }
             latestOnBound(view)
         },
         onRelease = { latestOnBound(null) },
@@ -59,6 +77,8 @@ class TerminalImeInputView(context: Context) : View(context) {
     var onSpecialKey: (key: Int, mods: Int, unshiftedCodepoint: Int, utf8: String?) -> Unit =
         { _, _, _, _ ->
         }
+    var onPasteFromClipboard: () -> Unit = {}
+    var onPasteText: ((String) -> Unit)? = null
     private val handledKeyCodes = mutableSetOf<Int>()
 
     init {
@@ -115,6 +135,11 @@ class TerminalImeInputView(context: Context) : View(context) {
     internal fun dispatchAndroidKeyEvent(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
         val mods = androidMetaToGhosttyMods(event.metaState)
+        if (isPasteKeyShortcut(event.keyCode, mods)) {
+            handledKeyCodes.add(event.keyCode)
+            onPasteFromClipboard()
+            return true
+        }
         val special = mapAndroidSpecialKey(event.keyCode)
         if (special != null) {
             handledKeyCodes.add(event.keyCode)
@@ -199,6 +224,18 @@ class TerminalImeInputView(context: Context) : View(context) {
             }
             return true
         }
+
+        override fun performContextMenuAction(id: Int): Boolean =
+            when (id) {
+                android.R.id.paste,
+                android.R.id.pasteAsPlainText -> {
+                    composingText = ""
+                    target.onPasteFromClipboard()
+                    true
+                }
+
+                else -> super.performContextMenuAction(id)
+            }
 
         override fun performEditorAction(editorAction: Int): Boolean {
             composingText = ""
@@ -286,11 +323,34 @@ class TerminalImeInputView(context: Context) : View(context) {
             }
             val suffix = next.substring(idx)
             if (suffix.isNotEmpty()) {
-                emitCommittedText(suffix)
+                val pasteHandler = if (!keepComposing) target.onPasteText else null
+                if (pasteHandler != null && shouldRouteCommitAsPaste(suffix)) {
+                    pasteHandler(suffix)
+                } else {
+                    emitCommittedText(suffix)
+                }
             }
             composingText = if (keepComposing) next else ""
         }
     }
+}
+
+private fun isPasteKeyShortcut(keyCode: Int, mods: Int): Boolean =
+    when (keyCode) {
+        KeyEvent.KEYCODE_PASTE -> true
+        KeyEvent.KEYCODE_V -> {
+            val isCtrlShift = mods == (GhosttyMods.CTRL or GhosttyMods.SHIFT)
+            val isSuperOnly =
+                (mods and GhosttyMods.SUPER) != 0 &&
+                    (mods and (GhosttyMods.CTRL or GhosttyMods.ALT)) == 0
+            isCtrlShift || isSuperOnly
+        }
+        else -> false
+    }
+
+private fun shouldRouteCommitAsPaste(text: String): Boolean {
+    if (text == "\n" || text == "\r" || text == "\r\n") return false
+    return text.any { it == '\n' || it == '\r' || it == '\u001b' }
 }
 
 internal fun androidMetaToGhosttyMods(metaState: Int): Int {

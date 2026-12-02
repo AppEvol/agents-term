@@ -614,4 +614,93 @@ class PtySessionManagerTest {
             serverSocket?.close(1000, null)
         }
     }
+
+    @Test
+    fun pasteTextEnforcesSafetyBracketsAndClearsSelectionAndBlankCellSelectionIsEmpty() {
+        val receivedBinaries = CopyOnWriteArrayList<String>()
+        val opened = CountDownLatch(1)
+        var serverSocket: WebSocket? = null
+        val prompt = "user@vm:~$ "
+        val promptLen = prompt.encodeToByteArray().size.toLong()
+
+        server.enqueue(
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_paste","cols":40,"rows":8,""" +
+                                    """"baseSeq":0,"nextSeq":$promptLen,"replayFrom":0,""" +
+                                    """"truncated":false,"running":true}""",
+                            )
+                            webSocket.send(packOutput(0L, prompt))
+                            webSocket.send("""{"type":"replay_end","seq":$promptLen}""")
+                            opened.countDown()
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                            receivedBinaries.add(bytes.utf8())
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
+        )
+
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_paste",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 5L,
+            )
+
+        try {
+            session.resize(cols = 40, rows = 8)
+            session.connect()
+            assertTrue(opened.await(5, TimeUnit.SECONDS))
+            waitUntil {
+                session.uiState.value.frame?.toPlainText()?.contains("user@vm:~$") == true
+            }
+
+            // Selecting an empty cell below the prompt yields blank text so UI shows Paste menu.
+            assertTrue(session.selectWord(col = 5, row = 4))
+            assertTrue(session.getSelectionText().isNullOrBlank())
+
+            // Safe single-line paste sends immediately and clears active selection.
+            assertEquals(PtyPasteOutcome.Sent, session.pasteText("echo ok", allowUnsafe = false))
+            assertEquals(null, session.uiState.value.frame?.selection)
+            waitUntil { receivedBinaries.contains("echo ok") }
+
+            // Multiline paste without bracketed paste requires confirmation first.
+            val unsafeOutcome = session.pasteText("echo 1\necho 2", allowUnsafe = false)
+            assertEquals(PtyPasteOutcome.NeedsConfirmation("echo 1\necho 2"), unsafeOutcome)
+            assertEquals(1, receivedBinaries.size)
+
+            // Confirming unsafe paste sends the payload.
+            assertEquals(
+                PtyPasteOutcome.Sent,
+                session.pasteText("echo 1\necho 2", allowUnsafe = true),
+            )
+            waitUntil { receivedBinaries.size >= 2 }
+
+            // Enabling bracketed paste mode allows multiline paste wrapped in ESC[200~..ESC[201~.
+            serverSocket!!.send(packOutput(promptLen, "\u001b[?2004h "))
+            waitUntil { session.uiState.value.appliedSeq > promptLen }
+            assertEquals(
+                PtyPasteOutcome.Sent,
+                session.pasteText("line1\nline2", allowUnsafe = false),
+            )
+            waitUntil { receivedBinaries.contains("\u001b[200~line1\nline2\u001b[201~") }
+        } finally {
+            session.close()
+            serverSocket?.close(1000, null)
+        }
+    }
 }
