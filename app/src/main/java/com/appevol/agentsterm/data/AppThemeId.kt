@@ -23,6 +23,9 @@ enum class AppThemeId(val storageKey: String) {
     /** A brass workshop: parchment panels in riveted frames, gears, and an airship overhead. */
     STEAMPUNK("steampunk"),
 
+    /** Frosted, see-through panels over a night sky lit by violet and blue lights. */
+    NIGHT_GLASS("night_glass"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system");
 

@@ -299,3 +299,51 @@ val SteamGreen = Color(0xFF2E8B4E)
 val SteamSky = Color(0xFF8EC3E6)
 val SteamSkyDeep = Color(0xFF5E9FD0)
 val SteamCloud = Color(0xFFFFF6E3)
+
+// Night Glass: frosted panes over a night sky lit by violet and blue lights. The page and anything
+// that floats over content are solid; the panes on the page are a pale lavender tint that lets the
+// lights show through.
+val GlassNight = Color(0xFF0B0A1C)
+val GlassNightSurface = Color(0xFF100F26)
+val GlassNightRaised = Color(0xFF16142F)
+val GlassNightDeep = Color(0xFF07061A)
+val GlassTint = Color(0xFFC9C2FF)
+val GlassPane = GlassTint.copy(alpha = 0.07f)
+val GlassPaneHigh = GlassTint.copy(alpha = 0.11f)
+val GlassPaneHighest = GlassTint.copy(alpha = 0.16f)
+
+// The lit edge of a pane. Solid, so a faded copy of it stays a faint line.
+val GlassEdge = Color(0xFF3B3766)
+val GlassEdgeBright = Color(0xFF6A64A8)
+
+// Text is near white and secondary text a light lavender, so both read on a pane over a light.
+val GlassText = Color(0xFFF1EEFF)
+val GlassTextMuted = Color(0xFFC9C5EA)
+val GlassTextFaint = Color(0xFF9A96BC)
+val GlassViolet = Color(0xFFC3B5FF)
+val GlassOnViolet = Color(0xFF1B0F4A)
+val GlassVioletContainer = Color(0xFF34298A)
+val GlassOnVioletContainer = Color(0xFFE9E4FF)
+val GlassOrchid = Color(0xFFE0A8FF)
+val GlassOnOrchid = Color(0xFF35104F)
+val GlassOrchidContainer = Color(0xFF43266E)
+val GlassOnOrchidContainer = Color(0xFFF3E1FF)
+val GlassInverseSurface = Color(0xFFE6E1FF)
+val GlassOnInverseSurface = Color(0xFF1A1838)
+
+// The button a screen expects you to press runs from violet to blue, dark enough for white text.
+val GlassActionViolet = Color(0xFF6D3BF5)
+val GlassActionBlue = Color(0xFF3D63F0)
+
+val GlassBlue = Color(0xFF8FB2FF)
+val GlassGreen = Color(0xFF4ADE80)
+val GlassOnGreen = Color(0xFF04261B)
+val GlassAmber = Color(0xFFFBBF24)
+val GlassRose = Color(0xFFFF7A8E)
+val GlassOnRose = Color(0xFF3B0712)
+val GlassLilac = Color(0xFFC4A1FF)
+
+// The lights behind the panes.
+val GlassGlowViolet = Color(0xFF7C4DFF)
+val GlassGlowBlue = Color(0xFF3B5BFF)
+val GlassGlowOrchid = Color(0xFFA64DFF)

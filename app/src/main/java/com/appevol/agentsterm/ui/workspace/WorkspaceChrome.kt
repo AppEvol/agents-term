@@ -145,9 +145,11 @@ import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isGlassPanels
 import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.panelEdges
 import com.appevol.agentsterm.ui.theme.screenBackdrop
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -573,7 +575,7 @@ internal fun WorkspaceScaffold(
                                         if (comicMenu) themedCorner(12.dp) else MenuDefaults.shape,
                                     containerColor =
                                         if (comicMenu) AppTheme.inks.panel
-                                        else MenuDefaults.containerColor,
+                                        else MenuDefaults.containerColor.solid(),
                                     border = if (comicMenu) inkBorder() else null,
                                 ) {
                                     val availableRelease = uiState.appUpdateState.latestRelease
@@ -1213,7 +1215,8 @@ private fun TabTaskSummaryCard(
 
     val comic = isInkedControls
     Surface(
-        color = if (comic) Color.Transparent else MaterialTheme.colorScheme.surface,
+        color =
+            if (comic || isGlassPanels) Color.Transparent else MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Surface(

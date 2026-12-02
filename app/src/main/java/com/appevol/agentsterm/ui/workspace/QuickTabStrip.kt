@@ -52,6 +52,7 @@ import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.RetroTabBorder
 import com.appevol.agentsterm.ui.theme.RetroTabPageBorder
+import com.appevol.agentsterm.ui.theme.isGlassPanels
 import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.statusLabel
@@ -126,11 +127,11 @@ internal fun QuickTabStrip(
         hasAutoScrolled = true
     }
 
-    // The comic look leaves the page showing behind the strip.
+    // The comic and glass looks leave the page showing behind the strip.
     val stripBackground =
         when {
             retro -> MaterialTheme.colorScheme.surfaceContainerHigh
-            isInkedControls -> Color.Transparent
+            isInkedControls || isGlassPanels -> Color.Transparent
             else -> MaterialTheme.colorScheme.surface
         }
     val baselineColor =

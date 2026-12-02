@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 /** Longest `/query` that still opens the suggestions; skill ids are at most 64 characters. */
@@ -127,7 +128,7 @@ internal fun SlashSkillSuggestions(
 ) {
     Surface(
         shape = themedCorner(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth().testTag("slash_skill_suggestions"),
     ) {
