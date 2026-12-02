@@ -76,6 +76,13 @@ class SettingsStoreAndAuthUiTest {
     }
 
     @Test
+    fun applicationIdAndPrefsNamesUseAgentsTermIdentity() {
+        assertEquals("com.appevol.agentsterm.debug", BuildConfig.APPLICATION_ID)
+        assertEquals("agentsterm_prefs", SettingsStore.PREFS_NAME)
+        assertEquals("agentsterm_local_prefs", SettingsStore.LOCAL_PREFS_NAME)
+    }
+
+    @Test
     fun freshReinstallWithRestoredBackupPrefsRequiresRepairWhilePreservingSshProfile() {
         // Simulate Android Auto Backup restoring non-secret SSH profile while local prefs are
         // empty.

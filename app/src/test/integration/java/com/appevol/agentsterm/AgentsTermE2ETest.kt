@@ -42,6 +42,7 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
+import com.appevol.agentsterm.data.SettingsStore
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.appWindowRoots
 import kotlinx.coroutines.runBlocking
@@ -166,12 +167,12 @@ class AgentsTermE2ETest {
     fun clearAppPreferences() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         context
-            .getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
+            .getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
         context
-            .getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
+            .getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()

@@ -30,6 +30,7 @@ import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageItem
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.SettingsStore
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.appWindowRoots
 import org.junit.After
@@ -71,12 +72,12 @@ class WorkspaceFeaturesE2ETest {
         shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         context
-            .getSharedPreferences("herdr_mobile_prefs", Context.MODE_PRIVATE)
+            .getSharedPreferences(SettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()
         context
-            .getSharedPreferences("herdr_mobile_local_prefs", Context.MODE_PRIVATE)
+            .getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .clear()
             .commit()

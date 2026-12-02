@@ -90,7 +90,7 @@ class ArtifactWebViewPolicyTest {
         )
         assertFalse(
             ArtifactWebViewPolicy.shouldAllowSubresourceRequest(
-                "content://com.aistudio.herdrmobile.k7x2qp.debugfileprovider/x",
+                "content://com.appevol.agentsterm.debugfileprovider/x",
                 daemonHost,
             ),
         )

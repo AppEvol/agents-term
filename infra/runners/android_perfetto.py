@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-DEFAULT_DEBUG_PACKAGE = "com.aistudio.herdrmobile.k7x2qp.debug"
+DEFAULT_DEBUG_PACKAGE = "com.appevol.agentsterm.debug"
 DEFAULT_BUFFER_KB = 24_576
 DEFAULT_MAX_FILE_SIZE_BYTES = 32 * 1024 * 1024
 REMOTE_TRACE_DIR = "/data/misc/perfetto-traces"

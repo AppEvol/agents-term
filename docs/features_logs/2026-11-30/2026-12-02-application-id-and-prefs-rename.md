@@ -1,0 +1,4 @@
+- **Updated Android `applicationId` and SharedPreferences filenames** ([#340](https://github.com/AppEvol/agents-term/issues/340)):
+  - Changed the Android `applicationId` from `com.aistudio.herdrmobile.k7x2qp` to `com.appevol.agentsterm` (with `.debug` suffix on debug builds, `com.appevol.agentsterm.debug`), matching the `com.appevol.agentsterm` namespace ahead of the official 0.5 release.
+  - Renamed SharedPreferences files in `SettingsStore`, Auto Backup rules (`backup_rules.xml`, `data_extraction_rules.xml`), and E2E tests from `herdr_mobile_prefs` / `herdr_mobile_local_prefs` to `agentsterm_prefs` / `agentsterm_local_prefs`.
+  - Updated macrobenchmark target package references, Perfetto default debug package, and unit test authority fixtures. Existing installs under the old `applicationId` require a fresh install.
