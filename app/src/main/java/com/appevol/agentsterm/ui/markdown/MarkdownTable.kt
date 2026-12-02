@@ -30,6 +30,8 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -474,6 +476,9 @@ private fun DefaultMarkdownTable(
     val totalRows = 1 + bodyRowCount
     val cellCount = totalRows * columnCount
     val columnWidthCache = LocalMarkdownTableColumnWidthCache.current
+    val inlineCache = LocalInlineTextCache.current
+    val fontFamilyResolver = LocalFontFamilyResolver.current
+    val layoutDirection = LocalLayoutDirection.current
     val availableWidthHolder = remember { AvailableWidthHolder() }
     val gridMetricsState = remember { mutableStateOf<TableGridMetrics?>(null) }
     val cellPaddingModifier =
@@ -503,7 +508,17 @@ private fun DefaultMarkdownTable(
     val tableModifier = modifier.then(chromeModifier)
 
     val measurePolicy =
-        remember(table, tableStyle, columnCount, bodyRowCount, columnWidthCache) {
+        remember(
+            table,
+            style,
+            tableStyle,
+            columnCount,
+            bodyRowCount,
+            columnWidthCache,
+            inlineCache,
+            fontFamilyResolver,
+            layoutDirection,
+        ) {
             MeasurePolicy { measurables, _ ->
                 val available = availableWidthHolder.widthPx
                 val widths =
@@ -514,11 +529,14 @@ private fun DefaultMarkdownTable(
                         fontScale = fontScale,
                         tableStyle = tableStyle,
                     ) {
-                        measureFlatColumnWidths(
-                            measurables = measurables,
-                            columnCount = columnCount,
-                            available = available,
-                            layoutConfig = tableStyle.layoutConfig,
+                        computeTableColumnWidths(
+                            table = table,
+                            availableWidthPx = available,
+                            style = style,
+                            tableStyle = tableStyle,
+                            fontFamilyResolver = fontFamilyResolver,
+                            layoutDirection = layoutDirection,
+                            inlineCache = inlineCache,
                         )
                     }
                 val cellPlaceables =
@@ -903,32 +921,6 @@ private fun DrawScope.drawTableChrome(
     }
 }
 
-private fun Density.measureFlatColumnWidths(
-    measurables: List<Measurable>,
-    columnCount: Int,
-    available: Int,
-    layoutConfig: MarkdownTableLayoutConfig,
-): IntArray =
-    appTrace(AppTrace.MARKDOWN_TABLE_MEASURE) {
-        val minColumn = layoutConfig.minColumnWidth.roundToPx()
-        val maxColumn = layoutConfig.maxColumnWidth.roundToPx()
-        val min = IntArray(columnCount)
-        val max = IntArray(columnCount)
-        for (index in measurables.indices) {
-            val column = index % columnCount
-            val cell = measurables[index]
-            // One extra pixel: a text measured at exactly its intrinsic width can still wrap,
-            // because the intrinsic width is rounded.
-            val wanted = cell.maxIntrinsicWidth(Constraints.Infinity) + 1
-            val narrowest = cell.minIntrinsicWidth(Constraints.Infinity) + 1
-            if (wanted > max[column]) max[column] = wanted
-            // Wrapping a short cell into a sliver gains nothing: keep it whole up to minColumn.
-            val minCandidate = maxOf(narrowest, minOf(wanted, minColumn))
-            if (minCandidate > min[column]) min[column] = minCandidate
-        }
-        finalizeColumnWidths(min, max, maxColumn, available, layoutConfig)
-    }
-
 private fun Density.measureColumnWidths(
     cellGroups: List<List<Measurable>>,
     columnCount: Int,
@@ -953,10 +945,10 @@ private fun Density.measureColumnWidths(
                 if (minCandidate > min[column]) min[column] = minCandidate
             }
         }
-        finalizeColumnWidths(min, max, maxColumn, available, layoutConfig)
+        finalizeTableColumnWidths(min, max, maxColumn, available, layoutConfig)
     }
 
-private fun Density.finalizeColumnWidths(
+internal fun Density.finalizeTableColumnWidths(
     min: IntArray,
     max: IntArray,
     maxColumn: Int,

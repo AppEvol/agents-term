@@ -96,15 +96,23 @@ import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTextMeasurer
+import com.appevol.agentsterm.ui.markdown.LocalSharedHorizontalScrollStore
 import com.appevol.agentsterm.ui.markdown.MarkdownSelectionContainer
 import com.appevol.agentsterm.ui.markdown.MarkdownStyle
 import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.MdListItem
+import com.appevol.agentsterm.ui.markdown.SharedHorizontalScrollStore
+import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunk
+import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunkSpec
+import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockHeader
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownBlock
 import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownListItem
+import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownTableRow
+import com.appevol.agentsterm.ui.markdown.VirtualizedTableRowSpec
 import com.appevol.agentsterm.ui.markdown.contentType
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownIconPainters
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
+import com.appevol.agentsterm.ui.markdown.splitCodeBlockIntoChunks
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -276,6 +284,43 @@ internal sealed interface ChatFeedItem {
     ) : ChatFeedItem {
         override val contentType: String
             get() = "md_list_item"
+
+        override val addMessageGap: Boolean
+            get() = false
+    }
+
+    @Immutable
+    data class MarkdownTableRow(
+        override val key: String,
+        val spec: VirtualizedTableRowSpec,
+    ) : ChatFeedItem {
+        override val contentType: String
+            get() = if (spec.isHeader) "md_table_header" else "md_table_row"
+
+        override val addMessageGap: Boolean
+            get() = false
+    }
+
+    @Immutable
+    data class CodeBlockHeader(
+        override val key: String,
+        val language: String,
+        val fullCode: String,
+    ) : ChatFeedItem {
+        override val contentType: String
+            get() = "md_code_header"
+
+        override val addMessageGap: Boolean
+            get() = false
+    }
+
+    @Immutable
+    data class CodeBlockChunk(
+        override val key: String,
+        val spec: VirtualizedCodeBlockChunkSpec,
+    ) : ChatFeedItem {
+        override val contentType: String
+            get() = "md_code_chunk"
 
         override val addMessageGap: Boolean
             get() = false
@@ -615,30 +660,42 @@ private fun appendAssistantDisplayBlocks(
                         maxSyncChars = 0,
                     )
                 mdBlocks.forEachIndexed { mdIndex, mdBlock ->
-                    if (mdBlock is MdBlock.ItemList) {
-                        val maxNumber = mdBlock.start + mdBlock.items.size - 1
-                        mdBlock.items.forEachIndexed { itemIndex, listItem ->
+                    val blockKeyPrefix = "${message.id}:text:$blockIndex:md:$mdIndex"
+                    when {
+                        mdBlock is MdBlock.ItemList -> {
+                            val maxNumber = mdBlock.start + mdBlock.items.size - 1
+                            mdBlock.items.forEachIndexed { itemIndex, listItem ->
+                                items.add(
+                                    ChatFeedItem.MarkdownListItem(
+                                        key = "$blockKeyPrefix:li:$itemIndex",
+                                        item = listItem,
+                                        ordered = mdBlock.ordered,
+                                        number = mdBlock.start + itemIndex,
+                                        maxNumber = maxNumber,
+                                        tight = mdBlock.tight,
+                                        isFirstInList = itemIndex == 0,
+                                    ),
+                                )
+                            }
+                        }
+
+                        mdBlock is MdBlock.Table && mdBlock.header.cells.isNotEmpty() -> {
+                            appendMarkdownTableItems(items, blockKeyPrefix, mdBlock)
+                        }
+
+                        mdBlock is MdBlock.CodeBlock -> {
+                            appendCodeBlockItems(items, blockKeyPrefix, mdBlock, mdIndex == 0)
+                        }
+
+                        else -> {
                             items.add(
-                                ChatFeedItem.MarkdownListItem(
-                                    key =
-                                        "${message.id}:text:$blockIndex:md:$mdIndex:li:$itemIndex",
-                                    item = listItem,
-                                    ordered = mdBlock.ordered,
-                                    number = mdBlock.start + itemIndex,
-                                    maxNumber = maxNumber,
-                                    tight = mdBlock.tight,
-                                    isFirstInList = itemIndex == 0,
+                                ChatFeedItem.MarkdownBlock(
+                                    key = blockKeyPrefix,
+                                    block = mdBlock,
+                                    isFirstInSegment = mdIndex == 0,
                                 ),
                             )
                         }
-                    } else {
-                        items.add(
-                            ChatFeedItem.MarkdownBlock(
-                                key = "${message.id}:text:$blockIndex:md:$mdIndex",
-                                block = mdBlock,
-                                isFirstInSegment = mdIndex == 0,
-                            ),
-                        )
                     }
                 }
             }
@@ -655,6 +712,86 @@ private fun appendAssistantDisplayBlocks(
                 )
             }
         }
+    }
+}
+
+private fun appendMarkdownTableItems(
+    items: MutableList<ChatFeedItem>,
+    blockKeyPrefix: String,
+    table: MdBlock.Table,
+) {
+    val bodyRows = table.rows
+    items.add(
+        ChatFeedItem.MarkdownTableRow(
+            key = "$blockKeyPrefix:tr:0",
+            spec =
+                VirtualizedTableRowSpec(
+                    table = table,
+                    row = table.header,
+                    tableScrollKey = blockKeyPrefix,
+                    isHeader = true,
+                    isFirstRow = true,
+                    isLastRow = bodyRows.isEmpty(),
+                ),
+        ),
+    )
+    bodyRows.forEachIndexed { rowIndex, row ->
+        items.add(
+            ChatFeedItem.MarkdownTableRow(
+                key = "$blockKeyPrefix:tr:${rowIndex + 1}",
+                spec =
+                    VirtualizedTableRowSpec(
+                        table = table,
+                        row = row,
+                        tableScrollKey = blockKeyPrefix,
+                        isHeader = false,
+                        isFirstRow = false,
+                        isLastRow = rowIndex == bodyRows.lastIndex,
+                    ),
+            ),
+        )
+    }
+}
+
+private fun appendCodeBlockItems(
+    items: MutableList<ChatFeedItem>,
+    blockKeyPrefix: String,
+    codeBlock: MdBlock.CodeBlock,
+    isFirstInSegment: Boolean,
+) {
+    val split = splitCodeBlockIntoChunks(codeBlock.code)
+    if (split == null) {
+        items.add(
+            ChatFeedItem.MarkdownBlock(
+                key = blockKeyPrefix,
+                block = codeBlock,
+                isFirstInSegment = isFirstInSegment,
+            ),
+        )
+        return
+    }
+    items.add(
+        ChatFeedItem.CodeBlockHeader(
+            key = "$blockKeyPrefix:code:hdr",
+            language = codeBlock.language,
+            fullCode = codeBlock.code,
+        ),
+    )
+    val chunks = split.chunks
+    chunks.forEachIndexed { chunkIndex, chunkText ->
+        items.add(
+            ChatFeedItem.CodeBlockChunk(
+                key = "$blockKeyPrefix:code:$chunkIndex",
+                spec =
+                    VirtualizedCodeBlockChunkSpec(
+                        text = chunkText,
+                        longestLine = split.longestLine,
+                        blockScrollKey = blockKeyPrefix,
+                        isFirstChunk = chunkIndex == 0,
+                        isLastChunk = chunkIndex == chunks.lastIndex,
+                    ),
+            ),
+        )
     }
 }
 
@@ -702,6 +839,7 @@ fun ChatWorkspace(
         remember(cacheStore, tab.id, ownedMarkdownCache) {
             cacheStore?.cacheFor(tab.id) ?: requireNotNull(ownedMarkdownCache)
         }
+    val horizontalScrollStore = remember(tab.id) { SharedHorizontalScrollStore() }
     val textMeasurer = rememberTextMeasurer()
     val markdownIconPainters = LocalMarkdownIconPainters.current ?: rememberMarkdownIconPainters()
     val chatIconPainters = LocalChatIconPainters.current ?: rememberChatIconPainters(tab.agent)
@@ -768,6 +906,7 @@ fun ChatWorkspace(
                 LocalMarkdownTextMeasurer provides textMeasurer,
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalChatIconPainters provides chatIconPainters,
+                LocalSharedHorizontalScrollStore provides horizontalScrollStore,
             ) {
                 MarkdownSelectionContainer {
                     LazyColumn(
@@ -798,6 +937,9 @@ fun ChatWorkspace(
                                     item is ChatFeedItem.MarkdownListItem &&
                                         item.tight &&
                                         !item.isFirstInList -> 4.dp
+                                    item is ChatFeedItem.MarkdownTableRow &&
+                                        !item.spec.isFirstRow -> 0.dp
+                                    item is ChatFeedItem.CodeBlockChunk -> 0.dp
                                     else -> 10.dp
                                 }
                             Box(
@@ -1090,6 +1232,25 @@ internal fun ChatFeedItemContent(
                 tight = item.tight,
                 style = markdownStyle,
                 modifier = Modifier.fillMaxWidth(),
+            )
+
+        is ChatFeedItem.MarkdownTableRow ->
+            VirtualizedMarkdownTableRow(
+                spec = item.spec,
+                style = markdownStyle,
+            )
+
+        is ChatFeedItem.CodeBlockHeader ->
+            DisableSelection {
+                VirtualizedCodeBlockHeader(
+                    language = item.language,
+                    fullCode = item.fullCode,
+                )
+            }
+
+        is ChatFeedItem.CodeBlockChunk ->
+            VirtualizedCodeBlockChunk(
+                spec = item.spec,
             )
 
         is ChatFeedItem.UserMessage -> DisableSelection { UserMessageBubble(item.message) }
