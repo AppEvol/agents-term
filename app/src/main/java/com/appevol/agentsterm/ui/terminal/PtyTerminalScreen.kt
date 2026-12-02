@@ -1,5 +1,8 @@
 package com.appevol.agentsterm.ui.terminal
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -95,6 +99,7 @@ internal data class PtyTerminalDisplayState(
     val ctrlLatched: Boolean = false,
     val altLatched: Boolean = false,
     val selectionAutoCopied: Boolean = false,
+    val showContextMenu: Boolean = false,
     val sessionKey: Any = Unit,
 )
 
@@ -116,6 +121,7 @@ internal data class PtyTerminalActions(
     val onReconnect: () -> Unit = {},
     val onRestart: () -> Unit = {},
     val onPaste: () -> Unit = {},
+    val onPasteText: (String) -> Unit = {},
     val onCopyScreen: () -> Unit = {},
     val onSelectWord: (col: Int, row: Int) -> Boolean = { _, _ -> false },
     val onBeginHandleDrag: (isStartHandle: Boolean) -> Boolean = { false },
@@ -125,6 +131,7 @@ internal data class PtyTerminalActions(
     val onSelectAll: () -> Unit = {},
     val onCopySelectionAndClear: () -> Unit = {},
     val onClearSelection: () -> Unit = {},
+    val onDismissContextMenu: () -> Unit = {},
     val onResolveLinkAt: (col: Int, row: Int) -> String? = { _, _ -> null },
     val onOpenLink: (String) -> Unit = {},
     val onZoomIn: () -> Unit = {},
@@ -160,16 +167,19 @@ fun PtyTerminalWorkspace(
     modifier: Modifier = Modifier,
 ) {
     val uiState by session.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     val copiedSelectionMsg = stringResource(R.string.pty_copied_selection)
     val copiedScreenMsg = stringResource(R.string.pty_copied_screen)
+    val clipboardEmptyMsg = stringResource(R.string.pty_clipboard_empty)
     val linkOpenFailedMsg = stringResource(R.string.pty_link_open_failed)
 
     var fontSizeSp by rememberSaveable(tab.id) { mutableFloatStateOf(DEFAULT_TERMINAL_FONT_SP) }
     var ctrlLatched by remember(tab.id) { mutableStateOf(false) }
     var altLatched by remember(tab.id) { mutableStateOf(false) }
     var selectionAutoCopied by remember(tab.id) { mutableStateOf(false) }
+    var showContextMenu by remember(tab.id) { mutableStateOf(false) }
     var pendingUnsafePaste by remember(tab.id) { mutableStateOf<String?>(null) }
     var inputViewRef by remember(tab.id) { mutableStateOf<TerminalImeInputView?>(null) }
 
@@ -186,11 +196,13 @@ fun PtyTerminalWorkspace(
         remember(
             tab.id,
             session,
+            context,
             clipboard,
             uriHandler,
             onShowMessage,
             copiedSelectionMsg,
             copiedScreenMsg,
+            clipboardEmptyMsg,
             linkOpenFailedMsg,
         ) {
             fun consumeLatchedMods(): Int {
@@ -206,7 +218,7 @@ fun PtyTerminalWorkspace(
 
             fun copyActiveSelection(clearAfter: Boolean): Boolean {
                 val selected = session.getSelectionText().orEmpty()
-                if (selected.isEmpty()) return false
+                if (selected.isBlank()) return false
                 clipboard.setText(AnnotatedString(selected))
                 if (clearAfter) {
                     session.clearSelection()
@@ -218,14 +230,32 @@ fun PtyTerminalWorkspace(
                 return true
             }
 
+            fun pasteTextWithSafety(text: String) {
+                showContextMenu = false
+                if (text.isEmpty()) {
+                    onShowMessage(clipboardEmptyMsg)
+                    return
+                }
+                when (val outcome = session.pasteText(text, allowUnsafe = false)) {
+                    PtyPasteOutcome.Sent -> Unit
+                    PtyPasteOutcome.Empty -> Unit
+                    is PtyPasteOutcome.NeedsConfirmation -> {
+                        session.clearSelection()
+                        pendingUnsafePaste = outcome.text
+                    }
+                }
+            }
+
             PtyTerminalActions(
                 onToggleCtrl = { ctrlLatched = !ctrlLatched },
                 onToggleAlt = { altLatched = !altLatched },
                 onCommitText = { committed ->
+                    showContextMenu = false
                     val mods = consumeLatchedMods()
                     session.sendText(committed, latchedMods = mods)
                 },
                 onSpecialKey = { key, mods, codepoint, utf8 ->
+                    showContextMenu = false
                     val combinedMods = mods or consumeLatchedMods()
                     session.sendKey(
                         key = key,
@@ -235,10 +265,12 @@ fun PtyTerminalWorkspace(
                     )
                 },
                 onToolbarKey = { key, mods, codepoint ->
+                    showContextMenu = false
                     val combinedMods = mods or consumeLatchedMods()
                     session.sendKey(key = key, mods = combinedMods, unshiftedCodepoint = codepoint)
                 },
                 onAltScreenScrollKey = { isUp ->
+                    showContextMenu = false
                     session.sendKey(
                         key = if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
                         mods = GhosttyMods.NONE,
@@ -248,22 +280,27 @@ fun PtyTerminalWorkspace(
                 onResize = { cols, rows, cw, ch ->
                     session.resize(cols = cols, rows = rows, cellWidthPx = cw, cellHeightPx = ch)
                 },
-                onScrollLines = { delta -> session.scrollLines(delta) },
-                onScrollToBottom = { session.scrollToBottom() },
+                onScrollLines = { delta ->
+                    showContextMenu = false
+                    session.scrollLines(delta)
+                },
+                onScrollToBottom = {
+                    showContextMenu = false
+                    session.scrollToBottom()
+                },
                 onReconnect = { session.connect() },
                 onRestart = { session.restart() },
                 onPaste = {
-                    val clipText = clipboard.getText()?.text.orEmpty()
-                    if (clipText.isNotEmpty()) {
-                        when (val outcome = session.pasteText(clipText, allowUnsafe = false)) {
-                            PtyPasteOutcome.Sent -> Unit
-                            PtyPasteOutcome.Empty -> Unit
-                            is PtyPasteOutcome.NeedsConfirmation ->
-                                pendingUnsafePaste = outcome.text
-                        }
-                    }
+                    val clipText =
+                        readClipboardText(
+                            context = context,
+                            composeClipboardText = clipboard.getText()?.text,
+                        )
+                    pasteTextWithSafety(clipText)
                 },
+                onPasteText = { text -> pasteTextWithSafety(text) },
                 onCopyScreen = {
+                    showContextMenu = false
                     if (!copyActiveSelection(clearAfter = true)) {
                         val text = session.getViewportPlainText()
                         if (text.isNotEmpty()) {
@@ -273,16 +310,27 @@ fun PtyTerminalWorkspace(
                     }
                 },
                 onSelectWord = { col, row ->
+                    showContextMenu = false
                     selectionAutoCopied = false
                     session.selectWord(col, row)
                 },
                 onBeginHandleDrag = { isStart ->
+                    showContextMenu = false
                     selectionAutoCopied = false
                     session.beginSelectionHandleDrag(isStart)
                 },
                 onExtendSelection = { col, row -> session.extendSelection(col, row) },
-                onSelectionFinished = { copyActiveSelection(clearAfter = false) },
+                onSelectionFinished = {
+                    if (copyActiveSelection(clearAfter = false)) {
+                        showContextMenu = false
+                    } else {
+                        session.clearSelection()
+                        selectionAutoCopied = false
+                        showContextMenu = true
+                    }
+                },
                 onSelectLine = {
+                    showContextMenu = false
                     val sel = session.uiState.value.frame?.selection
                     val pt = sel?.startHandle ?: sel?.endHandle
                     if (pt != null && session.selectLine(pt.col, pt.row)) {
@@ -290,15 +338,21 @@ fun PtyTerminalWorkspace(
                     }
                 },
                 onSelectAll = {
+                    showContextMenu = false
                     if (session.selectAll()) {
                         copyActiveSelection(clearAfter = false)
                     }
                 },
-                onCopySelectionAndClear = { copyActiveSelection(clearAfter = true) },
+                onCopySelectionAndClear = {
+                    showContextMenu = false
+                    copyActiveSelection(clearAfter = true)
+                },
                 onClearSelection = {
+                    showContextMenu = false
                     selectionAutoCopied = false
                     session.clearSelection()
                 },
+                onDismissContextMenu = { showContextMenu = false },
                 onResolveLinkAt = { col, row -> session.resolveLinkAt(col, row) },
                 onOpenLink = { url ->
                     if (TerminalLinkDetector.isSafeTerminalLinkUrl(url)) {
@@ -325,6 +379,7 @@ fun PtyTerminalWorkspace(
                 ctrlLatched = ctrlLatched,
                 altLatched = altLatched,
                 selectionAutoCopied = selectionAutoCopied,
+                showContextMenu = showContextMenu,
                 sessionKey = tab.id,
             ),
         modifier = modifier,
@@ -426,6 +481,8 @@ internal fun PtyTerminalContent(
             TerminalImeInputAnchor(
                 onCommitText = actions.onCommitText,
                 onSpecialKey = actions.onSpecialKey,
+                onPasteFromClipboard = actions.onPaste,
+                onPasteText = actions.onPasteText,
                 onBound = actions.onInputViewBound,
                 modifier = Modifier.size(1.dp).align(Alignment.TopStart),
             )
@@ -435,6 +492,7 @@ internal fun PtyTerminalContent(
                 fallbackBgColor = bgColor,
                 fontSizeSp = display.fontSizeSp,
                 resizeKey = display.sessionKey,
+                hasContextMenu = display.showContextMenu,
                 callbacks =
                     TerminalCanvasCallbacks(
                         onResize = actions.onResize,
@@ -446,6 +504,8 @@ internal fun PtyTerminalContent(
                         onExtendSelection = actions.onExtendSelection,
                         onSelectionFinished = actions.onSelectionFinished,
                         onClearSelection = actions.onClearSelection,
+                        onDismissContextMenu = actions.onDismissContextMenu,
+                        onPaste = actions.onPaste,
                         onResolveLinkAt = actions.onResolveLinkAt,
                         onOpenLink = actions.onOpenLink,
                     ),
@@ -459,7 +519,17 @@ internal fun PtyTerminalContent(
                     onSelectLine = actions.onSelectLine,
                     onSelectAll = actions.onSelectAll,
                     onCopy = actions.onCopySelectionAndClear,
+                    onPaste = actions.onPaste,
                     onClear = actions.onClearSelection,
+                    modifier =
+                        Modifier.align(Alignment.TopCenter)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                )
+            } else if (display.showContextMenu) {
+                PtyPasteActionBar(
+                    onPaste = actions.onPaste,
+                    onSelectAll = actions.onSelectAll,
+                    onDismiss = actions.onDismissContextMenu,
                     modifier =
                         Modifier.align(Alignment.TopCenter)
                             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -529,6 +599,7 @@ private fun PtySelectionBar(
     onSelectLine: () -> Unit,
     onSelectAll: () -> Unit,
     onCopy: () -> Unit,
+    onPaste: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -540,7 +611,9 @@ private fun PtySelectionBar(
         modifier = modifier.testTag("pty_selection_bar"),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier =
+                Modifier.horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -592,6 +665,11 @@ private fun PtySelectionBar(
                 tag = "pty_selection_copy",
                 onClick = onCopy,
             )
+            PtySelectionChip(
+                label = stringResource(R.string.pty_action_paste),
+                tag = "pty_selection_paste",
+                onClick = onPaste,
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier =
@@ -603,6 +681,76 @@ private fun PtySelectionBar(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = stringResource(R.string.pty_selection_clear),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PtyPasteActionBar(
+    onPaste: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = themedCorner(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("pty_paste_bar"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier =
+                    Modifier.defaultMinSize(minHeight = 28.dp)
+                        .clip(themedCorner(8.dp))
+                        .clickable(onClick = onPaste)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .testTag("pty_context_paste"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = stringResource(R.string.pty_action_paste),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            VerticalDivider(
+                modifier = Modifier.height(16.dp).padding(horizontal = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            PtySelectionChip(
+                label = stringResource(R.string.pty_context_select_all),
+                tag = "pty_context_select_all",
+                onClick = onSelectAll,
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier.size(28.dp)
+                        .clip(themedCorner(8.dp))
+                        .clickable(onClick = onDismiss)
+                        .testTag("pty_context_dismiss"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.pty_context_dismiss),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
@@ -795,6 +943,12 @@ private fun PtyControlToolbar(
                 onClick = { actions.onToolbarKey(GhosttyKey.ESCAPE, GhosttyMods.NONE, 0) },
             )
             PtyIconKeyCap(
+                icon = Icons.Rounded.ContentPaste,
+                description = stringResource(R.string.pty_action_paste),
+                tag = "pty_key_paste",
+                onClick = actions.onPaste,
+            )
+            PtyIconKeyCap(
                 icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                 description = "Left arrow",
                 tag = "pty_key_left",
@@ -823,12 +977,6 @@ private fun PtyControlToolbar(
                 tag = "pty_key_alt",
                 active = altLatched,
                 onClick = actions.onToggleAlt,
-            )
-            PtyIconKeyCap(
-                icon = Icons.Rounded.ContentPaste,
-                description = stringResource(R.string.pty_action_paste),
-                tag = "pty_key_paste",
-                onClick = actions.onPaste,
             )
             PtyIconKeyCap(
                 icon = Icons.Rounded.ContentCopy,
@@ -962,4 +1110,35 @@ private fun PtyIconKeyCap(
             )
         }
     }
+}
+
+internal fun readClipboardText(
+    context: Context,
+    composeClipboardText: String? = null,
+): String {
+    if (!composeClipboardText.isNullOrEmpty()) return composeClipboardText
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return ""
+    val clip = cm.primaryClip ?: return ""
+    if (clip.itemCount <= 0) return ""
+    val item = clip.getItemAt(0) ?: return ""
+    item.text
+        ?.toString()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let {
+            return it
+        }
+    val desc = clip.description
+    val isTextMime =
+        desc != null &&
+            (desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) ||
+                desc.hasMimeType("text/*"))
+    if (isTextMime) {
+        return item.coerceToText(context)?.toString().orEmpty()
+    }
+    val uri = item.uri
+    if (uri != null && (uri.scheme == "http" || uri.scheme == "https")) {
+        return uri.toString()
+    }
+    return ""
 }

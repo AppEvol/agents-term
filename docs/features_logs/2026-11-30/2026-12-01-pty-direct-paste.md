@@ -1,0 +1,4 @@
+- **Direct text pasting in interactive PTY shells** ([PR #322](https://github.com/AppEvol/agents-term/pull/322)):
+  - Added direct long-press pasting on the PTY canvas (floating Paste bar when long-pressing empty space, plus a `Paste` chip in `PtySelectionBar`) and wired `SemanticsActions.PasteText`.
+  - Added IME and hardware paste support (`performContextMenuAction`, `KEYCODE_PASTE`, `Ctrl+Shift+V`, `Meta+V`) and routed multiline/ESC-bearing IME commits through Ghostty's bracketed paste and unsafe-multiline confirmation flow.
+  - Improved clipboard text reading (`ClipboardManager` text/HTML/HTTP(S) URI support while ignoring image content URIs), added empty-clipboard feedback, and moved the toolbar `Paste` button onto the visible first screen on phones.

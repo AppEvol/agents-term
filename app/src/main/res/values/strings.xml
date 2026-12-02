@@ -311,6 +311,7 @@
     <string name="pty_status_error_default">Terminal connection error</string>
     <string name="pty_action_restart">Restart</string>
     <string name="pty_action_paste">Paste</string>
+    <string name="pty_clipboard_empty">Clipboard has no text to paste</string>
     <string name="pty_action_copy_screen">Copy screen</string>
     <string name="pty_action_copy_selection">Copy selection</string>
     <string name="pty_selection_copied">Copied</string>
@@ -319,6 +320,8 @@
     <string name="pty_selection_all">All</string>
     <string name="pty_selection_copy">Copy</string>
     <string name="pty_selection_clear">Clear selection</string>
+    <string name="pty_context_select_all">Select all</string>
+    <string name="pty_context_dismiss">Dismiss paste menu</string>
     <string name="pty_copied_selection">Copied selection</string>
     <string name="pty_copied_screen">Copied terminal screen</string>
     <string name="pty_link_open_failed">Could not open link</string>

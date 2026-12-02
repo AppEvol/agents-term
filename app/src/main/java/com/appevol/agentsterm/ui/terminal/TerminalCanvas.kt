@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.pasteText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -87,6 +88,8 @@ internal data class TerminalCanvasCallbacks(
     val onExtendSelection: (col: Int, row: Int) -> Boolean = { _, _ -> false },
     val onSelectionFinished: () -> Unit = {},
     val onClearSelection: () -> Unit = {},
+    val onDismissContextMenu: () -> Unit = {},
+    val onPaste: () -> Unit = {},
     val onResolveLinkAt: (col: Int, row: Int) -> String? = { _, _ -> null },
     val onOpenLink: (String) -> Unit = {},
 )
@@ -124,6 +127,7 @@ private data class TerminalGestureEnv(
     val canvasHeightPx: Float,
     val coroutineScope: CoroutineScope,
     val frameProvider: () -> TerminalFrame?,
+    val hasContextMenuProvider: () -> Boolean,
     val linksProvider: () -> List<TerminalLinkMatch>,
     val callbacksProvider: () -> TerminalCanvasCallbacks,
     val performLongPressHaptic: () -> Unit,
@@ -187,6 +191,7 @@ internal fun TerminalGridCanvas(
     resizeKey: Any,
     callbacks: TerminalCanvasCallbacks,
     modifier: Modifier = Modifier,
+    hasContextMenu: Boolean = false,
 ) {
     val metrics = rememberTerminalFontMetrics(fontSizeSp)
     val density = LocalDensity.current
@@ -208,6 +213,7 @@ internal fun TerminalGridCanvas(
 
     val latestCallbacks by rememberUpdatedState(callbacks)
     val latestFrame by rememberUpdatedState(frame)
+    val latestHasContextMenu by rememberUpdatedState(hasContextMenu)
     val latestHaptic by rememberUpdatedState(haptic)
 
     val textPaint =
@@ -260,6 +266,7 @@ internal fun TerminalGridCanvas(
                             canvasHeightPx = size.height.toFloat(),
                             coroutineScope = coroutineScope,
                             frameProvider = { latestFrame },
+                            hasContextMenuProvider = { latestHasContextMenu },
                             linksProvider = { latestDetectedLinks },
                             callbacksProvider = { latestCallbacks },
                             performLongPressHaptic = {
@@ -277,6 +284,10 @@ internal fun TerminalGridCanvas(
                     contentDescription = "Interactive terminal"
                     if (screenAccessibilityText.isNotEmpty()) {
                         text = AnnotatedString(screenAccessibilityText)
+                    }
+                    pasteText {
+                        latestCallbacks.onPaste()
+                        true
                     }
                 }
                 .testTag("pty_terminal_canvas"),
@@ -471,6 +482,10 @@ private fun handleTerminalTap(position: Offset, env: TerminalGestureEnv) {
     val callbacks = env.callbacksProvider()
     if (frame?.selection != null) {
         callbacks.onClearSelection()
+        return
+    }
+    if (env.hasContextMenuProvider()) {
+        callbacks.onDismissContextMenu()
         return
     }
     if (frame != null) {
