@@ -355,7 +355,11 @@ class RealVmDockerE2ETest {
         val cliCmd = arg("realVmAppStateCliCmd", "agents_term_app_cli")
         createTab("shell", "Live Debug Shell")
         sendComposerMessage("$cliCmd --port $daemonPort state --pretty")
-        waitForText("\"connectionState\": \"CONNECTED\"", substring = true, timeoutMs = 25_000L)
+        waitForText("Exit 0", timeoutMs = 25_000L)
+        // Long JSON responses are virtualized into 20-line code block chunks; scroll back to the
+        // top of the reply so chunk 0 (containing connectionState) is composed.
+        composeRule.onNodeWithTag("chat_message_list").performScrollToIndex(0)
+        waitForText("\"connectionState\": \"CONNECTED\"", substring = true, timeoutMs = 10_000L)
     }
 
     /** Puts a real PNG on the clipboard as a content URI, the way copying a screenshot does. */
