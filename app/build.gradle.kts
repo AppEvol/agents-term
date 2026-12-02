@@ -189,7 +189,7 @@ android {
     compileSdk { version = release(36) { minorApiLevel = 1 } }
 
     defaultConfig {
-        applicationId = "com.aistudio.herdrmobile.k7x2qp"
+        applicationId = "com.appevol.agentsterm"
         minSdk = 24
         targetSdk = 36
         versionCode = ciVersionCode

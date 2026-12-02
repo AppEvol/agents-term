@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <queries>
-        <package android:name="com.aistudio.herdrmobile.k7x2qp" />
+        <package android:name="com.appevol.agentsterm" />
     </queries>
 
 </manifest>

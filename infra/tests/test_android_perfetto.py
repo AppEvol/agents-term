@@ -13,6 +13,9 @@ from infra.runners import android_perfetto
 
 
 class AndroidPerfettoTest(unittest.TestCase):
+    def test_default_debug_package_matches_agentsterm_debug_id(self) -> None:
+        self.assertEqual(android_perfetto.DEFAULT_DEBUG_PACKAGE, "com.appevol.agentsterm.debug")
+
     def test_build_perfetto_config_includes_package_and_ring_buffer(self) -> None:
         cfg = android_perfetto.build_perfetto_config(
             "com.example.app.debug",
