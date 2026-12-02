@@ -72,12 +72,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,39 +102,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Workspace chrome state (tabs, connection, banners, finished flags) without `messagesByTab`,
      * so streaming text deltas do not recompose the top bar, quick tab strip, or drawer.
      */
-    val chromeState: StateFlow<WorkspaceChromeState> =
-        repo.state
-            .map { it.toChromeState() }
-            .distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = repo.state.value.toChromeState(),
-            )
+    val chromeState: StateFlow<WorkspaceChromeState> = repo.chromeState
 
     /** Messages for the currently selected tab only; background-tab updates do not emit here. */
-    val activeMessages: StateFlow<List<ChatMessage>> =
-        repo.state
-            .map { it.activeMessages }
-            .distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = repo.state.value.activeMessages,
-            )
+    val activeMessages: StateFlow<List<ChatMessage>> = repo.activeMessages
 
     /**
      * HTML artifacts for the currently selected tab only (including any not linked to a message).
      */
-    val activeArtifacts: StateFlow<List<HtmlArtifact>> =
-        repo.state
-            .map { it.activeArtifacts }
-            .distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = repo.state.value.activeArtifacts,
-            )
+    val activeArtifacts: StateFlow<List<HtmlArtifact>> = repo.activeArtifacts
 
     private val _route =
         MutableStateFlow<AppRoute>(
@@ -300,7 +272,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "AgentsTerm ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) started; crashLog=${_hasLastCrash.value}",
         )
         repo.initializeAutoConnect()
-        ptySessions.observeWorkspace(viewModelScope, repo.state)
+        ptySessions.observeWorkspace(viewModelScope, repo.chromeState)
         appUpdateController.checkIfDue()
     }
 

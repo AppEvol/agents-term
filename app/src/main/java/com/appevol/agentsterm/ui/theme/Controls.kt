@@ -995,19 +995,20 @@ fun Modifier.retroTabBaseline(): Modifier = drawBehind {
     )
 }
 
+private val RetroMarqueeShape = RoundedCornerShape(3.dp)
+
 /**
- * The retro "busy" progress bar: a short train of green blocks crossing a white track. [phase] runs
- * from 0 to 1 for one crossing.
+ * The retro "busy" progress bar: a short train of green blocks crossing a white track. [phase]
+ * returns a value from 0 to 1 for one crossing and is read inside draw to avoid recomposition.
  */
 @Composable
-fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(3.dp)
+fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
     Canvas(
         modifier
             .size(width = 46.dp, height = 11.dp)
-            .clip(shape)
+            .clip(RetroMarqueeShape)
             .background(Color.White)
-            .border(1.dp, RetroProgressBorder, shape),
+            .border(1.dp, RetroProgressBorder, RetroMarqueeShape),
     ) {
         val inset = 2.dp.toPx()
         val block = 5.dp.toPx()
@@ -1015,7 +1016,7 @@ fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
         val train = 3 * block + 2 * gap
         // Offset so phase 0 (used when system animations are disabled) centers the blocks inside
         // the track instead of hiding them off the left edge.
-        val shiftedPhase = (phase + 0.45f) % 1f
+        val shiftedPhase = (phase() + 0.45f) % 1f
         val start = -train + (size.width + train) * shiftedPhase
         for (i in 0..2) {
             val left = start + i * (block + gap)
@@ -1029,6 +1030,12 @@ fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
                 )
         }
     }
+}
+
+/** Overload of [RetroMarquee] for callers holding a static [phase] value. */
+@Composable
+fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
+    RetroMarquee(phase = { phase }, modifier = modifier)
 }
 
 /**

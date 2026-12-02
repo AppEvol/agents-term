@@ -814,9 +814,10 @@ private fun DrawerTabRow(
                         modifier = Modifier.testTag("drawer_tab_done_hint_${tab.id}"),
                     )
                 }
-                if (tab.agent != "shell" && !tab.model.isNullOrBlank()) {
+                val tabModel = tab.model
+                if (tab.agent != "shell" && !tabModel.isNullOrBlank()) {
                     Text(
-                        text = tab.model,
+                        text = tabModel,
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = MonoFontFamily,
                         color = accent,

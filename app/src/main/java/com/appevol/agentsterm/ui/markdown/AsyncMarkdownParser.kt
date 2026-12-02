@@ -16,6 +16,7 @@ import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
+import com.appevol.agentsterm.ui.chat.ChatFeedItemCache
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -308,12 +309,20 @@ internal class ChatMarkdownCache(
     private val displayBlockCache = HashMap<String, CachedDisplayBlocks>()
     private val pendingLaunches = LinkedHashSet<AsyncMarkdownSession>()
     private var lastRetainedMessageIds: Set<String>? = null
+    private var lastRetainedMessageIdList: List<String>? = null
 
     /**
      * Per-tab LRU cache of built inline `AnnotatedString`s reused across scroll recycling and tab
      * switches.
      */
     val inlineTextCache: InlineTextCache = InlineTextCache()
+
+    /**
+     * Per-tab cache of built `ChatFeedItem` lists (per settled message and per frozen `MdBlock` in
+     * streaming messages) so streaming deltas reuse immutable feed items without re-allocating.
+     */
+    internal val feedItemCache: ChatFeedItemCache =
+        ChatFeedItemCache(onNewMessageCached = ::invalidateRetainedMessageIds)
 
     /** Monotonic Compose state bumped whenever an off-UI parse finishes and commits. */
     var commitVersion by mutableLongStateOf(0L)
@@ -326,6 +335,21 @@ internal class ChatMarkdownCache(
     /** Number of per-block session requests executed by [prepareFrame]; exposed for tests. */
     internal var prepareFrameSessionChecks: Int = 0
         private set
+
+    /** Number of eviction passes performed by [flushPending]; exposed for tests. */
+    internal var flushPendingEvictionCount: Int = 0
+        private set
+
+    internal fun isMessagePreparedComplete(message: ChatMessage): Boolean {
+        if (message.status == "streaming") return false
+        val entry = displayBlockCache[message.id] ?: return false
+        return entry.isPreparedFor(message)
+    }
+
+    private fun invalidateRetainedMessageIds() {
+        lastRetainedMessageIds = null
+        lastRetainedMessageIdList = null
+    }
 
     fun displayBlocksFor(message: ChatMessage): List<AssistantDisplayBlock> =
         displayBlockEntryFor(message).blocks
@@ -346,7 +370,9 @@ internal class ChatMarkdownCache(
                 lastMessageRef = message,
             )
         displayBlockCache[message.id] = entry
-        lastRetainedMessageIds = null
+        if (cached == null) {
+            invalidateRetainedMessageIds()
+        }
         return entry
     }
 
@@ -477,7 +503,7 @@ internal class ChatMarkdownCache(
 
     private fun sessionFor(key: String): AsyncMarkdownSession =
         sessions.getOrPut(key) {
-            lastRetainedMessageIds = null
+            invalidateRetainedMessageIds()
             AsyncMarkdownSession(
                 scope = scope,
                 parseDispatcher = parseDispatcher,
@@ -488,18 +514,60 @@ internal class ChatMarkdownCache(
         }
 
     /**
+     * Launches queued background parses and evicts caches for removed messages without allocating a
+     * [HashSet] when the message ID sequence is unchanged across streaming deltas. Call from
+     * [SideEffect].
+     */
+    fun flushPending(messages: List<ChatMessage>) {
+        launchPendingSessions()
+        if (matchesRetainedIdList(messages)) return
+        val activeIds = HashSet<String>(messages.size)
+        val idList = ArrayList<String>(messages.size)
+        for (i in messages.indices) {
+            val id = messages[i].id
+            activeIds.add(id)
+            idList.add(id)
+        }
+        lastRetainedMessageIdList = idList
+        if (activeIds == lastRetainedMessageIds) return
+        lastRetainedMessageIds = activeIds
+        evictInactiveMessages(activeIds)
+    }
+
+    /**
      * Launches queued background parses and evicts sessions for removed messages. Call from
      * [SideEffect].
      */
     fun flushPending(activeMessageIds: Set<String>) {
+        launchPendingSessions()
+        if (activeMessageIds == lastRetainedMessageIds) return
+        lastRetainedMessageIds = activeMessageIds.toSet()
+        lastRetainedMessageIdList = null
+        evictInactiveMessages(activeMessageIds)
+    }
+
+    private fun launchPendingSessions() {
         if (pendingLaunches.isNotEmpty()) {
             for (session in pendingLaunches) {
                 session.launchIfNeeded()
             }
             pendingLaunches.clear()
         }
-        if (activeMessageIds == lastRetainedMessageIds) return
-        lastRetainedMessageIds = activeMessageIds.toSet()
+    }
+
+    private fun matchesRetainedIdList(messages: List<ChatMessage>): Boolean {
+        val prev = lastRetainedMessageIdList ?: return false
+        if (prev.size != messages.size) return false
+        for (i in messages.indices) {
+            val id = messages[i].id
+            val prevId = prev[i]
+            if (id !== prevId && id != prevId) return false
+        }
+        return true
+    }
+
+    private fun evictInactiveMessages(activeMessageIds: Set<String>) {
+        flushPendingEvictionCount++
         if (displayBlockCache.isNotEmpty()) {
             displayBlockCache.keys.retainAll(activeMessageIds)
         }
@@ -514,16 +582,19 @@ internal class ChatMarkdownCache(
                 }
             }
         }
+        feedItemCache.retainMessages(activeMessageIds)
     }
 
     fun cancelAll() {
         pendingLaunches.clear()
+        invalidateRetainedMessageIds()
         for (entry in displayBlockCache.values) {
             entry.preparedComplete = false
         }
         for (session in sessions.values) {
             session.cancel()
         }
+        feedItemCache.clear()
     }
 
     private class CachedDisplayBlocks(

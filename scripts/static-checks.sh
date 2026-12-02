@@ -118,9 +118,11 @@ run() { # run <name> <command...>
 
 kotlin_sources=(
   app/src
+  core-data/src
   core-markdown/src
   *.kts
   app/*.kts
+  core-data/*.kts
   core-markdown/*.kts
   microbenchmark/*.kts
   macrobenchmark/*.kts
@@ -141,7 +143,7 @@ run "vulture (Python dead code)" "$venv/bin/vulture"
 run "ktfmt (Kotlin formatting, import order)" java -jar "$ktfmt" \
   --kotlinlang-style --dry-run --set-exit-if-changed "${kotlin_sources[@]}"
 run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
-  --input app/src,core-markdown/src \
+  --input app/src,core-data/src,core-markdown/src \
   --build-upon-default-config \
   --config config/detekt/detekt.yml \
   --baseline config/detekt/baseline.xml

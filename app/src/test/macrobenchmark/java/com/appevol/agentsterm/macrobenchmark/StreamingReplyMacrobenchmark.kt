@@ -5,6 +5,7 @@ import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
+import androidx.benchmark.macro.Metric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
@@ -17,6 +18,7 @@ import org.junit.runner.RunWith
 
 private const val EXTRA_BENCHMARK_MODE = "mode"
 private const val MODE_STREAMING_REPLY = "streaming_reply"
+private const val MODE_STREAMING_HEAVY = "streaming_reply_heavy"
 private const val STREAM_COMPLETE_TIMEOUT_MS = 30_000L
 
 @OptIn(ExperimentalMetricApi::class)
@@ -26,62 +28,27 @@ class StreamingReplyMacrobenchmark {
 
     @Test
     fun streamingReply() =
+        runStreamingReplyBenchmark(
+            mode = MODE_STREAMING_REPLY,
+            includeFlushDeltas = false,
+        )
+
+    @Test
+    fun streamingReplyHeavyWorkspace() =
+        runStreamingReplyBenchmark(
+            mode = MODE_STREAMING_HEAVY,
+            includeFlushDeltas = true,
+        )
+
+    private fun runStreamingReplyBenchmark(mode: String, includeFlushDeltas: Boolean) =
         benchmarkRule.measureRepeated(
             packageName = TARGET_PACKAGE_NAME,
-            metrics =
-                listOf(
-                    FrameTimingMetric(),
-                    TraceSectionMetric(
-                        sectionName = "StreamingMarkdown.update",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "streamingMarkdownUpdate",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "MarkdownParser.parseDocument",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "markdownParseDocument",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "MarkdownInline.build",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "markdownInlineBuild",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "Markdown.inlineCodeChips",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "markdownCodeChips",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "MarkdownTable.measure",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "markdownTableMeasure",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "ChatMarkdownCache.prepareFrame",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "chatMarkdownPrepareFrame",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "ChatFeed.buildItems",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "chatFeedBuildItems",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "Workspace.toChromeState",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "workspaceToChromeState",
-                    ),
-                    TraceSectionMetric(
-                        sectionName = "Ws.reduceEvent",
-                        mode = TraceSectionMetric.Mode.Sum,
-                        label = "wsReduceEvent",
-                    ),
-                ),
+            metrics = streamingMetrics(includeFlushDeltas = includeFlushDeltas),
             compilationMode = CompilationMode.None(),
             iterations = 3,
             startupMode = StartupMode.WARM,
             setupBlock = {
-                launchStreamingWorkspace()
+                launchStreamingWorkspace(mode = mode)
             },
         ) {
             val startButton =
@@ -101,17 +68,107 @@ class StreamingReplyMacrobenchmark {
                     STREAM_COMPLETE_TIMEOUT_MS,
                 )
             check(completed) {
-                "Streaming reply benchmark did not reach benchmark_stream_complete within ${STREAM_COMPLETE_TIMEOUT_MS}ms"
+                "Streaming reply benchmark ($mode) did not reach benchmark_stream_complete within ${STREAM_COMPLETE_TIMEOUT_MS}ms"
             }
             device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
         }
 
-    private fun MacrobenchmarkScope.launchStreamingWorkspace() {
+    private fun streamingMetrics(includeFlushDeltas: Boolean): List<Metric> = buildList {
+        add(FrameTimingMetric())
+        add(
+            TraceSectionMetric(
+                sectionName = "Recomposer:recompose",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "recomposerRecompose",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "Compose:recompose",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "composeRecompose",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "StreamingMarkdown.update",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "streamingMarkdownUpdate",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "MarkdownParser.parseDocument",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "markdownParseDocument",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "MarkdownInline.build",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "markdownInlineBuild",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "Markdown.inlineCodeChips",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "markdownCodeChips",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "MarkdownTable.measure",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "markdownTableMeasure",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "ChatMarkdownCache.prepareFrame",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "chatMarkdownPrepareFrame",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "ChatFeed.buildItems",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "chatFeedBuildItems",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "Workspace.toChromeState",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "workspaceToChromeState",
+            ),
+        )
+        add(
+            TraceSectionMetric(
+                sectionName = "Ws.reduceEvent",
+                mode = TraceSectionMetric.Mode.Sum,
+                label = "wsReduceEvent",
+            ),
+        )
+        if (includeFlushDeltas) {
+            add(
+                TraceSectionMetric(
+                    sectionName = "Ws.flushDeltas",
+                    mode = TraceSectionMetric.Mode.Sum,
+                    label = "wsFlushDeltas",
+                ),
+            )
+        }
+    }
+
+    private fun MacrobenchmarkScope.launchStreamingWorkspace(mode: String) {
         pressHome()
         val intent =
             Intent(BENCHMARK_ACTIVITY_ACTION).apply {
                 setPackage(TARGET_PACKAGE_NAME)
-                putExtra(EXTRA_BENCHMARK_MODE, MODE_STREAMING_REPLY)
+                putExtra(EXTRA_BENCHMARK_MODE, mode)
             }
         startActivityAndWait(intent)
         val listReady =

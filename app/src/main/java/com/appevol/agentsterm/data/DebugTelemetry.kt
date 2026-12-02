@@ -289,11 +289,12 @@ fun buildDebugSummaryMarkdown(request: DebugDumpUploadRequest): String {
         appendLine(
             "- **Logcat Included:** ${if (!request.logcat.isNullOrBlank()) "yes (`logcat.txt`)" else "no"}",
         )
-        if (!request.note.isNullOrBlank()) {
+        val note = request.note
+        if (!note.isNullOrBlank()) {
             appendLine()
             appendLine("## User Note")
             appendLine()
-            appendLine(request.note.trim())
+            appendLine(note.trim())
         }
     }
 }

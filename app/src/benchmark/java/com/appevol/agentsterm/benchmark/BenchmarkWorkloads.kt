@@ -9,6 +9,7 @@ import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 
@@ -67,6 +68,7 @@ internal data class PtyOutputPlan(
 internal object BenchmarkWorkloads {
     const val MODE_HEAVY_SCROLL = "heavy_scroll"
     const val MODE_STREAMING_REPLY = "streaming_reply"
+    const val MODE_STREAMING_HEAVY = "streaming_reply_heavy"
     const val MODE_PTY_TERMINAL = "pty_terminal"
 
     const val TAB_SCROLL_AUDIT_ID = "bench-tab-1"
@@ -75,6 +77,7 @@ internal object BenchmarkWorkloads {
     const val TAB_PTY_SHELL_ID = "bench-tab-pty"
 
     const val STREAMING_MESSAGE_ID = "bench-tab-1-stream-reply"
+    const val STREAMING_HEAVY_MESSAGE_ID = "bench-tab-1-stream-heavy-reply"
     const val STREAMING_DELTA_INTERVAL_MS = 60L
     const val PTY_CHUNK_INTERVAL_MS = 20L
     private const val PTY_BURST_COUNT = 60
@@ -318,6 +321,23 @@ internal object BenchmarkWorkloads {
                 ),
         )
     }
+
+    /**
+     * Builds a 9-tab workspace (active streaming tab [TAB_SCROLL_AUDIT_ID] with full seeded
+     * transcript + 7 idle completed chat tabs including [WORK_DONE_TOKEN] transcripts + 1 PTY shell
+     * tab) to stress idle-tab chrome scanning and `PtySessionManager.observeWorkspace`.
+     */
+    fun streamingHeavyWorkspace(): WorkspaceState =
+        HeavyStreamingWorkload.workspace(streamingWorkspace())
+
+    /**
+     * Builds a ~16–20 KB deterministic 60 ms-batched streaming reply across ~110–130 ticks with
+     * thinking chunks, pre-tool prose, an interleaved running -> done [ToolCallItem] phase,
+     * post-tool multi-segment text, a bullet/task list, a 12-row GFM table, and a 60-line fenced
+     * Kotlin code block.
+     */
+    fun streamingHeavyReplyPlan(): StreamingReplyPlan =
+        HeavyStreamingWorkload.replyPlan(scrollAuditTab())
 
     private fun streamingInitialMessage(): ChatMessage =
         ChatMessage(
@@ -734,4 +754,662 @@ internal object BenchmarkWorkloads {
             )
         }
     }
+}
+
+private object HeavyStreamingWorkload {
+    private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
+    private const val STREAM_TIMESTAMP_MS = BASE_TIMESTAMP_MS + 120_000L
+    private const val IDLE_TAB_ROUNDS = 5
+    private const val RUNNING_TOOL_THINKING_TICKS = 4
+    private const val RUNNING_TOOL_PROGRESS_TICKS = 4
+    private const val HEAVY_LIST_ITEMS = 19
+    private const val HEAVY_TABLE_ROWS = 12
+    private const val HEAVY_CODE_CHUNK_PAIRS = 30
+
+    private data class IdleTabSpec(
+        val id: String,
+        val title: String,
+        val agent: String,
+        val model: String,
+        val cwd: String,
+        val topic: String,
+        val includeWorkDoneToken: Boolean,
+    )
+
+    private val extraIdleTabSpecs =
+        listOf(
+            IdleTabSpec(
+                id = "bench-tab-4",
+                title = "Markdown",
+                agent = "agy",
+                model = "gemini-4-neon-high",
+                cwd = "/workspace/agents-term/core-markdown",
+                topic = "incremental parser cache and inline code chip path reuse",
+                includeWorkDoneToken = true,
+            ),
+            IdleTabSpec(
+                id = "bench-tab-5",
+                title = "Benchmarks",
+                agent = "claude",
+                model = "opus",
+                cwd = "/workspace/agents-term/macrobenchmark",
+                topic = "Perfetto frame-timing slices and Recomposer recomposition metrics",
+                includeWorkDoneToken = false,
+            ),
+            IdleTabSpec(
+                id = "bench-tab-6",
+                title = "Auth",
+                agent = "codex",
+                model = "gpt-6.2-sol",
+                cwd = "/workspace/agents-term/app",
+                topic = "WebSocket reconnect backoff, token headers, and SSH bootstrap flow",
+                includeWorkDoneToken = true,
+            ),
+            IdleTabSpec(
+                id = "bench-tab-7",
+                title = "Terminal",
+                agent = "agy",
+                model = "gemini-4-neon-high",
+                cwd = "/workspace/agents-term/app/src/main/java/com/appevol/agentsterm/terminal",
+                topic = "Ghostty VT dirty-row invalidation and PtySessionManager lifecycle",
+                includeWorkDoneToken = false,
+            ),
+            IdleTabSpec(
+                id = "bench-tab-8",
+                title = "Release",
+                agent = "claude",
+                model = "opus",
+                cwd = "/workspace/agents-term/infra",
+                topic = "APK and daemon release tag pinning, baseline profiles, and CI gates",
+                includeWorkDoneToken = true,
+            ),
+        )
+
+    fun workspace(base: WorkspaceState): WorkspaceState {
+        val chatTabs = base.tabs.filterNot { it.id == BenchmarkWorkloads.TAB_PTY_SHELL_ID }
+        val ptyTab = base.tabs.first { it.id == BenchmarkWorkloads.TAB_PTY_SHELL_ID }
+        val extraTabs = extraIdleTabSpecs.mapIndexed { idx, spec ->
+            TabRecord(
+                id = spec.id,
+                title = spec.title,
+                agent = spec.agent,
+                cwd = spec.cwd,
+                model = spec.model,
+                status = "idle",
+                createdAt = BASE_TIMESTAMP_MS + (idx + 4) * 1_000L,
+                updatedAt = BASE_TIMESTAMP_MS + 40_000L - idx * 2_000L,
+            )
+        }
+        val messagesByTab = base.messagesByTab.toMutableMap()
+        messagesByTab[BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID]?.let { daemonMessages ->
+            messagesByTab[BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID] =
+                appendWorkDoneToLastAssistant(daemonMessages)
+        }
+        extraIdleTabSpecs.forEachIndexed { idx, spec ->
+            messagesByTab[spec.id] = buildIdleChatTranscript(spec, seed = idx + 30)
+        }
+        return base.copy(
+            tabs = chatTabs + extraTabs + ptyTab,
+            messagesByTab = messagesByTab,
+        )
+    }
+
+    fun replyPlan(baseTab: TabRecord): StreamingReplyPlan {
+        val initialThinking = buildInitialThinkingChunks()
+        val preToolChunks = buildPreToolTextChunks()
+        val toolPhase = buildToolPhase()
+        val postToolChunks = buildPostToolTextChunks()
+        val deltaEvents =
+            buildHeavyStreamEvents(
+                initialThinking = initialThinking,
+                preToolChunks = preToolChunks,
+                toolPhaseEvents = toolPhase.events,
+                postToolChunks = postToolChunks,
+            )
+        val durationMs = deltaEvents.size * BenchmarkWorkloads.STREAMING_DELTA_INTERVAL_MS
+        val initialMessage = heavyInitialMessage()
+        val completedMessage =
+            buildCompletedMessage(
+                initialMessage = initialMessage,
+                preToolText = preToolChunks.joinToString(""),
+                postToolText = postToolChunks.joinToString(""),
+                thinking = (initialThinking + toolPhase.thinkingChunks).joinToString(""),
+                toolCalls = toolPhase.completedToolCalls,
+                durationMs = durationMs,
+            )
+        return StreamingReplyPlan(
+            tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
+            messageId = BenchmarkWorkloads.STREAMING_HEAVY_MESSAGE_ID,
+            deltaIntervalMs = BenchmarkWorkloads.STREAMING_DELTA_INTERVAL_MS,
+            tabWorkingEvent =
+                tabStatusEvent(
+                    baseTab = baseTab,
+                    status = "working",
+                    detail = "Streaming heavy workspace audit…",
+                    atMs = STREAM_TIMESTAMP_MS,
+                ),
+            messageCreatedEvent =
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
+                    message = initialMessage,
+                ),
+            deltaEvents = deltaEvents,
+            messageUpdatedEvent =
+                WsServerEnvelope(
+                    type = "message_updated",
+                    tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
+                    message = completedMessage,
+                ),
+            tabIdleEvent =
+                tabStatusEvent(
+                    baseTab = baseTab,
+                    status = "idle",
+                    detail = null,
+                    atMs = STREAM_TIMESTAMP_MS + durationMs,
+                ),
+        )
+    }
+
+    private fun buildCompletedMessage(
+        initialMessage: ChatMessage,
+        preToolText: String,
+        postToolText: String,
+        thinking: String,
+        toolCalls: List<ToolCallItem>,
+        durationMs: Long,
+    ): ChatMessage =
+        initialMessage.copy(
+            text = preToolText + postToolText,
+            thinking = thinking,
+            toolCalls = toolCalls,
+            segments =
+                buildList {
+                    add(MessageSegment(type = "text", text = preToolText))
+                    toolCalls.forEach { add(MessageSegment(type = "tool", toolCallId = it.id)) }
+                    add(MessageSegment(type = "text", text = postToolText))
+                },
+            status = "complete",
+            usage =
+                UsageStats(
+                    inputTokens = 28_640L,
+                    outputTokens = 4_120L,
+                    durationMs = durationMs,
+                ),
+            updatedAt = STREAM_TIMESTAMP_MS + durationMs,
+        )
+
+    private fun tabStatusEvent(
+        baseTab: TabRecord,
+        status: String,
+        detail: String?,
+        atMs: Long,
+    ): WsServerEnvelope =
+        WsServerEnvelope(
+            type = "tab_updated",
+            tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
+        )
+
+    private fun appendWorkDoneToLastAssistant(messages: List<ChatMessage>): List<ChatMessage> {
+        val lastIdx = messages.indexOfLast { it.role == "assistant" }
+        if (lastIdx < 0) return messages
+        val last = messages[lastIdx]
+        val suffix = "\n\nAll audit checks verified and archived.\n\n$WORK_DONE_TOKEN"
+        val updatedSegments =
+            if (last.segments.lastOrNull()?.type == "text") {
+                val tail = last.segments.last()
+                last.segments.dropLast(1) + tail.copy(text = tail.text.orEmpty() + suffix)
+            } else {
+                last.segments + MessageSegment(type = "text", text = suffix.trimStart())
+            }
+        val updated = last.copy(text = last.text + suffix, segments = updatedSegments)
+        return messages.mapIndexed { idx, msg -> if (idx == lastIdx) updated else msg }
+    }
+
+    private fun buildIdleChatTranscript(spec: IdleTabSpec, seed: Int): List<ChatMessage> =
+        buildList {
+            var turn = 0
+            fun nextTs(): Long = BASE_TIMESTAMP_MS + (++turn * 4_500L)
+
+            for (round in 1..IDLE_TAB_ROUNDS) {
+                add(
+                    ChatMessage(
+                        id = "${spec.id}-u-$round",
+                        tabId = spec.id,
+                        role = "user",
+                        text =
+                            "Pass #$round on ${spec.title}: verify ${spec.topic} across " +
+                                "`${spec.cwd}` and capture regressions in `StreamingPerfTest.kt`.",
+                        createdAt = nextTs(),
+                        updatedAt = nextTs(),
+                    ),
+                )
+                val isFinalRound = round == IDLE_TAB_ROUNDS
+                add(
+                    buildIdleAssistantMessage(
+                        spec = spec,
+                        round = round,
+                        seed = seed,
+                        timestampMs = nextTs(),
+                        appendWorkDone = isFinalRound && spec.includeWorkDoneToken,
+                    ),
+                )
+            }
+        }
+
+    private fun buildIdleAssistantMessage(
+        spec: IdleTabSpec,
+        round: Int,
+        seed: Int,
+        timestampMs: Long,
+        appendWorkDone: Boolean,
+    ): ChatMessage {
+        val tc =
+            ToolCallItem(
+                id = "${spec.id}-m$round-tc-1",
+                name = if (round % 2 == 0) "run_command" else "read_file",
+                inputSummary = "${spec.cwd}/Pass$round.kt",
+                inputJson = """{"Path":"${spec.cwd}/Pass$round.kt","StartLine":1,"EndLine":180}""",
+                output = "Verified pass $round for ${spec.title} with zero frame drops.",
+                status = "done",
+                durationMs = 64L + round * 19L,
+            )
+        val intro =
+            "### ${spec.title} Verification #$round\n\n" +
+                "Reviewed `${spec.cwd}/Pass$round.kt` focusing on ${spec.topic}. " +
+                "Checked `WorkspaceChromeState`, `ChatFeed.buildItems`, and `InlineTextCache`."
+        val body = buildString {
+            for (item in 1..6) {
+                appendLine(
+                    "- [x] Item $seed.$round.$item: validated `Stage${round}_$item` and " +
+                        "confirmed zero spurious recompositions for `${spec.id}`",
+                )
+            }
+            appendLine()
+            appendLine("```kotlin")
+            for (line in 1..10) {
+                appendLine(
+                    "private fun verify${spec.title}Step${round}_$line(count: Int): Int = count + $line",
+                )
+            }
+            appendLine("```")
+            if (appendWorkDone) {
+                appendLine()
+                appendLine("Verification suite complete for `${spec.title}`.")
+                appendLine()
+                append(WORK_DONE_TOKEN)
+            }
+        }
+        return ChatMessage(
+            id = "${spec.id}-a-$round",
+            tabId = spec.id,
+            role = "assistant",
+            text = "$intro\n\n$body",
+            toolCalls = listOf(tc),
+            segments =
+                listOf(
+                    MessageSegment(type = "text", text = intro),
+                    MessageSegment(type = "tool", toolCallId = tc.id),
+                    MessageSegment(type = "text", text = body),
+                ),
+            model = spec.model,
+            usage =
+                UsageStats(
+                    inputTokens = 10_200L + round * 420L,
+                    outputTokens = 1_450L + round * 110L,
+                    durationMs = 2_240L + round * 160L,
+                ),
+            createdAt = timestampMs,
+            updatedAt = timestampMs,
+        )
+    }
+
+    private data class ToolPhaseScript(
+        val events: List<WsServerEnvelope>,
+        val thinkingChunks: List<String>,
+        val completedToolCalls: List<ToolCallItem>,
+    )
+
+    private fun heavyInitialMessage(): ChatMessage =
+        ChatMessage(
+            id = BenchmarkWorkloads.STREAMING_HEAVY_MESSAGE_ID,
+            tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
+            role = "assistant",
+            text = "",
+            status = "streaming",
+            model = "gemini-4-neon-high",
+            createdAt = STREAM_TIMESTAMP_MS,
+            updatedAt = STREAM_TIMESTAMP_MS,
+        )
+
+    private fun buildInitialThinkingChunks(): List<String> =
+        listOf(
+            "Inspecting 9-tab workspace chrome isolation across 7 idle completed chat tabs and 1 PTY shell tab. ",
+            "Checking `WorkspaceState.toChromeState`, `WORK_DONE_TOKEN` scanning, and `PtySessionManager.observeWorkspace`. ",
+            "Tracing 60 ms `PendingDeltaBuffer` flushes into `ChatFeed.buildItems` and `Recomposer:recompose`. ",
+            "Preparing interleaved running-to-done tool call run followed by multi-segment markdown streaming.",
+        )
+
+    private fun buildPreToolTextChunks(): List<String> =
+        listOf(
+            "## Heavy Multi-Tab Streaming Performance Audit\n\n",
+            "Evaluating sustained 60 ms streaming throughput inside a **9-tab workspace** containing " +
+                "the active `Scroll Audit` transcript, seven idle completed chat tabs (four carrying " +
+                "completion markers), and an active Ghostty PTY shell session. ",
+            "Every unisolated emission on `AgentsTermRepository.state` forces `Workspace.toChromeState`, " +
+                "`PtySessionManager.observeWorkspace`, and `DaemonUpdateController` to wake on the main thread " +
+                "during live reply delivery.\n\n",
+            "Before collecting tool diagnostics, we capture baseline recomposition counts via " +
+                "`Recomposer:recompose` and `Compose:recompose` alongside `ChatFeed.buildItems`, " +
+                "`ChatMarkdownCache.prepareFrame`, `StreamingMarkdown.update`, and `Ws.flushDeltas`. ",
+            "See the [Jetpack Macrobenchmark guide](https://developer.android.com/topic/performance/benchmarking/macrobenchmark-overview) " +
+                "and [Compose tracing reference](https://developer.android.com/develop/ui/compose/tooling/tracing) " +
+                "for interpreting trace section sums across iterations.\n\n",
+            "In addition to chrome churn, pure-text and tool-interleaved messages allocate fresh " +
+                "`String` and `List<MessageSegment>` copies on every `message_delta` flush unless " +
+                "`PendingDeltaBuffer` shares immutable text references and updates the trailing segment " +
+                "in a single pre-sized buffer. ",
+            "Meanwhile, `ChatScreen` must keep `LazyColumn` scroll anchoring pinned via " +
+                "`ChatAutoScrollState` without invalidating historical message cards or recalculating " +
+                "frozen markdown blocks.\n\n",
+            "To mirror production agent turns, we first run a multi-step tool inspection phase while " +
+                "`SandclockIndicator` animates in the active `ToolRun` header, then transition both tool " +
+                "calls to `done` and stream a large multi-segment report below the completed tool run. ",
+            "That exercises `appendTextDeltaToSegments` across non-text segment boundaries as well as " +
+                "`ToolRun` feed item reuse during subsequent post-tool deltas.\n\n",
+            "Starting live file and benchmark profiler checks across `AgentsTermRepository.kt`, " +
+                "`PendingDeltaBuffer.kt`, `ChatScreen.kt`, and `AsyncMarkdownParser.kt` now. ",
+            "Each tool update will stream status transitions cleanly before we emit the checklist, " +
+                "12-row frame budget table, and 60-line virtualized Kotlin patch.\n\n",
+            "Running workspace chrome and recomposition probes…\n\n",
+        )
+
+    private data class HeavyToolFixtures(
+        val tc1Running: ToolCallItem,
+        val tc1Done: ToolCallItem,
+        val tc2Running: ToolCallItem,
+        val tc2Done: ToolCallItem,
+    )
+
+    private fun buildToolFixtures(messageId: String): HeavyToolFixtures {
+        val tc1Running =
+            ToolCallItem(
+                id = "$messageId-tc-1",
+                name = "read_file",
+                inputSummary = "app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt",
+                inputJson =
+                    """{"Path":"app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt","StartLine":1,"EndLine":260}""",
+                status = "running",
+            )
+        val tc1Done =
+            tc1Running.copy(
+                output =
+                    "Read 260 lines from ChatScreen.kt: verified LazyColumn keys, " +
+                        "ChatAutoScrollState pin behavior, and ToolRun feed reuse.",
+                status = "done",
+                durationMs = 310L,
+            )
+        val tc2Running =
+            ToolCallItem(
+                id = "$messageId-tc-2",
+                name = "run_command",
+                inputSummary = "gradle :app:testDebugUnitTest --tests '*StreamingPerfTest*'",
+                inputJson =
+                    """{"CommandLine":"gradle :app:testDebugUnitTest --tests '*StreamingPerfTest*'"}""",
+                output = "Executing StreamingPerfTest across 9-tab workspace fixture…",
+                status = "running",
+            )
+        val tc2Done =
+            tc2Running.copy(
+                output =
+                    "StreamingPerfTest PASSED (0 chrome emissions across 120 deltas; " +
+                        "multi-segment append verified; SandclockIndicator stayed active for 11 ticks).",
+                status = "done",
+                durationMs = 420L,
+            )
+        return HeavyToolFixtures(tc1Running, tc1Done, tc2Running, tc2Done)
+    }
+
+    private fun buildToolPhase(): ToolPhaseScript {
+        val tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID
+        val messageId = BenchmarkWorkloads.STREAMING_HEAVY_MESSAGE_ID
+        val fixtures = buildToolFixtures(messageId)
+        val runningThinking =
+            List(RUNNING_TOOL_THINKING_TICKS) { idx ->
+                " Inspecting tool trace slice #${idx + 1}: verifying `SandclockIndicator` frame " +
+                    "pacing and zero `Workspace.toChromeState` recomputations while tools run."
+            }
+        val events = buildList {
+            // Tick 1: start tc1 ("running")
+            add(toolUpdateEnvelope(tabId, messageId, fixtures.tc1Running))
+            // Ticks 2..5: thinking deltas while tc1 remains "running"
+            runningThinking.forEach { chunk ->
+                add(
+                    WsServerEnvelope(
+                        type = "message_delta",
+                        tabId = tabId,
+                        messageId = messageId,
+                        thinkingDelta = chunk,
+                    ),
+                )
+            }
+            // Tick 6: start tc2 ("running") before tc1 finishes so ToolRun stays continuously
+            // active
+            add(toolUpdateEnvelope(tabId, messageId, fixtures.tc2Running))
+            // Tick 7: finish tc1 ("done") while tc2 continues running
+            add(toolUpdateEnvelope(tabId, messageId, fixtures.tc1Done))
+            // Ticks 8..11: progressive stdout updates while tc2 stays "running"
+            repeat(RUNNING_TOOL_PROGRESS_TICKS) { step ->
+                add(
+                    toolUpdateEnvelope(
+                        tabId,
+                        messageId,
+                        fixtures.tc2Running.copy(
+                            output =
+                                "StreamingPerfTest stage ${step + 1}/$RUNNING_TOOL_PROGRESS_TICKS: " +
+                                    "chromeEmissions=0, activeDeltas=${(step + 1) * 30}, " +
+                                    "recomposeSlices=${step + 2}",
+                        ),
+                    ),
+                )
+            }
+            // Tick 12: finish tc2 ("done") -> ToolRun transitions cleanly from running to completed
+            add(toolUpdateEnvelope(tabId, messageId, fixtures.tc2Done))
+        }
+        return ToolPhaseScript(
+            events = events,
+            thinkingChunks = runningThinking,
+            completedToolCalls = listOf(fixtures.tc1Done, fixtures.tc2Done),
+        )
+    }
+
+    private fun toolUpdateEnvelope(
+        tabId: String,
+        messageId: String,
+        toolCall: ToolCallItem,
+    ): WsServerEnvelope =
+        WsServerEnvelope(
+            type = "tool_update",
+            tabId = tabId,
+            messageId = messageId,
+            toolCall = toolCall,
+        )
+
+    private fun buildHeavyStreamEvents(
+        initialThinking: List<String>,
+        preToolChunks: List<String>,
+        toolPhaseEvents: List<WsServerEnvelope>,
+        postToolChunks: List<String>,
+    ): List<WsServerEnvelope> = buildList {
+        val tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID
+        val messageId = BenchmarkWorkloads.STREAMING_HEAVY_MESSAGE_ID
+        initialThinking.forEach { chunk ->
+            add(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = tabId,
+                    messageId = messageId,
+                    thinkingDelta = chunk,
+                ),
+            )
+        }
+        preToolChunks.forEach { chunk ->
+            add(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = tabId,
+                    messageId = messageId,
+                    textDelta = chunk,
+                ),
+            )
+        }
+        addAll(toolPhaseEvents)
+        postToolChunks.forEach { chunk ->
+            add(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = tabId,
+                    messageId = messageId,
+                    textDelta = chunk,
+                ),
+            )
+        }
+    }
+
+    private fun buildPostToolTextChunks(): List<String> = buildList {
+        addAll(buildPostToolProseChunks())
+        addAll(buildPostToolListChunks())
+        addAll(buildPostToolTableChunks())
+        addAll(buildPostToolCodeBlockChunks())
+        addAll(buildPostToolSummaryChunks())
+    }
+
+    private fun buildPostToolProseChunks(): List<String> =
+        listOf(
+            "### Post-Tool Recomposition & State Isolation Findings\n\n",
+            "Both tool checks finished cleanly and transitioned the interleaved `ToolRun` from " +
+                "`running` to `done` while preserving the pre-tool `MessageSegment` prefix. ",
+            "Every text delta emitted from this point forward exercises the multi-segment branch of " +
+                "`appendTextDeltaToSegments`, updating only the trailing text segment without copying " +
+                "earlier tool call entries or invalidating the completed `ToolRun` feed item.\n\n",
+            "Across the 9-tab workspace, isolating `_chromeState` inside `AgentsTermRepository` " +
+                "prevents `Workspace.toChromeState` from scanning the seven idle completed chat tabs " +
+                "for `WORK_DONE_TOKEN` during active streaming ticks. ",
+            "Because `PtySessionManager.observeWorkspace` and `DaemonUpdateController` collect " +
+                "`repo.chromeState` instead of raw `repo.state`, neither collector wakes on 60 ms " +
+                "message delta flushes.\n\n",
+            "On the rendering side, `ChatMarkdownCache.prepareFrame` pairs with " +
+                "`StreamingMarkdownState` so completed paragraphs, lists, tables, and 20-line " +
+                "`VirtualizedCodeBlock` chunks freeze into stable `ChatFeedItem` keys. ",
+            "Only the live tail item recomposes as new chunks land, keeping `Recomposer:recompose` " +
+                "and `Compose:recompose` bounded even as the total reply crosses 18 KB.\n\n",
+            "We also verified that `ChatAutoScrollState` maintains bottom-pin tracking without " +
+                "triggering redundant scroll animations or full-viewport `LazyColumn` relayouts when " +
+                "individual streaming lines wrap inside the active tail block. ",
+            "Refer to [Android Compose performance best practices](https://developer.android.com/develop/ui/compose/performance) " +
+                "and [Lazy layouts guidance](https://developer.android.com/develop/ui/compose/lists) " +
+                "for stability and key design details.\n\n",
+            "Finally, `MessagePresentation.buildAssistantDisplayBlocks` defers `cleanAssistantText` " +
+                "until fallback paths actually need it and guards `stripLeadingTaskSummaryTag` with an " +
+                "O(1) leading-`<` check. ",
+            "Combined with `PendingDeltaBuffer` single-allocation `StringBuilder` merges, this cuts " +
+                "per-flush heap churn dramatically across long multi-segment replies.\n\n",
+            "Below is the full verification checklist, 12-stage timing breakdown, and 60-line Kotlin " +
+                "streaming reducer reference.\n\n",
+        )
+
+    private fun buildPostToolListChunks(): List<String> = buildList {
+        add("### Heavy Workspace Streaming Verification Checklist\n\n")
+        for (item in 1..HEAVY_LIST_ITEMS) {
+            val check = if (item % 5 == 0) "[ ]" else "[x]"
+            val stage = "Stage${item.toString().padStart(2, '0')}"
+            add(
+                "- $check Check #$item (`$stage`): verify `ChatFeed.buildItems`, " +
+                    "`ChatMarkdownCache.prepareFrame`, and `InlineTextCache` keep frozen " +
+                    "prefix stability on tick `$item`\n",
+            )
+        }
+        add("\n")
+    }
+
+    private fun buildPostToolTableChunks(): List<String> = buildList {
+        add("### 12-Stage Streaming Frame Budget Breakdown\n\n")
+        add(
+            "| Stage | Trace Section | Module Path | P50 Budget | P95 Budget | Target |\n" +
+                "| :--- | :--- | :--- | ---: | ---: | :---: |\n",
+        )
+        val rows =
+            listOf(
+                Triple("01", "Ws.flushDeltas", "core-data/PendingDeltaBuffer.kt"),
+                Triple("02", "Ws.reduceEvent", "core-data/WorkspaceState.kt"),
+                Triple("03", "Workspace.toChromeState", "data/AgentsTermRepository.kt"),
+                Triple("04", "ChatFeed.buildItems", "ui/chat/ChatScreen.kt"),
+                Triple(
+                    "05",
+                    "ChatMarkdownCache.prepareFrame",
+                    "ui/markdown/AsyncMarkdownParser.kt",
+                ),
+                Triple("06", "StreamingMarkdown.update", "ui/markdown/StreamingMarkdown.kt"),
+                Triple("07", "MarkdownParser.parseDocument", "core-markdown/MarkdownParser.kt"),
+                Triple("08", "MarkdownInline.build", "ui/markdown/MarkdownInline.kt"),
+                Triple("09", "Markdown.inlineCodeChips", "ui/markdown/CodeChip.kt"),
+                Triple("10", "MarkdownTable.measure", "ui/markdown/MarkdownTable.kt"),
+                Triple("11", "Recomposer:recompose", "androidx/compose/runtime/Recomposer.kt"),
+                Triple("12", "Compose:recompose", "androidx/compose/runtime/Composer.kt"),
+            )
+        rows.take(HEAVY_TABLE_ROWS).forEachIndexed { idx, (id, trace, path) ->
+            val p50 = (idx % 4) + 1
+            val p95 = p50 + (idx % 3) + 2
+            add(
+                "| Phase $id | `$trace` | `$path` | $p50.${(idx + 3) % 9} ms | " +
+                    "$p95.${(idx + 5) % 9} ms | `pass` |\n",
+            )
+        }
+        add("\n")
+    }
+
+    private fun buildPostToolCodeBlockChunks(): List<String> = buildList {
+        add(
+            "### Virtualized 60-Line Kotlin Streaming Snapshot\n\n" +
+                "The following 60-line Kotlin block crosses three `CODE_BLOCK_CHUNK_LINES` (20-line) " +
+                "virtualization boundaries so `splitCodeBlockIntoChunks` freezes completed chunks into " +
+                "stable `ChatFeedItem` rows while only the tail chunk updates:\n\n",
+        )
+        add("```kotlin\n")
+        for (pair in 1..HEAVY_CODE_CHUNK_PAIRS) {
+            val lineA = (pair - 1) * 2 + 1
+            val lineB = lineA + 1
+            add(
+                "internal fun evaluateSlice$lineA(tabs: Int, deltaBytes: Int, frozen: Int): Int = " +
+                    "(tabs * 7 + deltaBytes + frozen * $pair).coerceAtLeast(0)\n" +
+                    "internal fun recordSlice$lineB(id: Int, recomposeUs: Long, chrome: Int): String = " +
+                    "\"slice=\$id us=\$recomposeUs chrome=\$chrome\"\n",
+            )
+        }
+        add("```\n\n")
+    }
+
+    private fun buildPostToolSummaryChunks(): List<String> =
+        listOf(
+            "### Heavy Workspace Streaming Summary\n\n",
+            "Across the full 60 ms deterministic replay, the heavy workspace scenario validated " +
+                "thinking updates, dense inline code paragraphs, an 11-tick running-to-done " +
+                "`ToolCallItem` run with live `SandclockIndicator` rendering, ",
+            "multi-segment post-tool text appending, a 19-item checklist, a 12-row GFM metrics " +
+                "table, and a 60-line virtualized Kotlin code block inside a 9-tab workspace.\n\n",
+            "With `Recomposer:recompose`, `Compose:recompose`, `Workspace.toChromeState`, " +
+                "`ChatFeed.buildItems`, `ChatMarkdownCache.prepareFrame`, and `Ws.flushDeltas` " +
+                "captured together in Perfetto traces, ",
+            "regressions in state derivation, string allocation, feed reuse, or recomposition " +
+                "scope isolation surface immediately on the macrobenchmark dashboard.\n\n",
+            "Confirming final token usage metadata (`inputTokens = 28640`, `outputTokens = 4120`) " +
+                "and reconciling multi-segment message state prior to `message_updated` (`complete`). ",
+            "All seven idle background chat tabs and the seeded Ghostty PTY shell tab remain " +
+                "untouched while the active streaming tab transitions cleanly back to `idle`.\n\n",
+            "Benchmark trace artifacts are ready for P50/P90/P95/P99 frame-timing and sum-duration " +
+                "comparison against the baseline `streamingReply` curve. ",
+            "See [Android Perfetto tracing](https://ui.perfetto.dev) to inspect individual frame " +
+                "slices and recomposition counts end-to-end. ",
+            "Heavy workspace streaming frame audit complete.",
+        )
 }

@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.ui.MainViewModel
+import com.appevol.agentsterm.ui.applyOfflineBenchmarkDeltaBuffered
 import com.appevol.agentsterm.ui.applyOfflineBenchmarkEvent
 import com.appevol.agentsterm.ui.injectOfflinePtyBenchmarkOutput
 import com.appevol.agentsterm.ui.loadOfflineBenchmarkState
@@ -52,6 +53,17 @@ class BenchmarkHarnessGuardTest {
             eventThrew = true
         }
         assertTrue("applyOfflineBenchmarkEvent must reject non-benchmark builds", eventThrew)
+
+        var bufferedDeltaThrew = false
+        try {
+            viewModel.applyOfflineBenchmarkDeltaBuffered(WsServerEnvelope(type = "message_delta"))
+        } catch (_: IllegalStateException) {
+            bufferedDeltaThrew = true
+        }
+        assertTrue(
+            "applyOfflineBenchmarkDeltaBuffered must reject non-benchmark builds",
+            bufferedDeltaThrew,
+        )
 
         var seedPtyThrew = false
         try {
