@@ -83,6 +83,8 @@ import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.MessageSkillsRow
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.HtmlArtifactCard
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
@@ -399,46 +401,47 @@ internal fun buildChatFeedItems(
     tabArtifacts: List<HtmlArtifact>,
     throughput: Map<String, String>,
     markdownCache: ChatMarkdownCache,
-): List<ChatFeedItem> {
-    if (messages.isEmpty() && tabArtifacts.isEmpty()) return emptyList()
-    markdownCache.prepareFrame(messages)
-    val items = ArrayList<ChatFeedItem>(messages.size * 4 + tabArtifacts.size)
-    val emittedArtifactIds = HashSet<String>()
-    messages.forEachIndexed { msgIndex, msg ->
-        val addMessageGap = msgIndex > 0
-        if (msg.role == "user") {
-            items.add(
-                ChatFeedItem.UserMessage(
-                    key = "${msg.id}:user",
-                    addMessageGap = addMessageGap,
+): List<ChatFeedItem> =
+    appTrace(AppTrace.CHAT_FEED_BUILD_ITEMS) {
+        if (messages.isEmpty() && tabArtifacts.isEmpty()) return@appTrace emptyList()
+        markdownCache.prepareFrame(messages)
+        val items = ArrayList<ChatFeedItem>(messages.size * 4 + tabArtifacts.size)
+        val emittedArtifactIds = HashSet<String>()
+        messages.forEachIndexed { msgIndex, msg ->
+            val addMessageGap = msgIndex > 0
+            if (msg.role == "user") {
+                items.add(
+                    ChatFeedItem.UserMessage(
+                        key = "${msg.id}:user",
+                        addMessageGap = addMessageGap,
+                        message = msg,
+                    ),
+                )
+            } else {
+                msg.artifacts.forEach { emittedArtifactIds.add(it.id) }
+                items.appendAssistantFeedItems(
+                    tab = tab,
                     message = msg,
-                ),
-            )
-        } else {
-            msg.artifacts.forEach { emittedArtifactIds.add(it.id) }
-            items.appendAssistantFeedItems(
-                tab = tab,
-                message = msg,
-                addMessageGap = addMessageGap,
-                isLatestMessage = msgIndex == messages.lastIndex,
-                throughput = throughput,
-                markdownCache = markdownCache,
-            )
+                    addMessageGap = addMessageGap,
+                    isLatestMessage = msgIndex == messages.lastIndex,
+                    throughput = throughput,
+                    markdownCache = markdownCache,
+                )
+            }
         }
-    }
-    for (artifact in tabArtifacts) {
-        if (emittedArtifactIds.add(artifact.id)) {
-            items.add(
-                ChatFeedItem.ArtifactCard(
-                    key = "tab_artifact:${artifact.id}",
-                    artifact = artifact,
-                    addMessageGap = items.isNotEmpty(),
-                ),
-            )
+        for (artifact in tabArtifacts) {
+            if (emittedArtifactIds.add(artifact.id)) {
+                items.add(
+                    ChatFeedItem.ArtifactCard(
+                        key = "tab_artifact:${artifact.id}",
+                        artifact = artifact,
+                        addMessageGap = items.isNotEmpty(),
+                    ),
+                )
+            }
         }
+        items
     }
-    return items
-}
 
 private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     tab: TabRecord,

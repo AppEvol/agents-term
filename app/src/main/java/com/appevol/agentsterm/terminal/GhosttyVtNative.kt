@@ -1,5 +1,7 @@
 package com.appevol.agentsterm.terminal
 
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -528,71 +530,72 @@ class GhosttyTerminalEngine(
             decodeFrameLocked(raw)
         }
 
-    private fun decodeFrameLocked(raw: ByteArray): TerminalFrame {
-        val buf = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
-        val cols = buf.short.toInt() and 0xFFFF
-        val rows = buf.short.toInt() and 0xFFFF
-        val dirty = buf.get().toInt() and 0xFF
-        val defaultFg = buf.int
-        val defaultBg = buf.int
-        val cursorColor = buf.int
-        val cursorFlags = buf.get().toInt() and 0xFF
-        val cursorStyle = buf.get().toInt() and 0xFF
-        val cursorX = buf.short.toInt() and 0xFFFF
-        val cursorY = buf.short.toInt() and 0xFFFF
-        val scrollTotal = buf.int
-        val scrollOffset = buf.int
-        val scrollLen = buf.int
+    private fun decodeFrameLocked(raw: ByteArray): TerminalFrame =
+        appTrace(AppTrace.TERMINAL_DECODE_FRAME) {
+            val buf = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
+            val cols = buf.short.toInt() and 0xFFFF
+            val rows = buf.short.toInt() and 0xFFFF
+            val dirty = buf.get().toInt() and 0xFF
+            val defaultFg = buf.int
+            val defaultBg = buf.int
+            val cursorColor = buf.int
+            val cursorFlags = buf.get().toInt() and 0xFF
+            val cursorStyle = buf.get().toInt() and 0xFF
+            val cursorX = buf.short.toInt() and 0xFFFF
+            val cursorY = buf.short.toInt() and 0xFFFF
+            val scrollTotal = buf.int
+            val scrollOffset = buf.int
+            val scrollLen = buf.int
 
-        val selection = decodeSelection(buf, rows)
+            val selection = decodeSelection(buf, rows)
 
-        val dirtyRowCount = buf.short.toInt() and 0xFFFF
+            val dirtyRowCount = buf.short.toInt() and 0xFFFF
 
-        val titleChanged = (cursorFlags and (1 shl 7)) != 0
-        if (titleChanged) {
-            cachedTitle = GhosttyVtNative.nativeGetTitleUtf8(handle)?.decodeToString()
-        }
-
-        if (cachedRows != rows || cachedCols != cols || dirty == DIRTY_FULL) {
-            val nextGrid =
-                Array(rows) { i ->
-                    if (dirty != DIRTY_FULL && i < cachedGrid.size) cachedGrid[i]
-                    else TerminalRow.EMPTY
-                }
-            cachedGrid = nextGrid
-            cachedCols = cols
-            cachedRows = rows
-        }
-
-        for (i in 0 until dirtyRowCount) {
-            val rowY = buf.short.toInt() and 0xFFFF
-            val rowFlags = buf.get().toInt() and 0xFF
-            val cellCount = buf.short.toInt() and 0xFFFF
-            val row = decodeRow(buf, cellCount, rowFlags)
-            if (rowY in cachedGrid.indices) {
-                cachedGrid[rowY] = row
+            val titleChanged = (cursorFlags and (1 shl 7)) != 0
+            if (titleChanged) {
+                cachedTitle = GhosttyVtNative.nativeGetTitleUtf8(handle)?.decodeToString()
             }
-        }
 
-        val cursor = decodeCursor(cursorFlags, cursorStyle, cursorX, cursorY)
-        frameRevision++
-        return TerminalFrame(
-            cols = cols,
-            rows = rows,
-            defaultFgArgb = defaultFg,
-            defaultBgArgb = defaultBg,
-            cursorArgb = if (cursorColor != 0) cursorColor else defaultFg,
-            cursor = cursor,
-            isAlternateScreen = (cursorFlags and (1 shl 5)) != 0,
-            bellRung = (cursorFlags and (1 shl 6)) != 0,
-            title = cachedTitle,
-            scrollbar =
-                TerminalScrollbar(total = scrollTotal, offset = scrollOffset, len = scrollLen),
-            grid = cachedGrid.toList(),
-            revision = frameRevision,
-            selection = selection,
-        )
-    }
+            if (cachedRows != rows || cachedCols != cols || dirty == DIRTY_FULL) {
+                val nextGrid =
+                    Array(rows) { i ->
+                        if (dirty != DIRTY_FULL && i < cachedGrid.size) cachedGrid[i]
+                        else TerminalRow.EMPTY
+                    }
+                cachedGrid = nextGrid
+                cachedCols = cols
+                cachedRows = rows
+            }
+
+            for (i in 0 until dirtyRowCount) {
+                val rowY = buf.short.toInt() and 0xFFFF
+                val rowFlags = buf.get().toInt() and 0xFF
+                val cellCount = buf.short.toInt() and 0xFFFF
+                val row = decodeRow(buf, cellCount, rowFlags)
+                if (rowY in cachedGrid.indices) {
+                    cachedGrid[rowY] = row
+                }
+            }
+
+            val cursor = decodeCursor(cursorFlags, cursorStyle, cursorX, cursorY)
+            frameRevision++
+            TerminalFrame(
+                cols = cols,
+                rows = rows,
+                defaultFgArgb = defaultFg,
+                defaultBgArgb = defaultBg,
+                cursorArgb = if (cursorColor != 0) cursorColor else defaultFg,
+                cursor = cursor,
+                isAlternateScreen = (cursorFlags and (1 shl 5)) != 0,
+                bellRung = (cursorFlags and (1 shl 6)) != 0,
+                title = cachedTitle,
+                scrollbar =
+                    TerminalScrollbar(total = scrollTotal, offset = scrollOffset, len = scrollLen),
+                grid = cachedGrid.toList(),
+                revision = frameRevision,
+                selection = selection,
+            )
+        }
 
     private fun decodeSelection(buf: ByteBuffer, rows: Int): TerminalSelection? {
         val selFlags = buf.get().toInt() and 0xFF

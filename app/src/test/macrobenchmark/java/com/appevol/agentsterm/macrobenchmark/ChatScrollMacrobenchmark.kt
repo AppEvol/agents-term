@@ -113,6 +113,21 @@ class ChatScrollMacrobenchmark {
                         mode = TraceSectionMetric.Mode.Sum,
                         label = "markdownInlineBuild",
                     ),
+                    TraceSectionMetric(
+                        sectionName = "Markdown.inlineCodeChips",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownCodeChips",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownTable.measure",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownTableMeasure",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "ChatFeed.buildItems",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "chatFeedBuildItems",
+                    ),
                 ),
             compilationMode = CompilationMode.None(),
             iterations = 3,
@@ -121,7 +136,16 @@ class ChatScrollMacrobenchmark {
                 launchSeededWorkspace()
             },
         ) {
-            for (tabId in listOf("bench-tab-2", "bench-tab-3", "bench-tab-1")) {
+            // Switch across chat tabs AND through the interactive PTY tab (`bench-tab-pty`) back
+            // to chat so Chat -> PTY -> Chat InlineTextCache invalidation (#324) is captured.
+            for (tabId in
+                listOf(
+                    "bench-tab-2",
+                    "bench-tab-pty",
+                    "bench-tab-1",
+                    "bench-tab-3",
+                    "bench-tab-1",
+                )) {
                 val tabButton =
                     checkNotNull(
                         device.wait(
@@ -133,6 +157,18 @@ class ChatScrollMacrobenchmark {
                     }
                 tabButton.click()
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
+
+                if (tabId == "bench-tab-pty") {
+                    val ptyReady =
+                        device.wait(
+                            Until.hasObject(By.res("pty_terminal_canvas")),
+                            UI_WAIT_TIMEOUT_MS,
+                        )
+                    check(ptyReady) {
+                        "pty_terminal_canvas did not appear after switching to $tabId"
+                    }
+                    continue
+                }
 
                 val list = requireChatList()
                 repeat(2) {

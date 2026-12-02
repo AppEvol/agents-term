@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.terminal
 
 import androidx.compose.runtime.Immutable
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 
 /** A single viewport row segment belonging to a detected clickable URL. */
 @Immutable
@@ -43,24 +45,25 @@ object TerminalLinkDetector {
         return trimmed.none { it.isWhitespace() || it.isISOControl() }
     }
 
-    fun detectLinks(frame: TerminalFrame): List<TerminalLinkMatch> {
-        val grid = frame.grid
-        if (grid.isEmpty()) return emptyList()
-        val matches = ArrayList<TerminalLinkMatch>()
-        var rowIdx = 0
-        while (rowIdx < grid.size) {
-            var endRow = rowIdx
-            while (
-                endRow + 1 < grid.size &&
-                    (grid[endRow].isWrapped || grid[endRow + 1].isWrapContinuation)
-            ) {
-                endRow++
+    fun detectLinks(frame: TerminalFrame): List<TerminalLinkMatch> =
+        appTrace(AppTrace.TERMINAL_LINK_DETECT) {
+            val grid = frame.grid
+            if (grid.isEmpty()) return@appTrace emptyList()
+            val matches = ArrayList<TerminalLinkMatch>()
+            var rowIdx = 0
+            while (rowIdx < grid.size) {
+                var endRow = rowIdx
+                while (
+                    endRow + 1 < grid.size &&
+                        (grid[endRow].isWrapped || grid[endRow + 1].isWrapContinuation)
+                ) {
+                    endRow++
+                }
+                collectLogicalLineMatches(grid, rowIdx, endRow, matches)
+                rowIdx = endRow + 1
             }
-            collectLogicalLineMatches(grid, rowIdx, endRow, matches)
-            rowIdx = endRow + 1
+            matches
         }
-        return matches
-    }
 
     fun findLinkAt(links: List<TerminalLinkMatch>, col: Int, row: Int): TerminalLinkMatch? =
         links.firstOrNull { match ->

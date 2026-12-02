@@ -562,6 +562,22 @@ class PtyTabSession(
         }
     }
 
+    /** Feeds synthetic VT output directly into Ghostty for the offline `benchmark` harness. */
+    internal fun injectOfflineVtOutput(bytes: ByteArray, flushImmediately: Boolean = false) {
+        if (bytes.isEmpty()) return
+        val immediate =
+            synchronized(stateLock) {
+                if (closed) return
+                val eng = ensureEngineLocked()
+                eng.writeVt(bytes, 0, bytes.size, suppressReplies = true)
+                appliedSeq += bytes.size
+                _uiState.update { it.asOfflineConnected() }
+                if (flushImmediately) eng.captureFrame(forceFull = true) to appliedSeq else null
+            }
+        if (immediate != null) immediate.first?.let { publishFrame(it, immediate.second) }
+        else scheduleFrameFlush()
+    }
+
     private fun scheduleFrameFlush() {
         synchronized(stateLock) {
             if (closed || flushJob?.isActive == true) return
@@ -991,6 +1007,17 @@ private data class PtySocketCloseOutcome(
     val errorMessage: String?,
     val shouldRetry: Boolean,
 )
+
+private fun PtyTabUiState.asOfflineConnected(): PtyTabUiState =
+    if (connectionState == PtyConnectionState.CONNECTED && !isReplaying && errorMessage == null) {
+        this
+    } else {
+        copy(
+            connectionState = PtyConnectionState.CONNECTED,
+            isReplaying = false,
+            errorMessage = null,
+        )
+    }
 
 private fun PtyTabUiState.withFrameIfNewer(
     nextFrame: TerminalFrame?,

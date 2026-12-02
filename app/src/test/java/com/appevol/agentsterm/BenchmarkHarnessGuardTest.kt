@@ -7,7 +7,9 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.applyOfflineBenchmarkEvent
+import com.appevol.agentsterm.ui.injectOfflinePtyBenchmarkOutput
 import com.appevol.agentsterm.ui.loadOfflineBenchmarkState
+import com.appevol.agentsterm.ui.seedOfflinePtyBenchmarkSession
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,5 +52,30 @@ class BenchmarkHarnessGuardTest {
             eventThrew = true
         }
         assertTrue("applyOfflineBenchmarkEvent must reject non-benchmark builds", eventThrew)
+
+        var seedPtyThrew = false
+        try {
+            viewModel.seedOfflinePtyBenchmarkSession(
+                "bench-tab-pty",
+                "hello\r\n".encodeToByteArray(),
+            )
+        } catch (_: IllegalStateException) {
+            seedPtyThrew = true
+        }
+        assertTrue("seedOfflinePtyBenchmarkSession must reject non-benchmark builds", seedPtyThrew)
+
+        var injectPtyThrew = false
+        try {
+            viewModel.injectOfflinePtyBenchmarkOutput(
+                "bench-tab-pty",
+                "hello\r\n".encodeToByteArray(),
+            )
+        } catch (_: IllegalStateException) {
+            injectPtyThrew = true
+        }
+        assertTrue(
+            "injectOfflinePtyBenchmarkOutput must reject non-benchmark builds",
+            injectPtyThrew,
+        )
     }
 }

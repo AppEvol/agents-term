@@ -48,6 +48,42 @@ class MarkdownMicrobenchmark {
         }
     }
 
+    /**
+     * Isolates the `isStreaming = true -> false` turn-completion transition so regressions or fixes
+     * in `StreamingMarkdownState.updateStatic()` (full re-parse & frozen block churn, #324) are
+     * measured directly without being amortized into the streaming chunks.
+     */
+    @Test
+    fun streamMarkdownFinalizeStatic() {
+        val chunks = STREAMING_CHUNKS
+        val finalDoc = chunks.last()
+        benchmarkRule.measureRepeated {
+            val state = runWithMeasurementDisabled {
+                StreamingMarkdownState().apply {
+                    for (prefix in chunks) {
+                        update(prefix, isStreaming = true)
+                    }
+                }
+            }
+            state.update(finalDoc, isStreaming = false)
+        }
+    }
+
+    /**
+     * Captures the non-fence streaming tail re-parse cost of a growing 24-row GFM table with inline
+     * code spans (#323 / #326).
+     */
+    @Test
+    fun streamMarkdownGrowingTableTail() {
+        val prefixes = GROWING_TABLE_PREFIXES
+        benchmarkRule.measureRepeated {
+            val state = StreamingMarkdownState()
+            for (prefix in prefixes) {
+                state.update(prefix, isStreaming = true)
+            }
+        }
+    }
+
     private companion object {
         val RICH_CHAT_REPLY: String = buildString {
             appendLine("## Architecture Summary")
@@ -99,6 +135,21 @@ class MarkdownMicrobenchmark {
             add(sb.toString())
             for (line in 1..60) {
                 sb.appendLine("val value$line = computeMetric($line, \"segment-$line\")")
+                add(sb.toString())
+            }
+        }
+
+        val GROWING_TABLE_PREFIXES: List<String> = buildList {
+            val sb = StringBuilder()
+            sb.appendLine("## Perf Breakdown")
+            sb.appendLine()
+            sb.appendLine("| Stage | File | P50 | P95 | Status |")
+            sb.appendLine("| :--- | :--- | ---: | ---: | :---: |")
+            add(sb.toString())
+            for (row in 1..24) {
+                sb.appendLine(
+                    "| Pass $row | `ui/markdown/Stage$row.kt` | ${row * 3}.2 ms | ${row * 5}.7 ms | `ok` |",
+                )
                 add(sb.toString())
             }
         }
