@@ -241,5 +241,32 @@ data class TerminalThemePalette(
                         0xEAFFEF,
                     ),
             )
+
+        /** The Night Glass app theme's night sky, with the stock dark colors leaning violet. */
+        val NightGlass =
+            TerminalThemePalette(
+                foregroundRgb = 0xE9E6FF,
+                backgroundRgb = 0x0B0A1C,
+                cursorRgb = 0xB7A6FF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x4A4770,
+                        0xFF6B81,
+                        0x4ADE80,
+                        0xFBBF24,
+                        0x7AA2FF,
+                        0xC4A1FF,
+                        0x5EDCE6,
+                        0xC2BDE6,
+                        0x7672A0,
+                        0xFF9CAB,
+                        0x7CF0A4,
+                        0xFFD866,
+                        0xA5C0FF,
+                        0xE0A8FF,
+                        0x8EEBF2,
+                        0xF1EEFF,
+                    ),
+            )
     }
 }

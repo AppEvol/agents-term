@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasClickAction
@@ -47,9 +48,16 @@ import com.appevol.agentsterm.ui.theme.ComicTealPale
 import com.appevol.agentsterm.ui.theme.ComicTheme
 import com.appevol.agentsterm.ui.theme.ControlStyle
 import com.appevol.agentsterm.ui.theme.DaylightTheme
+import com.appevol.agentsterm.ui.theme.GLOW_MID_AT
+import com.appevol.agentsterm.ui.theme.GLOW_MID_LEFT
+import com.appevol.agentsterm.ui.theme.GlassActionBlue
+import com.appevol.agentsterm.ui.theme.GlassActionViolet
+import com.appevol.agentsterm.ui.theme.GlassGlowViolet
+import com.appevol.agentsterm.ui.theme.GlowTexture
 import com.appevol.agentsterm.ui.theme.Hacking90sTheme
 import com.appevol.agentsterm.ui.theme.MidnightTheme
 import com.appevol.agentsterm.ui.theme.MonoTextFontFamily
+import com.appevol.agentsterm.ui.theme.NightGlassTheme
 import com.appevol.agentsterm.ui.theme.PanelFrame
 import com.appevol.agentsterm.ui.theme.RetroDesktopTheme
 import com.appevol.agentsterm.ui.theme.SteampunkTheme
@@ -62,8 +70,11 @@ import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.appThemeSpec
 import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isGlassPanels
 import com.appevol.agentsterm.ui.theme.isInkedControls
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
@@ -149,6 +160,7 @@ class AppThemeTest {
             assertSame(Hacking90sTheme, appThemeSpec(AppThemeId.HACKING_90S, dark))
             assertSame(ComicTheme, appThemeSpec(AppThemeId.COMIC, dark))
             assertSame(SteampunkTheme, appThemeSpec(AppThemeId.STEAMPUNK, dark))
+            assertSame(NightGlassTheme, appThemeSpec(AppThemeId.NIGHT_GLASS, dark))
         }
     }
 
@@ -268,6 +280,99 @@ class AppThemeTest {
         assertTrue(contrast(selected.mutedContent, inks.accentPale) >= 4.5f)
     }
 
+    @Test
+    fun nightGlassTextStaysReadableOnEveryPaneOverEveryLight() {
+        var glass = false
+        var palette = TerminalThemePalette.Light
+        var menu = Color.Unspecified
+        var sheet = Color.Unspecified
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.NIGHT_GLASS) {
+                glass = isGlassPanels
+                palette = terminalThemePalette()
+                menu = MaterialTheme.colorScheme.surfaceContainerHigh.solid()
+                sheet = MaterialTheme.colorScheme.surfaceContainerLow.solid()
+            }
+        }
+        val scheme = NightGlassTheme.colorScheme
+        val chrome = NightGlassTheme.chrome
+        composeRule.runOnIdle {
+            assertTrue(glass)
+            assertEquals(TerminalThemePalette.NightGlass, palette)
+            // What floats over content hides it; a color that is already solid is left alone.
+            assertEquals(1f, menu.alpha)
+            assertNotEquals(scheme.surface, menu)
+            assertEquals(scheme.surfaceContainerLow, sheet)
+        }
+
+        // The page, sheets, code blocks and outlines are solid. Only the panes are see-through.
+        val solids =
+            listOf(
+                scheme.background,
+                scheme.surface,
+                scheme.surfaceContainerLow,
+                scheme.surfaceContainerLowest,
+                scheme.outline,
+                scheme.outlineVariant,
+            )
+        for (solid in solids) assertEquals(1f, solid.alpha)
+        val panes =
+            listOf(
+                scheme.surfaceContainer,
+                scheme.surfaceContainerHigh,
+                scheme.surfaceContainerHighest,
+            )
+        for (pane in panes) assertTrue(pane.alpha < 0.25f)
+
+        // Text is read on a pane, on a pane inside a pane, or on the bare page, over any point of
+        // the backdrop. Walk the backdrop of a tall phone and check them all.
+        val glow = checkNotNull(chrome.glow)
+        val stack = scheme.surfaceContainerHighest.compositeOver(scheme.surfaceContainer)
+        val faces = listOf(Color.Transparent, stack) + panes
+        val statuses = with(NightGlassTheme.colors) { listOf(info, success, warning, danger) }
+        val points = (0..20).flatMap { column -> (0..50).map { row -> column / 20f to row / 20f } }
+        for ((x, y) in points) {
+            val sky = glow.colorAt(scheme.background, x, y)
+            for (face in faces.map { it.compositeOver(sky) }) {
+                assertTrue(contrast(scheme.onSurface, face) >= 7f)
+                assertTrue(contrast(scheme.onSurfaceVariant, face) >= 4.5f)
+                assertTrue(contrast(scheme.primary, face) >= 4.5f)
+                assertTrue(statuses.all { contrast(it, face) >= 3f })
+            }
+            // The title bar is a wash of violet over the top of the backdrop.
+            val bar = GlassGlowViolet.copy(alpha = 0.2f).compositeOver(sky)
+            assertTrue(y > 0.3f || contrast(chrome.titleBar.content, bar) >= 7f)
+            assertTrue(y > 0.3f || contrast(chrome.titleBar.mutedContent, bar) >= 4.5f)
+        }
+        // Sheets and the drawer are solid, with panes on them.
+        for (face in faces.map { it.compositeOver(scheme.surfaceContainerLow) }) {
+            assertTrue(contrast(scheme.onSurface, face) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, face) >= 4.5f)
+        }
+        assertTrue(contrast(scheme.onSurface, scheme.surfaceContainerLowest) >= 7f)
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
+        assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
+        assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
+        // The gradient of the button a screen expects you to press, end to end.
+        assertTrue(chrome.primaryActionBrush != null)
+        assertTrue(contrast(chrome.onPrimaryAction, GlassActionViolet) >= 4.5f)
+        assertTrue(contrast(chrome.onPrimaryAction, GlassActionBlue) >= 4.5f)
+    }
+
+    /** The backdrop's color at a point, in screen widths: [background] under each light in turn. */
+    private fun GlowTexture.colorAt(background: Color, x: Float, y: Float): Color =
+        orbs.fold(background) { under, orb ->
+            val distance = hypot(x - orb.x, y - orb.y) / orb.radius
+            orb.color.copy(alpha = orb.alpha * lightLeftAt(distance)).compositeOver(under)
+        }
+
+    private fun lightLeftAt(distance: Float): Float =
+        when {
+            distance >= 1f -> 0f
+            distance >= GLOW_MID_AT -> GLOW_MID_LEFT * (1f - distance) / (1f - GLOW_MID_AT)
+            else -> 1f - (1f - GLOW_MID_LEFT) * distance / GLOW_MID_AT
+        }
+
     private fun contrast(a: Color, b: Color): Float {
         val (light, dark) = listOf(a.luminance(), b.luminance()).sortedDescending()
         return (light + 0.05f) / (dark + 0.05f)
@@ -367,6 +472,7 @@ class AppThemeTest {
                 AppThemeId.HACKING_90S,
                 AppThemeId.COMIC,
                 AppThemeId.STEAMPUNK,
+                AppThemeId.NIGHT_GLASS,
             )) {
             theme = id
             checked = false

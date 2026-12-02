@@ -33,6 +33,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
 
@@ -60,7 +61,9 @@ internal fun CodeBlockCard(language: String, code: String) {
                 modifier =
                     Modifier.fillMaxWidth()
                         .background(
-                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                .solid()
+                                .copy(alpha = 0.7f),
                         )
                         .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,

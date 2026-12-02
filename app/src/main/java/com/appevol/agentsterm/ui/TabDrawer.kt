@@ -82,6 +82,7 @@ import com.appevol.agentsterm.ui.theme.background
 import com.appevol.agentsterm.ui.theme.barBackground
 import com.appevol.agentsterm.ui.theme.inkBorder
 import com.appevol.agentsterm.ui.theme.inkPanel
+import com.appevol.agentsterm.ui.theme.isGlassPanels
 import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.panelEdges
@@ -174,7 +175,9 @@ fun TabSidebarBody(
         modifier =
             modifier
                 .fillMaxHeight()
-                .then(if (isInkedControls) Modifier.screenBackdrop() else Modifier)
+                .then(
+                    if (isInkedControls || isGlassPanels) Modifier.screenBackdrop() else Modifier,
+                )
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 12.dp),

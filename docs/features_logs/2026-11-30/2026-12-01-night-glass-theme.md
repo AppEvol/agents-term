@@ -1,0 +1,5 @@
+- **Night Glass app theme** ([PR #337](https://github.com/AppEvol/agents-term/pull/337)):
+  - Added a dark "Night Glass" theme to Settings > Appearance: see-through lavender panels over a night sky lit by soft violet and blue lights, with a violet-to-blue gradient on the buttons a screen expects you to press and a matching terminal palette.
+  - The glass is a tint, not a blur, so it costs no more to draw than a flat theme and works on every Android version.
+  - Menus, dialogs, sheets, the drawer and the terminal's floating bars stay solid, so nothing shows through under text.
+  - A unit test walks the whole backdrop and checks text contrast on every panel level (7:1 for body text, 4.5:1 for secondary and accent text).

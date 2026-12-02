@@ -115,6 +115,7 @@ import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import com.appevol.agentsterm.ui.markdown.splitCodeBlockIntoChunks
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -1079,7 +1080,7 @@ private fun ScrollToBottomFab(
     if (autoScroll.showScrollToBottom) {
         SmallFloatingActionButton(
             onClick = autoScroll::scrollToBottom,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
             contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = modifier.testTag("scroll_to_bottom_fab"),
         ) {

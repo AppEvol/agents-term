@@ -69,6 +69,7 @@ import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.inkBorder
 import com.appevol.agentsterm.ui.theme.isInkedControls
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 /**
@@ -156,7 +157,7 @@ internal fun ComposerPlusButton(
             onDismissRequest = { menuOpen = false },
             offset = DpOffset(0.dp, (-8).dp),
             shape = themedCorner(20.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
             border =
