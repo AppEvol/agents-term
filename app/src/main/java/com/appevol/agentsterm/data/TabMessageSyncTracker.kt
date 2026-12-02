@@ -4,8 +4,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 internal fun shouldShowTabLoadingIndicator(state: WorkspaceState, tabId: String): Boolean {
@@ -23,7 +21,8 @@ internal fun shouldShowTabLoadingIndicator(state: WorkspaceState, tabId: String)
 internal class TabMessageSyncTracker(
     private val scope: CoroutineScope,
     private val lock: Any,
-    private val state: MutableStateFlow<WorkspaceState>,
+    private val readState: () -> WorkspaceState,
+    private val updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
     private val pendingDeltas: PendingDeltaBuffer,
     private val api: AgentsTermApiClient,
     private val debugRecorder: DebugRecorder?,
@@ -35,7 +34,7 @@ internal class TabMessageSyncTracker(
     fun markSyncedAndUpdate(tabId: String, transform: (WorkspaceState) -> WorkspaceState) {
         synchronized(lock) {
             syncedTabIds.add(tabId)
-            state.update(transform)
+            updateState(transform)
         }
     }
 
@@ -56,7 +55,7 @@ internal class TabMessageSyncTracker(
         synchronized(lock) {
             pendingDeltas.cancelScheduledFlush()
             cancelOtherRefreshesLocked(keepTabId = tabId)
-            state.update { current ->
+            updateState { current ->
                 pendingDeltas
                     .applyTo(current, tabId = tabId, consume = true)
                     .copy(
@@ -88,7 +87,7 @@ internal class TabMessageSyncTracker(
             }
         }
         if (cancelledIds.isNotEmpty()) {
-            state.update { it.copy(loadingTabIds = it.loadingTabIds - cancelledIds.toSet()) }
+            updateState { it.copy(loadingTabIds = it.loadingTabIds - cancelledIds.toSet()) }
         }
     }
 
@@ -97,7 +96,8 @@ internal class TabMessageSyncTracker(
         val generation: Long
         var jobRef: Job? = null
         synchronized(lock) {
-            cfg = state.value.config
+            val currentState = readState()
+            cfg = currentState.config
             if (!cfg.isValid) return
             val existing = refreshJobs[tabId]
             if (existing != null && existing.isActive) {
@@ -105,8 +105,8 @@ internal class TabMessageSyncTracker(
                 existing.cancel()
             }
             generation = currentGeneration()
-            if (shouldShowTabLoadingIndicator(state.value, tabId)) {
-                state.update { it.copy(loadingTabIds = it.loadingTabIds + tabId) }
+            if (shouldShowTabLoadingIndicator(currentState, tabId)) {
+                updateState { it.copy(loadingTabIds = it.loadingTabIds + tabId) }
             }
             val launched =
                 scope.launch(start = CoroutineStart.LAZY) {
@@ -123,7 +123,7 @@ internal class TabMessageSyncTracker(
                                     if (generation != currentGeneration()) return@synchronized
                                     syncedTabIds.add(tabId)
                                     pendingDeltas.clear(tabId = tabId)
-                                    state.update { applyTabMessagesLoaded(it, tabId, res) }
+                                    updateState { applyTabMessagesLoaded(it, tabId, res) }
                                 }
                             }
                             .onFailure { err ->
@@ -140,7 +140,7 @@ internal class TabMessageSyncTracker(
                                 refreshJobs.remove(tabId)
                             }
                             if (isCurrentJob || tabId !in refreshJobs) {
-                                state.update { it.copy(loadingTabIds = it.loadingTabIds - tabId) }
+                                updateState { it.copy(loadingTabIds = it.loadingTabIds - tabId) }
                             }
                         }
                     }

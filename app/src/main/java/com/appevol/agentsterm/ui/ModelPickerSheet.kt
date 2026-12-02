@@ -404,9 +404,10 @@ private fun ModelUsagePanel(
                 }
             }
 
-            if (!usageState.error.isNullOrBlank()) {
+            val usageError = usageState.error
+            if (!usageError.isNullOrBlank()) {
                 Text(
-                    text = usageState.error,
+                    text = usageError,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("model_picker_usage_error"),
@@ -474,9 +475,10 @@ private fun ModelUsageRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!item.subtitle.isNullOrBlank()) {
+                val subtitle = item.subtitle
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = item.subtitle,
+                        text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

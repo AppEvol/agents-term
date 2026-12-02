@@ -75,7 +75,7 @@ class DaemonUpdateController(
 
     init {
         scope.launch {
-            repo.state.collect { ws ->
+            repo.chromeState.collect { ws ->
                 onWorkspaceStateChanged(
                     connectionState = ws.connectionState,
                     hasServerInfo = ws.serverInfo != null,

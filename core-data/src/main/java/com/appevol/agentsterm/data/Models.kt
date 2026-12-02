@@ -86,8 +86,8 @@ data class ConnectionConfig(
                     params[k] = v
                 }
             }
-            val host = cleanHost(params["host"].orEmpty())
-            if (!isValidHost(host)) return null
+            val host = cleanPairingHost(params["host"].orEmpty())
+            if (!isValidPairingHost(host)) return null
             val port = params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7501
             val token = params["token"]?.trim().orEmpty()
             val config = ConnectionConfig(host = host, port = port, token = token)
@@ -98,6 +98,16 @@ data class ConnectionConfig(
             return config
         }
     }
+}
+
+private val PAIRING_HOST_ALLOWED_REGEX = Regex("^[A-Za-z0-9._:\\-]+$")
+
+private fun cleanPairingHost(raw: String): String =
+    raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+
+private fun isValidPairingHost(raw: String): Boolean {
+    val clean = cleanPairingHost(raw)
+    return clean.isNotBlank() && PAIRING_HOST_ALLOWED_REGEX.matches(clean)
 }
 
 private fun decodeUriComponent(raw: String): String? = runCatching {

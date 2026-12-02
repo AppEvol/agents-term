@@ -254,15 +254,18 @@ suspend fun exportDebugBundleZip(
             addTextEntry("summary.md", buildDebugSummaryMarkdown(request))
             addTextEntry("state.json", request.workspaceStateJson)
             addTextEntry("events.ndjson", request.eventsNdjson)
-            if (!request.logcat.isNullOrBlank()) {
-                addTextEntry("logcat.txt", request.logcat)
+            val logcat = request.logcat
+            if (!logcat.isNullOrBlank()) {
+                addTextEntry("logcat.txt", logcat)
             }
-            if (!request.lastCrash.isNullOrBlank()) {
-                addTextEntry("crash.txt", request.lastCrash)
+            val lastCrash = request.lastCrash
+            if (!lastCrash.isNullOrBlank()) {
+                addTextEntry("crash.txt", lastCrash)
             }
-            if (!request.screenshotPngBase64.isNullOrBlank()) {
+            val screenshotBase64 = request.screenshotPngBase64
+            if (!screenshotBase64.isNullOrBlank()) {
                 runCatching {
-                    val pngBytes = Base64.decode(request.screenshotPngBase64, Base64.DEFAULT)
+                    val pngBytes = Base64.decode(screenshotBase64, Base64.DEFAULT)
                     if (pngBytes.isNotEmpty()) {
                         zos.putNextEntry(ZipEntry("screenshot.png"))
                         zos.write(pngBytes)

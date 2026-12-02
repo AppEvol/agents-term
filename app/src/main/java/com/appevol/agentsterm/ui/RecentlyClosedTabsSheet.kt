@@ -297,9 +297,10 @@ private fun ClosedTabCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (tab.agent != "shell" && !tab.model.isNullOrBlank()) {
+                val tabModel = tab.model
+                if (tab.agent != "shell" && !tabModel.isNullOrBlank()) {
                     Text(
-                        text = tab.model,
+                        text = tabModel,
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = MonoFontFamily,
                         color = MaterialTheme.colorScheme.primary,

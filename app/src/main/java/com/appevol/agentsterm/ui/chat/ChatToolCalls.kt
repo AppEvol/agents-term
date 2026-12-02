@@ -405,9 +405,10 @@ private fun ToolCallRow(
                 }
             }
 
-            if (toolCall.durationMs != null && toolCall.durationMs > 0) {
+            val durationMs = toolCall.durationMs
+            if (durationMs != null && durationMs > 0) {
                 Text(
-                    text = formatDuration(toolCall.durationMs),
+                    text = formatDuration(durationMs),
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
@@ -435,14 +436,15 @@ private fun ToolCallRow(
                     Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!toolCall.inputJson.isNullOrBlank()) {
+                val inputJson = toolCall.inputJson
+                if (!inputJson.isNullOrBlank()) {
                     Text(
                         text = stringResource(R.string.tool_input_label),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = toolCall.inputJson,
+                        text = inputJson,
                         style =
                             MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = MonoFontFamily,
@@ -452,14 +454,15 @@ private fun ToolCallRow(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
                 }
-                if (!toolCall.output.isNullOrBlank()) {
+                val output = toolCall.output
+                if (!output.isNullOrBlank()) {
                     Text(
                         text = stringResource(R.string.tool_output_label),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = toolCall.output,
+                        text = output,
                         style =
                             MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = MonoFontFamily,

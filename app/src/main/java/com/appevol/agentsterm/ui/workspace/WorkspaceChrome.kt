@@ -662,11 +662,11 @@ internal fun WorkspaceScaffold(
                                                     actions.onChangePermission()
                                                 },
                                             )
+                                            val activeSystemPrompt = activeTab.systemPrompt
                                             val systemPromptStatus =
                                                 when {
-                                                    activeTab.systemPrompt.isNullOrBlank() ->
-                                                        "Empty"
-                                                    activeTab.systemPrompt.trim() ==
+                                                    activeSystemPrompt.isNullOrBlank() -> "Empty"
+                                                    activeSystemPrompt.trim() ==
                                                         uiState.defaultSystemPrompt.trim() ->
                                                         "Default"
                                                     else -> "Custom"

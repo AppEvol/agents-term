@@ -640,15 +640,17 @@ class FakeAgentsTermDaemon(
                 val idx = tabs.indexOfFirst { it.id == tabId }
                 if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
                 val cur = tabs[idx]
+                val reqModel = req.model
                 val nextModel =
-                    if (req.model != null) {
-                        req.model.trim().ifEmpty { null }
+                    if (reqModel != null) {
+                        reqModel.trim().ifEmpty { null }
                     } else {
                         cur.model
                     }
+                val reqSystemPrompt = req.systemPrompt
                 val nextSystemPrompt =
-                    if (req.systemPrompt != null) {
-                        if (cur.agent == "shell") null else req.systemPrompt.trim().ifEmpty { null }
+                    if (reqSystemPrompt != null) {
+                        if (cur.agent == "shell") null else reqSystemPrompt.trim().ifEmpty { null }
                     } else {
                         cur.systemPrompt
                     }
