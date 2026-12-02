@@ -37,6 +37,7 @@ import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.WsServerEnvelope
@@ -82,12 +83,24 @@ class FakeAgentsTermDaemon(
     private val msgCounter = AtomicInteger(100)
     private val executor = Executors.newCachedThreadPool()
 
-    private val tabs = initialTabs.toMutableList()
-    private val closedTabs = initialClosedTabs.toMutableList()
     private val messagesByTab =
         initialMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+    private val tabs =
+        initialTabs
+            .map { tab ->
+                val msgs = initialMessages[tab.id].orEmpty()
+                tab.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+            }
+            .toMutableList()
+    private val closedTabs = initialClosedTabs.toMutableList()
     private val closedMessagesByTab =
         initialClosedMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+
+    private fun withMessageMetaLocked(tab: TabRecord): TabRecord {
+        val msgs = messagesByTab[tab.id].orEmpty()
+        return tab.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+    }
+
     private val activeSockets = CopyOnWriteArrayList<WebSocket>()
 
     val interruptedTabIds = CopyOnWriteArrayList<String>()
@@ -308,12 +321,14 @@ class FakeAgentsTermDaemon(
                     )
                 messagesByTab.getOrPut(tabId) { mutableListOf() }.add(msg)
                 val next =
-                    tabs[idx].copy(
-                        status = "idle",
-                        statusDetail = null,
-                        unread = true,
-                        lastMessagePreview = replyText,
-                        updatedAt = now,
+                    withMessageMetaLocked(
+                        tabs[idx].copy(
+                            status = "idle",
+                            statusDetail = null,
+                            unread = true,
+                            lastMessagePreview = replyText,
+                            updatedAt = now,
+                        ),
                     )
                 tabs[idx] = next
                 next to msg
@@ -487,7 +502,10 @@ class FakeAgentsTermDaemon(
         if (method == "GET" && path == "/api/tabs") {
             val response =
                 synchronized(lock) {
-                    TabsResponse(tabs = tabs.toList(), activeTabId = tabs.firstOrNull()?.id)
+                    TabsResponse(
+                        tabs = tabs.map(::withMessageMetaLocked),
+                        activeTabId = tabs.firstOrNull()?.id,
+                    )
                 }
             return jsonResponse(200, encodeAgentsTermJson(response))
         }
@@ -533,6 +551,20 @@ class FakeAgentsTermDaemon(
             return it
         }
 
+        val toolMatch =
+            Regex("^/api/tabs/([^/]+)/messages/([^/]+)/tools/([^/]+)$").matchEntire(path)
+        if (toolMatch != null) {
+            return if (method == "GET") {
+                handleGetToolCallDetails(
+                    tabId = toolMatch.groupValues[1],
+                    messageId = toolMatch.groupValues[2],
+                    toolCallId = toolMatch.groupValues[3],
+                )
+            } else {
+                jsonResponse(405, """{"error":"Method not allowed"}""")
+            }
+        }
+
         val tabSubMatch =
             Regex("^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue)(?:/([^/]+))?)?$")
                 .matchEntire(path)
@@ -552,7 +584,7 @@ class FakeAgentsTermDaemon(
             return when (subResource) {
                 "messages" ->
                     when (method) {
-                        "GET" -> handleGetMessages(tabId)
+                        "GET" -> handleGetMessages(tabId, request)
                         "POST" -> handleSendMessage(tabId, request.body.readUtf8())
                         else -> jsonResponse(405, """{"error":"Method not allowed"}""")
                     }
@@ -600,7 +632,7 @@ class FakeAgentsTermDaemon(
                                 WsServerEnvelope(
                                     type = "snapshot",
                                     server = serverInfo,
-                                    tabs = tabs.toList(),
+                                    tabs = tabs.map(::withMessageMetaLocked),
                                     closedTabs = closedTabs.toList(),
                                     activeTabId = tabs.firstOrNull()?.id,
                                     ts = System.currentTimeMillis(),
@@ -739,9 +771,11 @@ class FakeAgentsTermDaemon(
                         updatedAt = System.currentTimeMillis(),
                     )
                 val msgs = closedMessagesByTab.remove(tabId)?.toMutableList() ?: mutableListOf()
-                tabs.add(restored)
+                val enriched =
+                    restored.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+                tabs.add(enriched)
                 messagesByTab[tabId] = msgs
-                restored to msgs.toList()
+                enriched to msgs.toList()
             }
         broadcast(
             WsServerEnvelope(type = "tab_created", tab = revived),
@@ -752,6 +786,8 @@ class FakeAgentsTermDaemon(
                 ReviveTabResponse(
                     tab = revived,
                     messages = restoredMessages,
+                    hasMore = false,
+                    totalCount = restoredMessages.size,
                 ),
             ),
         )
@@ -798,24 +834,126 @@ class FakeAgentsTermDaemon(
         )
     }
 
-    private fun handleGetMessages(tabId: String): MockResponse {
+    private fun handleGetMessages(tabId: String, request: RecordedRequest): MockResponse {
         messageFetchCounts.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
         val gate = messageFetchGates[tabId] ?: wildcardMessageFetchGate.get()
         if (gate != null) {
             gate.entered.countDown()
             gate.release.await(15, TimeUnit.SECONDS)
         }
+        val url = request.requestUrl
+        val after = url?.queryParameter("after")?.trim()?.takeIf { it.isNotEmpty() }
+        val before = url?.queryParameter("before")?.trim()?.takeIf { it.isNotEmpty() }
+        val limit = url?.queryParameter("limit")?.toIntOrNull()?.coerceIn(1, 200)
         val resp =
             synchronized(lock) {
                 val tab =
                     tabs.firstOrNull { it.id == tabId }
                         ?: return jsonResponse(404, """{"error":"Tab not found"}""")
-                TabMessagesResponse(
-                    tab = tab,
-                    messages = messagesByTab[tabId].orEmpty().toList(),
-                )
+                val all = messagesByTab[tabId].orEmpty().toList()
+                val enrichedTab =
+                    tab.copy(messageCount = all.size, lastMessageId = all.lastOrNull()?.id)
+                when {
+                    after != null -> {
+                        val pos = all.indexOfFirst { it.id == after }
+                        if (pos >= 0) {
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = all.subList(pos + 1, all.size),
+                                hasMore = false,
+                                totalCount = all.size,
+                                incremental = true,
+                            )
+                        } else {
+                            val pageSize = limit ?: 20
+                            val start = (all.size - pageSize).coerceAtLeast(0)
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = all.subList(start, all.size),
+                                hasMore = start > 0,
+                                totalCount = all.size,
+                                incremental = false,
+                            )
+                        }
+                    }
+
+                    before != null -> {
+                        val pos = all.indexOfFirst { it.id == before }
+                        if (pos < 0) {
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = emptyList(),
+                                hasMore = false,
+                                totalCount = all.size,
+                                incremental = false,
+                            )
+                        } else {
+                            val pageSize = limit ?: 20
+                            val start = (pos - pageSize).coerceAtLeast(0)
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = all.subList(start, pos),
+                                hasMore = start > 0,
+                                totalCount = all.size,
+                                incremental = false,
+                            )
+                        }
+                    }
+
+                    limit != null -> {
+                        val start = (all.size - limit).coerceAtLeast(0)
+                        TabMessagesResponse(
+                            tab = enrichedTab,
+                            messages = all.subList(start, all.size),
+                            hasMore = start > 0,
+                            totalCount = all.size,
+                            incremental = false,
+                        )
+                    }
+
+                    else ->
+                        TabMessagesResponse(
+                            tab = enrichedTab,
+                            messages = all,
+                            hasMore = false,
+                            totalCount = all.size,
+                            incremental = false,
+                        )
+                }
             }
         return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleGetToolCallDetails(
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+    ): MockResponse {
+        val toolCall =
+            synchronized(lock) {
+                if (tabs.none { it.id == tabId }) {
+                    return jsonResponse(404, """{"error":"Tab not found"}""")
+                }
+                messagesByTab[tabId]
+                    .orEmpty()
+                    .firstOrNull { it.id == messageId }
+                    ?.toolCalls
+                    ?.firstOrNull { it.id == toolCallId }
+            } ?: return jsonResponse(404, """{"error":"Tool call not found"}""")
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(
+                ToolCallResponse(
+                    toolCall =
+                        toolCall.copy(
+                            hasDetails =
+                                toolCall.hasDetails ||
+                                    !toolCall.inputJson.isNullOrBlank() ||
+                                    !toolCall.output.isNullOrBlank(),
+                        ),
+                ),
+            ),
+        )
     }
 
     private fun handleSendMessage(tabId: String, body: String): MockResponse {
@@ -1359,10 +1497,12 @@ class FakeAgentsTermDaemon(
             val idx = tabs.indexOfFirst { it.id == tabId }
             if (idx < 0) return null
             val next =
-                tabs[idx].copy(
-                    status = status,
-                    statusDetail = statusDetail,
-                    updatedAt = System.currentTimeMillis(),
+                withMessageMetaLocked(
+                    tabs[idx].copy(
+                        status = status,
+                        statusDetail = statusDetail,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
                 )
             tabs[idx] = next
             next
@@ -1377,6 +1517,10 @@ class FakeAgentsTermDaemon(
                 list[idx] = updated
             } else {
                 list.add(updated)
+            }
+            val tabIdx = tabs.indexOfFirst { it.id == tabId }
+            if (tabIdx >= 0) {
+                tabs[tabIdx] = withMessageMetaLocked(tabs[tabIdx])
             }
         }
     }

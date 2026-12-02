@@ -47,6 +47,7 @@ import com.appevol.agentsterm.data.SshBootstrapClient
 import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.SshSetupAutofill
+import com.appevol.agentsterm.data.TabHistoryController
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
@@ -159,6 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val usageController = AgentUsageController(repo = repo, scope = viewModelScope)
     val newTabController = NewTabController(repo = repo, scope = viewModelScope)
+    val historyController = TabHistoryController(repo = repo, scope = viewModelScope)
     val daemonUpdateController =
         DaemonUpdateController(api, repo, sshClient, debugRecorder, viewModelScope)
     val appUpdateController =

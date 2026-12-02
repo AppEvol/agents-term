@@ -357,14 +357,51 @@ open class AgentsTermApiClient(
         return executeJson(req)
     }
 
-    open suspend fun getTabMessages(config: ConnectionConfig, tabId: String): TabMessagesResponse {
+    open suspend fun getTabMessages(
+        config: ConnectionConfig,
+        tabId: String,
+        after: String? = null,
+        before: String? = null,
+        limit: Int? = null,
+    ): TabMessagesResponse {
+        val query = buildMap {
+            after?.takeIf { it.isNotBlank() }?.let { put("after", it) }
+            before?.takeIf { it.isNotBlank() }?.let { put("before", it) }
+            limit?.takeIf { it > 0 }?.let { put("limit", it.toString()) }
+        }
         val req =
             Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId, "messages"))
+                .url(buildApiUrl(config, "api", "tabs", tabId, "messages", queryParams = query))
                 .withAuth(config)
                 .get()
                 .build()
         return executeJson(req)
+    }
+
+    open suspend fun getToolCallDetails(
+        config: ConnectionConfig,
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+    ): ToolCallItem {
+        val req =
+            Request.Builder()
+                .url(
+                    buildApiUrl(
+                        config,
+                        "api",
+                        "tabs",
+                        tabId,
+                        "messages",
+                        messageId,
+                        "tools",
+                        toolCallId,
+                    ),
+                )
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson<ToolCallResponse>(req).toolCall
     }
 
     open suspend fun sendMessage(

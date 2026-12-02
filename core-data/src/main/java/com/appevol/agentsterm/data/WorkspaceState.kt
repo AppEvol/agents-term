@@ -7,6 +7,15 @@ const val MAX_OPEN_TABS = 10
 const val MAX_CLOSED_TABS = 50
 const val CLOSED_TAB_RETENTION_MS = 24L * 60L * 60L * 1000L
 
+data class TabHistoryUiState(
+    val isLoading: Boolean = false,
+    val isSynced: Boolean = true,
+    val hasMoreBefore: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val historyError: String? = null,
+    val olderPageError: String? = null,
+)
+
 data class WorkspaceState(
     val config: ConnectionConfig = ConnectionConfig(),
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
@@ -19,6 +28,11 @@ data class WorkspaceState(
     val messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
     val artifactsByTab: Map<String, List<HtmlArtifact>> = emptyMap(),
     val loadingTabIds: Set<String> = emptySet(),
+    val syncedTabIds: Set<String> = emptySet(),
+    val loadingOlderTabIds: Set<String> = emptySet(),
+    val hasMoreBeforeByTab: Map<String, Boolean> = emptyMap(),
+    val historyErrorByTab: Map<String, String> = emptyMap(),
+    val olderPageErrorByTab: Map<String, String> = emptyMap(),
     val reopenedTabIds: Set<String> = emptySet(),
     val bannerMessage: String? = null,
     val daemonUpdateStatus: DaemonUpdateStatus? = null,
@@ -35,6 +49,19 @@ data class WorkspaceState(
 
     val activeArtifacts: List<HtmlArtifact>
         get() = activeTab?.let { artifactsByTab[it.id] }.orEmpty()
+
+    val activeTabHistoryState: TabHistoryUiState
+        get() = activeTab?.let(::historyStateFor) ?: TabHistoryUiState()
+
+    fun historyStateFor(tab: TabRecord): TabHistoryUiState =
+        TabHistoryUiState(
+            isLoading = tab.id in loadingTabIds,
+            isSynced = tab.id in syncedTabIds,
+            hasMoreBefore = hasMoreBeforeByTab[tab.id] == true,
+            isLoadingOlder = tab.id in loadingOlderTabIds,
+            historyError = historyErrorByTab[tab.id],
+            olderPageError = olderPageErrorByTab[tab.id],
+        )
 
     /**
      * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
@@ -453,6 +480,11 @@ fun applyDeletedTab(
         messagesByTab = state.messagesByTab - tabId,
         artifactsByTab = state.artifactsByTab - tabId,
         loadingTabIds = state.loadingTabIds - tabId,
+        syncedTabIds = state.syncedTabIds - tabId,
+        loadingOlderTabIds = state.loadingOlderTabIds - tabId,
+        hasMoreBeforeByTab = state.hasMoreBeforeByTab - tabId,
+        historyErrorByTab = state.historyErrorByTab - tabId,
+        olderPageErrorByTab = state.olderPageErrorByTab - tabId,
         reopenedTabIds = state.reopenedTabIds - tabId,
     )
 }

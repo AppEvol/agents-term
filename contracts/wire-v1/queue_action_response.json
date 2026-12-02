@@ -5,7 +5,9 @@
     "createdAt": 1700000000000,
     "cwd": "/home/dev/repo",
     "id": "tab_abc123",
+    "lastMessageId": "msg_a1",
     "lastMessagePreview": "All checks passed.",
+    "messageCount": 2,
     "model": "sonnet",
     "permissionMode": "full-access",
     "queuedMessages": [

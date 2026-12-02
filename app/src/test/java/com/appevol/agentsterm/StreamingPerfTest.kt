@@ -105,6 +105,9 @@ class StreamingPerfTest {
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
+            after: String?,
+            before: String?,
+            limit: Int?,
         ): TabMessagesResponse {
             if (!getMessagesEnabled) {
                 error("refresh disabled in test")

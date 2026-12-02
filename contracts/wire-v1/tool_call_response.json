@@ -1,0 +1,12 @@
+{
+  "toolCall": {
+    "durationMs": 1420,
+    "hasDetails": true,
+    "id": "tool_1",
+    "inputJson": "{\"command\":\"cargo test\"}",
+    "inputSummary": "cargo test",
+    "name": "Bash",
+    "output": "test result: ok",
+    "status": "complete"
+  }
+}

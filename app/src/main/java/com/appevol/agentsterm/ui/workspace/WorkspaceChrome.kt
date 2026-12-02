@@ -103,7 +103,10 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonCompatibilityInfo
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.SshProfile
+import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallDetailKey
+import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.daemonIdentityKey
 import com.appevol.agentsterm.data.evaluateDaemonCompatibility
@@ -224,6 +227,16 @@ internal data class WorkspaceChatActions(
     val onRetryLastPrompt: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
+    val onRetryHistory: () -> Unit = {},
+    val onLoadOlderMessages: () -> Unit = {},
+    val onLoadToolDetails:
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: String?,
+            force: Boolean,
+        ) -> Unit)? =
+        null,
     val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
         null,
 )
@@ -344,6 +357,8 @@ internal fun WorkspaceScaffold(
     activeMessages: List<ChatMessage> = emptyList(),
     activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
     activeArtifacts: List<HtmlArtifact> = emptyList(),
+    activeTabHistoryFlow: StateFlow<TabHistoryUiState>? = null,
+    toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
     composerAttachments: ComposerAttachments? = null,
     composerSkills: ComposerSkills? = null,
     activeDraft: TextFieldState? = rememberActiveDraft(state),
@@ -993,6 +1008,8 @@ internal fun WorkspaceScaffold(
                             fallbackMessages = activeMessages,
                             activeArtifactsFlow = activeArtifactsFlow,
                             fallbackArtifacts = activeArtifacts,
+                            activeTabHistoryFlow = activeTabHistoryFlow,
+                            toolCallDetailsFlow = toolCallDetailsFlow,
                             isLoading = activeTab.id in state.loadingTabIds,
                             isConnected = state.connectionState == ConnectionState.CONNECTED,
                             modelLabel = activeModelInfo,
@@ -1142,6 +1159,8 @@ private data class ActiveTabChatBindings(
     val fallbackMessages: List<ChatMessage>,
     val activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
     val fallbackArtifacts: List<HtmlArtifact>,
+    val activeTabHistoryFlow: StateFlow<TabHistoryUiState>?,
+    val toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>?,
     val isLoading: Boolean,
     val isConnected: Boolean,
     val modelLabel: String?,
@@ -1169,6 +1188,12 @@ private fun ActiveTabChatContent(
         } else {
             bindings.fallbackArtifacts
         }
+    val historyState =
+        if (bindings.activeTabHistoryFlow != null) {
+            bindings.activeTabHistoryFlow.collectAsStateWithLifecycle().value
+        } else {
+            TabHistoryUiState(isLoading = bindings.isLoading)
+        }
     val workspaceChatActions =
         remember(bindings.tab.agent, bindings.onOpenModelPicker, chatActions) {
             ChatWorkspaceActions(
@@ -1183,6 +1208,9 @@ private fun ActiveTabChatContent(
                 onRetryLastPrompt = chatActions.onRetryLastPrompt,
                 onOpenArtifact = chatActions.onOpenArtifact,
                 onShareArtifact = chatActions.onShareArtifact,
+                onRetryHistory = chatActions.onRetryHistory,
+                onLoadOlderMessages = chatActions.onLoadOlderMessages,
+                onLoadToolDetails = chatActions.onLoadToolDetails,
             )
         }
     ChatWorkspace(
@@ -1191,7 +1219,9 @@ private fun ActiveTabChatContent(
         draft = bindings.draft,
         messages = messages,
         artifacts = artifacts,
-        isLoading = bindings.isLoading,
+        isLoading = historyState.isLoading,
+        historyState = historyState,
+        toolCallDetailsFlow = bindings.toolCallDetailsFlow,
         isConnected = bindings.isConnected,
         modifier = modifier,
         actions = workspaceChatActions,
