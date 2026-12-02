@@ -23,18 +23,22 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -44,8 +48,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.DeniedAction
+import com.appevol.agentsterm.data.ToolCallDetailKey
+import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.formatToolCallSummary
 import com.appevol.agentsterm.data.formatToolRunSummary
@@ -55,6 +62,12 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.Locale
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+internal val LocalToolCallDetailsFlow =
+    staticCompositionLocalOf<StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>?> { null }
 
 @Composable
 internal fun ThinkingAccordionCard(
@@ -132,9 +145,19 @@ internal fun ThinkingAccordionCard(
  */
 @Composable
 internal fun ToolCallRunCard(
+    tabId: String,
+    messageId: String,
     toolCalls: List<ToolCallItem>,
     isLive: Boolean,
     modifier: Modifier = Modifier,
+    onLoadToolDetails:
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: String?,
+            force: Boolean,
+        ) -> Unit)? =
+        null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isGroup = toolCalls.size > 1
@@ -194,9 +217,12 @@ internal fun ToolCallRunCard(
                         )
                     }
                     ToolCallRow(
+                        tabId = tabId,
+                        messageId = messageId,
                         toolCall = tc,
                         emphasized =
                             tc.status == "running" || tc.status == "error" || tc.status == "denied",
+                        onLoadToolDetails = onLoadToolDetails,
                     )
                 }
             }
@@ -302,8 +328,12 @@ private fun ToolCallRunHeader(
 
 @Composable
 private fun ToolCallRow(
+    tabId: String,
+    messageId: String,
     toolCall: ToolCallItem,
     emphasized: Boolean,
+    onLoadToolDetails:
+        ((messageId: String, toolCallId: String, expectedStatus: String?, force: Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(toolCall.id) { mutableStateOf(false) }
@@ -311,6 +341,43 @@ private fun ToolCallRow(
         remember(toolCall.inputSummary, toolCall.inputJson) {
             formatToolCallSummary(toolCall)
         }
+    val hasInlineDetails = !toolCall.inputJson.isNullOrBlank() || !toolCall.output.isNullOrBlank()
+    val needsLazyDetails = !hasInlineDetails && toolCall.hasDetails
+    val detailsFlow = LocalToolCallDetailsFlow.current
+    val detailKey =
+        remember(tabId, messageId, toolCall.id) {
+            ToolCallDetailKey(tabId = tabId, messageId = messageId, toolCallId = toolCall.id)
+        }
+    val detailState =
+        if (expanded && needsLazyDetails && detailsFlow != null) {
+            remember(detailsFlow, detailKey) {
+                    detailsFlow.map { it[detailKey] }.distinctUntilChanged()
+                }
+                .collectAsStateWithLifecycle(initialValue = null)
+                .value
+        } else {
+            null
+        }
+    LaunchedEffect(
+        expanded,
+        needsLazyDetails,
+        messageId,
+        toolCall.id,
+        toolCall.status,
+        detailState,
+    ) {
+        if (!expanded || !needsLazyDetails || onLoadToolDetails == null) return@LaunchedEffect
+        when (detailState) {
+            null -> onLoadToolDetails(messageId, toolCall.id, toolCall.status, false)
+            is ToolCallDetailState.Loaded -> {
+                if (detailState.status != toolCall.status) {
+                    onLoadToolDetails(messageId, toolCall.id, toolCall.status, true)
+                }
+            }
+            ToolCallDetailState.Loading,
+            is ToolCallDetailState.Error -> Unit
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -436,41 +503,91 @@ private fun ToolCallRow(
                     Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val inputJson = toolCall.inputJson
-                if (!inputJson.isNullOrBlank()) {
-                    Text(
-                        text = stringResource(R.string.tool_input_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = inputJson,
-                        style =
-                            MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontSize = 11.5.sp,
-                            ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    )
-                }
-                val output = toolCall.output
-                if (!output.isNullOrBlank()) {
-                    Text(
-                        text = stringResource(R.string.tool_output_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = output,
-                        style =
-                            MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = MonoFontFamily,
-                                fontSize = 11.5.sp,
-                            ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    )
+                val resolvedInputJson =
+                    toolCall.inputJson ?: (detailState as? ToolCallDetailState.Loaded)?.inputJson
+                val resolvedOutput =
+                    toolCall.output ?: (detailState as? ToolCallDetailState.Loaded)?.output
+                val isLoadingLazyDetails =
+                    needsLazyDetails &&
+                        onLoadToolDetails != null &&
+                        (detailState == null || detailState is ToolCallDetailState.Loading)
+                if (needsLazyDetails && detailState is ToolCallDetailState.Error) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text =
+                                detailState.message.ifBlank {
+                                    stringResource(R.string.tool_details_error)
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppTheme.colors.danger,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onLoadToolDetails != null) {
+                            TextButton(
+                                onClick = {
+                                    onLoadToolDetails(messageId, toolCall.id, toolCall.status, true)
+                                },
+                                modifier = Modifier.testTag("tool_details_retry_${toolCall.id}"),
+                            ) {
+                                Text(text = stringResource(R.string.action_retry))
+                            }
+                        }
+                    }
+                } else if (isLoadingLazyDetails) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("tool_details_loading_${toolCall.id}"),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = stringResource(R.string.tool_details_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    if (!resolvedInputJson.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.tool_input_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = resolvedInputJson,
+                            style =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        )
+                    }
+                    if (!resolvedOutput.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.tool_output_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = resolvedOutput,
+                            style =
+                                MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        )
+                    }
                 }
             }
         }

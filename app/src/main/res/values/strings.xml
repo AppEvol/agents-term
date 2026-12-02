@@ -433,4 +433,13 @@
     <string name="artifact_action_publishing_gist">Publishing Secret Gist…</string>
     <string name="artifact_action_open_gist_github">Open Gist on GitHub</string>
     <string name="artifact_gist_published_snackbar">Published Secret Gist</string>
+    <string name="chat_history_error_title">Couldn\'t load message history</string>
+    <string name="chat_history_error_subtitle">Earlier messages are still on your VM. Tap Retry once connected to restore them.</string>
+    <string name="chat_history_partial_banner_title">Earlier messages couldn\'t be loaded</string>
+    <string name="chat_history_sync_banner_title">Couldn\'t sync latest messages</string>
+    <string name="chat_history_load_earlier">Load earlier messages</string>
+    <string name="chat_history_loading_earlier">Loading earlier messages…</string>
+    <string name="chat_history_load_earlier_error">Couldn\'t load earlier messages</string>
+    <string name="tool_details_loading">Loading tool details…</string>
+    <string name="tool_details_error">Couldn\'t load tool details</string>
 </resources>

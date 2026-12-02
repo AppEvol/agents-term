@@ -243,6 +243,7 @@ impl TurnParser for ClaudeTurn {
                                 output: out_text,
                                 status: if is_err { "error" } else { "done" }.to_string(),
                                 duration_ms: dur,
+                                has_details: false,
                             });
                         }
                     }

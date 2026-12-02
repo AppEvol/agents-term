@@ -637,6 +637,8 @@ data class TabRecord(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val closedAt: Long? = null,
+    val messageCount: Int = 0,
+    val lastMessageId: String? = null,
 ) {
     val isPtyShell: Boolean
         get() = agent == "shell" && shellMode == SHELL_MODE_PTY
@@ -651,11 +653,17 @@ data class TabRecord(
      */
     val isLikelyEmpty: Boolean
         get() =
-            status == "idle" &&
+            messageCount == 0 &&
+                lastMessageId.isNullOrBlank() &&
+                status == "idle" &&
                 lastMessagePreview.isNullOrBlank() &&
                 taskSummary.isNullOrBlank() &&
                 sessionRef == null &&
                 queuedMessages.isEmpty()
+
+    /** True when daemon metadata indicates this tab has stored messages on the VM. */
+    val hasServerHistory: Boolean
+        get() = messageCount > 0 || !lastMessageId.isNullOrBlank() || !isLikelyEmpty
 
     val folderName: String
         get() = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
@@ -681,7 +689,11 @@ data class ToolCallItem(
     val output: String? = null,
     val status: String = "running",
     val durationMs: Long? = null,
-)
+    val hasDetails: Boolean = false,
+) {
+    val hasExpandableDetails: Boolean
+        get() = hasDetails || !inputJson.isNullOrBlank() || !output.isNullOrBlank()
+}
 
 @JsonClass(generateAdapter = true)
 data class DeniedAction(
@@ -763,6 +775,8 @@ data class ReviveTabResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage> = emptyList(),
     val artifacts: List<HtmlArtifact> = emptyList(),
+    val hasMore: Boolean = false,
+    val totalCount: Int = messages.size,
 )
 
 fun formatRelativeClosedTime(
@@ -789,6 +803,14 @@ data class TabMessagesResponse(
     val tab: TabRecord,
     val messages: List<ChatMessage> = emptyList(),
     val artifacts: List<HtmlArtifact> = emptyList(),
+    val hasMore: Boolean = false,
+    val totalCount: Int = messages.size,
+    val incremental: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class ToolCallResponse(
+    val toolCall: ToolCallItem,
 )
 
 @JsonClass(generateAdapter = true)
@@ -1180,6 +1202,9 @@ data class SanitizedWorkspaceSnapshot(
     val serverVersion: String? = null,
     val selectedTabId: String? = null,
     val loadingTabIds: List<String> = emptyList(),
+    val syncedTabIds: List<String> = emptyList(),
+    val historyErrorsByTab: Map<String, String> = emptyMap(),
+    val hasMoreBeforeByTab: Map<String, Boolean> = emptyMap(),
     val tabs: List<TabRecord> = emptyList(),
     val activeTabMessages: List<ChatMessage> = emptyList(),
     val messageCountsByTab: Map<String, Int> = emptyMap(),

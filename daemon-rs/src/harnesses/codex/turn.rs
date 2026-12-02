@@ -201,6 +201,7 @@ impl TurnParser for CodexTurn {
                         output: agg,
                         status: status_str.to_string(),
                         duration_ms: dur,
+                        has_details: false,
                     });
                 }
             }

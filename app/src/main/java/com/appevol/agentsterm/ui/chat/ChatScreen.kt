@@ -78,7 +78,10 @@ import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallDetailKey
+import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.skills.ComposerSkills
@@ -119,6 +122,7 @@ import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 private const val CHAT_BOTTOM_SENTINEL_KEY = "__chat_bottom_sentinel__"
 
@@ -216,6 +220,16 @@ data class ChatWorkspaceActions(
     val onRetryLastPrompt: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
+    val onRetryHistory: () -> Unit = {},
+    val onLoadOlderMessages: () -> Unit = {},
+    val onLoadToolDetails:
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: String?,
+            force: Boolean,
+        ) -> Unit)? =
+        null,
 )
 
 @Immutable
@@ -330,6 +344,8 @@ internal sealed interface ChatFeedItem {
     @Immutable
     data class ToolRun(
         override val key: String,
+        val tabId: String,
+        val messageId: String,
         val toolCalls: List<ToolCallItem>,
         val isLive: Boolean,
     ) : ChatFeedItem {
@@ -744,6 +760,7 @@ internal class StreamingMessageFeed {
     }
 
     fun toolRunFor(
+        tabId: String,
         messageId: String,
         blockIndex: Int,
         toolCalls: List<ToolCallItem>,
@@ -752,12 +769,16 @@ internal class StreamingMessageFeed {
         textBlockCaches[blockIndex] = null
         val prev = toolRunCaches[blockIndex]
         if (prev != null && prev.isLive == isLive) {
-            if (prev.toolCalls === toolCalls || prev.toolCalls == toolCalls) {
+            val sameMessage = prev.tabId == tabId && prev.messageId == messageId
+            val sameTools = prev.toolCalls === toolCalls || prev.toolCalls == toolCalls
+            if (sameMessage && sameTools) {
                 return prev
             }
         }
         return ChatFeedItem.ToolRun(
                 key = "$messageId:tool:${toolCalls.first().id}",
+                tabId = tabId,
+                messageId = messageId,
                 toolCalls = toolCalls,
                 isLive = isLive,
             )
@@ -1044,6 +1065,7 @@ private fun appendStreamingDisplayBlocks(
             is AssistantDisplayBlock.ToolRunBlock -> {
                 items.add(
                     streamingFeed.toolRunFor(
+                        tabId = message.tabId,
                         messageId = message.id,
                         blockIndex = blockIndex,
                         toolCalls = block.toolCalls,
@@ -1235,6 +1257,8 @@ private fun appendAssistantDisplayBlocks(
                 items.add(
                     ChatFeedItem.ToolRun(
                         key = "${message.id}:tool:${block.toolCalls.first().id}",
+                        tabId = message.tabId,
+                        messageId = message.id,
                         toolCalls = block.toolCalls,
                         isLive = false,
                     ),
@@ -1387,6 +1411,8 @@ fun ChatWorkspace(
     modifier: Modifier = Modifier,
     actions: ChatWorkspaceActions = ChatWorkspaceActions(),
     artifacts: List<HtmlArtifact> = emptyList(),
+    historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
+    toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
     modelLabel: String? = null,
     hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
@@ -1467,15 +1493,48 @@ fun ChatWorkspace(
     val forceInterruptAction =
         remember(actions) { actions.onForceInterrupt ?: { actions.onInterrupt() } }
 
+    val showHistoryBanner =
+        messages.isNotEmpty() && (!historyState.isSynced || historyState.historyError != null)
+    val showLoadEarlierHeader = historyState.isSynced && historyState.hasMoreBefore
+    val headerItemCount = (if (showHistoryBanner) 1 else 0) + (if (showLoadEarlierHeader) 1 else 0)
+    val effectiveIsLoading = isLoading || historyState.isLoading
+    val showHistoryUnavailable =
+        messages.isEmpty() &&
+            artifacts.isEmpty() &&
+            !effectiveIsLoading &&
+            (historyState.historyError != null || (!historyState.isSynced && tab.hasServerHistory))
+
     val autoScroll =
         rememberChatAutoScrollState(
             tabId = tab.id,
             listState = listState,
             messages = messages,
             artifacts = artifacts,
-            feedItemCount = feedItems.size,
+            feedItemCount = headerItemCount + feedItems.size,
             markdownCommitVersion = markdownCache.commitVersion,
         )
+
+    // Keep the viewport anchored to the previous top message when older pages are prepended.
+    var previousFirstMessageId by remember(tab.id) { mutableStateOf(messages.firstOrNull()?.id) }
+    LaunchedEffect(tab.id, messages.firstOrNull()?.id) {
+        val prevId = previousFirstMessageId
+        val curFirstId = messages.firstOrNull()?.id
+        if (prevId != null && curFirstId != null && curFirstId != prevId) {
+            val anchorIdx = feedItems.indexOfFirst { it.key.startsWith("$prevId:") }
+            if (anchorIdx > 0) {
+                val targetIndex = headerItemCount + anchorIdx
+                val offset = listState.firstVisibleItemScrollOffset
+                autoScroll.autoScrollPinned = false
+                autoScroll.isProgrammaticScroll = true
+                try {
+                    listState.scrollToItem(targetIndex, offset)
+                } finally {
+                    autoScroll.isProgrammaticScroll = false
+                }
+            }
+        }
+        previousFirstMessageId = curFirstId
+    }
 
     Column(
         modifier = modifier.fillMaxSize().imePadding(),
@@ -1489,6 +1548,7 @@ fun ChatWorkspace(
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalChatIconPainters provides chatIconPainters,
                 LocalSharedHorizontalScrollStore provides horizontalScrollStore,
+                LocalToolCallDetailsFlow provides toolCallDetailsFlow,
             ) {
                 MarkdownSelectionContainer {
                     LazyColumn(
@@ -1507,6 +1567,31 @@ fun ChatWorkspace(
                             ),
                         verticalArrangement = Arrangement.Top,
                     ) {
+                        if (showHistoryBanner) {
+                            item(
+                                key = "history_sync_error_banner",
+                                contentType = "history_banner",
+                            ) {
+                                DisableSelection {
+                                    HistorySyncErrorBanner(
+                                        isMissingEarlierHistory = !historyState.isSynced,
+                                        errorDetail = historyState.historyError,
+                                        onRetry = actions.onRetryHistory,
+                                    )
+                                }
+                            }
+                        }
+                        if (showLoadEarlierHeader) {
+                            item(key = "load_earlier_messages", contentType = "load_earlier") {
+                                DisableSelection {
+                                    LoadEarlierMessagesHeader(
+                                        isLoadingOlder = historyState.isLoadingOlder,
+                                        errorDetail = historyState.olderPageError,
+                                        onLoadOlder = actions.onLoadOlderMessages,
+                                    )
+                                }
+                            }
+                        }
                         itemsIndexed(
                             items = feedItems,
                             key = { _, item -> item.key },
@@ -1554,9 +1639,14 @@ fun ChatWorkspace(
                 }
             }
 
-            if (isLoading && messages.isEmpty() && artifacts.isEmpty()) {
+            if (effectiveIsLoading && messages.isEmpty() && artifacts.isEmpty()) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center).testTag("chat_loading_indicator"),
+                )
+            } else if (showHistoryUnavailable) {
+                HistoryUnavailableState(
+                    errorDetail = historyState.historyError,
+                    onRetry = actions.onRetryHistory,
                 )
             } else if (messages.isEmpty() && artifacts.isEmpty()) {
                 EmptyChatState(
@@ -1858,8 +1948,11 @@ internal fun ChatFeedItemContent(
         is ChatFeedItem.ToolRun ->
             DisableSelection {
                 ToolCallRunCard(
+                    tabId = item.tabId,
+                    messageId = item.messageId,
                     toolCalls = item.toolCalls,
                     isLive = item.isLive,
+                    onLoadToolDetails = actions.onLoadToolDetails,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

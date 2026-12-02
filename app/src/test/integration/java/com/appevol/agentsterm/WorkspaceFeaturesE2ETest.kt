@@ -684,25 +684,24 @@ class WorkspaceFeaturesE2ETest {
         launchWithPairingUri(activeDaemon)
         waitForText("Hello from Alpha")
 
-        // Cold-start switch to an unloaded empty tab renders EmptyChatState immediately even while
-        // the background sync request is held open.
+        // Cold-start switch to a known-empty tab (messageCount=0) renders EmptyChatState
+        // immediately without issuing an HTTP history fetch or showing a loading spinner.
         activeDaemon.pauseTabMessagesFetch("tab_empty")
         composeRule.onNodeWithTag("quick_tab_tab_empty").performClick()
-        assertTrue(
-            "Expected background message sync for unloaded empty tab",
-            activeDaemon.awaitTabMessagesFetchStarted("tab_empty"),
-        )
         waitForTag("empty_chat_agent_icon")
         assertTrue(
-            "Empty tab must not show a loading spinner while syncing",
+            "Empty tab must not show a loading spinner",
             composeRule.onAllNodesWithTag("chat_loading_indicator").fetchSemanticsNodes().isEmpty(),
         )
+        assertEquals(
+            "Known-empty tab must skip unnecessary GET /messages fetches",
+            0,
+            activeDaemon.tabMessagesFetchCount("tab_empty"),
+        )
         activeDaemon.releaseTabMessagesFetch("tab_empty")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("empty_chat_agent_icon").assertIsDisplayed()
 
-        // Switching away and back to an already-synced empty tab skips redundant fetches and never
-        // flashes a loading screen.
+        // Switching away and back to the empty tab continues to skip fetches and never flashes a
+        // loading screen.
         composeRule.onNodeWithTag("quick_tab_tab_alpha").performClick()
         waitForText("Hello from Alpha")
         activeDaemon.pauseTabMessagesFetch("tab_empty")
@@ -714,7 +713,7 @@ class WorkspaceFeaturesE2ETest {
         )
         assertEquals(
             "Synced empty tab should not re-fetch messages on tab switch",
-            1,
+            0,
             activeDaemon.tabMessagesFetchCount("tab_empty"),
         )
         activeDaemon.releaseTabMessagesFetch("tab_empty")

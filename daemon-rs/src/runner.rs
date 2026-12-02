@@ -425,7 +425,7 @@ impl AgentRunner {
             .upsert_message_artifact(tab_id, message_id, artifact)?;
         (self.broadcast)(WsServerEvent::MessageUpdated {
             tab_id: tab_id.to_string(),
-            message: updated.clone(),
+            message: updated.to_wire_summary(),
         });
         Some(updated)
     }
@@ -457,7 +457,7 @@ impl AgentRunner {
         for message in self.store.refresh_message_artifact(tab_id, artifact) {
             (self.broadcast)(WsServerEvent::MessageUpdated {
                 tab_id: tab_id.to_string(),
-                message,
+                message: message.to_wire_summary(),
             });
         }
     }
@@ -1360,7 +1360,7 @@ impl AgentRunner {
         (self.broadcast)(WsServerEvent::ToolUpdate {
             tab_id: tab_id.to_string(),
             message_id: msg_id,
-            tool_call,
+            tool_call: tool_call.to_wire_summary(),
         });
     }
 
@@ -1425,7 +1425,7 @@ impl AgentRunner {
         self.store.flush_nonblocking();
         (self.broadcast)(WsServerEvent::MessageUpdated {
             tab_id: tab_id.to_string(),
-            message: final_msg,
+            message: final_msg.to_wire_summary(),
         });
         if let Some(ut) = updated_tab {
             (self.broadcast)(WsServerEvent::TabUpdated { tab: ut });
@@ -1685,7 +1685,7 @@ impl AgentRunner {
 
         (self.broadcast)(WsServerEvent::MessageUpdated {
             tab_id: tab_id.to_string(),
-            message: final_msg,
+            message: final_msg.to_wire_summary(),
         });
         if let Some(ref ut) = updated_tab {
             (self.broadcast)(WsServerEvent::TabUpdated { tab: ut.clone() });
@@ -2177,6 +2177,7 @@ impl AgentRunner {
                 output: None,
                 status: "running".to_string(),
                 duration_ms: None,
+                has_details: false,
             },
         );
     }

@@ -28,6 +28,7 @@ import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabsResponse
+import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WsServerEnvelope
@@ -165,7 +166,24 @@ class WireContractTest {
         val assistantMsg = transcript.messages[1]
         assertEquals("tool", assistantMsg.segments[1].type)
         assertEquals("tool_1", assistantMsg.segments[1].toolCallId)
-        assertEquals("Bash", assistantMsg.toolCalls.single().name)
+        val summaryTool = assistantMsg.toolCalls.single()
+        assertEquals("Bash", summaryTool.name)
+        assertEquals("cargo test", summaryTool.inputSummary)
+        assertTrue(summaryTool.hasDetails)
+        assertNull(summaryTool.inputJson)
+        assertNull(summaryTool.output)
+        assertEquals(2, transcript.tab.messageCount)
+        assertEquals("msg_a1", transcript.tab.lastMessageId)
+        assertEquals(2, transcript.totalCount)
+        assertFalse(transcript.hasMore)
+        assertFalse(transcript.incremental)
+
+        val fullTool =
+            decodeAgentsTermJson<ToolCallResponse>(readFixture("tool_call_response.json")).toolCall
+        assertEquals("tool_1", fullTool.id)
+        assertEquals("""{"command":"cargo test"}""", fullTool.inputJson)
+        assertEquals("test result: ok", fullTool.output)
+        assertTrue(fullTool.hasDetails)
         assertEquals("Write", assistantMsg.deniedActions.single().action)
         assertEquals("art_0123456789abcdef", assistantMsg.artifacts.single().id)
         assertEquals("art_0123456789abcdef", transcript.artifacts.single().id)

@@ -15,7 +15,7 @@ use crate::config::{agents_term_home, home_dir, write_atomic_file};
 use crate::log::{log_error, log_warn};
 use crate::protocol::{
     ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment, MessageSkillInput,
-    ModelThroughput, QueuedMessage, TabPatch, TabRecord, TabsResponse,
+    ModelThroughput, QueuedMessage, TabPatch, TabRecord, TabsResponse, ToolCallItem,
 };
 use crate::skills::{normalize_persisted_skills, skill_summaries};
 use crate::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
@@ -27,7 +27,25 @@ pub const MAX_OPEN_TABS: usize = 10;
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_QUEUED_MESSAGES_PER_TAB: usize = 32;
 pub const CLOSED_TAB_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
+pub const DEFAULT_MESSAGES_PAGE_LIMIT: usize = 20;
+pub const MAX_MESSAGES_PAGE_LIMIT: usize = 200;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// Result of a paginated or incremental query against a tab's append-only message list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MessagesPage {
+    pub messages: Vec<ChatMessage>,
+    pub has_more: bool,
+    pub total_count: usize,
+    pub incremental: bool,
+}
+
+fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[ChatMessage]) {
+    if let Some(tab) = tabs.iter_mut().find(|t| t.id == tab_id) {
+        tab.message_count = msgs.len();
+        tab.last_message_id = msgs.last().map(|m| m.id.clone());
+    }
+}
 const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -480,12 +498,13 @@ impl StateStore {
         }
 
         for tab in tabs.iter_mut().chain(closed_tabs.iter_mut()) {
+            let msgs = messages_by_tab.get(&tab.id);
+            tab.message_count = msgs.map_or(0, Vec::len);
+            tab.last_message_id = msgs.and_then(|m| m.last()).map(|m| m.id.clone());
             let existing = trim_non_empty(tab.task_summary.as_deref());
-            let summary = existing.clone().or_else(|| {
-                messages_by_tab
-                    .get(&tab.id)
-                    .and_then(|msgs| derive_task_summary_from_messages(msgs, 160))
-            });
+            let summary = existing
+                .clone()
+                .or_else(|| msgs.and_then(|msgs| derive_task_summary_from_messages(msgs, 160)));
             if existing.is_none() && summary.is_some() {
                 index_dirty = true;
                 recovered_any = true;
@@ -718,6 +737,8 @@ impl StateStore {
             updated_at: now,
             closed_at: None,
             session_usage: None,
+            message_count: 0,
+            last_message_id: None,
         };
 
         {
@@ -978,9 +999,11 @@ impl StateStore {
                 inner.queued_skill_instructions.remove(&q.id);
             }
             tab.updated_at = now;
+            let msgs = inner.messages_by_tab.entry(tab_id.to_string()).or_default();
+            tab.message_count = msgs.len();
+            tab.last_message_id = msgs.last().map(|m| m.id.clone());
             inner.tabs.push(tab.clone());
             inner.set_active_tab_id(Some(tab_id.to_string()));
-            inner.messages_by_tab.entry(tab_id.to_string()).or_default();
             inner.mark_index_dirty();
             inner.deleted_tab_dirs.remove(tab_id);
             Ok(tab)
@@ -1000,17 +1023,112 @@ impl StateStore {
             .unwrap_or_default()
     }
 
+    /// Queries a tab's append-only message list with optional incremental (`after`),
+    /// backward-pagination (`before`), and page-size (`limit`) parameters.
+    pub fn get_messages_page(
+        &self,
+        tab_id: &str,
+        after: Option<&str>,
+        before: Option<&str>,
+        limit: Option<usize>,
+    ) -> MessagesPage {
+        let inner = lock_or_recover(&self.inner);
+        let Some(all) = inner.messages_by_tab.get(tab_id) else {
+            return MessagesPage {
+                messages: Vec::new(),
+                has_more: false,
+                total_count: 0,
+                incremental: false,
+            };
+        };
+        let total_count = all.len();
+        let clamped_limit = limit.map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT));
+
+        if let Some(after_id) = after.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(pos) = all.iter().position(|m| m.id == after_id) {
+                return MessagesPage {
+                    messages: all[pos + 1..].to_vec(),
+                    has_more: false,
+                    total_count,
+                    incremental: true,
+                };
+            }
+            // Anchor not found (unexpected): fall back to the latest page so the client recovers.
+            let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
+            let start = total_count.saturating_sub(page_size);
+            return MessagesPage {
+                messages: all[start..].to_vec(),
+                has_more: start > 0,
+                total_count,
+                incremental: false,
+            };
+        }
+
+        if let Some(before_id) = before.map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(pos) = all.iter().position(|m| m.id == before_id) else {
+                return MessagesPage {
+                    messages: Vec::new(),
+                    has_more: false,
+                    total_count,
+                    incremental: false,
+                };
+            };
+            let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
+            let start = pos.saturating_sub(page_size);
+            return MessagesPage {
+                messages: all[start..pos].to_vec(),
+                has_more: start > 0,
+                total_count,
+                incremental: false,
+            };
+        }
+
+        match clamped_limit {
+            Some(page_size) => {
+                let start = total_count.saturating_sub(page_size);
+                MessagesPage {
+                    messages: all[start..].to_vec(),
+                    has_more: start > 0,
+                    total_count,
+                    incremental: false,
+                }
+            }
+            None => MessagesPage {
+                messages: all.clone(),
+                has_more: false,
+                total_count,
+                incremental: false,
+            },
+        }
+    }
+
+    pub fn get_tool_call(
+        &self,
+        tab_id: &str,
+        message_id: &str,
+        tool_call_id: &str,
+    ) -> Option<ToolCallItem> {
+        let inner = lock_or_recover(&self.inner);
+        let msgs = inner.messages_by_tab.get(tab_id)?;
+        let msg = msgs.iter().rev().find(|m| m.id == message_id)?;
+        let tc = msg.tool_calls.iter().find(|t| t.id == tool_call_id)?;
+        Some(tc.with_resolved_has_details())
+    }
+
     pub fn add_message(&self, tab_id: &str, msg: ChatMessage) {
         let saved = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
             } else {
-                inner
-                    .messages_by_tab
-                    .entry(tab_id.to_string())
-                    .or_default()
-                    .push(msg);
+                let StoreInner {
+                    tabs,
+                    messages_by_tab,
+                    ..
+                } = &mut *inner;
+                let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
+                msgs.push(msg);
+                sync_tab_message_meta(tabs, tab_id, msgs);
                 inner.mark_messages_dirty(tab_id);
                 true
             }
@@ -1056,12 +1174,18 @@ impl StateStore {
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
             } else {
-                let msgs = inner.messages_by_tab.entry(tab_id.to_string()).or_default();
+                let StoreInner {
+                    tabs,
+                    messages_by_tab,
+                    ..
+                } = &mut *inner;
+                let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
                 if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == updated.id) {
                     *existing = updated;
                 } else {
                     msgs.push(updated);
                 }
+                sync_tab_message_meta(tabs, tab_id, msgs);
                 inner.mark_messages_dirty(tab_id);
                 true
             }

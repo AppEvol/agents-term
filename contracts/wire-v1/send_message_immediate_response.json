@@ -50,6 +50,7 @@
     "toolCalls": [
       {
         "durationMs": 1420,
+        "hasDetails": true,
         "id": "tool_1",
         "inputJson": "{\"command\":\"cargo test\"}",
         "inputSummary": "cargo test",

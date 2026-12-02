@@ -362,6 +362,7 @@ impl TurnParser for AgyTurn {
                             output,
                             status: "running".to_string(),
                             duration_ms: None,
+                            has_details: false,
                         });
                     } else {
                         let raw_out = tool_info
@@ -428,6 +429,7 @@ impl TurnParser for AgyTurn {
                             output: out_text,
                             status: status_str.to_string(),
                             duration_ms: dur,
+                            has_details: false,
                         });
                         sink.set_status_detail("Antigravity is thinking…");
                     }
@@ -667,6 +669,7 @@ impl TurnParser for AgyTurn {
                     output: out_text,
                     status: if is_err { "error" } else { "done" }.to_string(),
                     duration_ms: dur,
+                    has_details: false,
                 });
             }
             return;

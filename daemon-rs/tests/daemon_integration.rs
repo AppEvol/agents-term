@@ -4391,3 +4391,157 @@ exit 1
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn messages_pagination_incremental_after_and_lazy_tool_details() {
+    let home = make_temp_dir("agentsterm-rs-history-sync");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin.join("claude"),
+        r#"#!/usr/bin/env sh
+printf '{"type":"assistant","session_id":"sess-tools","message":{"content":[{"type":"tool_use","id":"tool_big","name":"Bash","input":{"command":"cargo test --workspace","description":"Run test suite"}}]}}\n'
+printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool_big","content":"FULL_TOOL_OUTPUT_PAYLOAD_12345"}]}}\n'
+printf '{"type":"stream_event","session_id":"sess-tools","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"All tests passed."}}}\n'
+"#,
+    );
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let tab_id = daemon.create_tab("claude", &home);
+    let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+
+    // Run 2 turns so there are 4 messages total (2 user + 2 assistant with tool calls).
+    for prompt in ["turn one", "turn two"] {
+        let (st, _) = daemon.api(
+            "POST",
+            &format!("/api/tabs/{tab_id}/messages"),
+            Some(json!({ "text": prompt })),
+        );
+        assert_eq!(st, 200);
+        daemon.wait_settled(&tab_id, 2);
+    }
+
+    // Drain WS frames and verify tool_update / message_updated strip inputJson & output.
+    let mut saw_tool_update = false;
+    let mut saw_message_updated_with_tool = false;
+    for _ in 0..80 {
+        let Some(frame) = ws.read_frame() else {
+            break;
+        };
+        let TestWsFrame::Text(txt) = frame else {
+            continue;
+        };
+        let Ok(ev) = serde_json::from_str::<Value>(&txt) else {
+            continue;
+        };
+        match ev["type"].as_str() {
+            Some("tool_update") => {
+                saw_tool_update = true;
+                assert_eq!(ev["toolCall"]["hasDetails"].as_bool(), Some(true));
+                assert!(ev["toolCall"].get("inputJson").is_none());
+                assert!(ev["toolCall"].get("output").is_none());
+                assert_eq!(
+                    ev["toolCall"]["inputSummary"].as_str(),
+                    Some("Run test suite")
+                );
+            }
+            Some("message_updated") => {
+                if let Some(tcs) = ev["message"]["toolCalls"].as_array() {
+                    if !tcs.is_empty() {
+                        saw_message_updated_with_tool = true;
+                        assert_eq!(tcs[0]["hasDetails"].as_bool(), Some(true));
+                        assert!(tcs[0].get("inputJson").is_none());
+                        assert!(tcs[0].get("output").is_none());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_tool_update, "expected tool_update WS frame");
+    assert!(
+        saw_message_updated_with_tool,
+        "expected message_updated WS frame with stripped toolCalls"
+    );
+
+    // Latest page of 2 out of 4 messages.
+    let (st, page1) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages?limit=2"), None);
+    assert_eq!(st, 200);
+    assert_eq!(page1["totalCount"].as_u64(), Some(4));
+    assert_eq!(page1["hasMore"].as_bool(), Some(true));
+    assert_eq!(page1["incremental"].as_bool(), Some(false));
+    assert_eq!(page1["tab"]["messageCount"].as_u64(), Some(4));
+    let p1_msgs = page1["messages"].as_array().unwrap();
+    assert_eq!(p1_msgs.len(), 2);
+    let oldest_in_p1 = p1_msgs[0]["id"].as_str().unwrap().to_string();
+    let newest_in_p1 = p1_msgs[1]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        page1["tab"]["lastMessageId"].as_str(),
+        Some(newest_in_p1.as_str())
+    );
+
+    // Tool call in list response is stripped with hasDetails = true.
+    let list_tool = &p1_msgs[1]["toolCalls"][0];
+    assert_eq!(list_tool["id"].as_str(), Some("tool_big"));
+    assert_eq!(list_tool["hasDetails"].as_bool(), Some(true));
+    assert!(list_tool.get("inputJson").is_none());
+    assert!(list_tool.get("output").is_none());
+
+    // On-demand tool detail endpoint returns full inputJson and output.
+    let (st, detail) = daemon.api(
+        "GET",
+        &format!("/api/tabs/{tab_id}/messages/{newest_in_p1}/tools/tool_big"),
+        None,
+    );
+    assert_eq!(st, 200, "{detail}");
+    assert_eq!(detail["toolCall"]["hasDetails"].as_bool(), Some(true));
+    assert!(detail["toolCall"]["inputJson"]
+        .as_str()
+        .unwrap()
+        .contains("cargo test --workspace"));
+    assert_eq!(
+        detail["toolCall"]["output"].as_str(),
+        Some("FULL_TOOL_OUTPUT_PAYLOAD_12345")
+    );
+    let (st, _) = daemon.api(
+        "GET",
+        &format!("/api/tabs/{tab_id}/messages/{newest_in_p1}/tools/missing"),
+        None,
+    );
+    assert_eq!(st, 404);
+
+    // Backward pagination before oldest_in_p1 returns the first 2 messages.
+    let (st, page0) = daemon.api(
+        "GET",
+        &format!("/api/tabs/{tab_id}/messages?before={oldest_in_p1}&limit=2"),
+        None,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(page0["hasMore"].as_bool(), Some(false));
+    assert_eq!(page0["messages"].as_array().unwrap().len(), 2);
+
+    // Incremental catch-up after newest_in_p1 returns empty messages with incremental = true.
+    let (st, delta) = daemon.api(
+        "GET",
+        &format!("/api/tabs/{tab_id}/messages?after={newest_in_p1}&limit=20"),
+        None,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(delta["incremental"].as_bool(), Some(true));
+    assert!(delta["messages"].as_array().unwrap().is_empty());
+
+    // Revive closed tab also strips tool details and includes pagination metadata.
+    let (st, _) = daemon.api("DELETE", &format!("/api/tabs/{tab_id}"), None);
+    assert_eq!(st, 200);
+    let (st, revived) = daemon.api("POST", &format!("/api/tabs/closed/{tab_id}/revive"), None);
+    assert_eq!(st, 200);
+    assert_eq!(revived["totalCount"].as_u64(), Some(4));
+    assert_eq!(revived["hasMore"].as_bool(), Some(false));
+    let revived_tool = &revived["messages"][1]["toolCalls"][0];
+    assert_eq!(revived_tool["hasDetails"].as_bool(), Some(true));
+    assert!(revived_tool.get("inputJson").is_none());
+    assert!(revived_tool.get("output").is_none());
+
+    drop(ws);
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}

@@ -366,6 +366,12 @@ pub struct TabRecord {
     pub closed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_usage: Option<SessionUsageBaseline>,
+    /// Exact number of messages stored for this tab (derived from message storage).
+    #[serde(default)]
+    pub message_count: usize,
+    /// ID of the newest stored message for this tab, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,14 +453,59 @@ pub struct ToolCallItem {
     pub name: String,
     #[serde(default)]
     pub input_summary: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_json: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
     #[serde(default = "default_tool_status")]
     pub status: String,
     #[serde(default)]
     pub duration_ms: Option<i64>,
+    /// True when the daemon stores non-empty `input_json` or `output` that can be loaded on expand.
+    #[serde(default)]
+    pub has_details: bool,
+}
+
+impl ToolCallItem {
+    pub fn compute_has_details(&self) -> bool {
+        self.has_details
+            || self
+                .input_json
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self.output.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
+    /// Returns a wire summary without `input_json`/`output`, ensuring `input_summary` and
+    /// `has_details` are populated so collapsed rows render without downloading tool payloads.
+    pub fn to_wire_summary(&self) -> Self {
+        let input_summary = if self.input_summary.trim().is_empty() {
+            self.input_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .map(|val| crate::util::summarize_tool_input(Some(&val)))
+                .unwrap_or_default()
+        } else {
+            self.input_summary.clone()
+        };
+        Self {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            input_summary,
+            input_json: None,
+            output: None,
+            status: self.status.clone(),
+            duration_ms: self.duration_ms,
+            has_details: self.compute_has_details(),
+        }
+    }
+
+    /// Returns a full copy for the tool-detail endpoint with `has_details` resolved.
+    pub fn with_resolved_has_details(&self) -> Self {
+        let mut cloned = self.clone();
+        cloned.has_details = self.compute_has_details();
+        cloned
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,6 +607,19 @@ pub struct ChatMessage {
     /// that signs it in, which the app offers to run in a terminal tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in_command: Option<String>,
+}
+
+impl ChatMessage {
+    /// Returns a copy with all tool call `input_json`/`output` payloads stripped for wire transport.
+    pub fn to_wire_summary(&self) -> Self {
+        let mut cloned = self.clone();
+        cloned.tool_calls = cloned
+            .tool_calls
+            .iter()
+            .map(ToolCallItem::to_wire_summary)
+            .collect();
+        cloned
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -763,6 +827,10 @@ pub struct ReviveTabResponse {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub artifacts: Vec<HtmlArtifact>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub total_count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -772,6 +840,19 @@ pub struct TabMessagesResponse {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub artifacts: Vec<HtmlArtifact>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub total_count: usize,
+    /// True when the response is an incremental delta strictly after the requested `after` ID.
+    #[serde(default)]
+    pub incremental: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallResponse {
+    pub tool_call: ToolCallItem,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1347,6 +1428,8 @@ mod contract_tests {
             updated_at: 1_700_000_010_000,
             closed_at: None,
             session_usage: None,
+            message_count: 2,
+            last_message_id: Some("msg_a1".to_string()),
         }
     }
 
@@ -1371,6 +1454,8 @@ mod contract_tests {
             updated_at: 1_700_000_002_000,
             closed_at: None,
             session_usage: None,
+            message_count: 0,
+            last_message_id: None,
         }
     }
 
@@ -1398,6 +1483,8 @@ mod contract_tests {
             updated_at: 1_699_999_500_000,
             closed_at: Some(1_699_999_600_000),
             session_usage: None,
+            message_count: 0,
+            last_message_id: None,
         })
     }
 
@@ -1410,6 +1497,7 @@ mod contract_tests {
             output: Some("test result: ok".to_string()),
             status: "complete".to_string(),
             duration_ms: Some(1420),
+            has_details: true,
         }
     }
 
@@ -1587,16 +1675,33 @@ mod contract_tests {
             "revive_tab_response.json",
             &ReviveTabResponse {
                 tab: sample_open_tab(),
-                messages: vec![sample_user_message(), sample_assistant_message()],
+                messages: vec![
+                    sample_user_message(),
+                    sample_assistant_message().to_wire_summary(),
+                ],
                 artifacts: vec![sample_artifact()],
+                has_more: false,
+                total_count: 2,
             },
         );
         verify_or_update_fixture(
             "tab_messages_response.json",
             &TabMessagesResponse {
                 tab: sample_open_tab(),
-                messages: vec![sample_user_message(), sample_assistant_message()],
+                messages: vec![
+                    sample_user_message(),
+                    sample_assistant_message().to_wire_summary(),
+                ],
                 artifacts: vec![sample_artifact()],
+                has_more: false,
+                total_count: 2,
+                incremental: false,
+            },
+        );
+        verify_or_update_fixture(
+            "tool_call_response.json",
+            &ToolCallResponse {
+                tool_call: sample_tool_call(),
             },
         );
         verify_or_update_fixture(
@@ -1736,14 +1841,14 @@ mod contract_tests {
                 WsServerEvent::ToolUpdate {
                     tab_id: "tab_abc123".to_string(),
                     message_id: "msg_a1".to_string(),
-                    tool_call: sample_tool_call(),
+                    tool_call: sample_tool_call().to_wire_summary(),
                 },
             ),
             (
                 "message_updated",
                 WsServerEvent::MessageUpdated {
                     tab_id: "tab_abc123".to_string(),
-                    message: sample_assistant_message(),
+                    message: sample_assistant_message().to_wire_summary(),
                 },
             ),
             (

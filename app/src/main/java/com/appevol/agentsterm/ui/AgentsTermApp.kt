@@ -526,6 +526,16 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onShareArtifact = { artifact ->
                     activeModal = WorkspaceModal.ArtifactShare(artifact)
                 },
+                onRetryHistory = { viewModel.historyController.retryActiveTab() },
+                onLoadOlderMessages = { viewModel.historyController.loadOlderForActiveTab() },
+                onLoadToolDetails = { messageId, toolCallId, expectedStatus, force ->
+                    viewModel.historyController.loadToolDetailsForActiveTab(
+                        messageId = messageId,
+                        toolCallId = toolCallId,
+                        expectedStatus = expectedStatus,
+                        force = force,
+                    )
+                },
                 ptySessionProvider = { tabId, palette ->
                     viewModel.ptySessions.getOrCreate(
                         tabId,
@@ -569,6 +579,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 daemonUpdateActions = daemonUpdateActions,
                 activeMessagesFlow = viewModel.activeMessages,
                 activeArtifactsFlow = viewModel.activeArtifacts,
+                activeTabHistoryFlow = viewModel.historyController.activeTabHistoryState,
+                toolCallDetailsFlow = viewModel.historyController.toolCallDetails,
                 composerAttachments = composerAttachments,
                 composerSkills = composerSkills,
                 activeDraft = activeDraft,

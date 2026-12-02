@@ -10,7 +10,7 @@ use chrono::{TimeZone, Utc};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -51,8 +51,8 @@ use crate::protocol::{
     PtyClientCommand, PtyServerControl, PublishArtifactGistRequest, PublishArtifactGistResponse,
     QueueActionResponse, ReviveTabResponse, SendMessageRequest, SendStdinRequest,
     SingleArtifactResponse, SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch,
-    TabRecord, UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse, WsClientMessage,
-    WsServerEvent,
+    TabRecord, ToolCallResponse, UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse,
+    WsClientMessage, WsServerEvent,
 };
 use crate::pty::{
     encode_output_frame, PtyManager, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS,
@@ -61,7 +61,7 @@ use crate::runner::{AgentRunner, BroadcastFn};
 use crate::skills::validate_skills;
 use crate::store::{
     resolve_abs_path, validate_working_dir, CreateTabError, EnqueueMessageError, ReviveTabError,
-    StateStore, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
+    StateStore, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
 };
 use crate::trace;
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
@@ -1061,7 +1061,10 @@ async fn post_revive_closed_tab(
     }
     match st.store.revive_tab(&tab_id) {
         Ok(tab) => {
-            let messages = st.store.get_messages(&tab_id);
+            let page =
+                st.store
+                    .get_messages_page(&tab_id, None, None, Some(DEFAULT_MESSAGES_PAGE_LIMIT));
+            let messages = page.messages.iter().map(|m| m.to_wire_summary()).collect();
             let artifacts = st.list_tab_artifacts(&tab_id).await;
             st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
             json_status(
@@ -1070,6 +1073,8 @@ async fn post_revive_closed_tab(
                     tab,
                     messages,
                     artifacts,
+                    has_more: page.has_more,
+                    total_count: page.total_count,
                 },
             )
         }
@@ -1083,10 +1088,22 @@ async fn post_revive_closed_tab(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TabMessagesQuery {
+    #[serde(default)]
+    after: Option<String>,
+    #[serde(default)]
+    before: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
 async fn get_tab_messages(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
+    Query(query): Query<TabMessagesQuery>,
 ) -> Response {
     if !st.authorized(&headers, None, false) {
         return unauthorized();
@@ -1094,7 +1111,13 @@ async fn get_tab_messages(
     let Some(tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    let messages = st.store.get_messages(&tab_id);
+    let page = st.store.get_messages_page(
+        &tab_id,
+        query.after.as_deref(),
+        query.before.as_deref(),
+        query.limit,
+    );
+    let messages = page.messages.iter().map(|m| m.to_wire_summary()).collect();
     let artifacts = st.list_tab_artifacts(&tab_id).await;
     json_status(
         StatusCode::OK,
@@ -1102,8 +1125,28 @@ async fn get_tab_messages(
             tab,
             messages,
             artifacts,
+            has_more: page.has_more,
+            total_count: page.total_count,
+            incremental: page.incremental,
         },
     )
+}
+
+async fn get_tab_message_tool_call(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((tab_id, message_id, tool_id)): AxumPath<(String, String, String)>,
+) -> Response {
+    if !st.authorized(&headers, None, false) {
+        return unauthorized();
+    }
+    if st.store.get_tab(&tab_id).is_none() {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    }
+    let Some(tool_call) = st.store.get_tool_call(&tab_id, &message_id, &tool_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tool call not found");
+    };
+    json_status(StatusCode::OK, ToolCallResponse { tool_call })
 }
 
 async fn post_tab_messages(
@@ -2356,6 +2399,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/tabs/{id}/messages",
             get(get_tab_messages).post(post_tab_messages),
+        )
+        .route(
+            "/api/tabs/{id}/messages/{message}/tools/{tool}",
+            get(get_tab_message_tool_call),
         )
         .route(
             "/api/tabs/{id}/attachments",
