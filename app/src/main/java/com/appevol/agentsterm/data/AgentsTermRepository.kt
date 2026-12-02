@@ -88,21 +88,23 @@ data class WorkspaceState(
         get() = tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
 
     fun toChromeState(): WorkspaceChromeState =
-        WorkspaceChromeState(
-            config = config,
-            connectionState = connectionState,
-            connectionError = connectionError,
-            serverInfo = serverInfo,
-            tabs = tabs,
-            closedTabs = closedTabs,
-            selectedTabId = selectedTabId,
-            lastCwd = lastCwd,
-            loadingTabIds = loadingTabIds,
-            bannerMessage = bannerMessage,
-            daemonUpdateStatus = daemonUpdateStatus,
-            finishedTabIds = finishedTabIds,
-            throughput = throughput,
-        )
+        appTrace(AppTrace.WORKSPACE_TO_CHROME_STATE) {
+            WorkspaceChromeState(
+                config = config,
+                connectionState = connectionState,
+                connectionError = connectionError,
+                serverInfo = serverInfo,
+                tabs = tabs,
+                closedTabs = closedTabs,
+                selectedTabId = selectedTabId,
+                lastCwd = lastCwd,
+                loadingTabIds = loadingTabIds,
+                bannerMessage = bannerMessage,
+                daemonUpdateStatus = daemonUpdateStatus,
+                finishedTabIds = finishedTabIds,
+                throughput = throughput,
+            )
+        }
 }
 
 /**

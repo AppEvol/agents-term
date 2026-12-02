@@ -60,7 +60,7 @@ class BaselineProfileGenerator {
                 header.click()
                 device.waitForIdle(FLING_SETTLE_TIMEOUT_MS)
             }
-            for (tabId in listOf("bench-tab-2", "bench-tab-1")) {
+            for (tabId in listOf("bench-tab-2", "bench-tab-pty", "bench-tab-1")) {
                 device
                     .wait(Until.findObject(By.res("quick_tab_$tabId")), UI_WAIT_TIMEOUT_MS)
                     ?.let { tab ->

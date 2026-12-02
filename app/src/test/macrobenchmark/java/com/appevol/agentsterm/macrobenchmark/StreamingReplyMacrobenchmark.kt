@@ -47,6 +47,31 @@ class StreamingReplyMacrobenchmark {
                         label = "markdownInlineBuild",
                     ),
                     TraceSectionMetric(
+                        sectionName = "Markdown.inlineCodeChips",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownCodeChips",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "MarkdownTable.measure",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "markdownTableMeasure",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "ChatMarkdownCache.prepareFrame",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "chatMarkdownPrepareFrame",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "ChatFeed.buildItems",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "chatFeedBuildItems",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "Workspace.toChromeState",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "workspaceToChromeState",
+                    ),
+                    TraceSectionMetric(
                         sectionName = "Ws.reduceEvent",
                         mode = TraceSectionMetric.Mode.Sum,
                         label = "wsReduceEvent",

@@ -28,22 +28,56 @@ internal data class StreamingReplyPlan(
 )
 
 /**
- * Deterministic, zero-network chat workspace fixtures for Jetpack Macrobenchmark.
+ * Deterministic sequence of synthetic VT output bursts replayed at ~50–60 Hz into an offline
+ * [com.appevol.agentsterm.terminal.PtyTabSession] for the interactive PTY macrobenchmark.
+ */
+internal data class PtyOutputPlan(
+    val tabId: String,
+    val chunkIntervalMs: Long,
+    val initialVtOutput: ByteArray,
+    val outputChunks: List<ByteArray>,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PtyOutputPlan) return false
+        return tabId == other.tabId &&
+            chunkIntervalMs == other.chunkIntervalMs &&
+            initialVtOutput.contentEquals(other.initialVtOutput) &&
+            outputChunks.size == other.outputChunks.size &&
+            outputChunks.indices.all { outputChunks[it].contentEquals(other.outputChunks[it]) }
+    }
+
+    override fun hashCode(): Int {
+        var result = tabId.hashCode()
+        result = 31 * result + chunkIntervalMs.hashCode()
+        result = 31 * result + initialVtOutput.contentHashCode()
+        result = 31 * result + outputChunks.size
+        return result
+    }
+}
+
+/**
+ * Deterministic, zero-network chat & PTY workspace fixtures for Jetpack Macrobenchmark.
  *
- * Covers the primary UI scrolling hotspots: dense inline code chips, long bullet/task lists, GFM
- * tables, fenced code blocks, thinking accordions, collapsed/expanded tool call runs with large
- * JSON inputs, and multi-tab switching across distinct heavy transcripts.
+ * Covers the primary UI hotspots: dense inline code chips, long bullet/task lists, large GFM
+ * tables, long fenced code blocks, thinking accordions, collapsed/expanded tool call runs with
+ * large JSON inputs, multi-tab Chat↔PTY switching, live 60 ms-batched streaming replies, and
+ * high-throughput interactive PTY terminal output.
  */
 internal object BenchmarkWorkloads {
     const val MODE_HEAVY_SCROLL = "heavy_scroll"
     const val MODE_STREAMING_REPLY = "streaming_reply"
+    const val MODE_PTY_TERMINAL = "pty_terminal"
 
     const val TAB_SCROLL_AUDIT_ID = "bench-tab-1"
     const val TAB_DAEMON_REFACTOR_ID = "bench-tab-2"
     const val TAB_CI_PIPELINE_ID = "bench-tab-3"
+    const val TAB_PTY_SHELL_ID = "bench-tab-pty"
 
     const val STREAMING_MESSAGE_ID = "bench-tab-1-stream-reply"
     const val STREAMING_DELTA_INTERVAL_MS = 60L
+    const val PTY_CHUNK_INTERVAL_MS = 20L
+    private const val PTY_BURST_COUNT = 60
 
     private const val BASE_TIMESTAMP_MS = 1_764_374_400_000L
     private const val STREAM_TIMESTAMP_MS = BASE_TIMESTAMP_MS + 120_000L
@@ -60,13 +94,25 @@ internal object BenchmarkWorkloads {
             updatedAt = BASE_TIMESTAMP_MS + 60_000L,
         )
 
+    private fun ptyShellTab(): TabRecord =
+        TabRecord(
+            id = TAB_PTY_SHELL_ID,
+            title = "PTY",
+            agent = "shell",
+            shellMode = "pty",
+            cwd = "/workspace/agents-term",
+            status = "idle",
+            createdAt = BASE_TIMESTAMP_MS + 3_000L,
+            updatedAt = BASE_TIMESTAMP_MS + 45_000L,
+        )
+
     fun heavyWorkspace(): WorkspaceState {
         val tabs =
             listOf(
                 scrollAuditTab(),
                 TabRecord(
                     id = TAB_DAEMON_REFACTOR_ID,
-                    title = "Daemon Refactor",
+                    title = "Daemon",
                     agent = "claude",
                     cwd = "/workspace/agents-term/daemon-rs",
                     model = "opus",
@@ -76,7 +122,7 @@ internal object BenchmarkWorkloads {
                 ),
                 TabRecord(
                     id = TAB_CI_PIPELINE_ID,
-                    title = "CI Pipeline",
+                    title = "CI",
                     agent = "codex",
                     cwd = "/workspace/agents-term/infra",
                     model = "gpt-6.2-sol",
@@ -84,6 +130,7 @@ internal object BenchmarkWorkloads {
                     createdAt = BASE_TIMESTAMP_MS + 2_000L,
                     updatedAt = BASE_TIMESTAMP_MS + 50_000L,
                 ),
+                ptyShellTab(),
             )
 
         return WorkspaceState(
@@ -105,6 +152,7 @@ internal object BenchmarkWorkloads {
                             ),
                             AvailableAgentInfo(type = "claude", name = "Claude", available = true),
                             AvailableAgentInfo(type = "codex", name = "Codex", available = true),
+                            AvailableAgentInfo(type = "shell", name = "Shell", available = true),
                         ),
                 ),
             tabs = tabs,
@@ -116,6 +164,69 @@ internal object BenchmarkWorkloads {
                     TAB_DAEMON_REFACTOR_ID to buildDaemonRefactorTranscript(TAB_DAEMON_REFACTOR_ID),
                     TAB_CI_PIPELINE_ID to buildCiPipelineTranscript(TAB_CI_PIPELINE_ID),
                 ),
+        )
+    }
+
+    /** Seeds [heavyWorkspace] with [TAB_PTY_SHELL_ID] selected for interactive PTY benchmarks. */
+    fun ptyWorkspace(): WorkspaceState = heavyWorkspace().copy(selectedTabId = TAB_PTY_SHELL_ID)
+
+    /** Initial ANSI-colored shell screen seeded before a PTY tab is displayed. */
+    fun ptyInitialScreenBytes(): ByteArray = buildString {
+        append("\u001B[1;36mned@vm\u001B[0m:\u001B[1;34m~/projects/agents-term\u001B[0m\$ ")
+        append(
+            "cargo test --manifest-path daemon-rs/Cargo.toml && gradle :app:assembleBenchmark\r\n",
+        )
+        for (i in 1..28) {
+            append(
+                "\u001B[32m   Compiling\u001B[0m agentsterm_crate_$i v0.4.$i " +
+                    "(\u001B[2m/workspace/agents-term/daemon-rs/src/mod_$i.rs\u001B[0m)\r\n",
+            )
+        }
+        append(
+            "\u001B[33minfo:\u001B[0m dashboard published at https://appevol.github.io/agents-term/benchmarks/\r\n",
+        )
+    }
+        .encodeToByteArray()
+
+    /**
+     * Builds a deterministic high-throughput PTY output burst exercising ANSI SGR color runs,
+     * scrolling full-viewport refreshes, diffs, and occasional URLs at ~50 Hz.
+     */
+    fun ptyHighThroughputPlan(): PtyOutputPlan {
+        val chunks =
+            List(PTY_BURST_COUNT) { idx ->
+                buildString {
+                    val step = idx + 1
+                    append(
+                        "\u001B[1;32m[frame %02d/%02d]\u001B[0m ".format(step, PTY_BURST_COUNT),
+                    )
+                    append(
+                        "\u001B[36mCompiling\u001B[0m \u001B[1mmodule_$step\u001B[0m " +
+                            "(src/worker_$step.rs:${step * 17}:9) \u001B[33m${12 + (step % 9)}ms\u001B[0m\r\n",
+                    )
+                    append(
+                        "\u001B[31m-   val prev = renderFrame(cols = 100, rows = 40, rev = ${step - 1})\u001B[0m\r\n",
+                    )
+                    append(
+                        "\u001B[32m+   val next = renderFrame(cols = 100, rows = 40, rev = $step)\u001B[0m\r\n",
+                    )
+                    append(
+                        "    \u001B[2mbench_metric{iter=$step,cells=4000,dirty=40,allocs=${step * 310}}\u001B[0m " +
+                            "\u001B[35mok\u001B[0m\r\n",
+                    )
+                    if (step % 6 == 0) {
+                        append(
+                            "\u001B[34mtrace:\u001B[0m https://ui.perfetto.dev/#!/?url=https://example.com/pty-$step.pftrace\r\n",
+                        )
+                    }
+                }
+                    .encodeToByteArray()
+            }
+        return PtyOutputPlan(
+            tabId = TAB_PTY_SHELL_ID,
+            chunkIntervalMs = PTY_CHUNK_INTERVAL_MS,
+            initialVtOutput = ptyInitialScreenBytes(),
+            outputChunks = chunks,
         )
     }
 
@@ -293,6 +404,18 @@ internal object BenchmarkWorkloads {
         }
         add("\n")
 
+        // Growing GFM table with inline code spans (exercises streaming table parse and
+        // turn-completion table/chip cache invalidation).
+        add("### Streaming Frame Budget Breakdown\n\n")
+        add("| Stage | Path | P50 | P95 | Status |\n")
+        add("| :--- | :--- | ---: | ---: | :---: |\n")
+        for (row in 1..8) {
+            add(
+                "| Phase $row | `ui/markdown/Stage$row.kt` | ${row * 2}.1 ms | ${row * 4}.3 ms | `ok` |\n",
+            )
+        }
+        add("\n")
+
         // Transition prose + growing open fenced Kotlin code block (exercises O(1) open-fence fast
         // path).
         add("### Streaming Boundary Prototype\n\n")
@@ -394,9 +517,14 @@ internal object BenchmarkWorkloads {
         val bodyText = buildString {
             appendLine(buildLongBulletList(index, itemCount = 24))
             appendLine()
-            appendLine(buildMetricsTable(index, rows = 12))
+            // Include a larger monolithic table and code block on even rounds so heavyChatScroll
+            // reliably captures per-frame spikes (#323) and >512-entry InlineTextCache churn
+            // (#324).
+            val tableRows = if (index % 2 == 0) 24 else 12
+            val codeLines = if (index % 2 == 0) 80 else 28
+            appendLine(buildMetricsTable(index, rows = tableRows))
             appendLine()
-            appendLine(buildKotlinCodeBlock(index, lines = 28))
+            appendLine(buildKotlinCodeBlock(index, lines = codeLines))
         }
         val segments = buildList {
             add(MessageSegment(type = "text", text = introText))

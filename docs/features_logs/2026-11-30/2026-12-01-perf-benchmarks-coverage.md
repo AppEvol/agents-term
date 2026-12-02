@@ -1,0 +1,6 @@
+# Perf Benchmarks Coverage & Trace Probes ([PR #331](https://github.com/AppEvol/agents-term/pull/331))
+
+- Added Perfetto `AppTrace` probes for `ChatFeed.buildItems`, `Workspace.toChromeState`, `Terminal.decodeFrame`, `Terminal.linkDetect`, and `Terminal.plainText` to capture the top remaining UI/streaming/PTY hotspots ([#323](https://github.com/AppEvol/agents-term/issues/323), [#324](https://github.com/AppEvol/agents-term/issues/324), [#325](https://github.com/AppEvol/agents-term/issues/325), [#326](https://github.com/AppEvol/agents-term/issues/326)).
+- Added `PtyTerminalMacrobenchmark.ptyHighThroughputOutput` with an offline `BenchmarkActivity` PTY replay harness (`MODE_PTY_TERMINAL`) covering Ghostty VT frame decoding, plain-text/link scanning, and canvas drawing.
+- Expanded `ChatScrollMacrobenchmark` (`heavyChatScroll` with larger monolithic tables/code blocks and `tabSwitchingAndScroll` with Chat↔PTY switching plus `Markdown.inlineCodeChips`, `MarkdownTable.measure`, and `ChatFeed.buildItems` trace metrics) and `StreamingReplyMacrobenchmark` (streaming GFM table + feed/chrome/chip/table metrics).
+- Added `MarkdownMicrobenchmark.streamMarkdownFinalizeStatic` and `streamMarkdownGrowingTableTail` to isolate turn-completion full re-parses and growing streaming table tails.

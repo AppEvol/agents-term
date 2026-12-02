@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.terminal
 
 import androidx.compose.runtime.Immutable
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
 
 @Immutable
 data class TerminalCell(
@@ -127,7 +129,9 @@ data class TerminalFrame(
      * Plain text of the visible viewport rows joined by newlines (trailing blank lines trimmed).
      */
     fun toPlainText(): String =
-        grid.map { it.toPlainText() }.dropLastWhile { it.isEmpty() }.joinToString("\n")
+        appTrace(AppTrace.TERMINAL_PLAIN_TEXT) {
+            grid.map { it.toPlainText() }.dropLastWhile { it.isEmpty() }.joinToString("\n")
+        }
 }
 
 /** Terminal color palette passed to Ghostty so the PTY canvas harmonizes with AgentsTerm themes. */

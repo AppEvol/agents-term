@@ -150,9 +150,9 @@ The Android app is `<profileable android:shell="true">` and emits custom Perfett
 Instrumented hot paths (static names only, no user content):
 
 - **Markdown parsing:** `MarkdownParser.parseDocument`, `StreamingMarkdown.update`, `StreamingMarkdown.openFenceFastPath`, `AsyncMarkdown.bgParse`, `ChatMarkdownCache.prepareFrame`
-- **Markdown layout/rendering:** `MarkdownInline.build`, `Markdown.inlineCodeChips`, `MarkdownTable.measure`
-- **WebSocket & state:** `Ws.decodeEnvelope`, `Ws.applyEnvelope`, `Ws.reduceEvent`, `Ws.flushDeltas`
-- **Terminal:** `TerminalCanvas.draw`
+- **Chat feed & Markdown layout/rendering:** `ChatFeed.buildItems`, `MarkdownInline.build`, `Markdown.inlineCodeChips`, `MarkdownTable.measure`
+- **WebSocket & state:** `Ws.decodeEnvelope`, `Ws.applyEnvelope`, `Ws.reduceEvent`, `Ws.flushDeltas`, `Workspace.toChromeState`
+- **Terminal:** `TerminalCanvas.draw`, `Terminal.decodeFrame`, `Terminal.linkDetect`, `Terminal.plainText`
 
 Every CI run also captures Android Perfetto traces as 7-day artifacts and publishes representative traces at <https://appevol.github.io/agents-term/traces/>:
 

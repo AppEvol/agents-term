@@ -25,6 +25,7 @@ class AppTraceTest {
                 AppTrace.STREAMING_MARKDOWN_OPEN_FENCE,
                 AppTrace.ASYNC_MARKDOWN_BG_PARSE,
                 AppTrace.CHAT_MARKDOWN_PREPARE_FRAME,
+                AppTrace.CHAT_FEED_BUILD_ITEMS,
                 AppTrace.MARKDOWN_INLINE_BUILD,
                 AppTrace.MARKDOWN_CODE_CHIPS,
                 AppTrace.MARKDOWN_TABLE_MEASURE,
@@ -32,7 +33,11 @@ class AppTraceTest {
                 AppTrace.WS_APPLY_ENVELOPE,
                 AppTrace.WS_REDUCE_EVENT,
                 AppTrace.WS_FLUSH_DELTAS,
+                AppTrace.WORKSPACE_TO_CHROME_STATE,
                 AppTrace.TERMINAL_CANVAS_DRAW,
+                AppTrace.TERMINAL_DECODE_FRAME,
+                AppTrace.TERMINAL_LINK_DETECT,
+                AppTrace.TERMINAL_PLAIN_TEXT,
             )
         assertEquals(names.size, names.toSet().size)
         for (name in names) {

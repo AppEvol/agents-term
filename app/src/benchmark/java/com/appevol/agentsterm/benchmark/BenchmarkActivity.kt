@@ -31,7 +31,9 @@ import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.applyOfflineBenchmarkEvent
 import com.appevol.agentsterm.ui.chat.LocalAttachmentImages
+import com.appevol.agentsterm.ui.injectOfflinePtyBenchmarkOutput
 import com.appevol.agentsterm.ui.loadOfflineBenchmarkState
+import com.appevol.agentsterm.ui.seedOfflinePtyBenchmarkSession
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,28 +53,44 @@ class BenchmarkActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val streamStarted = MutableStateFlow(false)
     private val streamDispatchedComplete = MutableStateFlow(false)
+    private val ptyStarted = MutableStateFlow(false)
+    private val ptyCompleted = MutableStateFlow(false)
     private var streamingPlan: StreamingReplyPlan? = null
+    private var ptyPlan: PtyOutputPlan? = null
     private var streamJob: Job? = null
+    private var ptyJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: BenchmarkWorkloads.MODE_HEAVY_SCROLL
         val isStreamingMode = mode == BenchmarkWorkloads.MODE_STREAMING_REPLY
+        val isPtyMode = mode == BenchmarkWorkloads.MODE_PTY_TERMINAL
         val autoStart = intent?.getBooleanExtra(EXTRA_AUTO_START, false) ?: false
 
         streamJob?.cancel()
+        ptyJob?.cancel()
         streamStarted.value = false
         streamDispatchedComplete.value = false
-        // Pre-build the streaming plan during activity setup (outside Macrobenchmark measureBlock)
-        // so starting the stream does zero fixture allocation on the UI thread.
+        ptyStarted.value = false
+        ptyCompleted.value = false
+        // Pre-build replay plans during activity setup (outside Macrobenchmark measureBlock)
+        // so starting the replay does zero fixture allocation on the UI thread.
         streamingPlan = if (isStreamingMode) BenchmarkWorkloads.streamingReplyPlan() else null
+        ptyPlan = if (isPtyMode) BenchmarkWorkloads.ptyHighThroughputPlan() else null
         viewModel.loadOfflineBenchmarkState(
-            if (isStreamingMode) {
-                BenchmarkWorkloads.streamingWorkspace()
-            } else {
-                BenchmarkWorkloads.heavyWorkspace()
+            when {
+                isStreamingMode -> BenchmarkWorkloads.streamingWorkspace()
+                isPtyMode -> BenchmarkWorkloads.ptyWorkspace()
+                else -> BenchmarkWorkloads.heavyWorkspace()
             },
+        )
+        // Seed the offline PTY shell tab so both PtyTerminalMacrobenchmark and Chat↔PTY
+        // tabSwitchingAndScroll render a populated terminal without any network connection.
+        val initialPtyBytes = ptyPlan?.initialVtOutput ?: BenchmarkWorkloads.ptyInitialScreenBytes()
+        viewModel.seedOfflinePtyBenchmarkSession(
+            tabId = BenchmarkWorkloads.TAB_PTY_SHELL_ID,
+            initialVtOutput = initialPtyBytes,
         )
 
         setContent {
@@ -97,6 +115,17 @@ class BenchmarkActivity : ComponentActivity() {
                                         .statusBarsPadding()
                                         .padding(top = 4.dp),
                             )
+                        } else if (isPtyMode) {
+                            PtyBenchmarkOverlayHost(
+                                ptyStarted = ptyStarted,
+                                ptyCompleted = ptyCompleted,
+                                autoStart = autoStart,
+                                onStart = ::startPtyReplay,
+                                modifier =
+                                    Modifier.align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(top = 4.dp),
+                            )
                         }
                     }
                 }
@@ -107,7 +136,31 @@ class BenchmarkActivity : ComponentActivity() {
     override fun onDestroy() {
         streamJob?.cancel()
         streamJob = null
+        ptyJob?.cancel()
+        ptyJob = null
         super.onDestroy()
+    }
+
+    private fun startPtyReplay() {
+        val plan = ptyPlan ?: return
+        if (!ptyStarted.compareAndSet(false, true)) return
+        ptyJob =
+            lifecycleScope.launch(Dispatchers.Default) {
+                val startMs = SystemClock.elapsedRealtime()
+                plan.outputChunks.forEachIndexed { idx, chunk ->
+                    val targetMs = startMs + (idx + 1) * plan.chunkIntervalMs
+                    val waitMs = targetMs - SystemClock.elapsedRealtime()
+                    if (waitMs > 0L) delay(waitMs)
+                    val isLast = idx == plan.outputChunks.lastIndex
+                    viewModel.injectOfflinePtyBenchmarkOutput(
+                        tabId = plan.tabId,
+                        vtBytes = chunk,
+                        flushImmediately = isLast,
+                    )
+                }
+                delay(plan.chunkIntervalMs * 2)
+                ptyCompleted.value = true
+            }
     }
 
     private fun startStreamingReplay() {
@@ -189,6 +242,46 @@ private fun StreamingBenchmarkOverlay(
             completed -> "benchmark_stream_complete" to "Done"
             started -> "benchmark_stream_running" to "Live"
             else -> "benchmark_stream_start" to "Start"
+        }
+    val clickModifier = if (!started) Modifier.clickable(onClick = onStart) else Modifier
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 2.dp,
+        modifier = modifier.then(clickModifier).testTag(tag),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+}
+
+/**
+ * Isolated recomposition scope for the interactive PTY benchmark status pill.
+ *
+ * Does zero terminal frame state collection while VT output chunks are actively being measured.
+ */
+@Composable
+private fun PtyBenchmarkOverlayHost(
+    ptyStarted: StateFlow<Boolean>,
+    ptyCompleted: StateFlow<Boolean>,
+    autoStart: Boolean,
+    onStart: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val started by ptyStarted.collectAsStateWithLifecycle()
+    val completed by ptyCompleted.collectAsStateWithLifecycle()
+    if (autoStart) {
+        LaunchedEffect(Unit) { onStart() }
+    }
+    val (tag, label) =
+        when {
+            completed -> "benchmark_pty_complete" to "Done"
+            started -> "benchmark_pty_running" to "Live"
+            else -> "benchmark_pty_start" to "Start"
         }
     val clickModifier = if (!started) Modifier.clickable(onClick = onStart) else Modifier
     Surface(

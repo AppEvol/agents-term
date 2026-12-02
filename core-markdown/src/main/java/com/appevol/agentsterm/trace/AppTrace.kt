@@ -15,6 +15,7 @@ object AppTrace {
     const val STREAMING_MARKDOWN_OPEN_FENCE = "StreamingMarkdown.openFenceFastPath"
     const val ASYNC_MARKDOWN_BG_PARSE = "AsyncMarkdown.bgParse"
     const val CHAT_MARKDOWN_PREPARE_FRAME = "ChatMarkdownCache.prepareFrame"
+    const val CHAT_FEED_BUILD_ITEMS = "ChatFeed.buildItems"
     const val MARKDOWN_INLINE_BUILD = "MarkdownInline.build"
     const val MARKDOWN_CODE_CHIPS = "Markdown.inlineCodeChips"
     const val MARKDOWN_TABLE_MEASURE = "MarkdownTable.measure"
@@ -22,7 +23,11 @@ object AppTrace {
     const val WS_APPLY_ENVELOPE = "Ws.applyEnvelope"
     const val WS_REDUCE_EVENT = "Ws.reduceEvent"
     const val WS_FLUSH_DELTAS = "Ws.flushDeltas"
+    const val WORKSPACE_TO_CHROME_STATE = "Workspace.toChromeState"
     const val TERMINAL_CANVAS_DRAW = "TerminalCanvas.draw"
+    const val TERMINAL_DECODE_FRAME = "Terminal.decodeFrame"
+    const val TERMINAL_LINK_DETECT = "Terminal.linkDetect"
+    const val TERMINAL_PLAIN_TEXT = "Terminal.plainText"
 }
 
 /**
