@@ -184,6 +184,43 @@ private val ComicColors =
         onError = ComicPaperLight,
     )
 
+// Walnut ink on parchment. The accent is a deep verdigris; amber and the pale verdigris are the
+// fills of pressed and selected things. Outlines are the dark brass of a frame's shadow side.
+private val SteampunkColors =
+    lightColorScheme(
+        primary = SteamVerdigrisDeep,
+        onPrimary = SteamParchmentLight,
+        primaryContainer = SteamVerdigrisPale,
+        onPrimaryContainer = SteamInk,
+        inversePrimary = SteamVerdigris,
+        secondary = SteamCopper,
+        onSecondary = SteamParchmentLight,
+        secondaryContainer = SteamAmber,
+        onSecondaryContainer = SteamInk,
+        tertiary = SteamRed,
+        onTertiary = SteamParchmentLight,
+        background = SteamParchment,
+        onBackground = SteamInk,
+        surface = SteamParchment,
+        onSurface = SteamInk,
+        surfaceVariant = SteamParchmentDeep,
+        onSurfaceVariant = SteamInkMuted,
+        surfaceTint = Color.Transparent,
+        inverseSurface = SteamInk,
+        inverseOnSurface = SteamParchmentLight,
+        surfaceBright = SteamParchmentLight,
+        surfaceDim = SteamParchmentDeep,
+        surfaceContainerLowest = SteamParchmentLight,
+        surfaceContainerLow = SteamParchmentLight,
+        surfaceContainer = SteamParchmentLight,
+        surfaceContainerHigh = SteamParchmentDeep,
+        surfaceContainerHighest = SteamParchmentDeeper,
+        outline = SteamBrassDeep,
+        outlineVariant = SteamInkFaint,
+        error = SteamRed,
+        onError = SteamParchmentLight,
+    )
+
 private val MidnightSemantic =
     SemanticColors(
         info = AgentsTermBlue,
@@ -238,6 +275,18 @@ private val ComicSemantic =
         danger = ComicRed,
         accent = ComicPurple,
         idle = ComicInkFaint,
+    )
+
+// As in the comic theme, finished is blue: the check mark on a closed work order.
+private val SteampunkSemantic =
+    SemanticColors(
+        info = SteamGreen,
+        success = SteamBlue,
+        warning = SteamOrange,
+        onWarning = SteamInk,
+        danger = SteamRed,
+        accent = SteamPurple,
+        idle = SteamInkFaint,
     )
 
 private val RetroTitleBarSemantic =
@@ -421,6 +470,29 @@ val Hacking90sTheme =
         terminalPalette = TerminalThemePalette.Hacking90s,
     )
 
+internal val ComicInks =
+    PanelInks(
+        frame = PanelFrame.INK,
+        ink = ComicInk,
+        inkMuted = ComicInkMuted,
+        outline = ComicInk,
+        page = ComicPaper,
+        panel = ComicPaperLight,
+        panelDeep = ComicPaperDeep,
+        action = ComicMustard,
+        actionDeep = ComicMustardDeep,
+        accent = ComicTealDeep,
+        accentMid = ComicTeal,
+        accentPale = ComicTealPale,
+        finished = ComicBlue,
+        danger = ComicRed,
+        pop = ComicOrange,
+        cardShade = ComicMustardDeep.copy(alpha = 0.42f),
+        selectedCardShade = ComicTealDeep.copy(alpha = 0.3f),
+        closedShade = ComicTeal.copy(alpha = 0.8f),
+        settingsShade = ComicPurple.copy(alpha = 0.3f),
+    )
+
 // Ink on a light paper panel.
 private val ComicPanelBar =
     BarStyle(
@@ -470,7 +542,92 @@ val ComicTheme =
                         warm = ComicMustard.copy(alpha = 0.5f),
                         stain = ComicPaperDeep.copy(alpha = 0.5f),
                     ),
+                inks = ComicInks,
             ),
+        typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
+        shapes = ComicShapes,
+        fonts = FontStyle.COMIC,
+    )
+
+private val SteampunkInks =
+    PanelInks(
+        frame = PanelFrame.BRASS,
+        ink = SteamInk,
+        inkMuted = SteamInkMuted,
+        outline = SteamBrassDeep,
+        page = SteamParchment,
+        panel = SteamParchmentLight,
+        panelDeep = SteamParchmentDeep,
+        action = SteamAmber,
+        actionDeep = SteamAmberDeep,
+        accent = SteamVerdigrisDeep,
+        accentMid = SteamVerdigris,
+        accentPale = SteamVerdigrisPale,
+        finished = SteamBlue,
+        danger = SteamRed,
+        pop = SteamOrange,
+        cardShade = SteamBrass.copy(alpha = 0.34f),
+        selectedCardShade = SteamVerdigrisDeep.copy(alpha = 0.3f),
+        closedShade = SteamVerdigris.copy(alpha = 0.55f),
+        settingsShade = SteamPurple.copy(alpha = 0.26f),
+    )
+
+// Walnut ink on a parchment panel.
+private val SteampunkPanelBar =
+    BarStyle(
+        background = SolidColor(SteamParchmentLight),
+        content = SteamInk,
+        mutedContent = SteamInkMuted,
+        semantic = SteampunkSemantic,
+    )
+
+val SteampunkTheme =
+    AppThemeSpec(
+        id = AppThemeId.STEAMPUNK,
+        isDark = false,
+        colorScheme = SteampunkColors,
+        colors = SteampunkSemantic,
+        chrome =
+            ChromeStyle(
+                // An open sky with an airship in it, over a brass-framed plate that holds the
+                // title.
+                titleBar =
+                    SteampunkPanelBar.copy(
+                        background = Brush.verticalGradient(listOf(SteamSkyDeep, SteamSky)),
+                        sky =
+                            SkyTrim(
+                                sky = SteamSkyDeep,
+                                cloud = SteamCloud,
+                                ink = SteamInk,
+                                panel = SteamParchmentLight,
+                                frame = PanelFrame.BRASS,
+                            ),
+                    ),
+                controls = ControlStyle.STEAMPUNK,
+                // The selected tab is a panel washed in verdigris.
+                selectedRow =
+                    SteampunkPanelBar.copy(
+                        background = SolidColor(SteamVerdigrisPale),
+                        mutedContent = SteamInk.copy(alpha = 0.78f),
+                    ),
+                // On the VM's card a live connection is green, not the blue of a finished task.
+                panelHeader =
+                    SteampunkPanelBar.copy(
+                        semantic = SteampunkSemantic.copy(success = SteamGreen),
+                    ),
+                primaryAction = SteamAmber,
+                onPrimaryAction = SteamInk,
+                maxCorner = ComicMaxCorner,
+                lightStatusBarIcons = false,
+                gearwork =
+                    GearworkTexture(
+                        sky = SteamSky.copy(alpha = 0.5f),
+                        metal = SteamBrass.copy(alpha = 0.3f),
+                        stain = SteamParchmentDeep.copy(alpha = 0.55f),
+                    ),
+                inks = SteampunkInks,
+            ),
+        // The comic theme's hand lettering suits a workshop's labels too.
         typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
         shapes = ComicShapes,
         fonts = FontStyle.COMIC,
@@ -484,5 +641,6 @@ fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
         AppThemeId.DAYLIGHT -> DaylightTheme
         AppThemeId.HACKING_90S -> Hacking90sTheme
         AppThemeId.COMIC -> ComicTheme
+        AppThemeId.STEAMPUNK -> SteampunkTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }

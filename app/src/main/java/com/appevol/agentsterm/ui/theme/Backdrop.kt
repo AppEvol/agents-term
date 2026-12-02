@@ -29,9 +29,9 @@ import kotlin.random.Random
 
 /*
  * What a screen is painted on: the theme's background color and, for a theme with
- * `ChromeStyle.codeRain`, faint columns of falling code, or for one with `ChromeStyle.paper`, an
- * aged comic page. Put it on a screen's `Scaffold` and make
- * the scaffold's own container transparent.
+ * `ChromeStyle.codeRain`, faint columns of falling code, for one with `ChromeStyle.paper`, an aged
+ * comic page, or for one with `ChromeStyle.gearwork`, a workshop wall. Put it on a screen's
+ * `Scaffold` and make the scaffold's own container transparent.
  */
 
 /** Plain ASCII: hex digits and the symbols of source code. */
@@ -61,6 +61,9 @@ fun Modifier.screenBackdrop(): Modifier {
     val background = MaterialTheme.colorScheme.background
     AppTheme.chrome.paper?.let {
         return paperTexture(background, it)
+    }
+    AppTheme.chrome.gearwork?.let {
+        return gearworkBackdrop(background, it)
     }
     val rain = AppTheme.chrome.codeRain ?: return background(background)
     val measurer = rememberTextMeasurer()

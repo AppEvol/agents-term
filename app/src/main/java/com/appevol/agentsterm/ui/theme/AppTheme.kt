@@ -53,8 +53,71 @@ data class BarStyle(
     val sky: SkyTrim? = null,
 )
 
-/** A halftone [sky] with [cloud]s outlined in [ink], over a [panel] that holds a bar's contents. */
-@Immutable data class SkyTrim(val sky: Color, val cloud: Color, val ink: Color, val panel: Color)
+/**
+ * A [sky] with [cloud]s outlined in [ink], over a [panel] that holds a bar's contents. The panel is
+ * framed the way [frame] says: a comic sky is shaded with halftone dots, a brass one has an airship
+ * and a gear in it.
+ */
+@Immutable
+data class SkyTrim(
+    val sky: Color,
+    val cloud: Color,
+    val ink: Color,
+    val panel: Color,
+    val frame: PanelFrame = PanelFrame.INK,
+)
+
+/** What surrounds a hand-drawn panel. */
+enum class PanelFrame {
+    /** A bold ink outline over a hard drop shadow. */
+    INK,
+
+    /** A bevelled brass frame with a rivet in each corner, over a soft shadow. */
+    BRASS,
+}
+
+/**
+ * The colors of a theme whose panels and controls are drawn by hand instead of by Material: the
+ * comic and steampunk themes. Screens that lay themselves out for such a theme take every color
+ * from here, so one layout serves them all.
+ */
+@Immutable
+data class PanelInks(
+    val frame: PanelFrame,
+    /** Lettering, and the outlines of an inked panel. */
+    val ink: Color,
+    val inkMuted: Color,
+    /** A thin line around a control too small for a whole frame. */
+    val outline: Color,
+    /** The page that panels sit on. */
+    val page: Color,
+    /** The face of a panel, and a darker one for chips on it. */
+    val panel: Color,
+    val panelDeep: Color,
+    /** The fill of the button a screen expects you to press, and its shade. */
+    val action: Color,
+    val actionDeep: Color,
+    /** What is selected or in progress: a deep tone for lettering, a mid one and a pale wash. */
+    val accent: Color,
+    val accentMid: Color,
+    val accentPale: Color,
+    /** The caption box of a finished task. */
+    val finished: Color,
+    val danger: Color,
+    /** The strokes that burst out of something that has just popped onto the page. */
+    val pop: Color,
+    /** Shading on the edges of a tab's card, the selected one, and the drawer's bottom rows. */
+    val cardShade: Color,
+    val selectedCardShade: Color,
+    val closedShade: Color,
+    val settingsShade: Color,
+)
+
+/**
+ * A workshop wall: parchment under faint [stain]s, with a wash of [sky] at the top and [metal]
+ * gears turning in the bottom corners.
+ */
+@Immutable data class GearworkTexture(val sky: Color, val metal: Color, val stain: Color)
 
 /**
  * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
@@ -74,6 +137,9 @@ enum class ControlStyle {
 
     /** Comic: flat inks in bold black outlines with a hard drop shadow. */
     COMIC,
+
+    /** Steampunk: the comic controls, cast in brass. Parchment faces in riveted brass frames. */
+    STEAMPUNK,
 }
 
 /** The parts of a theme's look that go beyond colors and type. */
@@ -102,6 +168,10 @@ data class ChromeStyle(
     val codeRain: Color? = null,
     /** When set, screens are printed on this paper. See Comic.kt. */
     val paper: PaperTexture? = null,
+    /** When set, screens are a workshop wall with gears in its corners. See Steampunk.kt. */
+    val gearwork: GearworkTexture? = null,
+    /** Set by themes with hand-drawn panels ([ControlStyle.COMIC], [ControlStyle.STEAMPUNK]). */
+    val inks: PanelInks? = null,
 )
 
 /** The fonts a theme sets its text in. Chat Markdown follows this too. */
@@ -146,6 +216,13 @@ object AppTheme {
 
     val chrome: ChromeStyle
         @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome
+
+    /**
+     * The inks of the current theme's hand-drawn panels. Only read it where [isInkedControls] is
+     * true: other themes get the comic inks.
+     */
+    val inks: PanelInks
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome.inks ?: ComicInks
 }
 
 /** A rounded shape whose radius the theme may cap. Use this instead of `RoundedCornerShape`. */
