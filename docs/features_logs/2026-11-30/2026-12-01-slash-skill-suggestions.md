@@ -1,0 +1,4 @@
+- **Slash skill suggestions in the composer** ([PR #320](https://github.com/AppEvol/agents-term/pull/320)):
+  - Typing `/` at the start of an agent tab's draft lists the built-in skills in a card above the composer (`/skill-id` with its description), filtered as the name is typed.
+  - Matching is fuzzy over the skill id and name: `/artif`, `/htmlart` and `/hta` all find `html-artifacts`, with closer matches listed first.
+  - Tapping a suggestion removes the typed query and attaches the skill as the usual next-message chip. Text that matches no skill (such as an agent's own `/compact`) shows no card and is sent as typed.

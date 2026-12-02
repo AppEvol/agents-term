@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -101,6 +102,9 @@ import com.appevol.agentsterm.skills.ActiveSkillsRow
 import com.appevol.agentsterm.skills.ComposerPlusButton
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.QueuedSkillBadges
+import com.appevol.agentsterm.skills.SlashSkillSuggestions
+import com.appevol.agentsterm.skills.matchSlashSkills
+import com.appevol.agentsterm.skills.slashSkillQuery
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ComicInk
 import com.appevol.agentsterm.ui.theme.ComicInkWidth
@@ -758,6 +762,28 @@ internal fun ChatComposer(
                         active = skills.active,
                         onRemove = skills.onRemove,
                         modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+
+                // Typing `/` and part of a skill's name lists the matching skills above the box.
+                val slashQuery =
+                    if (skills != null && !voiceState.isActive) slashSkillQuery(draft.text)
+                    else null
+                val slashMatches =
+                    remember(slashQuery, skills?.allSkills) {
+                        if (slashQuery == null || skills == null) emptyList()
+                        else matchSlashSkills(slashQuery, skills.allSkills)
+                    }
+                if (skills != null && slashMatches.isNotEmpty()) {
+                    SlashSkillSuggestions(
+                        matches = slashMatches,
+                        skills = skills,
+                        onSelect = { skill ->
+                            // The typed `/query` was only a way to pick; the skill rides on the
+                            // message as a chip, so the text goes.
+                            draft.clearText()
+                            if (!skills.isSelected(skill.id)) skills.onToggle(skill.id)
+                        },
                     )
                 }
 
