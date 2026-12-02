@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui.theme
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -38,9 +39,12 @@ import kotlin.random.Random
  * (the banner and the robot) are in ComicArt.kt.
  */
 
-/** True when the current theme draws comic controls. */
-val isComicControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.controls == ControlStyle.COMIC
+/**
+ * True when the current theme draws its panels and controls by hand, in the colors of
+ * [AppTheme.inks]: the comic theme and the steampunk one, which shares its layout.
+ */
+val isInkedControls: Boolean
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.inks != null
 
 /** The width of the ink outline around comic panels and controls. */
 val ComicInkWidth = 2.dp
@@ -49,25 +53,56 @@ val ComicInkWidth = 2.dp
 val ComicShadowOffset = 3.dp
 
 /**
- * A comic panel: [fill] inside a bold [ink] outline, over a hard shadow of the same ink. The shadow
- * falls into padding this adds on the right and bottom, so it is never clipped. With [pressed] the
- * shadow shrinks, as if the panel were pushed into the page.
+ * A hand-drawn panel around [fill], framed the way the theme frames them. In the comic theme that
+ * is a bold ink outline over a hard shadow of the same ink; in the steampunk one, a riveted brass
+ * frame. The shadow falls into padding this adds on the right and bottom, so it is never clipped.
+ * With [pressed] the shadow shrinks, as if the panel were pushed into the page.
  */
+@Composable
 fun Modifier.inkPanel(
     shape: Shape,
     fill: Color,
-    ink: Color = ComicInk,
     pressed: Boolean = false,
     shadow: Dp = ComicShadowOffset,
-): Modifier =
-    padding(end = shadow, bottom = shadow)
-        .drawBehind {
-            val outline = shape.createOutline(size, layoutDirection, this)
-            val offset = (if (pressed) shadow / 3 else shadow).toPx()
-            translate(offset, offset) { drawOutline(outline, ink) }
-            drawOutline(outline, fill)
-        }
-        .border(ComicInkWidth, ink, shape)
+): Modifier {
+    val inks = AppTheme.inks
+    return when (inks.frame) {
+        PanelFrame.BRASS -> brassPanel(shape, fill, pressed, shadow)
+        PanelFrame.INK ->
+            padding(end = shadow, bottom = shadow)
+                .drawBehind {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    val offset = (if (pressed) shadow / 3 else shadow).toPx()
+                    translate(offset, offset) { drawOutline(outline, inks.ink) }
+                    drawOutline(outline, fill)
+                }
+                .border(ComicInkWidth, inks.ink, shape)
+    }
+}
+
+/**
+ * The outline of a hand-drawn control that Material draws the rest of: ink in the comic theme. In
+ * the steampunk one it is brass, or a dark line where it is too thin for the brass to show.
+ */
+@Composable
+@ReadOnlyComposable
+fun inkBorder(width: Dp = ComicInkWidth): BorderStroke {
+    val inks = AppTheme.inks
+    return if (inks.frame == PanelFrame.BRASS && width >= ComicInkWidth) {
+        BorderStroke(width, BrassBrush)
+    } else {
+        BorderStroke(width, inks.outline)
+    }
+}
+
+/**
+ * Shading in [color] on the edges of a card: halftone dots in the comic theme, toasted parchment in
+ * the steampunk one.
+ */
+@Composable
+@ReadOnlyComposable
+fun Modifier.panelEdges(color: Color): Modifier =
+    if (AppTheme.inks.frame == PanelFrame.BRASS) burnishedEdges(color) else halftoneEdges(color)
 
 private val HalftoneSpacing = 6.dp
 private const val HALFTONE_MAX_RADIUS = 0.46f
@@ -112,7 +147,7 @@ private fun cornerShade(x: Float, y: Float, corner: Offset, reach: Float): Float
  * Halftone shading in [color] at the corners of a card, with a lighter band down its left and right
  * sides.
  */
-fun Modifier.halftoneEdges(color: Color): Modifier = drawWithCache {
+internal fun Modifier.halftoneEdges(color: Color): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     val reach = min(h * 0.9f, 64.dp.toPx())
@@ -270,7 +305,10 @@ private val SkyBarClouds =
  * inked panel across the bottom [SkyBarPanelHeight] of the bar for its contents. The clouds peek
  * over the top of the panel, into the space behind the status bar.
  */
-internal fun Modifier.skyBar(trim: SkyTrim): Modifier = drawWithCache {
+internal fun Modifier.skyBar(trim: SkyTrim): Modifier =
+    if (trim.frame == PanelFrame.BRASS) brassSkyBar(trim) else comicSkyBar(trim)
+
+private fun Modifier.comicSkyBar(trim: SkyTrim): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     val dots = halftonePath(this, w, h) { _, y -> 0.85f * (1f - y / (h * 0.8f)) }

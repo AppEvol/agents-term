@@ -3,7 +3,6 @@ package com.appevol.agentsterm.ui.chat
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,8 +40,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.appevol.agentsterm.R
-import com.appevol.agentsterm.ui.theme.ComicInk
-import com.appevol.agentsterm.ui.theme.isComicControls
+import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.themedCorner
 
@@ -119,7 +118,7 @@ internal fun VoiceRecordingBar(
 ) {
     val isTranscribing = uiState.phase == VoiceInputPhase.TRANSCRIBING
     val buttonShape = if (isRetroControls) themedCorner(4.dp) else CircleShape
-    val comicBorder = if (isComicControls) BorderStroke(1.5.dp, ComicInk) else null
+    val comicBorder = if (isInkedControls) inkBorder(1.5.dp) else null
     val cancelLabel = stringResource(R.string.action_voice_cancel)
     val stopLabel = stringResource(R.string.action_voice_stop)
     val sendLabel = stringResource(R.string.action_voice_send)

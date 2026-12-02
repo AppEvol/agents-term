@@ -270,3 +270,32 @@ val ComicGreen = Color(0xFF2E9E5B)
 // The sky behind the title bars, and the clouds in it.
 val ComicSky = Color(0xFF9AD6CF)
 val ComicCloud = Color(0xFFFFFBF0)
+
+// Steampunk: a brass workshop under an open sky. Parchment panels in riveted brass frames, walnut
+// ink, amber for the things you press and verdigris for the things that are selected.
+val SteamParchment = Color(0xFFF1DDB0)
+val SteamParchmentLight = Color(0xFFFAEBCB)
+val SteamParchmentDeep = Color(0xFFE3C68E)
+val SteamParchmentDeeper = Color(0xFFD0AC6C)
+val SteamInk = Color(0xFF2B1A0E)
+val SteamInkMuted = Color(0xFF4E3826)
+val SteamInkFaint = Color(0xFF8C7355)
+val SteamBrassLight = Color(0xFFF7D98A)
+val SteamBrass = Color(0xFFC8922E)
+val SteamBrassDeep = Color(0xFF7A4F16)
+val SteamAmber = Color(0xFFF2B33A)
+val SteamAmberDeep = Color(0xFFC97A14)
+val SteamCopper = Color(0xFFB5622E)
+val SteamVerdigris = Color(0xFF5FB3A8)
+val SteamVerdigrisPale = Color(0xFFBFE0D2)
+val SteamVerdigrisDeep = Color(0xFF165A56)
+val SteamRed = Color(0xFFB93A26)
+val SteamBlue = Color(0xFF2459B8)
+val SteamOrange = Color(0xFFD9772A)
+val SteamPurple = Color(0xFF6A4A9C)
+val SteamGreen = Color(0xFF2E8B4E)
+
+// The sky behind the title bars, and the clouds in it.
+val SteamSky = Color(0xFF8EC3E6)
+val SteamSkyDeep = Color(0xFF5E9FD0)
+val SteamCloud = Color(0xFFFFF6E3)

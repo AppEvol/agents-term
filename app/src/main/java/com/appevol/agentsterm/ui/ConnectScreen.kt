@@ -103,12 +103,10 @@ import com.appevol.agentsterm.ui.theme.AgentsTermBlue
 import com.appevol.agentsterm.ui.theme.AgentsTermEmerald
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.CodeRain
-import com.appevol.agentsterm.ui.theme.ComicBanner
-import com.appevol.agentsterm.ui.theme.ComicInk
-import com.appevol.agentsterm.ui.theme.ComicInkWidth
-import com.appevol.agentsterm.ui.theme.ComicRobot
 import com.appevol.agentsterm.ui.theme.DarkBackground
 import com.appevol.agentsterm.ui.theme.DarkOnSurface
+import com.appevol.agentsterm.ui.theme.HeroBanner
+import com.appevol.agentsterm.ui.theme.MascotRobot
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.RetroHillBackdrop
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -117,8 +115,9 @@ import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
-import com.appevol.agentsterm.ui.theme.comicSky
-import com.appevol.agentsterm.ui.theme.isComicControls
+import com.appevol.agentsterm.ui.theme.heroSky
+import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.retroTab
 import com.appevol.agentsterm.ui.theme.retroTabBaseline
@@ -384,12 +383,12 @@ fun ConnectScreen(
             ) {
                 // Atmospheric hero header card. It sits on a dark photo, so its colors are fixed,
                 // not themed.
-                val comicHero = isComicControls
+                val comicHero = isInkedControls
                 Surface(
                     shape = themedCorner(22.dp),
                     color = DarkBackground,
                     border =
-                        if (comicHero) BorderStroke(ComicInkWidth, ComicInk)
+                        if (comicHero) inkBorder()
                         else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth().height(156.dp),
                 ) {
@@ -398,8 +397,8 @@ fun ConnectScreen(
                         if (comicHero) {
                             // The comic look swaps the dark photo for a sky, with its robot
                             // standing on a cloud.
-                            Box(modifier = Modifier.fillMaxSize().comicSky())
-                            ComicRobot(
+                            Box(modifier = Modifier.fillMaxSize().heroSky())
+                            MascotRobot(
                                 modifier =
                                     Modifier.align(Alignment.BottomEnd)
                                         .padding(end = 6.dp, bottom = 4.dp)
@@ -448,7 +447,7 @@ fun ConnectScreen(
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             if (comicHero) {
-                                ComicBanner(stringResource(R.string.comic_banner))
+                                HeroBanner(stringResource(R.string.comic_banner))
                             } else
                                 Surface(
                                     shape = themedCorner(10.dp),
@@ -478,7 +477,7 @@ fun ConnectScreen(
 
                             // The comic sky is light, so its text is ink, and keeps clear of the
                             // robot.
-                            val heroText = if (comicHero) ComicInk else DarkOnSurface
+                            val heroText = if (comicHero) AppTheme.inks.ink else DarkOnSurface
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier =

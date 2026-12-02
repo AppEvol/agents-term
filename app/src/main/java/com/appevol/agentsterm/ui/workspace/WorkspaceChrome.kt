@@ -138,18 +138,15 @@ import com.appevol.agentsterm.ui.sidebarColor
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.ComicInk
-import com.appevol.agentsterm.ui.theme.ComicInkWidth
-import com.appevol.agentsterm.ui.theme.ComicMustardDeep
-import com.appevol.agentsterm.ui.theme.ComicPaperLight
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
-import com.appevol.agentsterm.ui.theme.halftoneEdges
-import com.appevol.agentsterm.ui.theme.isComicControls
+import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isInkedControls
+import com.appevol.agentsterm.ui.theme.panelEdges
 import com.appevol.agentsterm.ui.theme.screenBackdrop
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
@@ -568,18 +565,16 @@ internal fun WorkspaceScaffold(
                                     }
                                 }
                                 // The comic look prints the menu on an inked panel.
-                                val comicMenu = isComicControls
+                                val comicMenu = isInkedControls
                                 DropdownMenu(
                                     expanded = uiState.showOverflowMenu,
                                     onDismissRequest = { actions.onToggleOverflow(false) },
                                     shape =
                                         if (comicMenu) themedCorner(12.dp) else MenuDefaults.shape,
                                     containerColor =
-                                        if (comicMenu) ComicPaperLight
+                                        if (comicMenu) AppTheme.inks.panel
                                         else MenuDefaults.containerColor,
-                                    border =
-                                        if (comicMenu) BorderStroke(ComicInkWidth, ComicInk)
-                                        else null,
+                                    border = if (comicMenu) inkBorder() else null,
                                 ) {
                                     val availableRelease = uiState.appUpdateState.latestRelease
                                     if (
@@ -1216,7 +1211,7 @@ private fun TabTaskSummaryCard(
         if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)
     val badgeLabel = statusLabel(if (isTaskFinished) "done" else tab.status)
 
-    val comic = isComicControls
+    val comic = isInkedControls
     Surface(
         color = if (comic) Color.Transparent else MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
@@ -1226,7 +1221,7 @@ private fun TabTaskSummaryCard(
             color = MaterialTheme.colorScheme.surfaceContainer,
             // The comic look outlines it in ink and shades its corners.
             border =
-                if (comic) BorderStroke(ComicInkWidth, ComicInk)
+                if (comic) inkBorder()
                 else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier =
                 Modifier.fillMaxWidth()
@@ -1235,7 +1230,7 @@ private fun TabTaskSummaryCard(
                         if (comic) {
                             Modifier.clip(themedCorner(14.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .halftoneEdges(ComicMustardDeep.copy(alpha = 0.4f))
+                                .panelEdges(AppTheme.inks.actionDeep.copy(alpha = 0.4f))
                         } else {
                             Modifier
                         },
@@ -1263,7 +1258,7 @@ private fun TabTaskSummaryCard(
                         fontFamily = if (comic) null else MonoFontFamily,
                         fontWeight = if (comic) FontWeight.Bold else FontWeight.SemiBold,
                         fontStyle = if (comic) FontStyle.Italic else null,
-                        color = if (comic) ComicInk else MaterialTheme.colorScheme.primary,
+                        color = if (comic) AppTheme.inks.ink else MaterialTheme.colorScheme.primary,
                     )
                     Spacer(Modifier.width(8.dp))
                     Surface(

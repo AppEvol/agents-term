@@ -1,0 +1,6 @@
+- **Steampunk theme** ([PR #334](https://github.com/AppEvol/agents-term/pull/334)):
+  - New app theme in Settings > Appearance: a brass workshop with walnut ink on parchment, amber buttons and verdigris for what is selected.
+  - Panels, buttons and the composer sit in bevelled brass frames with a rivet in each corner; tab cards have toasted parchment edges.
+  - Title bars are a blue sky with clouds, a small airship and gears behind a brass-framed plate. Screens are a parchment wall with faint gears in the bottom corners.
+  - The Connect screen has a brass ribbon banner, and the robot mascot wears goggles and brass fittings. Everything is drawn in code, with no bitmap assets.
+  - It shares the Comic theme's layout and lettering (Comic Neue). The Comic theme's call sites now read their colors from the theme (`PanelInks`) instead of fixed comic colors; the Comic theme looks the same as before.

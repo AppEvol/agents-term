@@ -2,6 +2,7 @@ package com.appevol.agentsterm
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +40,7 @@ import com.appevol.agentsterm.ui.ThemePickerCard
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.BrassBrush
 import com.appevol.agentsterm.ui.theme.ComicFontFamily
 import com.appevol.agentsterm.ui.theme.ComicPaperLight
 import com.appevol.agentsterm.ui.theme.ComicTealPale
@@ -48,7 +50,9 @@ import com.appevol.agentsterm.ui.theme.DaylightTheme
 import com.appevol.agentsterm.ui.theme.Hacking90sTheme
 import com.appevol.agentsterm.ui.theme.MidnightTheme
 import com.appevol.agentsterm.ui.theme.MonoTextFontFamily
+import com.appevol.agentsterm.ui.theme.PanelFrame
 import com.appevol.agentsterm.ui.theme.RetroDesktopTheme
+import com.appevol.agentsterm.ui.theme.SteampunkTheme
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
@@ -57,6 +61,8 @@ import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.appThemeSpec
+import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.themedCorner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -142,6 +148,7 @@ class AppThemeTest {
             assertSame(DaylightTheme, appThemeSpec(AppThemeId.DAYLIGHT, dark))
             assertSame(Hacking90sTheme, appThemeSpec(AppThemeId.HACKING_90S, dark))
             assertSame(ComicTheme, appThemeSpec(AppThemeId.COMIC, dark))
+            assertSame(SteampunkTheme, appThemeSpec(AppThemeId.STEAMPUNK, dark))
         }
     }
 
@@ -215,6 +222,50 @@ class AppThemeTest {
         val selected = checkNotNull(chrome.selectedRow)
         assertTrue(contrast(selected.content, ComicTealPale) >= 7f)
         assertTrue(contrast(selected.mutedContent, ComicTealPale) >= 4.5f)
+    }
+
+    @Test
+    fun steampunkThemeIsWalnutInkOnParchmentInBrassFrames() {
+        var inked = false
+        var border: BorderStroke? = null
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.STEAMPUNK) {
+                inked = isInkedControls
+                border = inkBorder()
+            }
+        }
+        // It shares the comic theme's layout, with a brass frame where the comic one has ink.
+        composeRule.runOnIdle {
+            assertTrue(inked)
+            assertEquals(BrassBrush, border?.brush)
+        }
+
+        val scheme = SteampunkTheme.colorScheme
+        for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
+            assertTrue(contrast(scheme.onSurface, surface) >= 7f)
+            assertTrue(contrast(scheme.onSurfaceVariant, surface) >= 4.5f)
+        }
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        val chrome = SteampunkTheme.chrome
+        assertEquals(ControlStyle.STEAMPUNK, chrome.controls)
+        assertTrue(chrome.gearwork != null)
+        assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
+        val inks = checkNotNull(chrome.inks)
+        assertEquals(PanelFrame.BRASS, inks.frame)
+        for (face in listOf(inks.page, inks.panel, inks.panelDeep, inks.action, inks.accentPale)) {
+            assertTrue(contrast(inks.ink, face) >= 7f)
+        }
+        assertTrue(contrast(inks.accent, inks.accentPale) >= 4.5f)
+        assertTrue(contrast(inks.panel, inks.finished) >= 4.5f)
+        assertTrue(contrast(inks.panel, inks.danger) >= 4.5f)
+        // The title sits on the brass-framed plate of a sky bar.
+        val sky = checkNotNull(chrome.titleBar.sky)
+        assertEquals(PanelFrame.BRASS, sky.frame)
+        assertTrue(contrast(chrome.titleBar.content, sky.panel) >= 7f)
+        assertTrue(contrast(chrome.titleBar.mutedContent, sky.panel) >= 4.5f)
+        val selected = checkNotNull(chrome.selectedRow)
+        assertTrue(contrast(selected.content, inks.accentPale) >= 7f)
+        assertTrue(contrast(selected.mutedContent, inks.accentPale) >= 4.5f)
     }
 
     private fun contrast(a: Color, b: Color): Float {
@@ -315,6 +366,7 @@ class AppThemeTest {
                 AppThemeId.MIDNIGHT,
                 AppThemeId.HACKING_90S,
                 AppThemeId.COMIC,
+                AppThemeId.STEAMPUNK,
             )) {
             theme = id
             checked = false

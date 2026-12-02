@@ -295,8 +295,12 @@ class DaemonCompatibilityTest {
         }
 
         composeRule.onNodeWithTag("settings_version_summary").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_outdated_daemon_card").assertIsDisplayed()
-        // The button sits low on the page, below the theme list, so scroll to it first.
+        // The card and its button sit low on the page, below the theme list, so scroll to them
+        // first.
+        composeRule
+            .onNodeWithTag("settings_outdated_daemon_card")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule
             .onNodeWithTag("settings_update_daemon_button")
             .performScrollTo()

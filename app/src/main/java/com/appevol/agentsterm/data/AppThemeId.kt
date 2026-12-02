@@ -20,6 +20,9 @@ enum class AppThemeId(val storageKey: String) {
     /** An inked comic page: aged paper, bold black outlines, halftone dots and ink splatters. */
     COMIC("comic"),
 
+    /** A brass workshop: parchment panels in riveted frames, gears, and an airship overhead. */
+    STEAMPUNK("steampunk"),
+
     /** [DAYLIGHT] or [MIDNIGHT], following the phone's dark mode setting. */
     SYSTEM("system");
 

@@ -52,7 +52,7 @@ import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.RetroTabBorder
 import com.appevol.agentsterm.ui.theme.RetroTabPageBorder
-import com.appevol.agentsterm.ui.theme.isComicControls
+import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -130,7 +130,7 @@ internal fun QuickTabStrip(
     val stripBackground =
         when {
             retro -> MaterialTheme.colorScheme.surfaceContainerHigh
-            isComicControls -> Color.Transparent
+            isInkedControls -> Color.Transparent
             else -> MaterialTheme.colorScheme.surface
         }
     val baselineColor =
