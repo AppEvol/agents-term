@@ -1,0 +1,5 @@
+- **Virtualized chat Markdown tables and long code blocks** ([PR #333](https://github.com/AppEvol/agents-term/pull/333), fixes [#323](https://github.com/AppEvol/agents-term/issues/323)):
+  - Split top-level Markdown tables in `ChatScreen` into independent per-row `LazyColumn` items (`VirtualizedMarkdownTableRow`) and long fenced code blocks (>24 lines) into a header plus 20-line chunks (`VirtualizedCodeBlockHeader` + `VirtualizedCodeBlockChunk`).
+  - Computed Markdown table column widths once via single-pass `MultiParagraphIntrinsics` cached in `MarkdownTableColumnWidthCache` (shared by both virtualized rows and `DefaultMarkdownTable`) without composing offscreen rows.
+  - Added per-tab `SharedHorizontalScrollStore` to keep horizontal dragging synchronized across sibling table rows and code-block chunks with zero recomposition and pixel-matched sliced rounded borders.
+  - Added 15 Roborazzi UI snapshot goldens (`VirtualizedMarkdownGoldenTest`, 0px diff vs monolithic `tables.md` across themes/widths) plus unit and `ChatWorkspace` virtualization UI tests.

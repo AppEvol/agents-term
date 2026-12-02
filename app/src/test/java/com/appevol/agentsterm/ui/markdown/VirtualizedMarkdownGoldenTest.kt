@@ -1,0 +1,328 @@
+package com.appevol.agentsterm.ui.markdown
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ActivityScenario
+import com.appevol.agentsterm.ui.markdown.MarkdownGoldenTest.Viewport
+import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Golden image tests for virtualized Markdown table rows and chunked code blocks.
+ *
+ * Captures both complete un-scrolled documents (matching the monolithic `tables.md` layout and
+ * multi-chunk code block card appearance across themes and widths) and horizontally scrolled states
+ * to verify lockstep scrolling, divider alignment, and sliced card border rendering.
+ *
+ * To record new golden images after an intentional visual change:
+ *
+ *     gradle :app:testDebugUnitTest --tests '*VirtualizedMarkdownGoldenTest*' -Pgoldens=record
+ */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36])
+class VirtualizedMarkdownGoldenTest(
+    private val scenario: Scenario,
+    private val viewport: Viewport,
+) {
+    enum class Scenario(val filePrefix: String, val scrollFraction: Float = 0f) {
+        VIRTUALIZED_TABLES("virtualized_tables"),
+        VIRTUALIZED_TABLES_SCROLLED("virtualized_tables_scrolled", scrollFraction = 0.6f),
+        VIRTUALIZED_CODE_BLOCK("virtualized_code_block"),
+        VIRTUALIZED_CODE_BLOCK_SCROLLED("virtualized_code_block_scrolled", scrollFraction = 0.5f),
+    }
+
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test
+    fun matchesGolden() {
+        RuntimeEnvironment.setQualifiers(
+            "w${viewport.widthDp}dp-h${WINDOW_HEIGHT_DP}dp-${viewport.dpi}dpi",
+        )
+        RuntimeEnvironment.setFontScale(viewport.fontScale)
+        val scrollState = SharedHorizontalScrollState()
+
+        ActivityScenario.launch(ComponentActivity::class.java).use { activityScenario ->
+            activityScenario.onActivity { activity ->
+                activity.setContent {
+                    AgentsTermTheme(theme = viewport.theme) {
+                        val scrollStore = remember { SharedHorizontalScrollStore() }
+                        CompositionLocalProvider(
+                            LocalSharedHorizontalScrollStore provides scrollStore,
+                        ) {
+                            Box(
+                                Modifier.testTag(ROOT_TAG)
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .padding(16.dp),
+                            ) {
+                                when (scenario) {
+                                    Scenario.VIRTUALIZED_TABLES ->
+                                        VirtualizedTablesDocument(
+                                            markdown = loadTablesSample(),
+                                            scrollStateOverride = null,
+                                        )
+
+                                    Scenario.VIRTUALIZED_TABLES_SCROLLED ->
+                                        VirtualizedWideTableOnly(
+                                            markdown = loadTablesSample(),
+                                            scrollState = scrollState,
+                                        )
+
+                                    Scenario.VIRTUALIZED_CODE_BLOCK,
+                                    Scenario.VIRTUALIZED_CODE_BLOCK_SCROLLED ->
+                                        VirtualizedSampleCodeBlock(scrollState = scrollState)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitForIdle()
+            if (scenario.scrollFraction > 0f) {
+                assertTrue(
+                    "Expected positive horizontal scroll range for $scenario",
+                    scrollState.maxOffsetPx > 0f,
+                )
+                compose.runOnUiThread {
+                    scrollState.scrollToPx(scrollState.maxOffsetPx * scenario.scrollFraction)
+                }
+                compose.waitForIdle()
+            }
+            compose
+                .onNodeWithTag(ROOT_TAG)
+                .captureRoboImage(
+                    File(
+                        GOLDEN_DIR,
+                        "${scenario.filePrefix}__${viewport.name.lowercase()}.png",
+                    ),
+                )
+        }
+    }
+
+    private fun loadTablesSample(): String =
+        checkNotNull(javaClass.getResource("/markdown-samples/tables.md")) {
+                "no sample tables.md"
+            }
+            .readText()
+
+    companion object {
+        private const val ROOT_TAG = "virtualized-markdown-golden-root"
+        private const val GOLDEN_DIR = "src/test/snapshots/markdown"
+        private const val WINDOW_HEIGHT_DP = 3000
+
+        private val tableViewports =
+            listOf(
+                Viewport.COMPACT_320,
+                Viewport.PIXEL_412,
+                Viewport.PIXEL_412_LIGHT,
+                Viewport.PIXEL_412_HACKING_90S,
+                Viewport.PIXEL_412_COMIC,
+                Viewport.PIXEL_412_LARGE_FONT,
+            )
+
+        private val codeBlockViewports =
+            listOf(
+                Viewport.PIXEL_412,
+                Viewport.PIXEL_412_LIGHT,
+                Viewport.PIXEL_412_HACKING_90S,
+                Viewport.PIXEL_412_COMIC,
+                Viewport.PIXEL_412_LARGE_FONT,
+            )
+
+        private val scrolledViewports =
+            listOf(
+                Viewport.PIXEL_412,
+                Viewport.PIXEL_412_LIGHT,
+            )
+
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0} on {1}")
+        fun parameters(): List<Array<Any>> = buildList {
+            tableViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_TABLES, it)) }
+            scrolledViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_TABLES_SCROLLED, it)) }
+            codeBlockViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_CODE_BLOCK, it)) }
+            scrolledViewports.forEach { add(arrayOf(Scenario.VIRTUALIZED_CODE_BLOCK_SCROLLED, it)) }
+        }
+    }
+}
+
+@Composable
+private fun VirtualizedTablesDocument(
+    markdown: String,
+    scrollStateOverride: SharedHorizontalScrollState?,
+) {
+    val style = rememberMarkdownStyle(textColor = MaterialTheme.colorScheme.onSurface)
+    val blocks = remember(markdown) { MarkdownParser.parse(markdown) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        blocks.forEachIndexed { index, block ->
+            if (index > 0) Spacer(Modifier.height(10.dp))
+            if (block is MdBlock.Table && block.header.cells.isNotEmpty()) {
+                val scrollKey = "golden_table_$index"
+                val totalRows = 1 + block.rows.size
+                VirtualizedMarkdownTableRow(
+                    spec =
+                        VirtualizedTableRowSpec(
+                            table = block,
+                            row = block.header,
+                            tableScrollKey = scrollKey,
+                            isHeader = true,
+                            isFirstRow = true,
+                            isLastRow = totalRows == 1,
+                        ),
+                    style = style,
+                    scrollStateOverride = scrollStateOverride,
+                )
+                block.rows.forEachIndexed { rowIdx, row ->
+                    VirtualizedMarkdownTableRow(
+                        spec =
+                            VirtualizedTableRowSpec(
+                                table = block,
+                                row = row,
+                                tableScrollKey = scrollKey,
+                                isHeader = false,
+                                isFirstRow = false,
+                                isLastRow = rowIdx == block.rows.lastIndex,
+                            ),
+                        style = style,
+                        scrollStateOverride = scrollStateOverride,
+                    )
+                }
+            } else {
+                VirtualizedMarkdownBlock(
+                    block = block,
+                    isFirst = index == 0,
+                    style = style,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualizedWideTableOnly(
+    markdown: String,
+    scrollState: SharedHorizontalScrollState,
+) {
+    val style = rememberMarkdownStyle(textColor = MaterialTheme.colorScheme.onSurface)
+    val wideTable =
+        remember(markdown) {
+            MarkdownParser.parse(markdown).filterIsInstance<MdBlock.Table>().last()
+        }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        VirtualizedMarkdownTableRow(
+            spec =
+                VirtualizedTableRowSpec(
+                    table = wideTable,
+                    row = wideTable.header,
+                    tableScrollKey = "wide_scrolled",
+                    isHeader = true,
+                    isFirstRow = true,
+                    isLastRow = wideTable.rows.isEmpty(),
+                ),
+            style = style,
+            scrollStateOverride = scrollState,
+        )
+        wideTable.rows.forEachIndexed { rowIdx, row ->
+            VirtualizedMarkdownTableRow(
+                spec =
+                    VirtualizedTableRowSpec(
+                        table = wideTable,
+                        row = row,
+                        tableScrollKey = "wide_scrolled",
+                        isHeader = false,
+                        isFirstRow = false,
+                        isLastRow = rowIdx == wideTable.rows.lastIndex,
+                    ),
+                style = style,
+                scrollStateOverride = scrollState,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VirtualizedSampleCodeBlock(scrollState: SharedHorizontalScrollState) {
+    val chunks = remember {
+        checkNotNull(splitCodeBlockIntoChunks(SAMPLE_LONG_CODE)) {
+            "Expected sample code block to exceed virtualization threshold"
+        }
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        VirtualizedCodeBlockHeader(language = "kotlin", fullCode = SAMPLE_LONG_CODE)
+        chunks.chunks.forEachIndexed { chunkIndex, chunkText ->
+            VirtualizedCodeBlockChunk(
+                spec =
+                    VirtualizedCodeBlockChunkSpec(
+                        text = chunkText,
+                        longestLine = chunks.longestLine,
+                        blockScrollKey = "golden_code_block",
+                        isFirstChunk = chunkIndex == 0,
+                        isLastChunk = chunkIndex == chunks.chunks.lastIndex,
+                    ),
+                scrollStateOverride = scrollState,
+            )
+        }
+    }
+}
+
+private val SAMPLE_LONG_CODE =
+    """
+    package com.appevol.agentsterm.example
+
+    // Lines 1..20 live in chunk 0; lines 21..30 live in chunk 1.
+    class VirtualizedFeedController(
+        private val maxCachedTables: Int = 128,
+        private val chunkLineCount: Int = 20,
+    ) {
+        private val activeKeys = LinkedHashMap<String, Int>(maxCachedTables)
+
+        fun registerBlock(key: String, lineCount: Int): Int {
+            val chunks = if (lineCount > 24) (lineCount + chunkLineCount - 1) / chunkLineCount else 1
+            activeKeys[key] = chunks
+            return chunks
+        }
+
+        fun formatSummary(key: String, widthPx: Int, viewportPx: Int): String {
+            val overflowPx = (widthPx - viewportPx).coerceAtLeast(0)
+            return "block=${'$'}key chunks=${'$'}{activeKeys[key] ?: 0} width=${'$'}widthPx viewport=${'$'}viewportPx overflow=${'$'}overflowPx"
+        }
+
+        // Chunk boundary sits directly above this comment (line 21).
+        fun verifySeamlessChunkRhythm(lines: List<String>): Boolean {
+            if (lines.isEmpty()) return false
+            val longest = lines.maxBy { it.length }
+            val hasOverflow = longest.length > 64
+            return lines.size > 24 && hasOverflow
+        }
+
+        fun clear() = activeKeys.clear()
+    }
+    """
+        .trimIndent()

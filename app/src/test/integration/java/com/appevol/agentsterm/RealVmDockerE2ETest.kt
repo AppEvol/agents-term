@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -355,7 +357,13 @@ class RealVmDockerE2ETest {
         val cliCmd = arg("realVmAppStateCliCmd", "agents_term_app_cli")
         createTab("shell", "Live Debug Shell")
         sendComposerMessage("$cliCmd --port $daemonPort state --pretty")
-        waitForText("\"connectionState\": \"CONNECTED\"", substring = true, timeoutMs = 25_000L)
+        waitForText("Exit 0", timeoutMs = 25_000L)
+        // Long JSON responses are virtualized into 20-line code block chunks; scroll the feed
+        // until the chunk containing connectionState is composed.
+        composeRule
+            .onNodeWithTag("chat_message_list")
+            .performScrollToNode(hasText("\"connectionState\": \"CONNECTED\"", substring = true))
+        waitForText("\"connectionState\": \"CONNECTED\"", substring = true, timeoutMs = 10_000L)
     }
 
     /** Puts a real PNG on the clipboard as a content URI, the way copying a screenshot does. */
