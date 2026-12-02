@@ -111,6 +111,7 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.RetroInputBorder
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isGlassPanels
 import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -576,11 +577,12 @@ internal fun ChatComposer(
         tabIdCopied = true
     }
 
-    // The comic look leaves the page showing behind the composer.
+    // The comic and glass looks leave the page showing behind the composer.
     val comic = isInkedControls
+    val clear = comic || isGlassPanels
     Surface(
-        color = if (comic) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (comic) 0.dp else 4.dp,
+        color = if (clear) Color.Transparent else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (clear) 0.dp else 4.dp,
         modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

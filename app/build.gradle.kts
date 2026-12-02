@@ -189,7 +189,7 @@ android {
     compileSdk { version = release(36) { minorApiLevel = 1 } }
 
     defaultConfig {
-        applicationId = "com.aistudio.herdrmobile.k7x2qp"
+        applicationId = "com.appevol.agentsterm"
         minSdk = 24
         targetSdk = 36
         versionCode = ciVersionCode
@@ -379,6 +379,7 @@ dependencies {
     implementation(libs.androidx.tracing.ktx)
     implementation(libs.androidx.tracing.perfetto)
     implementation(libs.androidx.tracing.perfetto.binary)
+    implementation(project(":core-data"))
     implementation(project(":core-markdown"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)

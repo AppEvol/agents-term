@@ -230,8 +230,8 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
         "${KEY_LAST_CWD_PREFIX}$normalizedHost"
 
     companion object {
-        const val PREFS_NAME = "herdr_mobile_prefs"
-        const val LOCAL_PREFS_NAME = "herdr_mobile_local_prefs"
+        const val PREFS_NAME = "agentsterm_prefs"
+        const val LOCAL_PREFS_NAME = "agentsterm_local_prefs"
         private const val DEFAULT_DAEMON_PORT = 7501
         private const val KEY_HOST = "vm_host"
         private const val KEY_PORT = "vm_port"

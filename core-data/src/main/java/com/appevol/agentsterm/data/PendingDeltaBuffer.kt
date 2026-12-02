@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
  * Callers must hold their synchronization lock (for example `AgentsTermRepository.socketLock`) when
  * invoking methods on this buffer.
  */
-internal class PendingDeltaBuffer(
+class PendingDeltaBuffer(
     private val scope: CoroutineScope,
     private val flushIntervalMs: Long,
     private val clockMs: () -> Long,
@@ -38,18 +38,14 @@ internal class PendingDeltaBuffer(
         }
 
         fun applyTo(msg: ChatMessage): ChatMessage? {
-            val textChunk = if (hasText) text.toString() else null
-            val thinkingChunk = if (hasThinking) thinking.toString() else null
-            if (textChunk == null && thinkingChunk == null) return null
-            return msg.copy(
-                text = if (textChunk != null) msg.text + textChunk else msg.text,
-                thinking =
-                    if (thinkingChunk != null) msg.thinking.orEmpty() + thinkingChunk
-                    else msg.thinking,
-                segments =
-                    if (textChunk != null) appendTextDeltaToSegments(msg.segments, textChunk)
-                    else msg.segments,
-            )
+            if (!hasText && !hasThinking) return null
+            val updated =
+                applyDeltaToMessage(
+                    msg = msg,
+                    textDelta = if (hasText) text else null,
+                    thinkingDelta = if (hasThinking) thinking else null,
+                )
+            return if (updated !== msg) updated else null
         }
     }
 
@@ -178,31 +174,60 @@ internal class PendingDeltaBuffer(
         state: WorkspaceState,
         matched: List<Pair<Key, Entry>>,
     ): WorkspaceState {
+        if (matched.size == 1) {
+            val (key, entry) = matched[0]
+            val existing = state.messagesByTab[key.tabId] ?: return state
+            val updated = applySingleDeltaToMessages(existing, key.messageId, entry) ?: return state
+            return state.copy(messagesByTab = state.messagesByTab + (key.tabId to updated))
+        }
         val byTab = matched.groupBy({ it.first.tabId }, { it.first.messageId to it.second })
         var updatedMap: MutableMap<String, List<ChatMessage>>? = null
         for ((targetTabId, msgDeltas) in byTab) {
             val existing = state.messagesByTab[targetTabId] ?: continue
-            val updated = applyDeltasToMessages(existing, msgDeltas.toMap()) ?: continue
+            val updated =
+                if (msgDeltas.size == 1) {
+                    applySingleDeltaToMessages(existing, msgDeltas[0].first, msgDeltas[0].second)
+                } else {
+                    applyDeltasToMessages(existing, msgDeltas.toMap())
+                } ?: continue
             val map = updatedMap ?: state.messagesByTab.toMutableMap().also { updatedMap = it }
             map[targetTabId] = updated
         }
         return updatedMap?.let { state.copy(messagesByTab = it) } ?: state
     }
 
+    private fun applySingleDeltaToMessages(
+        existing: List<ChatMessage>,
+        messageId: String,
+        entry: Entry,
+    ): List<ChatMessage>? {
+        for (idx in existing.lastIndex downTo 0) {
+            val msg = existing[idx]
+            if (msg.id == messageId) {
+                val applied = entry.applyTo(msg) ?: return null
+                return ArrayList(existing).apply { set(idx, applied) }
+            }
+        }
+        return null
+    }
+
     private fun applyDeltasToMessages(
         existing: List<ChatMessage>,
         deltaByMsg: Map<String, Entry>,
     ): List<ChatMessage>? {
-        var changed = false
-        val updated = existing.map { msg ->
+        if (deltaByMsg.size == 1) {
+            val (messageId, entry) = deltaByMsg.entries.first()
+            return applySingleDeltaToMessages(existing, messageId, entry)
+        }
+        var updated: ArrayList<ChatMessage>? = null
+        for (idx in existing.indices) {
+            val msg = existing[idx]
             val applied = deltaByMsg[msg.id]?.applyTo(msg)
             if (applied != null) {
-                changed = true
-                applied
-            } else {
-                msg
+                val copy = updated ?: ArrayList(existing).also { updated = it }
+                copy[idx] = applied
             }
         }
-        return if (changed) updated else null
+        return updated
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -111,6 +113,10 @@ fun TabStatusDot(
     }
 }
 
+/** Optional test hook invoked whenever an animated working indicator composes. */
+internal val LocalWorkingIndicatorCompositionObserver =
+    staticCompositionLocalOf<(() -> Unit)?> { null }
+
 /** Three-dot wave animation showing live agent activity. */
 @Composable
 fun WorkingPulseDots(
@@ -118,8 +124,9 @@ fun WorkingPulseDots(
     color: Color = AppTheme.colors.info,
     dotSize: Dp = 5.dp,
 ) {
+    LocalWorkingIndicatorCompositionObserver.current?.invoke()
     val transition = rememberInfiniteTransition(label = "working_pulse_dots")
-    val phase by
+    val phaseState =
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
@@ -131,7 +138,8 @@ fun WorkingPulseDots(
             label = "working_dots_phase",
         )
     if (isRetroControls) {
-        RetroMarquee(phase = phase, modifier = modifier)
+        val phaseProvider = remember(phaseState) { { phaseState.value } }
+        RetroMarquee(phase = phaseProvider, modifier = modifier)
         return
     }
     Row(
@@ -140,12 +148,13 @@ fun WorkingPulseDots(
         horizontalArrangement = Arrangement.spacedBy(dotSize * 0.7f),
     ) {
         for (i in 0..2) {
-            val shifted = (phase - i * 0.2f + 1f) % 1f
-            val wave = ((sin(shifted * 2.0 * PI) + 1.0) / 2.0).toFloat()
+            val dotOffset = i * 0.2f
             Box(
                 modifier =
                     Modifier.size(dotSize)
                         .graphicsLayer {
+                            val shifted = (phaseState.value - dotOffset + 1f) % 1f
+                            val wave = ((sin(shifted * 2.0 * PI) + 1.0) / 2.0).toFloat()
                             val scale = 0.72f + 0.36f * wave
                             scaleX = scale
                             scaleY = scale
@@ -161,6 +170,21 @@ fun WorkingPulseDots(
 private const val THINKING_ROBOT_MAX_DOTS = 3
 private const val THINKING_ROBOT_STEP_MILLIS = 380
 
+private class ThinkingRobotDrawCache {
+    var lastHeight: Float = Float.NaN
+    var strokeWidth: Float = 0f
+    var outline: Stroke = Stroke(width = 0f, join = StrokeJoin.Round)
+
+    fun ensureStroke(height: Float): Stroke {
+        if (height != lastHeight) {
+            lastHeight = height
+            strokeWidth = height * 0.075f
+            outline = Stroke(width = strokeWidth, join = StrokeJoin.Round)
+        }
+        return outline
+    }
+}
+
 /**
  * Robot with a thought bubble that fills with zero to three dots, then empties and starts again.
  * Marks the "agent is thinking" line under a streaming reply, so it reads differently from the
@@ -171,6 +195,7 @@ fun ThinkingRobotIndicator(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    LocalWorkingIndicatorCompositionObserver.current?.invoke()
     val steps = THINKING_ROBOT_MAX_DOTS + 1
     val transition = rememberInfiniteTransition(label = "thinking_robot")
     val cycle by
@@ -188,17 +213,26 @@ fun ThinkingRobotIndicator(
                 ),
             label = "thinking_robot_cycle",
         )
+    val drawCache = remember { ThinkingRobotDrawCache() }
     // Decorative: the status text beside it already says what the agent is doing.
     Canvas(modifier = modifier) {
-        drawThinkingRobot(color = color, dots = cycle.toInt().coerceIn(0, THINKING_ROBOT_MAX_DOTS))
+        drawThinkingRobot(
+            color = color,
+            dots = cycle.toInt().coerceIn(0, THINKING_ROBOT_MAX_DOTS),
+            cache = drawCache,
+        )
     }
 }
 
-private fun DrawScope.drawThinkingRobot(color: Color, dots: Int) {
+private fun DrawScope.drawThinkingRobot(
+    color: Color,
+    dots: Int,
+    cache: ThinkingRobotDrawCache,
+) {
     val w = size.width
     val h = size.height
-    val stroke = h * 0.075f
-    val outline = Stroke(width = stroke, join = StrokeJoin.Round)
+    val outline = cache.ensureStroke(h)
+    val stroke = cache.strokeWidth
 
     // Robot head, bottom left: antenna, outlined face, two eyes and a mouth.
     val headLeft = stroke / 2f
@@ -219,13 +253,17 @@ private fun DrawScope.drawThinkingRobot(color: Color, dots: Int) {
     drawLine(color, Offset(headCenterX, headTop), antennaTip, strokeWidth = stroke)
     drawCircle(color, radius = stroke, center = antennaTip)
     val eyeY = headTop + headHeight * 0.38f
-    for (side in listOf(-1f, 1f)) {
-        drawCircle(
-            color,
-            radius = stroke * 0.9f,
-            center = Offset(headCenterX + side * headWidth * 0.22f, eyeY),
-        )
-    }
+    val eyeOffsetX = headWidth * 0.22f
+    drawCircle(
+        color,
+        radius = stroke * 0.9f,
+        center = Offset(headCenterX - eyeOffsetX, eyeY),
+    )
+    drawCircle(
+        color,
+        radius = stroke * 0.9f,
+        center = Offset(headCenterX + eyeOffsetX, eyeY),
+    )
     val mouthY = headTop + headHeight * 0.72f
     drawLine(
         color = color,
@@ -268,6 +306,46 @@ private const val SANDCLOCK_CYCLE_MILLIS = 2000
 /** Share of the cycle spent draining; the rest is the flip. */
 private const val SANDCLOCK_DRAIN_SHARE = 0.72f
 
+private class SandclockDrawCache {
+    val topSandPath = Path()
+    val bottomSandPath = Path()
+    val glassPath = Path()
+    var lastWidth: Float = Float.NaN
+    var lastHeight: Float = Float.NaN
+    var strokeWidth: Float = 0f
+    var glassStroke: Stroke = Stroke(width = 0f, join = StrokeJoin.Round)
+    var centerX: Float = 0f
+    var centerY: Float = 0f
+    var halfWidth: Float = 0f
+    var top: Float = 0f
+    var bottom: Float = 0f
+    var bulbHeight: Float = 0f
+    var capHalfWidth: Float = 0f
+
+    fun ensureGeometry(size: Size) {
+        if (size.width == lastWidth && size.height == lastHeight) return
+        lastWidth = size.width
+        lastHeight = size.height
+        val minDim = size.minDimension
+        strokeWidth = minDim * 0.085f
+        val inset = minDim * 0.12f
+        centerX = size.width / 2f
+        centerY = size.height / 2f
+        halfWidth = size.width * 0.26f
+        top = inset + strokeWidth / 2f
+        bottom = size.height - inset - strokeWidth / 2f
+        bulbHeight = centerY - top
+        capHalfWidth = halfWidth + strokeWidth
+        glassStroke = Stroke(width = strokeWidth, join = StrokeJoin.Round)
+        glassPath.rewind()
+        glassPath.moveTo(centerX - halfWidth, top)
+        glassPath.lineTo(centerX + halfWidth, top)
+        glassPath.lineTo(centerX - halfWidth, bottom)
+        glassPath.lineTo(centerX + halfWidth, bottom)
+        glassPath.close()
+    }
+}
+
 /**
  * Sandclock that drains its sand, flips over and starts again. Stands in for an indeterminate
  * spinner while a tool call runs, and reports itself as one to accessibility services.
@@ -277,6 +355,7 @@ fun SandclockIndicator(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    LocalWorkingIndicatorCompositionObserver.current?.invoke()
     val transition = rememberInfiniteTransition(label = "sandclock")
     val cycle by
         transition.animateFloat(
@@ -290,6 +369,7 @@ fun SandclockIndicator(
                 ),
             label = "sandclock_cycle",
         )
+    val drawCache = remember { SandclockDrawCache() }
     Canvas(
         modifier = modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
     ) {
@@ -298,41 +378,45 @@ fun SandclockIndicator(
             ((cycle - SANDCLOCK_DRAIN_SHARE) / (1f - SANDCLOCK_DRAIN_SHARE)).coerceAtLeast(0f)
         // A drained glass turned half a turn looks like a full one, so the loop restarts unseen.
         rotate(degrees = 180f * FastOutSlowInEasing.transform(flip)) {
-            drawSandclock(color = color, drained = drained)
+            drawSandclock(color = color, drained = drained, cache = drawCache)
         }
     }
 }
 
-private fun DrawScope.drawSandclock(color: Color, drained: Float) {
-    val stroke = size.minDimension * 0.085f
-    val inset = size.minDimension * 0.12f
-    val centerX = size.width / 2f
-    val centerY = size.height / 2f
-    val halfWidth = size.width * 0.26f
-    val top = inset + stroke / 2f
-    val bottom = size.height - inset - stroke / 2f
-    val bulbHeight = centerY - top
+private fun DrawScope.drawSandclock(
+    color: Color,
+    drained: Float,
+    cache: SandclockDrawCache,
+) {
+    cache.ensureGeometry(size)
+    val stroke = cache.strokeWidth
+    val centerX = cache.centerX
+    val centerY = cache.centerY
+    val halfWidth = cache.halfWidth
+    val top = cache.top
+    val bottom = cache.bottom
+    val bulbHeight = cache.bulbHeight
 
     // Sand keeps its area: a bulb holding a share of the sand is filled to sqrt(share) of its
     // height.
     val remaining = sqrt(1f - drained)
     val sandHalfWidth = halfWidth * remaining
-    val topSand =
-        Path().apply {
-            moveTo(centerX - sandHalfWidth, centerY - bulbHeight * remaining)
-            lineTo(centerX + sandHalfWidth, centerY - bulbHeight * remaining)
-            lineTo(centerX, centerY)
-            close()
-        }
+    val topSand = cache.topSandPath
+    topSand.rewind()
+    topSand.moveTo(centerX - sandHalfWidth, centerY - bulbHeight * remaining)
+    topSand.lineTo(centerX + sandHalfWidth, centerY - bulbHeight * remaining)
+    topSand.lineTo(centerX, centerY)
+    topSand.close()
+
     val pileTop = centerY + bulbHeight * remaining
-    val bottomSand =
-        Path().apply {
-            moveTo(centerX - sandHalfWidth, pileTop)
-            lineTo(centerX + sandHalfWidth, pileTop)
-            lineTo(centerX + halfWidth, bottom)
-            lineTo(centerX - halfWidth, bottom)
-            close()
-        }
+    val bottomSand = cache.bottomSandPath
+    bottomSand.rewind()
+    bottomSand.moveTo(centerX - sandHalfWidth, pileTop)
+    bottomSand.lineTo(centerX + sandHalfWidth, pileTop)
+    bottomSand.lineTo(centerX + halfWidth, bottom)
+    bottomSand.lineTo(centerX - halfWidth, bottom)
+    bottomSand.close()
+
     val sandColor = color.copy(alpha = color.alpha * 0.55f)
     drawPath(topSand, sandColor)
     drawPath(bottomSand, sandColor)
@@ -345,23 +429,20 @@ private fun DrawScope.drawSandclock(color: Color, drained: Float) {
         )
     }
 
-    val glass =
-        Path().apply {
-            moveTo(centerX - halfWidth, top)
-            lineTo(centerX + halfWidth, top)
-            lineTo(centerX - halfWidth, bottom)
-            lineTo(centerX + halfWidth, bottom)
-            close()
-        }
-    drawPath(glass, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
-    val capHalfWidth = halfWidth + stroke
-    for (y in listOf(top, bottom)) {
-        drawLine(
-            color = color,
-            start = Offset(centerX - capHalfWidth, y),
-            end = Offset(centerX + capHalfWidth, y),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-    }
+    drawPath(cache.glassPath, color, style = cache.glassStroke)
+    val capHalfWidth = cache.capHalfWidth
+    drawLine(
+        color = color,
+        start = Offset(centerX - capHalfWidth, top),
+        end = Offset(centerX + capHalfWidth, top),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = color,
+        start = Offset(centerX - capHalfWidth, bottom),
+        end = Offset(centerX + capHalfWidth, bottom),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
 }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,390 +21,10 @@ import okhttp3.WebSocket
 private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> =
     runCatching(block).onFailure { err -> if (err is CancellationException) throw err }
 
-const val MAX_OPEN_TABS = 10
-const val MAX_CLOSED_TABS = 50
-const val CLOSED_TAB_RETENTION_MS = 24L * 60L * 60L * 1000L
 private const val DEFAULT_RECONNECT_BASE_DELAY_MS = 1_500L
 private const val DEFAULT_RECONNECT_MAX_DELAY_MS = 15_000L
 private const val DEFAULT_DELTA_FLUSH_INTERVAL_MS = 60L
 private const val FOREGROUND_CONNECT_GRACE_MS = 2_000L
-
-data class WorkspaceState(
-    val config: ConnectionConfig = ConnectionConfig(),
-    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
-    val connectionError: String? = null,
-    val serverInfo: ServerInfo? = null,
-    val tabs: List<TabRecord> = emptyList(),
-    val closedTabs: List<TabRecord> = emptyList(),
-    val selectedTabId: String? = null,
-    val lastCwd: String? = null,
-    val messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
-    val artifactsByTab: Map<String, List<HtmlArtifact>> = emptyMap(),
-    val loadingTabIds: Set<String> = emptySet(),
-    val reopenedTabIds: Set<String> = emptySet(),
-    val bannerMessage: String? = null,
-    val daemonUpdateStatus: DaemonUpdateStatus? = null,
-    val throughput: List<ModelThroughput> = emptyList(),
-) {
-    val canCreateTab: Boolean
-        get() = tabs.size < MAX_OPEN_TABS
-
-    val activeTab: TabRecord?
-        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
-
-    val activeMessages: List<ChatMessage>
-        get() = activeTab?.let { messagesByTab[it.id] }.orEmpty()
-
-    val activeArtifacts: List<HtmlArtifact>
-        get() = activeTab?.let { artifactsByTab[it.id] }.orEmpty()
-
-    /**
-     * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
-     * The tab on screen never counts, since its result is already in front of the user. Each tab
-     * counted here carries an unread dot in the drawer.
-     */
-    val attentionCount: Int
-        get() = tabs.count { isTabUnread(it) }
-
-    fun isTabUnread(tab: TabRecord): Boolean = tab.unread && tab.id != activeTab?.id
-
-    /** Every tab is in exactly one of the three [TabActivity] states. */
-    fun activityOf(tab: TabRecord): TabActivity =
-        when {
-            tab.status == "working" -> TabActivity.WORKING
-            isTabFinished(tab) -> TabActivity.FINISHED
-            else -> TabActivity.WAITING
-        }
-
-    fun isTabFinished(tab: TabRecord): Boolean =
-        isTabTaskFinished(
-            tab = tab,
-            messages = messagesByTab[tab.id].orEmpty(),
-            manuallyReopened = tab.id in reopenedTabIds,
-        )
-
-    val finishedTabIds: Set<String>
-        get() = tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
-
-    fun toChromeState(): WorkspaceChromeState =
-        appTrace(AppTrace.WORKSPACE_TO_CHROME_STATE) {
-            WorkspaceChromeState(
-                config = config,
-                connectionState = connectionState,
-                connectionError = connectionError,
-                serverInfo = serverInfo,
-                tabs = tabs,
-                closedTabs = closedTabs,
-                selectedTabId = selectedTabId,
-                lastCwd = lastCwd,
-                loadingTabIds = loadingTabIds,
-                bannerMessage = bannerMessage,
-                daemonUpdateStatus = daemonUpdateStatus,
-                finishedTabIds = finishedTabIds,
-                throughput = throughput,
-            )
-        }
-}
-
-/**
- * Workspace UI chrome snapshot derived from [WorkspaceState] without `messagesByTab`, so streaming
- * message deltas do not recompose the top bar, quick tab strip, drawer, or settings.
- */
-data class WorkspaceChromeState(
-    val config: ConnectionConfig = ConnectionConfig(),
-    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
-    val connectionError: String? = null,
-    val serverInfo: ServerInfo? = null,
-    val tabs: List<TabRecord> = emptyList(),
-    val closedTabs: List<TabRecord> = emptyList(),
-    val selectedTabId: String? = null,
-    val lastCwd: String? = null,
-    val loadingTabIds: Set<String> = emptySet(),
-    val bannerMessage: String? = null,
-    val daemonUpdateStatus: DaemonUpdateStatus? = null,
-    val finishedTabIds: Set<String> = emptySet(),
-    val throughput: List<ModelThroughput> = emptyList(),
-) {
-    val canCreateTab: Boolean
-        get() = tabs.size < MAX_OPEN_TABS
-
-    val activeTab: TabRecord?
-        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
-
-    /**
-     * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
-     * The tab on screen never counts, since its result is already in front of the user. Each tab
-     * counted here carries an unread dot in the drawer.
-     */
-    val attentionCount: Int
-        get() = tabs.count { isTabUnread(it) }
-
-    fun isTabUnread(tab: TabRecord): Boolean = tab.unread && tab.id != activeTab?.id
-
-    /** Every tab is in exactly one of the three [TabActivity] states. */
-    fun activityOf(tab: TabRecord): TabActivity =
-        when {
-            tab.status == "working" -> TabActivity.WORKING
-            isTabFinished(tab) -> TabActivity.FINISHED
-            else -> TabActivity.WAITING
-        }
-
-    fun isTabFinished(tab: TabRecord): Boolean = tab.id in finishedTabIds
-}
-
-/** Pure event reducer for WebSocket server events — unit-testable without Android runtime. */
-fun reduceWorkspaceEvent(
-    state: WorkspaceState,
-    event: WsServerEnvelope,
-    preferredTabId: String? = null,
-): WorkspaceState =
-    appTrace(AppTrace.WS_REDUCE_EVENT) {
-        when (event.type) {
-            "snapshot" -> {
-                val incomingTabs = event.tabs.orEmpty()
-                val validCurrent =
-                    state.selectedTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
-                val validPreferred = preferredTabId?.takeIf { id ->
-                    incomingTabs.any { it.id == id }
-                }
-                val validServerActive =
-                    event.activeTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
-                val nextSelected =
-                    validCurrent
-                        ?: validPreferred
-                        ?: validServerActive
-                        ?: incomingTabs.firstOrNull()?.id
-                val nextServer = event.server ?: state.serverInfo
-                val nextUpdateStatus =
-                    when {
-                        nextServer == null -> null
-                        state.daemonUpdateStatus?.isRestarting == true -> null
-                        else -> state.daemonUpdateStatus
-                    }
-                state.copy(
-                    connectionState = ConnectionState.CONNECTED,
-                    connectionError = null,
-                    serverInfo = nextServer,
-                    throughput = event.throughput.orEmpty(),
-                    tabs = incomingTabs,
-                    closedTabs = event.closedTabs.orEmpty(),
-                    selectedTabId = nextSelected,
-                    daemonUpdateStatus = nextUpdateStatus,
-                )
-            }
-
-            "model_throughput" -> state.copy(throughput = event.throughput.orEmpty())
-
-            "tab_created" -> {
-                val tab = event.tab ?: return state
-                val updated =
-                    if (state.tabs.any { it.id == tab.id }) {
-                        state.tabs.map { if (it.id == tab.id) tab else it }
-                    } else {
-                        state.tabs + tab
-                    }
-                val nextClosed = state.closedTabs.filterNot { it.id == tab.id }
-                state.copy(
-                    tabs = updated,
-                    closedTabs = nextClosed,
-                    selectedTabId = state.selectedTabId ?: tab.id,
-                )
-            }
-
-            "tab_updated" -> {
-                val tab = event.tab ?: return state
-                val updated =
-                    if (state.tabs.any { it.id == tab.id }) {
-                        state.tabs.map { if (it.id == tab.id) tab else it }
-                    } else {
-                        state.tabs + tab
-                    }
-                val nextReopened =
-                    if (tab.status == "working" || tab.status == "done") {
-                        state.reopenedTabIds - tab.id
-                    } else {
-                        state.reopenedTabIds
-                    }
-                state.copy(tabs = updated, reopenedTabIds = nextReopened)
-            }
-
-            "tab_deleted" -> {
-                val id = event.tabId ?: return state
-                applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
-            }
-
-            "message_created" -> {
-                val tabId = event.tabId ?: return state
-                val msg = event.message ?: return state
-                val existing = state.messagesByTab[tabId].orEmpty()
-                val updated =
-                    if (existing.any { it.id == msg.id }) {
-                        existing.map { if (it.id == msg.id) msg else it }
-                    } else {
-                        existing + msg
-                    }
-                state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
-            }
-
-            "message_delta" -> {
-                val tabId = event.tabId ?: return state
-                val msgId = event.messageId ?: return state
-                val existing = state.messagesByTab[tabId] ?: return state
-                val updated = existing.map { msg ->
-                    if (msg.id == msgId) {
-                        msg.copy(
-                            text =
-                                if (event.textDelta != null) msg.text + event.textDelta
-                                else msg.text,
-                            thinking =
-                                if (event.thinkingDelta != null) {
-                                    (msg.thinking.orEmpty()) + event.thinkingDelta
-                                } else {
-                                    msg.thinking
-                                },
-                            segments =
-                                if (event.textDelta != null) {
-                                    appendTextDeltaToSegments(msg.segments, event.textDelta)
-                                } else {
-                                    msg.segments
-                                },
-                        )
-                    } else {
-                        msg
-                    }
-                }
-                state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
-            }
-
-            "tool_update" -> {
-                val tabId = event.tabId ?: return state
-                val msgId = event.messageId ?: return state
-                val tc = event.toolCall ?: return state
-                val existing = state.messagesByTab[tabId] ?: return state
-                val updated = existing.map { msg ->
-                    if (msg.id == msgId) {
-                        val tools =
-                            if (msg.toolCalls.any { it.id == tc.id }) {
-                                msg.toolCalls.map { if (it.id == tc.id) tc else it }
-                            } else {
-                                msg.toolCalls + tc
-                            }
-                        msg.copy(
-                            toolCalls = tools,
-                            segments = appendToolToSegments(msg.segments, tc.id),
-                        )
-                    } else {
-                        msg
-                    }
-                }
-                state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
-            }
-
-            "message_updated" -> {
-                val tabId = event.tabId ?: return state
-                val msg = event.message ?: return state
-                val existing = state.messagesByTab[tabId].orEmpty()
-                val updated =
-                    if (existing.any { it.id == msg.id }) {
-                        existing.map { cur ->
-                            if (cur.id == msg.id) {
-                                val reconciled = reconcileUpdatedMessageSegments(cur, msg)
-                                if (reconciled.artifacts.isEmpty() && cur.artifacts.isNotEmpty()) {
-                                    reconciled.copy(artifacts = cur.artifacts)
-                                } else {
-                                    reconciled
-                                }
-                            } else {
-                                cur
-                            }
-                        }
-                    } else {
-                        existing + msg
-                    }
-                val nextArtifacts =
-                    if (msg.artifacts.isNotEmpty()) {
-                        val normalized =
-                            msg.artifacts.map { art ->
-                                if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
-                            }
-                        state.artifactsByTab +
-                            (tabId to
-                                mergeArtifactLists(
-                                    state.artifactsByTab[tabId].orEmpty(),
-                                    normalized,
-                                ))
-                    } else {
-                        state.artifactsByTab
-                    }
-                state.copy(
-                    messagesByTab = state.messagesByTab + (tabId to updated),
-                    artifactsByTab = nextArtifacts,
-                )
-            }
-
-            "daemon_update_status" -> {
-                val update = event.update ?: return state
-                state.copy(
-                    daemonUpdateStatus = if (update.state == "idle") null else update,
-                )
-            }
-
-            "artifact_created",
-            "artifact_updated" -> {
-                val artifact = event.artifact ?: return state
-                val tabId =
-                    event.tabId?.takeIf { it.isNotBlank() }
-                        ?: artifact.tabId.takeIf { it.isNotBlank() }
-                        ?: return state
-                upsertArtifactInWorkspace(state, tabId, artifact)
-            }
-
-            else -> state
-        }
-    }
-
-private fun mergeArtifactLists(
-    existing: List<HtmlArtifact>,
-    incoming: List<HtmlArtifact>,
-): List<HtmlArtifact> {
-    if (incoming.isEmpty()) return existing
-    val byId = LinkedHashMap<String, HtmlArtifact>(existing.size + incoming.size)
-    for (item in existing) byId[item.id] = item
-    for (item in incoming) byId[item.id] = item
-    return byId.values.sortedBy { it.createdAt }
-}
-
-internal fun upsertArtifactInWorkspace(
-    state: WorkspaceState,
-    tabId: String,
-    rawArtifact: HtmlArtifact,
-): WorkspaceState {
-    val artifact = if (rawArtifact.tabId.isBlank()) rawArtifact.copy(tabId = tabId) else rawArtifact
-    val nextTabArtifacts =
-        mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), listOf(artifact))
-    val msgId = artifact.messageId?.takeIf { it.isNotBlank() }
-    // The owning message gains the artifact. Any other message already showing it (a later reply
-    // that updated it) gets the new metadata too.
-    val nextMessagesByTab =
-        state.messagesByTab[tabId]
-            ?.takeIf { msgs ->
-                msgs.any { it.id == msgId || it.artifacts.any { shown -> shown.id == artifact.id } }
-            }
-            ?.let { msgs ->
-                val updatedMessages = msgs.map { msg ->
-                    if (msg.id == msgId || msg.artifacts.any { it.id == artifact.id }) {
-                        msg.copy(artifacts = mergeArtifactLists(msg.artifacts, listOf(artifact)))
-                    } else {
-                        msg
-                    }
-                }
-                state.messagesByTab + (tabId to updatedMessages)
-            } ?: state.messagesByTab
-    return state.copy(
-        messagesByTab = nextMessagesByTab,
-        artifactsByTab = state.artifactsByTab + (tabId to nextTabArtifacts),
-    )
-}
 
 data class ResolvedDirectoryListing(
     val listing: FsListResponse,
@@ -483,38 +102,6 @@ private fun applyReplacedTab(
         tabs = state.tabs.map { if (it.id == tab.id) tab else it },
         lastCwd = updatedLastCwd ?: state.lastCwd,
     )
-
-private fun applyDeletedTab(
-    state: WorkspaceState,
-    tabId: String,
-    archived: TabRecord?,
-    prunedTabIds: List<String>,
-): WorkspaceState {
-    val remaining = state.tabs.filterNot { it.id == tabId }
-    val nextSelected =
-        if (state.selectedTabId == tabId) remaining.lastOrNull()?.id else state.selectedTabId
-    // The daemon may already have expired older tabs during a periodic prune.
-    val expiresBefore = archived?.closedAt?.minus(CLOSED_TAB_RETENTION_MS)
-    val retained =
-        state.closedTabs.filterNot {
-            it.id in prunedTabIds || (expiresBefore != null && (it.closedAt ?: 0L) <= expiresBefore)
-        }
-    val nextClosed =
-        if (archived == null || archived in retained) retained
-        else
-            (listOf(archived) + retained.filterNot { it.id == tabId })
-                .sortedByDescending { it.closedAt }
-                .take(MAX_CLOSED_TABS)
-    return state.copy(
-        tabs = remaining,
-        closedTabs = nextClosed,
-        selectedTabId = nextSelected,
-        messagesByTab = state.messagesByTab - tabId,
-        artifactsByTab = state.artifactsByTab - tabId,
-        loadingTabIds = state.loadingTabIds - tabId,
-        reopenedTabIds = state.reopenedTabIds - tabId,
-    )
-}
 
 private fun collectTabArtifacts(
     tabId: String,
@@ -638,13 +225,54 @@ internal fun applyTabMessagesLoaded(
     state: WorkspaceState,
     tabId: String,
     res: TabMessagesResponse,
+    requestedAfterId: String? = null,
 ): WorkspaceState {
-    val mergedArtifacts = collectTabArtifacts(tabId, res.messages, res.artifacts)
+    val existingMessages = state.messagesByTab[tabId].orEmpty()
+    val mergedMessages =
+        mergeLoadedMessages(
+            existing = existingMessages,
+            incoming = res.messages,
+            requestedAfterId = requestedAfterId,
+            incremental = res.incremental,
+            serverArtifacts = res.artifacts,
+        )
+    val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
+    val nextHasMore =
+        if (requestedAfterId != null && res.incremental) {
+            state.hasMoreBeforeByTab[tabId] == true
+        } else {
+            res.hasMore
+        }
     return state.copy(
         tabs = state.tabs.map { if (it.id == res.tab.id) res.tab else it },
-        messagesByTab = state.messagesByTab + (tabId to res.messages),
+        messagesByTab = state.messagesByTab + (tabId to mergedMessages),
         artifactsByTab = state.artifactsByTab + (tabId to mergedArtifacts),
         loadingTabIds = state.loadingTabIds - tabId,
+        hasMoreBeforeByTab = state.hasMoreBeforeByTab + (tabId to nextHasMore),
+        historyErrorByTab = state.historyErrorByTab - tabId,
+    )
+}
+
+internal fun applyOlderTabMessagesLoaded(
+    state: WorkspaceState,
+    tabId: String,
+    res: TabMessagesResponse,
+): WorkspaceState {
+    val existingMessages = state.messagesByTab[tabId].orEmpty()
+    val mergedMessages =
+        prependOlderMessages(
+            existing = existingMessages,
+            older = res.messages,
+            serverArtifacts = res.artifacts,
+        )
+    val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
+    return state.copy(
+        tabs = state.tabs.map { if (it.id == res.tab.id) res.tab else it },
+        messagesByTab = state.messagesByTab + (tabId to mergedMessages),
+        artifactsByTab = state.artifactsByTab + (tabId to mergedArtifacts),
+        loadingOlderTabIds = state.loadingOlderTabIds - tabId,
+        hasMoreBeforeByTab = state.hasMoreBeforeByTab + (tabId to res.hasMore),
+        olderPageErrorByTab = state.olderPageErrorByTab - tabId,
     )
 }
 
@@ -667,6 +295,30 @@ private fun computeReconnectDelayMs(
     maxDelayMs: Long,
     attempt: Int,
 ): Long = (baseDelayMs * (1 shl attempt.coerceAtMost(4))).coerceAtMost(maxDelayMs)
+
+private fun hasMessageInTab(state: WorkspaceState, envelope: WsServerEnvelope): Boolean {
+    if (envelope.type != "message_created") return false
+    val msgId = envelope.message?.id ?: return false
+    val tabId = envelope.tabId ?: return false
+    return state.messagesByTab[tabId]?.any { it.id == msgId } == true
+}
+
+private fun applyConnectingState(
+    current: WorkspaceState,
+    config: ConnectionConfig,
+    hostChanged: Boolean,
+    settings: ConnectionSettings,
+): WorkspaceState =
+    current.copy(
+        config = config,
+        lastCwd =
+            if (current.config.host == config.host) current.lastCwd
+            else settings.loadLastCwd(config.host),
+        connectionState = ConnectionState.CONNECTING,
+        connectionError = null,
+        messagesByTab = if (hostChanged) emptyMap() else current.messagesByTab,
+        artifactsByTab = if (hostChanged) emptyMap() else current.artifactsByTab,
+    )
 
 private fun applySocketClosed(
     state: WorkspaceState,
@@ -694,6 +346,245 @@ private fun applySocketClosed(
     )
 }
 
+private fun hasSameConnectionChrome(prev: WorkspaceState, next: WorkspaceState): Boolean =
+    prev.config === next.config &&
+        prev.connectionState === next.connectionState &&
+        prev.connectionError === next.connectionError &&
+        prev.serverInfo === next.serverInfo
+
+private fun hasSameTabChrome(prev: WorkspaceState, next: WorkspaceState): Boolean =
+    prev.tabs === next.tabs &&
+        prev.closedTabs === next.closedTabs &&
+        prev.selectedTabId === next.selectedTabId &&
+        prev.reopenedTabIds === next.reopenedTabIds
+
+private fun hasSameAuxChrome(prev: WorkspaceState, next: WorkspaceState): Boolean =
+    prev.lastCwd === next.lastCwd &&
+        prev.loadingTabIds === next.loadingTabIds &&
+        prev.bannerMessage === next.bannerMessage &&
+        prev.daemonUpdateStatus === next.daemonUpdateStatus
+
+private fun hasSameIdleTabMessages(prev: WorkspaceState, next: WorkspaceState): Boolean {
+    if (prev.messagesByTab === next.messagesByTab) return true
+    for (tab in next.tabs) {
+        val isIdleAgent =
+            tab.agent != "shell" && tab.status == "idle" && tab.id !in next.reopenedTabIds
+        if (isIdleAgent && prev.messagesByTab[tab.id] !== next.messagesByTab[tab.id]) {
+            return false
+        }
+    }
+    return true
+}
+
+private fun canSkipChromeUpdate(prev: WorkspaceState, next: WorkspaceState): Boolean {
+    if (prev.throughput !== next.throughput) return false
+    if (!hasSameConnectionChrome(prev, next)) return false
+    if (!hasSameTabChrome(prev, next)) return false
+    if (!hasSameAuxChrome(prev, next)) return false
+    return hasSameIdleTabMessages(prev, next)
+}
+
+/**
+ * Owns the canonical [WorkspaceState] flow and synchronizes derived flows ([chromeState],
+ * [activeMessages], [activeArtifacts]) under a dedicated [stateLock] on the caller's thread.
+ *
+ * Lock ordering: callers holding `AgentsTermRepository.socketLock` may call [update], acquiring
+ * [stateLock] inside `socketLock`; this store never acquires `socketLock`.
+ */
+private class WorkspaceStateStore(initial: WorkspaceState) {
+    private val stateLock = Any()
+    private val _state = MutableStateFlow(initial)
+    private val _chromeState = MutableStateFlow(initial.toChromeState())
+    private val _activeMessages = MutableStateFlow(initial.activeMessages)
+    private val _activeArtifacts = MutableStateFlow(initial.activeArtifacts)
+
+    val value: WorkspaceState
+        get() = _state.value
+
+    val state: StateFlow<WorkspaceState> = _state.asStateFlow()
+    val chromeState: StateFlow<WorkspaceChromeState> = _chromeState.asStateFlow()
+    val activeMessages: StateFlow<List<ChatMessage>> = _activeMessages.asStateFlow()
+    val activeArtifacts: StateFlow<List<HtmlArtifact>> = _activeArtifacts.asStateFlow()
+
+    fun update(transform: (WorkspaceState) -> WorkspaceState): WorkspaceState =
+        synchronized(stateLock) {
+            val prev = _state.value
+            val next = transform(prev)
+            if (next !== prev) {
+                _state.value = next
+                syncDerivedFlowsLocked(prev, next)
+            }
+            next
+        }
+
+    private fun syncDerivedFlowsLocked(prev: WorkspaceState, next: WorkspaceState) {
+        if (!canSkipChromeUpdate(prev, next)) {
+            val nextFinished =
+                computeFinishedTabIdsIncremental(prev, next, _chromeState.value.finishedTabIds)
+            val nextChrome = next.toChromeState(finishedTabIdsOverride = nextFinished)
+            if (nextChrome != _chromeState.value) {
+                _chromeState.value = nextChrome
+            }
+        }
+        if (
+            prev.selectedTabId !== next.selectedTabId ||
+                prev.tabs !== next.tabs ||
+                prev.messagesByTab !== next.messagesByTab
+        ) {
+            val nextActiveMsgs = next.activeMessages
+            if (nextActiveMsgs !== _activeMessages.value) {
+                _activeMessages.value = nextActiveMsgs
+            }
+        }
+        if (
+            prev.selectedTabId !== next.selectedTabId ||
+                prev.tabs !== next.tabs ||
+                prev.artifactsByTab !== next.artifactsByTab
+        ) {
+            val nextActiveArts = next.activeArtifacts
+            if (nextActiveArts !== _activeArtifacts.value) {
+                _activeArtifacts.value = nextActiveArts
+            }
+        }
+    }
+}
+
+private fun applyBenchmarkDeltaBufferedLocked(
+    pendingDeltas: PendingDeltaBuffer,
+    event: WsServerEnvelope,
+    flushNow: Boolean,
+    readState: () -> WorkspaceState,
+    updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
+    onScheduledFlush: () -> Unit,
+) {
+    if (event.type != "message_delta") {
+        updateState { current ->
+            val prepped = pendingDeltas.prepareStateForEvent(current, event)
+            reduceWorkspaceEvent(prepped, event)
+        }
+        return
+    }
+    val tabId = event.tabId ?: return
+    if (flushNow) {
+        pendingDeltas.cancelScheduledFlush()
+        pendingDeltas.recordDelta(
+            envelope = event,
+            activeTabId = null,
+            flushNow = {},
+            onScheduledFlush = {},
+        )
+        appTrace(AppTrace.WS_FLUSH_DELTAS) {
+            updateState { cur -> pendingDeltas.applyTo(cur, tabId = tabId, consume = true) }
+        }
+        pendingDeltas.markActiveFlushed()
+    } else {
+        pendingDeltas.recordDelta(
+            envelope = event,
+            activeTabId = readState().activeTab?.id,
+            flushNow = { id ->
+                appTrace(AppTrace.WS_FLUSH_DELTAS) {
+                    updateState { cur -> pendingDeltas.applyTo(cur, tabId = id, consume = true) }
+                }
+            },
+            onScheduledFlush = onScheduledFlush,
+        )
+    }
+}
+
+private fun flushPendingDeltasForActiveTabLocked(
+    pendingDeltas: PendingDeltaBuffer,
+    readState: () -> WorkspaceState,
+    updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
+) {
+    val activeTabId = readState().activeTab?.id ?: return
+    var flushed = false
+    updateState { current ->
+        val next = pendingDeltas.applyTo(current, tabId = activeTabId, consume = true)
+        if (next !== current) flushed = true
+        next
+    }
+    if (flushed) pendingDeltas.markActiveFlushed()
+}
+
+private fun dispatchAppStateRequest(
+    scope: CoroutineScope,
+    envelope: WsServerEnvelope,
+    handler: AppStateRequestHandler,
+    debugRecorder: DebugRecorder?,
+    resolveSocket: () -> WebSocket?,
+) {
+    val requestId = envelope.requestId ?: return
+    scope.launch {
+        val response =
+            handler.handleRequest(
+                requestId = requestId,
+                command = envelope.command.orEmpty(),
+                args = envelope.args.orEmpty(),
+            )
+        val sent = resolveSocket()?.send(response) ?: false
+        if (!sent) {
+            debugRecorder?.record(
+                category = "app_state",
+                event = "app_state_response_dropped",
+                detail =
+                    "Could not send response for '${envelope.command}' (socket closed or replaced)",
+            )
+        }
+    }
+}
+
+private suspend fun fetchDirectoryListing(
+    api: AgentsTermApiClient,
+    cfg: ConnectionConfig,
+    path: String?,
+    debugRecorder: DebugRecorder?,
+): Result<FsListResponse> = runCatchingCancellable {
+    api.listDirectories(cfg, path)
+}
+    .onSuccess { res ->
+        debugRecorder?.record(
+            "state",
+            "list_directories_ok",
+            "listDirectories(${path ?: "default"}) -> path=${res.path} parent=${res.parent} dirs=${res.directories.size}",
+        )
+    }
+    .onFailure { err ->
+        debugRecorder?.record(
+            "error",
+            "list_directories_failed",
+            "listDirectories(${path ?: "default"}) failed: ${err.message ?: err::class.java.simpleName}",
+        )
+    }
+
+private suspend fun resolveAndPersistInitialDirectories(
+    cfg: ConnectionConfig,
+    homeCwd: String?,
+    preferredPath: String?,
+    settings: ConnectionSettings,
+    debugRecorder: DebugRecorder?,
+    listDirectories: suspend (String?) -> Result<FsListResponse>,
+    updateLastCwd: (String) -> Unit,
+): Result<FsListResponse> {
+    val outcome =
+        resolveInitialDirectoryListing(
+            preferredPath = preferredPath,
+            homeCwd = homeCwd,
+            listDirectories = listDirectories,
+        )
+    outcome.onSuccess { resolved ->
+        if (resolved.fellBackToHome && resolved.listing.path.isNotBlank()) {
+            debugRecorder?.record(
+                "state",
+                "cwd_fallback_home",
+                "Preferred folder '${preferredPath ?: "default"}' missing/deleted; fell back to '${resolved.listing.path}'",
+            )
+            settings.saveLastCwd(cfg.host, resolved.listing.path)
+            updateLastCwd(resolved.listing.path)
+        }
+    }
+    return outcome.map { it.listing }
+}
+
 class AgentsTermRepository(
     private val api: AgentsTermApiClient,
     private val settings: ConnectionSettings,
@@ -707,8 +598,11 @@ class AgentsTermRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
+    private val socketLock = Any()
+    private val createTabMutex = Mutex()
+
     private val _state =
-        MutableStateFlow(
+        WorkspaceStateStore(
             settings.loadConnection().let { cfg ->
                 WorkspaceState(
                     config = cfg,
@@ -716,24 +610,33 @@ class AgentsTermRepository(
                 )
             },
         )
-    internal val mutableState: MutableStateFlow<WorkspaceState>
-        get() = _state
 
-    val state: StateFlow<WorkspaceState> = _state.asStateFlow()
+    val state: StateFlow<WorkspaceState> = _state.state
+    val chromeState: StateFlow<WorkspaceChromeState> = _state.chromeState
+    val activeMessages: StateFlow<List<ChatMessage>> = _state.activeMessages
+    val activeArtifacts: StateFlow<List<HtmlArtifact>> = _state.activeArtifacts
 
-    private val socketLock = Any()
-    private val createTabMutex = Mutex()
     private val pendingDeltas = PendingDeltaBuffer(scope, deltaFlushIntervalMs, clockMs)
     private val tabMessageSync =
         TabMessageSyncTracker(
-            scope,
-            socketLock,
-            _state,
-            pendingDeltas,
-            api,
-            debugRecorder,
+            scope = scope,
+            lock = socketLock,
+            readState = { _state.value },
+            updateState = ::updateState,
+            pendingDeltas = pendingDeltas,
+            api = api,
+            debugRecorder = debugRecorder,
             currentGeneration = { socketGeneration },
         )
+    private val toolCallDetailsCache =
+        ToolCallDetailsCache(
+            scope = scope,
+            api = api,
+            configProvider = { _state.value.config },
+            debugRecorder = debugRecorder,
+        )
+    val toolCallDetails: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>> =
+        toolCallDetailsCache.details
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
     private var shouldStayConnected = false
@@ -746,28 +649,54 @@ class AgentsTermRepository(
         api.isAppInForeground = { synchronized(socketLock) { isInForeground } }
     }
 
+    internal fun updateState(transform: (WorkspaceState) -> WorkspaceState): WorkspaceState =
+        _state.update(transform)
+
+    internal fun replaceStateForBenchmark(state: WorkspaceState) {
+        synchronized(socketLock) {
+            pendingDeltas.clear()
+            tabMessageSync.onSocketResetLocked(clearCachedSync = true)
+            updateState { state }
+        }
+    }
+
+    internal fun applyBenchmarkEvent(event: WsServerEnvelope) {
+        synchronized(socketLock) {
+            updateState { cur ->
+                reduceWorkspaceEvent(pendingDeltas.prepareStateForEvent(cur, event), event)
+            }
+        }
+    }
+
+    internal fun applyBenchmarkDeltaBuffered(event: WsServerEnvelope, flushNow: Boolean = false) =
+        synchronized(socketLock) {
+            applyBenchmarkDeltaBufferedLocked(
+                pendingDeltas,
+                event,
+                flushNow,
+                { _state.value },
+                ::updateState,
+            ) {
+                flushActiveTabDeltas(expectedGeneration = null)
+            }
+        }
+
     /** Answers app state inspection requests from the VM; null disables the feature entirely. */
     @Volatile var appStateHandler: AppStateRequestHandler? = null
 
     /** Returns a point-in-time snapshot that includes any buffered deltas not yet flushed to UI. */
     fun snapshotStateWithPendingDeltas(): WorkspaceState =
-        synchronized(socketLock) {
-            pendingDeltas.applyTo(_state.value, consume = false)
-        }
+        synchronized(socketLock) { pendingDeltas.applyTo(_state.value, consume = false) }
 
-    private fun flushActiveTabDeltas(expectedGeneration: Long) {
+    private fun flushActiveTabDeltas(expectedGeneration: Long?) {
         appTrace(AppTrace.WS_FLUSH_DELTAS) {
             synchronized(socketLock) {
                 pendingDeltas.onScheduledFlushEntered()
-                if (expectedGeneration != socketGeneration || !shouldStayConnected) return@appTrace
-                val activeTabId = _state.value.activeTab?.id ?: return@appTrace
-                var flushed = false
-                _state.update { current ->
-                    val next = pendingDeltas.applyTo(current, tabId = activeTabId, consume = true)
-                    if (next !== current) flushed = true
-                    next
-                }
-                if (flushed) pendingDeltas.markActiveFlushed()
+                val staleLive =
+                    expectedGeneration != null &&
+                        (expectedGeneration != socketGeneration || !shouldStayConnected)
+                if (staleLive) return@appTrace
+                flushPendingDeltasForActiveTabLocked(pendingDeltas, { _state.value }, ::updateState)
             }
         }
     }
@@ -780,7 +709,7 @@ class AgentsTermRepository(
                 activeTabId = _state.value.activeTab?.id,
                 flushNow = { id ->
                     appTrace(AppTrace.WS_FLUSH_DELTAS) {
-                        _state.update { cur ->
+                        updateState { cur ->
                             pendingDeltas.applyTo(cur, tabId = id, consume = true)
                         }
                     }
@@ -792,7 +721,7 @@ class AgentsTermRepository(
 
     fun initializeAutoConnect() {
         val cfg = settings.loadConnection()
-        _state.update {
+        updateState {
             it.copy(
                 config = cfg,
                 lastCwd = settings.loadLastCwd(cfg.host),
@@ -808,7 +737,7 @@ class AgentsTermRepository(
             val info = api.getInfo(config)
             settings.saveConnection(config)
             val savedLastCwd = settings.loadLastCwd(config.host)
-            _state.update {
+            updateState {
                 it.copy(
                     config = config,
                     serverInfo = info,
@@ -820,7 +749,7 @@ class AgentsTermRepository(
             info
         }
         .onFailure { err ->
-            _state.update {
+            updateState {
                 it.copy(
                     connectionState =
                         if (err.isAuthError) ConnectionState.AUTH_ERROR else ConnectionState.ERROR,
@@ -848,10 +777,10 @@ class AgentsTermRepository(
             reconnectJob?.cancel()
             reconnectJob = null
             pendingDeltas.clear()
-            tabMessageSync.resetLocked()
+            tabMessageSync.onSocketResetLocked(clearCachedSync = false)
             socketToClose = webSocket
             webSocket = null
-            _state.update {
+            updateState {
                 it.copy(connectionState = ConnectionState.DISCONNECTED)
             }
         }
@@ -886,7 +815,7 @@ class AgentsTermRepository(
         when (action) {
             ForegroundAction.RECONNECT -> connect(s.config)
             ForegroundAction.REFRESH_ACTIVE_TAB ->
-                s.selectedTabId?.let { refreshTabMessages(it, force = true) }
+                s.selectedTabId?.let { tabMessageSync.refreshOnForeground(it) }
             ForegroundAction.NONE -> Unit
         }
     }
@@ -907,21 +836,19 @@ class AgentsTermRepository(
             reconnectJob?.cancel()
             reconnectJob = null
             pendingDeltas.clear()
-            tabMessageSync.resetLocked()
+            val prevConfig = _state.value.config
+            val hostChanged =
+                prevConfig.host.isNotBlank() &&
+                    (prevConfig.host != config.host || prevConfig.port != config.port)
+            if (hostChanged) {
+                toolCallDetailsCache.clearAll()
+            }
+            tabMessageSync.onSocketResetLocked(clearCachedSync = hostChanged)
             generation = ++socketGeneration
             lastConnectAttemptMs = clockMs()
             previousSocket = webSocket
             webSocket = null
-            _state.update {
-                it.copy(
-                    config = config,
-                    lastCwd =
-                        if (it.config.host == config.host) it.lastCwd
-                        else settings.loadLastCwd(config.host),
-                    connectionState = ConnectionState.CONNECTING,
-                    connectionError = null,
-                )
-            }
+            updateState { applyConnectingState(it, config, hostChanged, settings) }
         }
         previousSocket?.cancel()
 
@@ -937,7 +864,7 @@ class AgentsTermRepository(
                         reconnectAttempt = 0
                         reconnectJob?.cancel()
                         reconnectJob = null
-                        _state.update {
+                        updateState {
                             it.copy(
                                 connectionState = ConnectionState.CONNECTED,
                                 connectionError = null,
@@ -955,10 +882,11 @@ class AgentsTermRepository(
                         return@openWebSocket
                     }
                     var transition: EnvelopeTransition? = null
+                    var activeUnsyncedNeedsRecovery = false
                     synchronized(socketLock) {
                         if (generation == socketGeneration && shouldStayConnected) {
-                            tabMessageSync.onEnvelopeLocked(envelope)
-                            _state.update { current ->
+                            val existedBefore = hasMessageInTab(_state.value, envelope)
+                            updateState { current ->
                                 applyWorkspaceEnvelope(
                                         current,
                                         pendingDeltas,
@@ -968,18 +896,23 @@ class AgentsTermRepository(
                                     .also { transition = it }
                                     .nextState
                             }
+                            activeUnsyncedNeedsRecovery =
+                                tabMessageSync.onEnvelopeAppliedLocked(
+                                    envelope = envelope,
+                                    existedBefore = existedBefore,
+                                    selectedAfter = transition?.selectedAfter,
+                                )
                         }
                     }
                     val applied = transition ?: return@openWebSocket
-                    if (envelope.type == "snapshot") {
-                        // The daemon sends `snapshot` first on every connection, so this is where
-                        // the
-                        // app announces its reporter status (the socket is assigned by then).
-                        sendAppHello()
-                        applied.selectedAfter?.let { refreshTabMessages(it, force = true) }
-                    } else if (envelope.type == "tab_created" && applied.selectedBefore == null) {
-                        applied.selectedAfter?.let { refreshTabMessages(it) }
-                    }
+                    tabMessageSync.dispatchEnvelopeEffects(
+                        envelope = envelope,
+                        selectedBefore = applied.selectedBefore,
+                        selectedAfter = applied.selectedAfter,
+                        activeUnsyncedNeedsRecovery = activeUnsyncedNeedsRecovery,
+                        onSnapshot = ::sendAppHello,
+                        onTabDeleted = toolCallDetailsCache::clearTab,
+                    )
                     // The daemon flags a tab unread whenever its turn ends, including the tab on
                     // screen. Clear it here, or it shows up as unread once the user switches away.
                     applied.unreadVisibleTabId?.let { markTabRead(config, it) }
@@ -992,7 +925,7 @@ class AgentsTermRepository(
                             webSocket = null
                             val isAuthFailure = isAuthStatusCode(httpStatusCode)
                             val stayConnected = shouldStayConnected
-                            _state.update {
+                            updateState {
                                 applySocketClosed(
                                     state = it,
                                     stayConnected = stayConnected,
@@ -1033,29 +966,9 @@ class AgentsTermRepository(
     }
 
     private fun handleAppStateRequest(envelope: WsServerEnvelope, generation: Long) {
-        val requestId = envelope.requestId ?: return
         val handler = appStateHandler ?: return
-        scope.launch {
-            val response =
-                handler.handleRequest(
-                    requestId = requestId,
-                    command = envelope.command.orEmpty(),
-                    args = envelope.args.orEmpty(),
-                )
-            val socket =
-                synchronized(socketLock) {
-                    // If the socket was replaced, the daemon has already failed this request.
-                    if (generation == socketGeneration) webSocket else null
-                }
-            val sent = socket?.send(response) ?: false
-            if (!sent) {
-                debugRecorder?.record(
-                    category = "app_state",
-                    event = "app_state_response_dropped",
-                    detail =
-                        "Could not send response for '${envelope.command}' (socket closed or replaced)",
-                )
-            }
+        dispatchAppStateRequest(scope, envelope, handler, debugRecorder) {
+            synchronized(socketLock) { if (generation == socketGeneration) webSocket else null }
         }
     }
 
@@ -1094,9 +1007,20 @@ class AgentsTermRepository(
         }
     }
 
-    fun refreshTabMessages(tabId: String, force: Boolean = false) {
+    fun refreshTabMessages(tabId: String, force: Boolean = false) =
         tabMessageSync.refresh(tabId, force = force)
-    }
+
+    fun retryTabHistory(tabId: String) = tabMessageSync.retryHistory(tabId)
+
+    fun loadOlderMessages(tabId: String) = tabMessageSync.loadOlderMessages(tabId)
+
+    fun loadToolCallDetails(
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+        expectedStatus: String? = null,
+        force: Boolean = false,
+    ) = toolCallDetailsCache.load(tabId, messageId, toolCallId, expectedStatus, force)
 
     suspend fun createTab(request: CreateTabRequest): Result<TabRecord> = createTabMutex.withLock {
         val workspace = _state.value
@@ -1155,7 +1079,7 @@ class AgentsTermRepository(
                 } else {
                     null
                 }
-            _state.update { applyReplacedTab(it, tab, updatedLastCwd) }
+            updateState { applyReplacedTab(it, tab, updatedLastCwd) }
             tab
         }
             .onFailure { err ->
@@ -1185,7 +1109,7 @@ class AgentsTermRepository(
 
     suspend fun updateTabStatus(tabId: String, status: String): Result<TabRecord> {
         debugRecorder?.record("ui", "update_tab_status", "Updating tab=$tabId status=$status")
-        _state.update { cur ->
+        updateState { cur ->
             val nextReopened =
                 if (status == "idle") cur.reopenedTabIds + tabId else cur.reopenedTabIds - tabId
             cur.copy(reopenedTabIds = nextReopened)
@@ -1202,7 +1126,7 @@ class AgentsTermRepository(
             return Result.failure(IllegalStateException("Not connected to a VM daemon"))
         return runCatchingCancellable {
             api.getAgentModels(cfg, agent, refresh = forceRefresh).also { resp ->
-                _state.update { applyRefreshedAgentModels(it, agent, resp) }
+                updateState { applyRefreshedAgentModels(it, agent, resp) }
             }
         }
     }
@@ -1223,13 +1147,15 @@ class AgentsTermRepository(
             synchronized(socketLock) {
                 pendingDeltas.clear(tabId = tabId)
                 tabMessageSync.onTabDeletedLocked(tabId)
-                _state.update { cur ->
+                updateState { cur ->
                     applyDeletedTabWithPendingFlush(cur, pendingDeltas, tabId, resp).also {
                         nextSelected = it.selectedTabId
                     }
                 }
             }
+            toolCallDetailsCache.clearTab(tabId)
             settings.saveLastTabId(nextSelected)
+            nextSelected?.let { tabMessageSync.refreshIfNeeded(it) }
             resp.closedTab
         }
             .onFailure { err ->
@@ -1243,7 +1169,7 @@ class AgentsTermRepository(
             return Result.failure(IllegalStateException("Not connected to a VM daemon"))
         return runCatchingCancellable {
             val resp = api.listClosedTabs(cfg)
-            _state.update { it.copy(closedTabs = resp.closedTabs) }
+            updateState { it.copy(closedTabs = resp.closedTabs) }
             resp.closedTabs
         }
     }
@@ -1258,7 +1184,13 @@ class AgentsTermRepository(
             }
             val resp = api.reviveClosedTab(cfg, tabId)
             settings.saveLastTabId(resp.tab.id)
-            tabMessageSync.markSyncedAndUpdate(resp.tab.id) { applyRevivedTab(it, resp) }
+            tabMessageSync.markSyncedAndUpdate(
+                tabId = resp.tab.id,
+                totalCount = resp.totalCount,
+                hasMoreBefore = resp.hasMore,
+            ) {
+                applyRevivedTab(it, resp)
+            }
             resp.tab
         }
             .onFailure { err ->
@@ -1284,7 +1216,7 @@ class AgentsTermRepository(
         return runCatchingCancellable {
             val resp =
                 api.sendMessage(cfg, tabId, text, overridePermissionMode, attachmentIds, skills)
-            resp.tab?.let { updated -> _state.update { applyReplacedTab(it, updated) } }
+            resp.tab?.let { updated -> updateState { applyReplacedTab(it, updated) } }
             Unit
         }
             .onFailure { err ->
@@ -1335,7 +1267,7 @@ class AgentsTermRepository(
                     attachmentIds = attachmentIds,
                     skills = skills,
                 )
-                ?.let { updated -> _state.update { applyReplacedTab(it, updated) } }
+                ?.let { updated -> updateState { applyReplacedTab(it, updated) } }
         }
             .onFailure { err -> showBanner(err.message ?: "Failed to interrupt") }
     }
@@ -1349,53 +1281,25 @@ class AgentsTermRepository(
         )
         runCatchingCancellable {
             api.removeQueuedMessage(cfg, tabId, queuedId)?.let { updated ->
-                _state.update { applyReplacedTab(it, updated) }
+                updateState { applyReplacedTab(it, updated) }
             }
         }
             .onFailure { err -> showBanner(err.message ?: "Failed to remove queued message") }
     }
 
-    suspend fun loadInitialDirectories(preferredPath: String?): Result<FsListResponse> {
-        val cfg = _state.value.config
-        val homeCwd = _state.value.serverInfo?.defaultCwd
-        val outcome =
-            resolveInitialDirectoryListing(
-                preferredPath = preferredPath,
-                homeCwd = homeCwd,
-                listDirectories = { path -> listDirectories(path) },
-            )
-        outcome.onSuccess { resolved ->
-            if (resolved.fellBackToHome && resolved.listing.path.isNotBlank()) {
-                debugRecorder?.record(
-                    "state",
-                    "cwd_fallback_home",
-                    "Preferred folder '${preferredPath ?: "default"}' missing/deleted; fell back to '${resolved.listing.path}'",
-                )
-                settings.saveLastCwd(cfg.host, resolved.listing.path)
-                _state.update { it.copy(lastCwd = resolved.listing.path) }
-            }
-        }
-        return outcome.map { it.listing }
-    }
+    suspend fun loadInitialDirectories(preferredPath: String?): Result<FsListResponse> =
+        resolveAndPersistInitialDirectories(
+            cfg = _state.value.config,
+            homeCwd = _state.value.serverInfo?.defaultCwd,
+            preferredPath = preferredPath,
+            settings = settings,
+            debugRecorder = debugRecorder,
+            listDirectories = ::listDirectories,
+            updateLastCwd = { path -> updateState { it.copy(lastCwd = path) } },
+        )
 
-    suspend fun listDirectories(path: String?): Result<FsListResponse> {
-        val cfg = _state.value.config
-        return runCatchingCancellable { api.listDirectories(cfg, path) }
-            .onSuccess { res ->
-                debugRecorder?.record(
-                    "state",
-                    "list_directories_ok",
-                    "listDirectories(${path ?: "default"}) -> path=${res.path} parent=${res.parent} dirs=${res.directories.size}",
-                )
-            }
-            .onFailure { err ->
-                debugRecorder?.record(
-                    "error",
-                    "list_directories_failed",
-                    "listDirectories(${path ?: "default"}) failed: ${err.message ?: err::class.java.simpleName}",
-                )
-            }
-    }
+    suspend fun listDirectories(path: String?): Result<FsListResponse> =
+        fetchDirectoryListing(api, _state.value.config, path, debugRecorder)
 
     suspend fun uploadDebugDump(request: DebugDumpUploadRequest): Result<DebugDumpUploadResponse> {
         val cfg = _state.value.config
@@ -1406,20 +1310,22 @@ class AgentsTermRepository(
     }
 
     fun applyArtifactUpdate(tabId: String, artifact: HtmlArtifact) {
-        _state.update { upsertArtifactInWorkspace(it, tabId, artifact) }
+        updateState { upsertArtifactInWorkspace(it, tabId, artifact) }
     }
 
     fun updateDaemonUpdateStatus(status: DaemonUpdateStatus?) {
-        _state.update {
+        updateState {
             it.copy(daemonUpdateStatus = status?.takeUnless { s -> s.state == "idle" })
         }
     }
 
-    fun clearBanner() = _state.update { it.copy(bannerMessage = null) }
+    fun clearBanner() {
+        updateState { it.copy(bannerMessage = null) }
+    }
 
     fun showBanner(msg: String) {
         debugRecorder?.record("error", "banner_message", msg)
-        _state.update { it.copy(bannerMessage = msg) }
+        updateState { it.copy(bannerMessage = msg) }
         onOperationalError?.invoke(msg)
     }
 

@@ -156,11 +156,10 @@
       "toolCalls": [
         {
           "durationMs": 1420,
+          "hasDetails": true,
           "id": "tool_1",
-          "inputJson": "{\"command\":\"cargo test\"}",
           "inputSummary": "cargo test",
           "name": "Bash",
-          "output": "test result: ok",
           "status": "complete"
         }
       ],
@@ -283,7 +282,9 @@
         "createdAt": 1700000000000,
         "cwd": "/home/dev/repo",
         "id": "tab_abc123",
+        "lastMessageId": "msg_a1",
         "lastMessagePreview": "All checks passed.",
+        "messageCount": 2,
         "model": "sonnet",
         "permissionMode": "full-access",
         "queuedMessages": [
@@ -327,6 +328,7 @@
         "cwd": "/home/dev/repo",
         "id": "tab_pty999",
         "lastMessagePreview": null,
+        "messageCount": 0,
         "model": null,
         "permissionMode": "full-access",
         "queuedMessages": [],
@@ -358,7 +360,9 @@
       "createdAt": 1700000000000,
       "cwd": "/home/dev/repo",
       "id": "tab_abc123",
+      "lastMessageId": "msg_a1",
       "lastMessagePreview": "All checks passed.",
+      "messageCount": 2,
       "model": "sonnet",
       "permissionMode": "full-access",
       "queuedMessages": [
@@ -421,7 +425,9 @@
       "createdAt": 1700000000000,
       "cwd": "/home/dev/repo",
       "id": "tab_abc123",
+      "lastMessageId": "msg_a1",
       "lastMessagePreview": "All checks passed.",
+      "messageCount": 2,
       "model": "sonnet",
       "permissionMode": "full-access",
       "queuedMessages": [
@@ -466,11 +472,10 @@
     "tabId": "tab_abc123",
     "toolCall": {
       "durationMs": 1420,
+      "hasDetails": true,
       "id": "tool_1",
-      "inputJson": "{\"command\":\"cargo test\"}",
       "inputSummary": "cargo test",
       "name": "Bash",
-      "output": "test result: ok",
       "status": "complete"
     },
     "type": "tool_update"

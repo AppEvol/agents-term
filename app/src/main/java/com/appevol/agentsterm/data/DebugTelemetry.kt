@@ -263,6 +263,9 @@ fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
             serverVersion = state.serverInfo?.version,
             selectedTabId = state.selectedTabId,
             loadingTabIds = state.loadingTabIds.sorted(),
+            syncedTabIds = state.syncedTabIds.sorted(),
+            historyErrorsByTab = state.historyErrorByTab.mapValues { sanitizeDebugText(it.value) },
+            hasMoreBeforeByTab = state.hasMoreBeforeByTab,
             tabs = state.tabs,
             activeTabMessages = activeMsgs,
             messageCountsByTab = state.messagesByTab.mapValues { it.value.size },
@@ -289,11 +292,12 @@ fun buildDebugSummaryMarkdown(request: DebugDumpUploadRequest): String {
         appendLine(
             "- **Logcat Included:** ${if (!request.logcat.isNullOrBlank()) "yes (`logcat.txt`)" else "no"}",
         )
-        if (!request.note.isNullOrBlank()) {
+        val note = request.note
+        if (!note.isNullOrBlank()) {
             appendLine()
             appendLine("## User Note")
             appendLine()
-            appendLine(request.note.trim())
+            appendLine(note.trim())
         }
     }
 }

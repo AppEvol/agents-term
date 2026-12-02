@@ -10,10 +10,17 @@ import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.UpdateTabRequest
+import com.appevol.agentsterm.data.WORK_DONE_TOKEN
+import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsFrameLogAggregator
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.applyDeltaToMessage
+import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.formatIsoUtc
+import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.data.sanitizeDebugText
+import com.appevol.agentsterm.data.stripLeadingTaskSummaryTag
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -82,9 +89,25 @@ class StreamingPerfTest {
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
 
+        override suspend fun updateTab(
+            config: ConnectionConfig,
+            tabId: String,
+            body: UpdateTabRequest,
+        ): TabRecord =
+            TabRecord(
+                id = tabId,
+                title = body.title ?: tabId,
+                agent = "agy",
+                cwd = body.cwd ?: "/tmp",
+                status = body.status ?: "idle",
+            )
+
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
+            after: String?,
+            before: String?,
+            limit: Int?,
         ): TabMessagesResponse {
             if (!getMessagesEnabled) {
                 error("refresh disabled in test")
@@ -416,5 +439,423 @@ class StreamingPerfTest {
         val clean = "type=message_updated tab=t1 msg=m1 msgStatus=complete"
         assertSame(clean, sanitizeDebugText(clean))
         assertEquals("1970-01-01T00:00:00.000Z", formatIsoUtc(0L))
+    }
+
+    @Test
+    fun tenTabStreamingEmitsZeroChromeStateUpdatesAndPreservesFinishedTabs() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var nowMs = 1_000L
+        val api = FakeApi()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                clockMs = { nowMs },
+                ioDispatcher = dispatcher,
+            )
+
+        val tabs =
+            (1..10).map { i ->
+                TabRecord(
+                    id = "t$i",
+                    title = "Tab $i",
+                    agent = if (i == 9) "shell" else "agy",
+                    cwd = "/tmp/p$i",
+                    status = if (i == 10) "working" else "idle",
+                )
+            }
+        repo.connect(testConfig)
+        val socket = api.sockets.single()
+        socket.emitOpen()
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = tabs, activeTabId = "t10"),
+        )
+        // Seed idle completed tabs (t1..t4) with WORK_DONE_TOKEN and waiting tabs (t5..t8).
+        for (i in 1..8) {
+            val isFinished = i <= 4
+            socket.emitEvent(
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = "t$i",
+                    message =
+                        ChatMessage(
+                            id = "m-$i",
+                            tabId = "t$i",
+                            role = "assistant",
+                            text = if (isFinished) "All done!\n$WORK_DONE_TOKEN" else "Waiting...",
+                            status = "complete",
+                        ),
+                ),
+            )
+        }
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "message_created",
+                tabId = "t10",
+                message =
+                    ChatMessage(
+                        id = "m-10",
+                        tabId = "t10",
+                        role = "assistant",
+                        text = "",
+                        status = "streaming",
+                    ),
+            ),
+        )
+        runCurrent()
+
+        val expectedFinished = setOf("t1", "t2", "t3", "t4")
+        assertEquals(expectedFinished, repo.chromeState.value.finishedTabIds)
+
+        var chromeEmissions = 0
+        var activeMessageEmissions = 0
+        val chromeJob = launch(dispatcher) { repo.chromeState.collect { chromeEmissions++ } }
+        val messagesJob =
+            launch(dispatcher) { repo.activeMessages.collect { activeMessageEmissions++ } }
+        runCurrent()
+        chromeEmissions = 0
+        activeMessageEmissions = 0
+
+        // Emit 100 streaming deltas across multiple 60ms flush windows on active working tab t10.
+        repeat(100) { idx ->
+            nowMs += 15L
+            socket.emitEvent(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t10",
+                    messageId = "m-10",
+                    textDelta = "chunk-$idx ",
+                ),
+            )
+            if (idx % 5 == 4) {
+                advanceTimeBy(60L)
+                runCurrent()
+            }
+        }
+        nowMs += 60L
+        advanceTimeBy(60L)
+        runCurrent()
+
+        assertEquals(0, chromeEmissions)
+        assertTrue(activeMessageEmissions > 0)
+        assertEquals(expectedFinished, repo.chromeState.value.finishedTabIds)
+        val expectedText = (0 until 100).joinToString("") { "chunk-$it " }
+        val finalMsg = repo.activeMessages.value.single()
+        assertEquals(expectedText, finalMsg.text)
+        assertSame(finalMsg.text, finalMsg.segments.single().text)
+
+        chromeJob.cancel()
+        messagesJob.cancel()
+    }
+
+    @Test
+    fun incrementalFinishedTabIdsTracksAllTransitionsAccurately() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = FakeApi()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                ioDispatcher = dispatcher,
+            )
+
+        val t1 = TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "idle")
+        val t2 = TabRecord(id = "t2", title = "Tab 2", agent = "agy", cwd = "/tmp", status = "idle")
+        val t3 = TabRecord(id = "t3", title = "Tab 3", agent = "agy", cwd = "/tmp", status = "idle")
+        repo.connect(testConfig)
+        val socket = api.sockets.single()
+        socket.emitOpen()
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2, t3), activeTabId = "t1"),
+        )
+        runCurrent()
+        assertEquals(emptySet<String>(), repo.chromeState.value.finishedTabIds)
+
+        // 1. message_updated with WORK_DONE_TOKEN marks idle tab t1 finished.
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "message_updated",
+                tabId = "t1",
+                message =
+                    ChatMessage(
+                        id = "m1",
+                        tabId = "t1",
+                        role = "assistant",
+                        text = "Task complete.\n$WORK_DONE_TOKEN",
+                        status = "complete",
+                    ),
+            ),
+        )
+        runCurrent()
+        assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+
+        // 2. tab_updated to status="done" marks t2 finished.
+        socket.emitEvent(
+            WsServerEnvelope(type = "tab_updated", tab = t2.copy(status = "done")),
+        )
+        runCurrent()
+        assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+
+        // 3. Manual reopen via updateTabStatus("t1", "idle") clears t1 from finishedTabIds.
+        repo.updateTabStatus("t1", "idle")
+        runCurrent()
+        assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+
+        // 4. tab_updated to "working" clears reopened state; finishing again restores finished.
+        socket.emitEvent(
+            WsServerEnvelope(type = "tab_updated", tab = t1.copy(status = "working")),
+        )
+        runCurrent()
+        assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
+        socket.emitEvent(
+            WsServerEnvelope(type = "tab_updated", tab = t1.copy(status = "idle")),
+        )
+        runCurrent()
+        assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+
+        // 5. tab_deleted removes t2 while preserving t1.
+        socket.emitEvent(
+            WsServerEnvelope(type = "tab_deleted", tabId = "t2"),
+        )
+        runCurrent()
+        assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+
+        // 6. Direct check on computeFinishedTabIdsIncremental when tab order shifts.
+        val prev = repo.state.value
+        val reordered = prev.copy(tabs = prev.tabs.reversed())
+        assertEquals(
+            reordered.finishedTabIds,
+            computeFinishedTabIdsIncremental(prev, reordered, prev.finishedTabIds),
+        )
+    }
+
+    @Test
+    fun pureTextStreamingSharesStringReferenceAndMultiSegmentToolInterleavingMatches() {
+        // Pure-text streaming shares exact String reference between msg.text and single segment.
+        var msg =
+            ChatMessage(
+                id = "m1",
+                tabId = "t1",
+                role = "assistant",
+                text = "",
+                status = "streaming",
+            )
+        repeat(25) { idx ->
+            msg =
+                applyDeltaToMessage(
+                    msg = msg,
+                    textDelta = StringBuilder("segment-$idx "),
+                    thinkingDelta = if (idx % 5 == 0) StringBuilder("think-$idx ") else null,
+                )
+            assertSame(msg.text, msg.segments.single().text)
+        }
+        assertEquals((0 until 25).joinToString("") { "segment-$it " }, msg.text)
+        assertEquals("think-0 think-5 think-10 think-15 think-20 ", msg.thinking)
+
+        // Also verify reduceWorkspaceEvent("message_delta") shares exact reference and handles
+        // multi-segment tool interleaving.
+        val tab =
+            TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
+        var state =
+            WorkspaceState(
+                tabs = listOf(tab),
+                selectedTabId = "t1",
+                messagesByTab =
+                    mapOf(
+                        "t1" to
+                            listOf(
+                                ChatMessage(
+                                    id = "m2",
+                                    tabId = "t1",
+                                    role = "assistant",
+                                    text = "",
+                                    status = "streaming",
+                                ),
+                            ),
+                    ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t1",
+                    messageId = "m2",
+                    textDelta = "Intro ",
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t1",
+                    messageId = "m2",
+                    textDelta = "text.",
+                ),
+            )
+        val beforeTool = state.activeMessages.single()
+        assertEquals("Intro text.", beforeTool.text)
+        assertSame(beforeTool.text, beforeTool.segments.single().text)
+
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = "t1",
+                    messageId = "m2",
+                    toolCall = ToolCallItem(id = "tc1", name = "Bash", status = "done"),
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t1",
+                    messageId = "m2",
+                    textDelta = "\n\nMiddle ",
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t1",
+                    messageId = "m2",
+                    textDelta = "body.",
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = "t1",
+                    messageId = "m2",
+                    toolCall = ToolCallItem(id = "tc2", name = "Read", status = "done"),
+                ),
+            )
+        state =
+            reduceWorkspaceEvent(
+                state,
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = "t1",
+                    messageId = "m2",
+                    textDelta = "\r\nFinal.",
+                ),
+            )
+
+        val interleaved = state.activeMessages.single()
+        assertEquals("Intro text.\n\nMiddle body.\r\nFinal.", interleaved.text)
+        assertEquals(
+            listOf(
+                MessageSegment(type = "text", text = "Intro text."),
+                MessageSegment(type = "tool", toolCallId = "tc1"),
+                MessageSegment(type = "text", text = "Middle body."),
+                MessageSegment(type = "tool", toolCallId = "tc2"),
+                MessageSegment(type = "text", text = "Final."),
+            ),
+            interleaved.segments,
+        )
+
+        // O(1) leading '<' guard on stripLeadingTaskSummaryTag returns exact same reference.
+        val normalText = "   Regular markdown reply with <inline> later"
+        assertSame(normalText, stripLeadingTaskSummaryTag(normalText))
+        assertEquals(
+            "Actual reply",
+            stripLeadingTaskSummaryTag(
+                "  <tab_task_summary>Summary</tab_task_summary>\nActual reply",
+            ),
+        )
+    }
+
+    @Test
+    fun benchmarkBufferedDeltaHelperFlushesThroughPendingDeltaBuffer() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var nowMs = 5_000L
+        val api = FakeApi()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                clockMs = { nowMs },
+                ioDispatcher = dispatcher,
+            )
+        val tab =
+            TabRecord(id = "t1", title = "Bench", agent = "agy", cwd = "/tmp", status = "working")
+        repo.replaceStateForBenchmark(
+            WorkspaceState(
+                tabs = listOf(tab),
+                selectedTabId = "t1",
+                messagesByTab =
+                    mapOf(
+                        "t1" to
+                            listOf(
+                                ChatMessage(
+                                    id = "m1",
+                                    tabId = "t1",
+                                    role = "assistant",
+                                    text = "",
+                                    status = "streaming",
+                                ),
+                            ),
+                    ),
+            ),
+        )
+
+        var chromeEmissions = 0
+        val chromeJob = launch(dispatcher) { repo.chromeState.collect { chromeEmissions++ } }
+        runCurrent()
+        chromeEmissions = 0
+
+        repo.applyBenchmarkDeltaBuffered(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "first ",
+            ),
+            flushNow = false,
+        )
+        assertEquals("first ", repo.activeMessages.value.single().text)
+
+        nowMs += 10L
+        repo.applyBenchmarkDeltaBuffered(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "second ",
+            ),
+            flushNow = false,
+        )
+        // Buffered within 60ms window until flushNow or timer.
+        assertEquals("first ", repo.activeMessages.value.single().text)
+
+        repo.applyBenchmarkDeltaBuffered(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "t1",
+                messageId = "m1",
+                textDelta = "third",
+            ),
+            flushNow = true,
+        )
+        assertEquals("first second third", repo.activeMessages.value.single().text)
+        assertEquals(0, chromeEmissions)
+
+        chromeJob.cancel()
     }
 }

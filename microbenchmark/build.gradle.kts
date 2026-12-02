@@ -47,6 +47,7 @@ android {
 }
 
 dependencies {
+    androidTestImplementation(project(":core-data"))
     androidTestImplementation(project(":core-markdown"))
     androidTestImplementation(libs.androidx.benchmark.junit4)
     androidTestImplementation(libs.androidx.junit)

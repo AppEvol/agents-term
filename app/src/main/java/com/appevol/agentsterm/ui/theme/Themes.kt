@@ -221,6 +221,42 @@ private val SteampunkColors =
         onError = SteamParchmentLight,
     )
 
+// Near-white text on a violet night. The container colors that panels on the page use are
+// see-through; the page, sheets and code blocks are solid, and so are the outlines.
+private val NightGlassColors =
+    darkColorScheme(
+        primary = GlassViolet,
+        onPrimary = GlassOnViolet,
+        primaryContainer = GlassVioletContainer,
+        onPrimaryContainer = GlassOnVioletContainer,
+        inversePrimary = GlassActionViolet,
+        secondary = GlassOrchid,
+        onSecondary = GlassOnOrchid,
+        secondaryContainer = GlassOrchidContainer,
+        onSecondaryContainer = GlassOnOrchidContainer,
+        tertiary = GlassGreen,
+        onTertiary = GlassOnGreen,
+        background = GlassNight,
+        onBackground = GlassText,
+        surface = GlassNightSurface,
+        onSurface = GlassText,
+        surfaceVariant = GlassPaneHigh,
+        onSurfaceVariant = GlassTextMuted,
+        inverseSurface = GlassInverseSurface,
+        inverseOnSurface = GlassOnInverseSurface,
+        surfaceBright = GlassNightRaised,
+        surfaceDim = GlassNight,
+        surfaceContainerLowest = GlassNightDeep,
+        surfaceContainerLow = GlassNightRaised,
+        surfaceContainer = GlassPane,
+        surfaceContainerHigh = GlassPaneHigh,
+        surfaceContainerHighest = GlassPaneHighest,
+        outline = GlassEdgeBright,
+        outlineVariant = GlassEdge,
+        error = GlassRose,
+        onError = GlassOnRose,
+    )
+
 private val MidnightSemantic =
     SemanticColors(
         info = AgentsTermBlue,
@@ -287,6 +323,17 @@ private val SteampunkSemantic =
         danger = SteamRed,
         accent = SteamPurple,
         idle = SteamInkFaint,
+    )
+
+private val NightGlassSemantic =
+    SemanticColors(
+        info = GlassBlue,
+        success = GlassGreen,
+        warning = GlassAmber,
+        onWarning = Color.Black,
+        danger = GlassRose,
+        accent = GlassLilac,
+        idle = GlassTextFaint,
     )
 
 private val RetroTitleBarSemantic =
@@ -633,6 +680,44 @@ val SteampunkTheme =
         fonts = FontStyle.COMIC,
     )
 
+private val NightGlassFlatChrome = flatChrome(NightGlassColors, NightGlassSemantic, isDark = true)
+
+val NightGlassTheme =
+    AppThemeSpec(
+        id = AppThemeId.NIGHT_GLASS,
+        isDark = true,
+        colorScheme = NightGlassColors,
+        colors = NightGlassSemantic,
+        chrome =
+            NightGlassFlatChrome.copy(
+                // A wash of violet that fades into the page, so the title bar has no hard edge.
+                titleBar =
+                    NightGlassFlatChrome.titleBar.copy(
+                        background =
+                            Brush.verticalGradient(
+                                listOf(GlassGlowViolet.copy(alpha = 0.2f), Color.Transparent),
+                            ),
+                    ),
+                primaryAction = GlassActionViolet,
+                onPrimaryAction = Color.White,
+                primaryActionBrush =
+                    Brush.horizontalGradient(listOf(GlassActionViolet, GlassActionBlue)),
+                // One light in the top corner, then one down each side. None is bright: text is
+                // read on the panes over them.
+                glow =
+                    GlowTexture(
+                        listOf(
+                            GlowOrb(GlassGlowViolet, alpha = 0.26f, x = 0.95f, y = 0.25f, 0.75f),
+                            GlowOrb(GlassGlowBlue, alpha = 0.18f, x = 0f, y = 1f, radius = 0.7f),
+                            GlowOrb(GlassGlowOrchid, alpha = 0.22f, x = 0.9f, y = 1.75f, 0.8f),
+                        ),
+                    ),
+            ),
+        typography = AgentsTermTypography,
+        shapes = RoundedShapes,
+        terminalPalette = TerminalThemePalette.NightGlass,
+    )
+
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
 fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
@@ -642,5 +727,6 @@ fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
         AppThemeId.HACKING_90S -> Hacking90sTheme
         AppThemeId.COMIC -> ComicTheme
         AppThemeId.STEAMPUNK -> SteampunkTheme
+        AppThemeId.NIGHT_GLASS -> NightGlassTheme
         AppThemeId.SYSTEM -> if (systemInDarkTheme) MidnightTheme else DaylightTheme
     }

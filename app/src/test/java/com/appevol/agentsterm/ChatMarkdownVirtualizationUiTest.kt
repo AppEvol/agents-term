@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +30,10 @@ import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
+import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -505,6 +508,80 @@ class ChatMarkdownVirtualizationUiTest {
                 "Returning to Tab A should hit retained InlineTextCache without rebuilding",
                 initialBuildsA,
                 cacheA.inlineTextCache.buildCount,
+            )
+        } finally {
+            store.cancelAll()
+            storeScope.cancel()
+        }
+    }
+
+    @Test
+    fun chatToPtyToChatWithHoistedLinkHandlerPreservesInlineTextAndChipCache() {
+        val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val store =
+            ChatMarkdownCacheStore(scope = storeScope, parseDispatcher = Dispatchers.Default)
+        val tabA = testTab.copy(id = "tab_a", title = "Tab A")
+        val msgsA =
+            listOf(
+                ChatMessage(
+                    id = "ma1",
+                    tabId = tabA.id,
+                    role = "assistant",
+                    text =
+                        "Inspect `InlineTextCache.kt` and [docs](https://example.com/perf) " +
+                            "with `CodeChip` preserved across PTY switches.",
+                    status = "complete",
+                ),
+            )
+        var showPty by mutableStateOf(false)
+
+        try {
+            composeRule.setContent {
+                AgentsTermTheme {
+                    val hoistedLinkHandler = rememberMarkdownLinkHandler()
+                    if (showPty) {
+                        Text("Simulated PTY Tab")
+                    } else {
+                        CompositionLocalProvider(
+                            LocalChatMarkdownCacheStore provides store,
+                            LocalMarkdownLinkHandler provides hoistedLinkHandler,
+                        ) {
+                            ChatWorkspace(
+                                tab = tabA,
+                                messages = msgsA,
+                                isLoading = false,
+                                isConnected = true,
+                            )
+                        }
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            val cacheA = store.cacheFor(tabA.id)
+            val initialBuilds = cacheA.inlineTextCache.buildCount
+            val initialChips = cacheA.inlineTextCache.chipBuildCount
+            assertTrue("Expected initial inline build", initialBuilds >= 1)
+            assertTrue("Expected initial code chip computation", initialChips >= 1)
+
+            // Switch to PTY tab (disposes ChatWorkspace) and back to Tab A.
+            showPty = true
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Simulated PTY Tab").assertIsDisplayed()
+
+            showPty = false
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("InlineTextCache.kt", substring = true).assertIsDisplayed()
+
+            assertSame(cacheA, store.cacheFor(tabA.id))
+            assertEquals(
+                "Chat -> PTY -> Chat must reuse cached BuiltInlineText without rebuilding",
+                initialBuilds,
+                cacheA.inlineTextCache.buildCount,
+            )
+            assertEquals(
+                "Chat -> PTY -> Chat must reuse cached CodeChips without recomputing",
+                initialChips,
+                cacheA.inlineTextCache.chipBuildCount,
             )
         } finally {
             store.cancelAll()

@@ -70,6 +70,26 @@ class MarkdownMicrobenchmark {
     }
 
     /**
+     * Measures `isStreaming = true -> false` when a trailing delta arrives on the final update,
+     * verifying tail-only parsing while reusing frozen prefix blocks (#324).
+     */
+    @Test
+    fun streamMarkdownFinalizeStaticWithTrailingDelta() {
+        val streamingPrefixes = STREAMING_CHUNKS.dropLast(1)
+        val finalDoc = STREAMING_CHUNKS.last()
+        benchmarkRule.measureRepeated {
+            val state = runWithMeasurementDisabled {
+                StreamingMarkdownState().apply {
+                    for (prefix in streamingPrefixes) {
+                        update(prefix, isStreaming = true)
+                    }
+                }
+            }
+            state.update(finalDoc, isStreaming = false)
+        }
+    }
+
+    /**
      * Captures the non-fence streaming tail re-parse cost of a growing 24-row GFM table with inline
      * code spans (#323 / #326).
      */

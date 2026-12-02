@@ -312,7 +312,7 @@ open class AgentsTermApiClient(
         return executeJson<SingleTabResponse>(req).tab
     }
 
-    suspend fun updateTab(
+    open suspend fun updateTab(
         config: ConnectionConfig,
         tabId: String,
         body: UpdateTabRequest,
@@ -357,14 +357,51 @@ open class AgentsTermApiClient(
         return executeJson(req)
     }
 
-    open suspend fun getTabMessages(config: ConnectionConfig, tabId: String): TabMessagesResponse {
+    open suspend fun getTabMessages(
+        config: ConnectionConfig,
+        tabId: String,
+        after: String? = null,
+        before: String? = null,
+        limit: Int? = null,
+    ): TabMessagesResponse {
+        val query = buildMap {
+            after?.takeIf { it.isNotBlank() }?.let { put("after", it) }
+            before?.takeIf { it.isNotBlank() }?.let { put("before", it) }
+            limit?.takeIf { it > 0 }?.let { put("limit", it.toString()) }
+        }
         val req =
             Request.Builder()
-                .url(buildApiUrl(config, "api", "tabs", tabId, "messages"))
+                .url(buildApiUrl(config, "api", "tabs", tabId, "messages", queryParams = query))
                 .withAuth(config)
                 .get()
                 .build()
         return executeJson(req)
+    }
+
+    open suspend fun getToolCallDetails(
+        config: ConnectionConfig,
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+    ): ToolCallItem {
+        val req =
+            Request.Builder()
+                .url(
+                    buildApiUrl(
+                        config,
+                        "api",
+                        "tabs",
+                        tabId,
+                        "messages",
+                        messageId,
+                        "tools",
+                        toolCallId,
+                    ),
+                )
+                .withAuth(config)
+                .get()
+                .build()
+        return executeJson<ToolCallResponse>(req).toolCall
     }
 
     open suspend fun sendMessage(
@@ -918,11 +955,11 @@ internal class WsFrameLogAggregator(
 
     private fun describe(env: WsServerEnvelope): String = buildString {
         append("type=${env.type}")
-        if (!env.tabId.isNullOrBlank()) append(" tab=${env.tabId}")
-        if (!env.messageId.isNullOrBlank()) append(" msg=${env.messageId}")
-        if (env.tab != null) append(" tabStatus=${env.tab.status}")
-        if (env.message != null) append(" msgStatus=${env.message.status}")
-        if (env.toolCall != null) append(" tool=${env.toolCall.name}:${env.toolCall.status}")
+        env.tabId?.takeIf { it.isNotBlank() }?.let { append(" tab=$it") }
+        env.messageId?.takeIf { it.isNotBlank() }?.let { append(" msg=$it") }
+        env.tab?.let { append(" tabStatus=${it.status}") }
+        env.message?.let { append(" msgStatus=${it.status}") }
+        env.toolCall?.let { append(" tool=${it.name}:${it.status}") }
     }
 
     companion object {

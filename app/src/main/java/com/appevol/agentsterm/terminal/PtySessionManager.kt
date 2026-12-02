@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DebugRecorder
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.isAuthStatusCode
@@ -1103,9 +1103,9 @@ class PtySessionManager(
     private fun endpointOf(config: ConnectionConfig): Pair<String, Int>? =
         config.host.trim().takeIf { it.isNotEmpty() }?.let { it to config.port }
 
-    fun observeWorkspace(scope: CoroutineScope, workspaceState: StateFlow<WorkspaceState>) {
+    fun observeWorkspace(scope: CoroutineScope, chromeState: StateFlow<WorkspaceChromeState>) {
         scope.launch {
-            workspaceState
+            chromeState
                 .map { ws ->
                     Triple(
                         ws.config,

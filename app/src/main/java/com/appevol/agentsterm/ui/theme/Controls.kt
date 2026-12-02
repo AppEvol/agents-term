@@ -121,6 +121,12 @@ fun ThemedButton(
             content = content,
         )
     } else {
+        // A button with colors of its own keeps them.
+        val brush = AppTheme.chrome.primaryActionBrush?.takeIf { enabled && isDefault }
+        if (brush != null && colors == ButtonDefaults.buttonColors()) {
+            BrushButton(onClick, modifier, brush, shape, 40.dp, contentPadding, content)
+            return
+        }
         Button(
             onClick,
             modifier,
@@ -130,6 +136,37 @@ fun ThemedButton(
             contentPadding = contentPadding,
             content = content,
         )
+    }
+}
+
+/**
+ * A filled button whose fill is a [brush], which a Material button cannot have. It is only drawn
+ * enabled: a disabled one is the Material button, greyed out.
+ */
+@Composable
+private fun BrushButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    brush: Brush,
+    shape: Shape,
+    minHeight: Dp,
+    contentPadding: PaddingValues,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier =
+            modifier
+                .clip(shape)
+                .background(brush)
+                .defaultMinSize(minWidth = 58.dp, minHeight = minHeight)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(contentPadding),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides AppTheme.chrome.onPrimaryAction) {
+            ProvideTextStyle(MaterialTheme.typography.labelLarge) { content() }
+        }
     }
 }
 
@@ -296,6 +333,20 @@ fun PrimaryActionButton(
     if (!isRetroControls) {
         val glow = AppTheme.chrome.primaryActionGlow?.takeIf { enabled }
         val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
+        val brush = AppTheme.chrome.primaryActionBrush
+        if (brush != null && enabled) {
+            val padding = ButtonDefaults.ContentPadding
+            BrushButton(
+                onClick,
+                modifier,
+                brush,
+                RoundedCornerShape(corner),
+                44.dp,
+                padding,
+                content,
+            )
+            return
+        }
         Button(
             onClick = onClick,
             modifier =
@@ -944,19 +995,20 @@ fun Modifier.retroTabBaseline(): Modifier = drawBehind {
     )
 }
 
+private val RetroMarqueeShape = RoundedCornerShape(3.dp)
+
 /**
- * The retro "busy" progress bar: a short train of green blocks crossing a white track. [phase] runs
- * from 0 to 1 for one crossing.
+ * The retro "busy" progress bar: a short train of green blocks crossing a white track. [phase]
+ * returns a value from 0 to 1 for one crossing and is read inside draw to avoid recomposition.
  */
 @Composable
-fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(3.dp)
+fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
     Canvas(
         modifier
             .size(width = 46.dp, height = 11.dp)
-            .clip(shape)
+            .clip(RetroMarqueeShape)
             .background(Color.White)
-            .border(1.dp, RetroProgressBorder, shape),
+            .border(1.dp, RetroProgressBorder, RetroMarqueeShape),
     ) {
         val inset = 2.dp.toPx()
         val block = 5.dp.toPx()
@@ -964,7 +1016,7 @@ fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
         val train = 3 * block + 2 * gap
         // Offset so phase 0 (used when system animations are disabled) centers the blocks inside
         // the track instead of hiding them off the left edge.
-        val shiftedPhase = (phase + 0.45f) % 1f
+        val shiftedPhase = (phase() + 0.45f) % 1f
         val start = -train + (size.width + train) * shiftedPhase
         for (i in 0..2) {
             val left = start + i * (block + gap)
@@ -978,6 +1030,12 @@ fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
                 )
         }
     }
+}
+
+/** Overload of [RetroMarquee] for callers holding a static [phase] value. */
+@Composable
+fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
+    RetroMarquee(phase = { phase }, modifier = modifier)
 }
 
 /**

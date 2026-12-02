@@ -86,6 +86,7 @@ import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 private const val DEFAULT_TERMINAL_FONT_SP = 13f
@@ -605,7 +606,7 @@ private fun PtySelectionBar(
 ) {
     Surface(
         shape = themedCorner(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.solid().copy(alpha = 0.96f),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("pty_selection_bar"),
@@ -698,7 +699,7 @@ private fun PtyPasteActionBar(
 ) {
     Surface(
         shape = themedCorner(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.solid().copy(alpha = 0.96f),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("pty_paste_bar"),
@@ -827,7 +828,7 @@ private fun PtyStatusBanner(
 
         PtyConnectionState.EXITED -> {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
                 modifier = Modifier.fillMaxWidth().testTag("pty_status_exited"),
             ) {
                 Row(

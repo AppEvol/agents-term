@@ -14,6 +14,8 @@
       "updatedAt": 1700000009000
     }
   ],
+  "hasMore": false,
+  "incremental": false,
   "messages": [
     {
       "attachments": [
@@ -97,11 +99,10 @@
       "toolCalls": [
         {
           "durationMs": 1420,
+          "hasDetails": true,
           "id": "tool_1",
-          "inputJson": "{\"command\":\"cargo test\"}",
           "inputSummary": "cargo test",
           "name": "Bash",
-          "output": "test result: ok",
           "status": "complete"
         }
       ],
@@ -120,7 +121,9 @@
     "createdAt": 1700000000000,
     "cwd": "/home/dev/repo",
     "id": "tab_abc123",
+    "lastMessageId": "msg_a1",
     "lastMessagePreview": "All checks passed.",
+    "messageCount": 2,
     "model": "sonnet",
     "permissionMode": "full-access",
     "queuedMessages": [
@@ -157,5 +160,6 @@
     "title": "Claude · repo",
     "unread": true,
     "updatedAt": 1700000010000
-  }
+  },
+  "totalCount": 2
 }

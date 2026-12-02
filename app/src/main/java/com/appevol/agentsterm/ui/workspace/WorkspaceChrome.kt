@@ -103,7 +103,10 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonCompatibilityInfo
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.SshProfile
+import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallDetailKey
+import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.daemonIdentityKey
 import com.appevol.agentsterm.data.evaluateDaemonCompatibility
@@ -130,8 +133,10 @@ import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
+import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.newTabButtonLabel
 import com.appevol.agentsterm.ui.rememberThroughputLabels
 import com.appevol.agentsterm.ui.sidebarColor
@@ -145,9 +150,11 @@ import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
 import com.appevol.agentsterm.ui.theme.inkBorder
+import com.appevol.agentsterm.ui.theme.isGlassPanels
 import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.panelEdges
 import com.appevol.agentsterm.ui.theme.screenBackdrop
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -220,6 +227,16 @@ internal data class WorkspaceChatActions(
     val onRetryLastPrompt: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
+    val onRetryHistory: () -> Unit = {},
+    val onLoadOlderMessages: () -> Unit = {},
+    val onLoadToolDetails:
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: String?,
+            force: Boolean,
+        ) -> Unit)? =
+        null,
     val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
         null,
 )
@@ -340,6 +357,8 @@ internal fun WorkspaceScaffold(
     activeMessages: List<ChatMessage> = emptyList(),
     activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
     activeArtifacts: List<HtmlArtifact> = emptyList(),
+    activeTabHistoryFlow: StateFlow<TabHistoryUiState>? = null,
+    toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
     composerAttachments: ComposerAttachments? = null,
     composerSkills: ComposerSkills? = null,
     activeDraft: TextFieldState? = rememberActiveDraft(state),
@@ -384,6 +403,7 @@ internal fun WorkspaceScaffold(
                 syncThresholdChars = syncParseThreshold,
             )
         }
+    val markdownLinkHandler = rememberMarkdownLinkHandler()
     DisposableEffect(markdownCacheStore) {
         onDispose { markdownCacheStore.cancelAll() }
     }
@@ -573,7 +593,7 @@ internal fun WorkspaceScaffold(
                                         if (comicMenu) themedCorner(12.dp) else MenuDefaults.shape,
                                     containerColor =
                                         if (comicMenu) AppTheme.inks.panel
-                                        else MenuDefaults.containerColor,
+                                        else MenuDefaults.containerColor.solid(),
                                     border = if (comicMenu) inkBorder() else null,
                                 ) {
                                     val availableRelease = uiState.appUpdateState.latestRelease
@@ -657,11 +677,11 @@ internal fun WorkspaceScaffold(
                                                     actions.onChangePermission()
                                                 },
                                             )
+                                            val activeSystemPrompt = activeTab.systemPrompt
                                             val systemPromptStatus =
                                                 when {
-                                                    activeTab.systemPrompt.isNullOrBlank() ->
-                                                        "Empty"
-                                                    activeTab.systemPrompt.trim() ==
+                                                    activeSystemPrompt.isNullOrBlank() -> "Empty"
+                                                    activeSystemPrompt.trim() ==
                                                         uiState.defaultSystemPrompt.trim() ->
                                                         "Default"
                                                     else -> "Custom"
@@ -973,7 +993,10 @@ internal fun WorkspaceScaffold(
                 )
             }
         } else {
-            CompositionLocalProvider(LocalChatMarkdownCacheStore provides markdownCacheStore) {
+            CompositionLocalProvider(
+                LocalChatMarkdownCacheStore provides markdownCacheStore,
+                LocalMarkdownLinkHandler provides markdownLinkHandler,
+            ) {
                 ActiveTabChatContent(
                     bindings =
                         ActiveTabChatBindings(
@@ -985,6 +1008,8 @@ internal fun WorkspaceScaffold(
                             fallbackMessages = activeMessages,
                             activeArtifactsFlow = activeArtifactsFlow,
                             fallbackArtifacts = activeArtifacts,
+                            activeTabHistoryFlow = activeTabHistoryFlow,
+                            toolCallDetailsFlow = toolCallDetailsFlow,
                             isLoading = activeTab.id in state.loadingTabIds,
                             isConnected = state.connectionState == ConnectionState.CONNECTED,
                             modelLabel = activeModelInfo,
@@ -1134,6 +1159,8 @@ private data class ActiveTabChatBindings(
     val fallbackMessages: List<ChatMessage>,
     val activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
     val fallbackArtifacts: List<HtmlArtifact>,
+    val activeTabHistoryFlow: StateFlow<TabHistoryUiState>?,
+    val toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>?,
     val isLoading: Boolean,
     val isConnected: Boolean,
     val modelLabel: String?,
@@ -1161,6 +1188,12 @@ private fun ActiveTabChatContent(
         } else {
             bindings.fallbackArtifacts
         }
+    val historyState =
+        if (bindings.activeTabHistoryFlow != null) {
+            bindings.activeTabHistoryFlow.collectAsStateWithLifecycle().value
+        } else {
+            TabHistoryUiState(isLoading = bindings.isLoading)
+        }
     val workspaceChatActions =
         remember(bindings.tab.agent, bindings.onOpenModelPicker, chatActions) {
             ChatWorkspaceActions(
@@ -1175,6 +1208,9 @@ private fun ActiveTabChatContent(
                 onRetryLastPrompt = chatActions.onRetryLastPrompt,
                 onOpenArtifact = chatActions.onOpenArtifact,
                 onShareArtifact = chatActions.onShareArtifact,
+                onRetryHistory = chatActions.onRetryHistory,
+                onLoadOlderMessages = chatActions.onLoadOlderMessages,
+                onLoadToolDetails = chatActions.onLoadToolDetails,
             )
         }
     ChatWorkspace(
@@ -1183,7 +1219,9 @@ private fun ActiveTabChatContent(
         draft = bindings.draft,
         messages = messages,
         artifacts = artifacts,
-        isLoading = bindings.isLoading,
+        isLoading = historyState.isLoading,
+        historyState = historyState,
+        toolCallDetailsFlow = bindings.toolCallDetailsFlow,
         isConnected = bindings.isConnected,
         modifier = modifier,
         actions = workspaceChatActions,
@@ -1213,7 +1251,8 @@ private fun TabTaskSummaryCard(
 
     val comic = isInkedControls
     Surface(
-        color = if (comic) Color.Transparent else MaterialTheme.colorScheme.surface,
+        color =
+            if (comic || isGlassPanels) Color.Transparent else MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Surface(

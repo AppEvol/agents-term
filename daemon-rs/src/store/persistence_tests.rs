@@ -261,6 +261,7 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
             output: Some("keep-me".to_string()),
             status: "done".to_string(),
             duration_ms: None,
+            has_details: false,
         }],
         segments: vec![MessageSegment::tool("tc1")],
         denied_actions: Vec::new(),
@@ -446,4 +447,114 @@ fn startup_recovery_heals_stale_workspace_json() {
     let ws: Value =
         serde_json::from_slice(&fs::read(home.files().workspace_path()).unwrap()).unwrap();
     assert_eq!(ws["activeTabId"].as_str(), Some(tab_id.as_str()));
+}
+
+#[test]
+fn message_count_and_last_message_id_stay_synced_across_persistence_and_revive() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    let initial = store.get_tab(&tab_id).unwrap();
+    assert_eq!(initial.message_count, 0);
+    assert_eq!(initial.last_message_id, None);
+
+    store.add_message(&tab_id, sample_msg("m1", "first"));
+    store.add_message(&tab_id, sample_msg("m2", "second"));
+    let updated = store.get_tab(&tab_id).unwrap();
+    assert_eq!(updated.message_count, 2);
+    assert_eq!(updated.last_message_id.as_deref(), Some("m2"));
+
+    store.save_now().unwrap();
+    drop(store);
+
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reloaded = reopened.get_tab(&tab_id).unwrap();
+    assert_eq!(reloaded.message_count, 2);
+    assert_eq!(reloaded.last_message_id.as_deref(), Some("m2"));
+
+    assert!(reopened.delete_tab(&tab_id).is_some());
+    let revived = reopened.revive_tab(&tab_id).unwrap();
+    assert_eq!(revived.message_count, 2);
+    assert_eq!(revived.last_message_id.as_deref(), Some("m2"));
+}
+
+#[test]
+fn messages_page_supports_limit_before_after_and_unknown_anchor_fallback() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    for i in 1..=25 {
+        store.add_message(&tab_id, sample_msg(&format!("m{i}"), &format!("msg {i}")));
+    }
+
+    // Latest page of 20.
+    let latest = store.get_messages_page(&tab_id, None, None, Some(20));
+    assert_eq!(latest.total_count, 25);
+    assert!(latest.has_more);
+    assert!(!latest.incremental);
+    assert_eq!(latest.messages.len(), 20);
+    assert_eq!(latest.messages.first().unwrap().id, "m6");
+    assert_eq!(latest.messages.last().unwrap().id, "m25");
+
+    // Older page before m6.
+    let older = store.get_messages_page(&tab_id, None, Some("m6"), Some(20));
+    assert_eq!(older.total_count, 25);
+    assert!(!older.has_more);
+    assert!(!older.incremental);
+    let older_ids: Vec<&str> = older.messages.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(older_ids, vec!["m1", "m2", "m3", "m4", "m5"]);
+
+    // Incremental after m25 -> empty delta.
+    let unchanged = store.get_messages_page(&tab_id, Some("m25"), None, Some(20));
+    assert!(unchanged.incremental);
+    assert_eq!(unchanged.total_count, 25);
+    assert!(unchanged.messages.is_empty());
+
+    // Incremental after m23 -> only m24 and m25.
+    let delta = store.get_messages_page(&tab_id, Some("m23"), None, Some(20));
+    assert!(delta.incremental);
+    let delta_ids: Vec<&str> = delta.messages.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(delta_ids, vec!["m24", "m25"]);
+
+    // Unknown after anchor falls back to latest page with incremental = false.
+    let fallback = store.get_messages_page(&tab_id, Some("missing_id"), None, Some(5));
+    assert!(!fallback.incremental);
+    assert!(fallback.has_more);
+    assert_eq!(fallback.messages.len(), 5);
+    assert_eq!(fallback.messages.first().unwrap().id, "m21");
+}
+
+#[test]
+fn get_tool_call_returns_full_details_while_wire_summary_strips_them() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    let mut msg = sample_msg("m1", "ran command");
+    msg.tool_calls.push(ToolCallItem {
+        id: "tc_big".to_string(),
+        name: "Bash".to_string(),
+        input_summary: String::new(),
+        input_json: Some(r#"{"command":"cargo test --workspace"}"#.to_string()),
+        output: Some("test result: ok. 120 passed".to_string()),
+        status: "done".to_string(),
+        duration_ms: Some(420),
+        has_details: false,
+    });
+    store.add_message(&tab_id, msg.clone());
+
+    let summary = msg.to_wire_summary();
+    let tc_summary = &summary.tool_calls[0];
+    assert!(tc_summary.has_details);
+    assert!(tc_summary.input_json.is_none());
+    assert!(tc_summary.output.is_none());
+    assert_eq!(tc_summary.input_summary, "cargo test --workspace");
+
+    let full = store.get_tool_call(&tab_id, "m1", "tc_big").unwrap();
+    assert!(full.has_details);
+    assert_eq!(
+        full.input_json.as_deref(),
+        Some(r#"{"command":"cargo test --workspace"}"#)
+    );
+    assert_eq!(full.output.as_deref(), Some("test result: ok. 120 passed"));
+    assert!(store.get_tool_call(&tab_id, "m1", "tc_missing").is_none());
 }

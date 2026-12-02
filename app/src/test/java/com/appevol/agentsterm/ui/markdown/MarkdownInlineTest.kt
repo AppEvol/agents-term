@@ -268,4 +268,46 @@ class MarkdownInlineTest {
         compose.waitForIdle()
         assertEquals(1, cache.buildCount)
     }
+
+    @Test
+    fun defaultInlineTextCacheRetainsHeavyTabRunsWithoutLruThrashing() {
+        val cache = InlineTextCache()
+        val entries =
+            List(750) { idx ->
+                listOf<MdInline>(MdInline.Text("Row $idx "), MdInline.Code("cell_$idx"))
+            }
+        val firstPass = entries.map { cache.getOrBuild(it, style) }
+        assertEquals(entries.size, cache.buildCount)
+
+        // Scrolling back over all 750 runs (> legacy 512 cap) must hit 100% without evicting early
+        // entries.
+        for (i in entries.indices) {
+            assertSame(firstPass[i], cache.getOrBuild(entries[i], style))
+        }
+        assertEquals(entries.size, cache.buildCount)
+
+        // Capacity remains bounded at DEFAULT_MAX_ENTRIES.
+        val overflow =
+            List(InlineTextCache.DEFAULT_MAX_ENTRIES + 1) { idx ->
+                listOf<MdInline>(MdInline.Text("Overflow $idx"))
+            }
+        val firstOverflow = cache.getOrBuild(overflow[0], style)
+        for (i in 1 until overflow.size) {
+            cache.getOrBuild(overflow[i], style)
+        }
+        assertNotSame(firstOverflow, cache.getOrBuild(overflow[0], style))
+    }
+
+    @Test
+    fun rememberMarkdownStylePrefersHoistedLocalMarkdownLinkHandler() {
+        val hoisted = MarkdownLinkHandler { _, _ -> }
+        lateinit var resolvedStyle: MarkdownStyle
+        compose.setContent {
+            CompositionLocalProvider(LocalMarkdownLinkHandler provides hoisted) {
+                AgentsTermTheme { resolvedStyle = rememberMarkdownStyle(Color.White) }
+            }
+        }
+        compose.waitForIdle()
+        assertSame(hoisted, resolvedStyle.inline.linkHandler)
+    }
 }

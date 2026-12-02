@@ -78,7 +78,10 @@ import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallDetailKey
+import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.skills.ComposerSkills
@@ -115,9 +118,11 @@ import com.appevol.agentsterm.ui.markdown.rememberMarkdownStyle
 import com.appevol.agentsterm.ui.markdown.splitCodeBlockIntoChunks
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 private const val CHAT_BOTTOM_SENTINEL_KEY = "__chat_bottom_sentinel__"
 
@@ -215,6 +220,16 @@ data class ChatWorkspaceActions(
     val onRetryLastPrompt: () -> Unit = {},
     val onOpenArtifact: (HtmlArtifact) -> Unit = {},
     val onShareArtifact: (HtmlArtifact) -> Unit = {},
+    val onRetryHistory: () -> Unit = {},
+    val onLoadOlderMessages: () -> Unit = {},
+    val onLoadToolDetails:
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: String?,
+            force: Boolean,
+        ) -> Unit)? =
+        null,
 )
 
 @Immutable
@@ -329,6 +344,8 @@ internal sealed interface ChatFeedItem {
     @Immutable
     data class ToolRun(
         override val key: String,
+        val tabId: String,
+        val messageId: String,
         val toolCalls: List<ToolCallItem>,
         val isLive: Boolean,
     ) : ChatFeedItem {
@@ -440,6 +457,402 @@ internal sealed interface ChatFeedItem {
     }
 }
 
+/**
+ * Per-tab cache of immutable [ChatFeedItem] lists owned by [ChatMarkdownCache].
+ *
+ * Settled messages (user messages and non-streaming assistant messages) reuse their entire
+ * `List<ChatFeedItem>` by reference across frames. Actively streaming assistant messages reuse
+ * header/thinking/tool-run items and per-`MdBlock` `List<ChatFeedItem>` slices by `MdBlock`
+ * reference identity (`===`), so only the single growing tail `MdBlock` allocates on each delta.
+ */
+internal class ChatFeedItemCache(
+    private val onNewMessageCached: () -> Unit = {},
+) {
+    private val settledEntries = HashMap<String, CachedMessageFeed>()
+    private val streamingEntries = HashMap<String, StreamingMessageFeed>()
+
+    internal val cachedMessageCount: Int
+        get() = settledEntries.size + streamingEntries.size
+
+    internal fun containsMessage(messageId: String): Boolean =
+        settledEntries.containsKey(messageId) || streamingEntries.containsKey(messageId)
+
+    fun getUserItems(message: ChatMessage, addMessageGap: Boolean): List<ChatFeedItem>? {
+        val cached = settledEntries[message.id] as? CachedMessageFeed.User ?: return null
+        return if (cached.matches(message, addMessageGap)) cached.items else null
+    }
+
+    fun putUserItems(
+        message: ChatMessage,
+        addMessageGap: Boolean,
+        items: List<ChatFeedItem>,
+    ) {
+        val existed =
+            streamingEntries.remove(message.id) != null || settledEntries.containsKey(message.id)
+        settledEntries[message.id] =
+            CachedMessageFeed.User(
+                message = message,
+                addMessageGap = addMessageGap,
+                items = items,
+            )
+        if (!existed) {
+            onNewMessageCached()
+        }
+    }
+
+    fun getAssistantItems(
+        message: ChatMessage,
+        tab: TabRecord,
+        addMessageGap: Boolean,
+        rate: String?,
+        canAct: Boolean,
+        effectivePermissionMode: String?,
+        parseVersion: Long,
+    ): List<ChatFeedItem>? {
+        val cached = settledEntries[message.id] as? CachedMessageFeed.Assistant ?: return null
+        val matched =
+            cached.matches(
+                message = message,
+                tab = tab,
+                addMessageGap = addMessageGap,
+                rate = rate,
+                canAct = canAct,
+                effectivePermissionMode = effectivePermissionMode,
+                parseVersion = parseVersion,
+            )
+        return if (matched) cached.items else null
+    }
+
+    fun putAssistantItems(
+        message: ChatMessage,
+        tab: TabRecord,
+        addMessageGap: Boolean,
+        rate: String?,
+        canAct: Boolean,
+        effectivePermissionMode: String?,
+        parseVersion: Long,
+        items: List<ChatFeedItem>,
+    ) {
+        val existed =
+            streamingEntries.remove(message.id) != null || settledEntries.containsKey(message.id)
+        settledEntries[message.id] =
+            CachedMessageFeed.Assistant(
+                message = message,
+                tab = tab,
+                addMessageGap = addMessageGap,
+                rate = rate,
+                canAct = canAct,
+                effectivePermissionMode = effectivePermissionMode,
+                parseVersion = parseVersion,
+                items = items,
+            )
+        if (!existed) {
+            onNewMessageCached()
+        }
+    }
+
+    fun streamingFeedFor(messageId: String): StreamingMessageFeed {
+        val hadSettled = settledEntries.remove(messageId) != null
+        val existing = streamingEntries[messageId]
+        if (existing != null) return existing
+        val created = StreamingMessageFeed()
+        streamingEntries[messageId] = created
+        if (!hadSettled) {
+            onNewMessageCached()
+        }
+        return created
+    }
+
+    fun retainMessages(activeMessageIds: Set<String>) {
+        if (settledEntries.isNotEmpty()) {
+            settledEntries.keys.retainAll(activeMessageIds)
+        }
+        if (streamingEntries.isNotEmpty()) {
+            streamingEntries.keys.retainAll(activeMessageIds)
+        }
+    }
+
+    fun clear() {
+        settledEntries.clear()
+        streamingEntries.clear()
+    }
+
+    private sealed interface CachedMessageFeed {
+        val items: List<ChatFeedItem>
+
+        class User(
+            private val message: ChatMessage,
+            private val addMessageGap: Boolean,
+            override val items: List<ChatFeedItem>,
+        ) : CachedMessageFeed {
+            private var lastMessageRef: ChatMessage = message
+
+            fun matches(message: ChatMessage, addMessageGap: Boolean): Boolean {
+                if (this.addMessageGap != addMessageGap) return false
+                if (lastMessageRef === message) return true
+                if (this.message == message) {
+                    lastMessageRef = message
+                    return true
+                }
+                return false
+            }
+        }
+
+        class Assistant(
+            private val message: ChatMessage,
+            tab: TabRecord,
+            private val addMessageGap: Boolean,
+            private val rate: String?,
+            private val canAct: Boolean,
+            private val effectivePermissionMode: String?,
+            private val parseVersion: Long,
+            override val items: List<ChatFeedItem>,
+        ) : CachedMessageFeed {
+            private val agent: String = tab.agent
+            private val agentLabel: String = tab.agentLabel
+            private var lastMessageRef: ChatMessage = message
+
+            fun matches(
+                message: ChatMessage,
+                tab: TabRecord,
+                addMessageGap: Boolean,
+                rate: String?,
+                canAct: Boolean,
+                effectivePermissionMode: String?,
+                parseVersion: Long,
+            ): Boolean {
+                if (
+                    !matchesContext(
+                        tab,
+                        addMessageGap,
+                        rate,
+                        canAct,
+                        effectivePermissionMode,
+                        parseVersion,
+                    )
+                ) {
+                    return false
+                }
+                if (lastMessageRef === message) return true
+                if (this.message == message) {
+                    lastMessageRef = message
+                    return true
+                }
+                return false
+            }
+
+            private fun matchesContext(
+                tab: TabRecord,
+                addMessageGap: Boolean,
+                rate: String?,
+                canAct: Boolean,
+                effectivePermissionMode: String?,
+                parseVersion: Long,
+            ): Boolean =
+                this.parseVersion == parseVersion &&
+                    this.addMessageGap == addMessageGap &&
+                    this.canAct == canAct &&
+                    this.rate == rate &&
+                    this.effectivePermissionMode == effectivePermissionMode &&
+                    this.agent == tab.agent &&
+                    this.agentLabel == tab.agentLabel
+        }
+    }
+
+    companion object {
+        const val SETTLED_PARSE_VERSION = -1L
+    }
+}
+
+internal class StreamingMessageFeed {
+    private var cachedHeader: ChatFeedItem.AssistantHeader? = null
+    private var cachedThinking: ChatFeedItem.AssistantThinking? = null
+    private var cachedStreamingActivity: ChatFeedItem.StreamingActivity? = null
+    private val textBlockCaches = ArrayList<StreamingTextBlockCache?>()
+    private val toolRunCaches = ArrayList<ChatFeedItem.ToolRun?>()
+    private var cachedArtifacts: List<HtmlArtifact> = emptyList()
+    private var cachedArtifactItems: List<ChatFeedItem.ArtifactCard> = emptyList()
+
+    fun headerFor(
+        messageId: String,
+        addMessageGap: Boolean,
+        tab: TabRecord,
+        rate: String?,
+    ): ChatFeedItem.AssistantHeader {
+        val prev = cachedHeader
+        if (prev != null && prev.addMessageGap == addMessageGap && prev.rate == rate) {
+            if (prev.agent == tab.agent && prev.agentLabel == tab.agentLabel) {
+                return prev
+            }
+        }
+        return ChatFeedItem.AssistantHeader(
+                key = "$messageId:header",
+                addMessageGap = addMessageGap,
+                isStreaming = true,
+                agent = tab.agent,
+                agentLabel = tab.agentLabel,
+                rate = rate,
+            )
+            .also { cachedHeader = it }
+    }
+
+    fun thinkingFor(messageId: String, thinking: String): ChatFeedItem.AssistantThinking {
+        val prev = cachedThinking
+        if (prev != null && (prev.thinking === thinking || prev.thinking == thinking)) {
+            return prev
+        }
+        return ChatFeedItem.AssistantThinking(
+                key = "$messageId:thinking",
+                thinking = thinking,
+                isStreaming = true,
+            )
+            .also { cachedThinking = it }
+    }
+
+    fun clearThinking() {
+        cachedThinking = null
+    }
+
+    fun streamingActivityFor(
+        messageId: String,
+        statusDetail: String?,
+    ): ChatFeedItem.StreamingActivity {
+        val prev = cachedStreamingActivity
+        if (prev != null && prev.statusDetail == statusDetail) {
+            return prev
+        }
+        return ChatFeedItem.StreamingActivity(
+                key = "$messageId:activity",
+                statusDetail = statusDetail,
+            )
+            .also { cachedStreamingActivity = it }
+    }
+
+    fun clearStreamingActivity() {
+        cachedStreamingActivity = null
+    }
+
+    fun clearDisplayBlocks() {
+        textBlockCaches.clear()
+        toolRunCaches.clear()
+    }
+
+    fun prepareDisplayBlockSlots(blockCount: Int) {
+        cachedStreamingActivity = null
+        if (textBlockCaches.size > blockCount) {
+            textBlockCaches.subList(blockCount, textBlockCaches.size).clear()
+        }
+        if (toolRunCaches.size > blockCount) {
+            toolRunCaches.subList(blockCount, toolRunCaches.size).clear()
+        }
+        while (textBlockCaches.size < blockCount) {
+            textBlockCaches.add(null)
+        }
+        while (toolRunCaches.size < blockCount) {
+            toolRunCaches.add(null)
+        }
+    }
+
+    fun textBlockCacheAt(blockIndex: Int): StreamingTextBlockCache {
+        toolRunCaches[blockIndex] = null
+        return textBlockCaches[blockIndex]
+            ?: StreamingTextBlockCache().also { textBlockCaches[blockIndex] = it }
+    }
+
+    fun toolRunFor(
+        tabId: String,
+        messageId: String,
+        blockIndex: Int,
+        toolCalls: List<ToolCallItem>,
+        isLive: Boolean,
+    ): ChatFeedItem.ToolRun {
+        textBlockCaches[blockIndex] = null
+        val prev = toolRunCaches[blockIndex]
+        if (prev != null && prev.isLive == isLive) {
+            val sameMessage = prev.tabId == tabId && prev.messageId == messageId
+            val sameTools = prev.toolCalls === toolCalls || prev.toolCalls == toolCalls
+            if (sameMessage && sameTools) {
+                return prev
+            }
+        }
+        return ChatFeedItem.ToolRun(
+                key = "$messageId:tool:${toolCalls.first().id}",
+                tabId = tabId,
+                messageId = messageId,
+                toolCalls = toolCalls,
+                isLive = isLive,
+            )
+            .also { toolRunCaches[blockIndex] = it }
+    }
+
+    fun artifactsFor(
+        messageId: String,
+        artifacts: List<HtmlArtifact>,
+    ): List<ChatFeedItem.ArtifactCard> {
+        if (artifacts.isEmpty()) {
+            cachedArtifacts = emptyList()
+            cachedArtifactItems = emptyList()
+            return emptyList()
+        }
+        if (cachedArtifacts === artifacts || cachedArtifacts == artifacts) {
+            return cachedArtifactItems
+        }
+        val built = artifacts.map { artifact ->
+            ChatFeedItem.ArtifactCard(
+                key = "$messageId:artifact:${artifact.id}",
+                artifact = artifact,
+            )
+        }
+        cachedArtifacts = artifacts
+        cachedArtifactItems = built
+        return built
+    }
+}
+
+internal class StreamingTextBlockCache {
+    private val cachedBlocks = ArrayList<MdBlock>()
+    private val cachedItems = ArrayList<List<ChatFeedItem>>()
+
+    fun appendFor(
+        target: MutableList<ChatFeedItem>,
+        messageId: String,
+        blockIndex: Int,
+        mdBlocks: List<MdBlock>,
+    ) {
+        if (cachedBlocks.size > mdBlocks.size) {
+            cachedBlocks.subList(mdBlocks.size, cachedBlocks.size).clear()
+            cachedItems.subList(mdBlocks.size, cachedItems.size).clear()
+        }
+        for (mdIndex in mdBlocks.indices) {
+            val mdBlock = mdBlocks[mdIndex]
+            if (mdIndex < cachedBlocks.size && cachedBlocks[mdIndex] === mdBlock) {
+                target.addAllDirect(cachedItems[mdIndex])
+            } else {
+                val built =
+                    buildMdBlockFeedItems(
+                        blockKeyPrefix = "$messageId:text:$blockIndex:md:$mdIndex",
+                        mdBlock = mdBlock,
+                        isFirstInSegment = mdIndex == 0,
+                    )
+                if (mdIndex < cachedBlocks.size) {
+                    cachedBlocks[mdIndex] = mdBlock
+                    cachedItems[mdIndex] = built
+                } else {
+                    cachedBlocks.add(mdBlock)
+                    cachedItems.add(built)
+                }
+                target.addAllDirect(built)
+            }
+        }
+    }
+}
+
+private fun MutableList<ChatFeedItem>.addAllDirect(items: List<ChatFeedItem>) {
+    for (i in items.indices) {
+        add(items[i])
+    }
+}
+
 internal fun buildChatFeedItems(
     tab: TabRecord,
     messages: List<ChatMessage>,
@@ -450,20 +863,17 @@ internal fun buildChatFeedItems(
     appTrace(AppTrace.CHAT_FEED_BUILD_ITEMS) {
         if (messages.isEmpty() && tabArtifacts.isEmpty()) return@appTrace emptyList()
         markdownCache.prepareFrame(messages)
+        val feedCache = markdownCache.feedItemCache
         val items = ArrayList<ChatFeedItem>(messages.size * 4 + tabArtifacts.size)
-        val emittedArtifactIds = HashSet<String>()
+        val emittedArtifactIds = if (tabArtifacts.isEmpty()) null else HashSet<String>()
         messages.forEachIndexed { msgIndex, msg ->
             val addMessageGap = msgIndex > 0
             if (msg.role == "user") {
-                items.add(
-                    ChatFeedItem.UserMessage(
-                        key = "${msg.id}:user",
-                        addMessageGap = addMessageGap,
-                        message = msg,
-                    ),
-                )
+                items.appendCachedUserFeedItem(msg, addMessageGap, feedCache)
             } else {
-                msg.artifacts.forEach { emittedArtifactIds.add(it.id) }
+                if (emittedArtifactIds != null) {
+                    msg.artifacts.forEach { emittedArtifactIds.add(it.id) }
+                }
                 items.appendAssistantFeedItems(
                     tab = tab,
                     message = msg,
@@ -474,19 +884,43 @@ internal fun buildChatFeedItems(
                 )
             }
         }
-        for (artifact in tabArtifacts) {
-            if (emittedArtifactIds.add(artifact.id)) {
-                items.add(
-                    ChatFeedItem.ArtifactCard(
-                        key = "tab_artifact:${artifact.id}",
-                        artifact = artifact,
-                        addMessageGap = items.isNotEmpty(),
-                    ),
-                )
+        if (emittedArtifactIds != null) {
+            for (artifact in tabArtifacts) {
+                if (emittedArtifactIds.add(artifact.id)) {
+                    items.add(
+                        ChatFeedItem.ArtifactCard(
+                            key = "tab_artifact:${artifact.id}",
+                            artifact = artifact,
+                            addMessageGap = items.isNotEmpty(),
+                        ),
+                    )
+                }
             }
         }
         items
     }
+
+private fun MutableList<ChatFeedItem>.appendCachedUserFeedItem(
+    msg: ChatMessage,
+    addMessageGap: Boolean,
+    feedCache: ChatFeedItemCache,
+) {
+    val cached = feedCache.getUserItems(msg, addMessageGap)
+    if (cached != null) {
+        addAllDirect(cached)
+        return
+    }
+    val built =
+        listOf(
+            ChatFeedItem.UserMessage(
+                key = "${msg.id}:user",
+                addMessageGap = addMessageGap,
+                message = msg,
+            ),
+        )
+    feedCache.putUserItems(msg, addMessageGap, built)
+    addAllDirect(built)
+}
 
 private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     tab: TabRecord,
@@ -497,26 +931,188 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     markdownCache: ChatMarkdownCache,
 ) {
     val isStreaming = message.status == "streaming"
+    val rate = if (throughput.isEmpty()) null else message.model?.let { throughput[it] }
+    val feedCache = markdownCache.feedItemCache
+    if (isStreaming) {
+        appendStreamingAssistantFeedItems(
+            tab = tab,
+            message = message,
+            addMessageGap = addMessageGap,
+            isLatestMessage = isLatestMessage,
+            rate = rate,
+            markdownCache = markdownCache,
+            streamingFeed = feedCache.streamingFeedFor(message.id),
+        )
+        return
+    }
+    val hasActionableBanner =
+        message.deniedActions.isNotEmpty() || !message.signInCommand.isNullOrBlank()
+    val canAct = hasActionableBanner && isLatestMessage && tab.status != "working"
+    val effectivePermissionMode =
+        if (message.deniedActions.isNotEmpty()) {
+            message.permissionMode ?: tab.permissionMode
+        } else {
+            null
+        }
+    val parseVersion =
+        if (markdownCache.isMessagePreparedComplete(message)) {
+            ChatFeedItemCache.SETTLED_PARSE_VERSION
+        } else {
+            markdownCache.commitVersion
+        }
+    val cached =
+        feedCache.getAssistantItems(
+            message = message,
+            tab = tab,
+            addMessageGap = addMessageGap,
+            rate = rate,
+            canAct = canAct,
+            effectivePermissionMode = effectivePermissionMode,
+            parseVersion = parseVersion,
+        )
+    if (cached != null) {
+        addAllDirect(cached)
+        return
+    }
+    val built = ArrayList<ChatFeedItem>(4)
+    built.buildStaticAssistantFeedItems(
+        tab = tab,
+        message = message,
+        addMessageGap = addMessageGap,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+        markdownCache = markdownCache,
+    )
+    feedCache.putAssistantItems(
+        message = message,
+        tab = tab,
+        addMessageGap = addMessageGap,
+        rate = rate,
+        canAct = canAct,
+        effectivePermissionMode = effectivePermissionMode,
+        parseVersion = parseVersion,
+        items = built,
+    )
+    addAllDirect(built)
+}
+
+private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
+    tab: TabRecord,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    rate: String?,
+    markdownCache: ChatMarkdownCache,
+    streamingFeed: StreamingMessageFeed,
+) {
+    add(streamingFeed.headerFor(message.id, addMessageGap, tab, rate))
+    val thinking = message.thinking
+    if (!thinking.isNullOrBlank()) {
+        add(streamingFeed.thinkingFor(message.id, thinking))
+    } else {
+        streamingFeed.clearThinking()
+    }
+    val displayBlocks = markdownCache.displayBlocksFor(message)
+    if (displayBlocks.isNotEmpty()) {
+        appendStreamingDisplayBlocks(this, message, displayBlocks, markdownCache, streamingFeed)
+    } else {
+        streamingFeed.clearDisplayBlocks()
+        if (thinking.isNullOrBlank() && message.artifacts.isEmpty()) {
+            add(streamingFeed.streamingActivityFor(message.id, tab.statusDetail))
+        } else {
+            streamingFeed.clearStreamingActivity()
+        }
+    }
+    val artifactItems = streamingFeed.artifactsFor(message.id, message.artifacts)
+    if (artifactItems.isNotEmpty()) {
+        addAllDirect(artifactItems)
+    }
+    appendAssistantStatusAndFooter(
+        items = this,
+        tab = tab,
+        message = message,
+        isStreaming = true,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+    )
+}
+
+private fun appendStreamingDisplayBlocks(
+    items: MutableList<ChatFeedItem>,
+    message: ChatMessage,
+    displayBlocks: List<AssistantDisplayBlock>,
+    markdownCache: ChatMarkdownCache,
+    streamingFeed: StreamingMessageFeed,
+) {
+    streamingFeed.prepareDisplayBlockSlots(displayBlocks.size)
+    displayBlocks.forEachIndexed { blockIndex, block ->
+        val isLastBlock = blockIndex == displayBlocks.lastIndex
+        when (block) {
+            is AssistantDisplayBlock.TextBlock -> {
+                val mdBlocks =
+                    markdownCache.textBlocksFor(
+                        message = message,
+                        blockIndex = blockIndex,
+                        markdown = block.text,
+                        isStreaming = isLastBlock,
+                        maxSyncChars = 0,
+                    )
+                streamingFeed
+                    .textBlockCacheAt(blockIndex)
+                    .appendFor(items, message.id, blockIndex, mdBlocks)
+            }
+
+            is AssistantDisplayBlock.ToolRunBlock -> {
+                items.add(
+                    streamingFeed.toolRunFor(
+                        tabId = message.tabId,
+                        messageId = message.id,
+                        blockIndex = blockIndex,
+                        toolCalls = block.toolCalls,
+                        isLive = isLastBlock,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
+    tab: TabRecord,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    rate: String?,
+    markdownCache: ChatMarkdownCache,
+) {
     add(
         ChatFeedItem.AssistantHeader(
             key = "${message.id}:header",
             addMessageGap = addMessageGap,
-            isStreaming = isStreaming,
+            isStreaming = false,
             agent = tab.agent,
             agentLabel = tab.agentLabel,
-            rate = if (isStreaming) throughput[message.model] else null,
+            rate = null,
         ),
     )
-    if (!message.thinking.isNullOrBlank()) {
+    val thinking = message.thinking
+    if (!thinking.isNullOrBlank()) {
         add(
             ChatFeedItem.AssistantThinking(
                 key = "${message.id}:thinking",
-                thinking = message.thinking,
-                isStreaming = isStreaming,
+                thinking = thinking,
+                isStreaming = false,
             ),
         )
     }
-    appendAssistantBodyItems(this, tab, message, isStreaming, markdownCache)
+    val displayBlocks = markdownCache.displayBlocksFor(message)
+    if (displayBlocks.isNotEmpty()) {
+        appendAssistantDisplayBlocks(this, message, displayBlocks, markdownCache)
+    } else if (
+        thinking.isNullOrBlank() && message.artifacts.isEmpty() && isEmptyAssistantResponse(message)
+    ) {
+        add(ChatFeedItem.EmptyAssistantResponse(key = "${message.id}:empty"))
+    }
     for (artifact in message.artifacts) {
         add(
             ChatFeedItem.ArtifactCard(
@@ -525,32 +1121,14 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
             ),
         )
     }
-    appendAssistantStatusAndFooter(this, tab, message, isStreaming, isLatestMessage, throughput)
-}
-
-private fun appendAssistantBodyItems(
-    items: MutableList<ChatFeedItem>,
-    tab: TabRecord,
-    message: ChatMessage,
-    isStreaming: Boolean,
-    markdownCache: ChatMarkdownCache,
-) {
-    val displayBlocks = markdownCache.displayBlocksFor(message)
-    if (displayBlocks.isNotEmpty()) {
-        appendAssistantDisplayBlocks(items, message, displayBlocks, isStreaming, markdownCache)
-        return
-    }
-    if (!message.thinking.isNullOrBlank() || message.artifacts.isNotEmpty()) return
-    if (isStreaming) {
-        items.add(
-            ChatFeedItem.StreamingActivity(
-                key = "${message.id}:activity",
-                statusDetail = tab.statusDetail,
-            ),
-        )
-    } else if (isEmptyAssistantResponse(message)) {
-        items.add(ChatFeedItem.EmptyAssistantResponse(key = "${message.id}:empty"))
-    }
+    appendAssistantStatusAndFooter(
+        items = this,
+        tab = tab,
+        message = message,
+        isStreaming = false,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+    )
 }
 
 private fun isEmptyAssistantResponse(message: ChatMessage): Boolean {
@@ -602,7 +1180,7 @@ private fun appendAssistantStatusAndFooter(
     message: ChatMessage,
     isStreaming: Boolean,
     isLatestMessage: Boolean,
-    throughput: Map<String, String>,
+    rate: String?,
 ) {
     if (message.deniedActions.isNotEmpty()) {
         val effectivePermissionMode = message.permissionMode ?: tab.permissionMode
@@ -620,23 +1198,29 @@ private fun appendAssistantStatusAndFooter(
         )
     }
     appendAssistantOutcome(items, tab, message, isStreaming, isLatestMessage)
-    val baseUsageSummary = formatUsage(message.usage)
-    val hasFooterContent =
-        message.text.isNotBlank() || baseUsageSummary != null || message.exitCode != null
-    if (!isStreaming && hasFooterContent) {
-        val usageSummary =
-            listOfNotNull(baseUsageSummary, throughput[message.model]).joinToString(" · ").ifEmpty {
-                null
-            }
-        items.add(
-            ChatFeedItem.AssistantFooter(
-                key = "${message.id}:footer",
-                messageId = message.id,
-                text = message.text,
-                usageSummary = usageSummary,
-                exitCode = message.exitCode,
-            ),
-        )
+    if (!isStreaming) {
+        val baseUsageSummary = formatUsage(message.usage)
+        val hasFooterContent =
+            message.text.isNotBlank() || baseUsageSummary != null || message.exitCode != null
+        if (hasFooterContent) {
+            val nonEmptyRate = rate?.ifEmpty { null }
+            val usageSummary =
+                when {
+                    baseUsageSummary != null && nonEmptyRate != null ->
+                        "$baseUsageSummary · $nonEmptyRate"
+                    baseUsageSummary != null -> baseUsageSummary
+                    else -> nonEmptyRate
+                }
+            items.add(
+                ChatFeedItem.AssistantFooter(
+                    key = "${message.id}:footer",
+                    messageId = message.id,
+                    text = message.text,
+                    usageSummary = usageSummary,
+                    exitCode = message.exitCode,
+                ),
+            )
+        }
     }
 }
 
@@ -644,11 +1228,9 @@ private fun appendAssistantDisplayBlocks(
     items: MutableList<ChatFeedItem>,
     message: ChatMessage,
     displayBlocks: List<AssistantDisplayBlock>,
-    isStreaming: Boolean,
     markdownCache: ChatMarkdownCache,
 ) {
     displayBlocks.forEachIndexed { blockIndex, block ->
-        val isLastBlock = blockIndex == displayBlocks.lastIndex
         when (block) {
             is AssistantDisplayBlock.TextBlock -> {
                 val mdBlocks =
@@ -656,47 +1238,16 @@ private fun appendAssistantDisplayBlocks(
                         message = message,
                         blockIndex = blockIndex,
                         markdown = block.text,
-                        isStreaming = isStreaming && isLastBlock,
+                        isStreaming = false,
                         maxSyncChars = 0,
                     )
                 mdBlocks.forEachIndexed { mdIndex, mdBlock ->
-                    val blockKeyPrefix = "${message.id}:text:$blockIndex:md:$mdIndex"
-                    when {
-                        mdBlock is MdBlock.ItemList -> {
-                            val maxNumber = mdBlock.start + mdBlock.items.size - 1
-                            mdBlock.items.forEachIndexed { itemIndex, listItem ->
-                                items.add(
-                                    ChatFeedItem.MarkdownListItem(
-                                        key = "$blockKeyPrefix:li:$itemIndex",
-                                        item = listItem,
-                                        ordered = mdBlock.ordered,
-                                        number = mdBlock.start + itemIndex,
-                                        maxNumber = maxNumber,
-                                        tight = mdBlock.tight,
-                                        isFirstInList = itemIndex == 0,
-                                    ),
-                                )
-                            }
-                        }
-
-                        mdBlock is MdBlock.Table && mdBlock.header.cells.isNotEmpty() -> {
-                            appendMarkdownTableItems(items, blockKeyPrefix, mdBlock)
-                        }
-
-                        mdBlock is MdBlock.CodeBlock -> {
-                            appendCodeBlockItems(items, blockKeyPrefix, mdBlock, mdIndex == 0)
-                        }
-
-                        else -> {
-                            items.add(
-                                ChatFeedItem.MarkdownBlock(
-                                    key = blockKeyPrefix,
-                                    block = mdBlock,
-                                    isFirstInSegment = mdIndex == 0,
-                                ),
-                            )
-                        }
-                    }
+                    appendMdBlockFeedItems(
+                        items = items,
+                        blockKeyPrefix = "${message.id}:text:$blockIndex:md:$mdIndex",
+                        mdBlock = mdBlock,
+                        isFirstInSegment = mdIndex == 0,
+                    )
                 }
             }
 
@@ -706,11 +1257,67 @@ private fun appendAssistantDisplayBlocks(
                 items.add(
                     ChatFeedItem.ToolRun(
                         key = "${message.id}:tool:${block.toolCalls.first().id}",
+                        tabId = message.tabId,
+                        messageId = message.id,
                         toolCalls = block.toolCalls,
-                        isLive = isStreaming && isLastBlock,
+                        isLive = false,
                     ),
                 )
             }
+        }
+    }
+}
+
+private fun buildMdBlockFeedItems(
+    blockKeyPrefix: String,
+    mdBlock: MdBlock,
+    isFirstInSegment: Boolean,
+): List<ChatFeedItem> {
+    val out = ArrayList<ChatFeedItem>(4)
+    appendMdBlockFeedItems(out, blockKeyPrefix, mdBlock, isFirstInSegment)
+    return out
+}
+
+private fun appendMdBlockFeedItems(
+    items: MutableList<ChatFeedItem>,
+    blockKeyPrefix: String,
+    mdBlock: MdBlock,
+    isFirstInSegment: Boolean,
+) {
+    when {
+        mdBlock is MdBlock.ItemList -> {
+            val maxNumber = mdBlock.start + mdBlock.items.size - 1
+            mdBlock.items.forEachIndexed { itemIndex, listItem ->
+                items.add(
+                    ChatFeedItem.MarkdownListItem(
+                        key = "$blockKeyPrefix:li:$itemIndex",
+                        item = listItem,
+                        ordered = mdBlock.ordered,
+                        number = mdBlock.start + itemIndex,
+                        maxNumber = maxNumber,
+                        tight = mdBlock.tight,
+                        isFirstInList = itemIndex == 0,
+                    ),
+                )
+            }
+        }
+
+        mdBlock is MdBlock.Table && mdBlock.header.cells.isNotEmpty() -> {
+            appendMarkdownTableItems(items, blockKeyPrefix, mdBlock)
+        }
+
+        mdBlock is MdBlock.CodeBlock -> {
+            appendCodeBlockItems(items, blockKeyPrefix, mdBlock, isFirstInSegment)
+        }
+
+        else -> {
+            items.add(
+                ChatFeedItem.MarkdownBlock(
+                    key = blockKeyPrefix,
+                    block = mdBlock,
+                    isFirstInSegment = isFirstInSegment,
+                ),
+            )
         }
     }
 }
@@ -804,6 +1411,8 @@ fun ChatWorkspace(
     modifier: Modifier = Modifier,
     actions: ChatWorkspaceActions = ChatWorkspaceActions(),
     artifacts: List<HtmlArtifact> = emptyList(),
+    historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
+    toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
     modelLabel: String? = null,
     hasCustomModel: Boolean = false,
     attachments: ComposerAttachments? = null,
@@ -869,9 +1478,8 @@ fun ChatWorkspace(
                 markdownCache = markdownCache,
             )
         }
-    val activeMessageIds = remember(messages) { messages.mapTo(HashSet(messages.size)) { it.id } }
     SideEffect {
-        markdownCache.flushPending(activeMessageIds)
+        markdownCache.flushPending(messages)
     }
     val isWorking = tab.status == "working"
     val showShellStdinControls = tab.agent == "shell" && isWorking && actions.onSendStdin != null
@@ -885,15 +1493,48 @@ fun ChatWorkspace(
     val forceInterruptAction =
         remember(actions) { actions.onForceInterrupt ?: { actions.onInterrupt() } }
 
+    val showHistoryBanner =
+        messages.isNotEmpty() && (!historyState.isSynced || historyState.historyError != null)
+    val showLoadEarlierHeader = historyState.isSynced && historyState.hasMoreBefore
+    val headerItemCount = (if (showHistoryBanner) 1 else 0) + (if (showLoadEarlierHeader) 1 else 0)
+    val effectiveIsLoading = isLoading || historyState.isLoading
+    val showHistoryUnavailable =
+        messages.isEmpty() &&
+            artifacts.isEmpty() &&
+            !effectiveIsLoading &&
+            (historyState.historyError != null || (!historyState.isSynced && tab.hasServerHistory))
+
     val autoScroll =
         rememberChatAutoScrollState(
             tabId = tab.id,
             listState = listState,
             messages = messages,
             artifacts = artifacts,
-            feedItemCount = feedItems.size,
+            feedItemCount = headerItemCount + feedItems.size,
             markdownCommitVersion = markdownCache.commitVersion,
         )
+
+    // Keep the viewport anchored to the previous top message when older pages are prepended.
+    var previousFirstMessageId by remember(tab.id) { mutableStateOf(messages.firstOrNull()?.id) }
+    LaunchedEffect(tab.id, messages.firstOrNull()?.id) {
+        val prevId = previousFirstMessageId
+        val curFirstId = messages.firstOrNull()?.id
+        if (prevId != null && curFirstId != null && curFirstId != prevId) {
+            val anchorIdx = feedItems.indexOfFirst { it.key.startsWith("$prevId:") }
+            if (anchorIdx > 0) {
+                val targetIndex = headerItemCount + anchorIdx
+                val offset = listState.firstVisibleItemScrollOffset
+                autoScroll.autoScrollPinned = false
+                autoScroll.isProgrammaticScroll = true
+                try {
+                    listState.scrollToItem(targetIndex, offset)
+                } finally {
+                    autoScroll.isProgrammaticScroll = false
+                }
+            }
+        }
+        previousFirstMessageId = curFirstId
+    }
 
     Column(
         modifier = modifier.fillMaxSize().imePadding(),
@@ -907,6 +1548,7 @@ fun ChatWorkspace(
                 LocalMarkdownIconPainters provides markdownIconPainters,
                 LocalChatIconPainters provides chatIconPainters,
                 LocalSharedHorizontalScrollStore provides horizontalScrollStore,
+                LocalToolCallDetailsFlow provides toolCallDetailsFlow,
             ) {
                 MarkdownSelectionContainer {
                     LazyColumn(
@@ -925,6 +1567,31 @@ fun ChatWorkspace(
                             ),
                         verticalArrangement = Arrangement.Top,
                     ) {
+                        if (showHistoryBanner) {
+                            item(
+                                key = "history_sync_error_banner",
+                                contentType = "history_banner",
+                            ) {
+                                DisableSelection {
+                                    HistorySyncErrorBanner(
+                                        isMissingEarlierHistory = !historyState.isSynced,
+                                        errorDetail = historyState.historyError,
+                                        onRetry = actions.onRetryHistory,
+                                    )
+                                }
+                            }
+                        }
+                        if (showLoadEarlierHeader) {
+                            item(key = "load_earlier_messages", contentType = "load_earlier") {
+                                DisableSelection {
+                                    LoadEarlierMessagesHeader(
+                                        isLoadingOlder = historyState.isLoadingOlder,
+                                        errorDetail = historyState.olderPageError,
+                                        onLoadOlder = actions.onLoadOlderMessages,
+                                    )
+                                }
+                            }
+                        }
                         itemsIndexed(
                             items = feedItems,
                             key = { _, item -> item.key },
@@ -972,9 +1639,14 @@ fun ChatWorkspace(
                 }
             }
 
-            if (isLoading && messages.isEmpty() && artifacts.isEmpty()) {
+            if (effectiveIsLoading && messages.isEmpty() && artifacts.isEmpty()) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center).testTag("chat_loading_indicator"),
+                )
+            } else if (showHistoryUnavailable) {
+                HistoryUnavailableState(
+                    errorDetail = historyState.historyError,
+                    onRetry = actions.onRetryHistory,
                 )
             } else if (messages.isEmpty() && artifacts.isEmpty()) {
                 EmptyChatState(
@@ -1079,7 +1751,7 @@ private fun ScrollToBottomFab(
     if (autoScroll.showScrollToBottom) {
         SmallFloatingActionButton(
             onClick = autoScroll::scrollToBottom,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
             contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = modifier.testTag("scroll_to_bottom_fab"),
         ) {
@@ -1276,8 +1948,11 @@ internal fun ChatFeedItemContent(
         is ChatFeedItem.ToolRun ->
             DisableSelection {
                 ToolCallRunCard(
+                    tabId = item.tabId,
+                    messageId = item.messageId,
                     toolCalls = item.toolCalls,
                     isLive = item.isLive,
+                    onLoadToolDetails = actions.onLoadToolDetails,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1585,11 +2260,13 @@ private fun formatUsage(usage: UsageStats?): String? {
         val outTok = usage.outputTokens ?: 0L
         parts.add("$inTok in · $outTok out")
     }
-    if (usage.costUsd != null && usage.costUsd > 0.0) {
-        parts.add(String.format(Locale.US, "$%.4f", usage.costUsd))
+    val costUsd = usage.costUsd
+    if (costUsd != null && costUsd > 0.0) {
+        parts.add(String.format(Locale.US, "$%.4f", costUsd))
     }
-    if (usage.durationMs != null && usage.durationMs > 0L) {
-        parts.add(formatDuration(usage.durationMs))
+    val durationMs = usage.durationMs
+    if (durationMs != null && durationMs > 0L) {
+        parts.add(formatDuration(durationMs))
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }

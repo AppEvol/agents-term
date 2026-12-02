@@ -189,6 +189,9 @@ class AgentsTermRepositoryReconnectTest {
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
+            after: String?,
+            before: String?,
+            limit: Int?,
         ): TabMessagesResponse =
             TabMessagesResponse(
                 tab = TabRecord(id = tabId, title = "Tab", agent = "agy", cwd = "/home/test"),
@@ -991,6 +994,9 @@ class AgentsTermRepositoryReconnectTest {
                 override suspend fun getTabMessages(
                     config: ConnectionConfig,
                     tabId: String,
+                    after: String?,
+                    before: String?,
+                    limit: Int?,
                 ): TabMessagesResponse {
                     fetchCounts[tabId] = (fetchCounts[tabId] ?: 0) + 1
                     val deferred = CompletableDeferred<TabMessagesResponse>()
@@ -1050,16 +1056,13 @@ class AgentsTermRepositoryReconnectTest {
         runCurrent()
         assertFalse("tab_pop" in repo.state.value.loadingTabIds)
 
-        // First switch to unloaded empty tab runs a silent background sync without loadingTabIds.
+        // Switching to a known-empty tab (messageCount=0, isLikelyEmpty) requires zero HTTP fetches
+        // and never enters loadingTabIds.
         repo.selectTab("tab_empty")
         assertFalse("tab_empty" in repo.state.value.loadingTabIds)
         runCurrent()
-        assertEquals(1, fetchCounts["tab_empty"])
+        assertEquals(0, fetchCounts["tab_empty"] ?: 0)
         assertFalse("tab_empty" in repo.state.value.loadingTabIds)
-        pendingByTab["tab_empty"]!!
-            .removeFirst()
-            .complete(TabMessagesResponse(emptyTab, emptyList()))
-        runCurrent()
 
         // Subsequent switches between synced tabs do not re-fetch or enter loadingTabIds.
         repo.selectTab("tab_pop")
@@ -1067,7 +1070,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.selectTab("tab_empty")
         runCurrent()
         assertEquals(1, fetchCounts["tab_pop"])
-        assertEquals(1, fetchCounts["tab_empty"])
+        assertEquals(0, fetchCounts["tab_empty"] ?: 0)
         assertTrue(repo.state.value.loadingTabIds.isEmpty())
     }
 
@@ -1094,6 +1097,9 @@ class AgentsTermRepositoryReconnectTest {
                 override suspend fun getTabMessages(
                     config: ConnectionConfig,
                     tabId: String,
+                    after: String?,
+                    before: String?,
+                    limit: Int?,
                 ): TabMessagesResponse {
                     fetchCount++
                     return pendingFetch.await()
@@ -1119,17 +1125,14 @@ class AgentsTermRepositoryReconnectTest {
         )
         runCurrent()
         assertTrue(repo.state.value.loadingTabIds.isEmpty())
-
-        pendingFetch.complete(TabMessagesResponse(createdTab, emptyList()))
-        runCurrent()
-        assertEquals(1, fetchCount)
+        assertEquals(0, fetchCount)
 
         // Switching back after createTab must not re-fetch or show a loading indicator.
         val res = repo.createTab(CreateTabRequest(agent = "claude", cwd = "/home/test"))
         assertTrue(res.isSuccess)
         repo.selectTab("tab_new")
         runCurrent()
-        assertEquals(1, fetchCount)
+        assertEquals(0, fetchCount)
         assertTrue(repo.state.value.loadingTabIds.isEmpty())
     }
 
@@ -1145,6 +1148,9 @@ class AgentsTermRepositoryReconnectTest {
                 override suspend fun getTabMessages(
                     config: ConnectionConfig,
                     tabId: String,
+                    after: String?,
+                    before: String?,
+                    limit: Int?,
                 ): TabMessagesResponse {
                     fetchCounts[tabId] = (fetchCounts[tabId] ?: 0) + 1
                     val deferred = CompletableDeferred<TabMessagesResponse>()

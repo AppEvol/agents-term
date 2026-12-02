@@ -1,0 +1,490 @@
+package com.appevol.agentsterm.data
+
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
+
+const val MAX_OPEN_TABS = 10
+const val MAX_CLOSED_TABS = 50
+const val CLOSED_TAB_RETENTION_MS = 24L * 60L * 60L * 1000L
+
+data class TabHistoryUiState(
+    val isLoading: Boolean = false,
+    val isSynced: Boolean = true,
+    val hasMoreBefore: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val historyError: String? = null,
+    val olderPageError: String? = null,
+)
+
+data class WorkspaceState(
+    val config: ConnectionConfig = ConnectionConfig(),
+    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val connectionError: String? = null,
+    val serverInfo: ServerInfo? = null,
+    val tabs: List<TabRecord> = emptyList(),
+    val closedTabs: List<TabRecord> = emptyList(),
+    val selectedTabId: String? = null,
+    val lastCwd: String? = null,
+    val messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
+    val artifactsByTab: Map<String, List<HtmlArtifact>> = emptyMap(),
+    val loadingTabIds: Set<String> = emptySet(),
+    val syncedTabIds: Set<String> = emptySet(),
+    val loadingOlderTabIds: Set<String> = emptySet(),
+    val hasMoreBeforeByTab: Map<String, Boolean> = emptyMap(),
+    val historyErrorByTab: Map<String, String> = emptyMap(),
+    val olderPageErrorByTab: Map<String, String> = emptyMap(),
+    val reopenedTabIds: Set<String> = emptySet(),
+    val bannerMessage: String? = null,
+    val daemonUpdateStatus: DaemonUpdateStatus? = null,
+    val throughput: List<ModelThroughput> = emptyList(),
+) {
+    val canCreateTab: Boolean
+        get() = tabs.size < MAX_OPEN_TABS
+
+    val activeTab: TabRecord?
+        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
+
+    val activeMessages: List<ChatMessage>
+        get() = activeTab?.let { messagesByTab[it.id] }.orEmpty()
+
+    val activeArtifacts: List<HtmlArtifact>
+        get() = activeTab?.let { artifactsByTab[it.id] }.orEmpty()
+
+    val activeTabHistoryState: TabHistoryUiState
+        get() = activeTab?.let(::historyStateFor) ?: TabHistoryUiState()
+
+    fun historyStateFor(tab: TabRecord): TabHistoryUiState =
+        TabHistoryUiState(
+            isLoading = tab.id in loadingTabIds,
+            isSynced = tab.id in syncedTabIds,
+            hasMoreBefore = hasMoreBeforeByTab[tab.id] == true,
+            isLoadingOlder = tab.id in loadingOlderTabIds,
+            historyError = historyErrorByTab[tab.id],
+            olderPageError = olderPageErrorByTab[tab.id],
+        )
+
+    /**
+     * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
+     * The tab on screen never counts, since its result is already in front of the user. Each tab
+     * counted here carries an unread dot in the drawer.
+     */
+    val attentionCount: Int
+        get() = tabs.count { isTabUnread(it) }
+
+    fun isTabUnread(tab: TabRecord): Boolean = tab.unread && tab.id != activeTab?.id
+
+    /** Every tab is in exactly one of the three [TabActivity] states. */
+    fun activityOf(tab: TabRecord): TabActivity =
+        when {
+            tab.status == "working" -> TabActivity.WORKING
+            isTabFinished(tab) -> TabActivity.FINISHED
+            else -> TabActivity.WAITING
+        }
+
+    fun isTabFinished(tab: TabRecord): Boolean =
+        isTabTaskFinished(
+            tab = tab,
+            messages = messagesByTab[tab.id].orEmpty(),
+            manuallyReopened = tab.id in reopenedTabIds,
+        )
+
+    val finishedTabIds: Set<String>
+        get() = tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
+
+    fun toChromeState(finishedTabIdsOverride: Set<String>? = null): WorkspaceChromeState =
+        appTrace(AppTrace.WORKSPACE_TO_CHROME_STATE) {
+            WorkspaceChromeState(
+                config = config,
+                connectionState = connectionState,
+                connectionError = connectionError,
+                serverInfo = serverInfo,
+                tabs = tabs,
+                closedTabs = closedTabs,
+                selectedTabId = selectedTabId,
+                lastCwd = lastCwd,
+                loadingTabIds = loadingTabIds,
+                bannerMessage = bannerMessage,
+                daemonUpdateStatus = daemonUpdateStatus,
+                finishedTabIds = finishedTabIdsOverride ?: finishedTabIds,
+                throughput = throughput,
+            )
+        }
+}
+
+/**
+ * Workspace UI chrome snapshot derived from [WorkspaceState] without `messagesByTab`, so streaming
+ * message deltas do not recompose the top bar, quick tab strip, drawer, or settings.
+ */
+data class WorkspaceChromeState(
+    val config: ConnectionConfig = ConnectionConfig(),
+    val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val connectionError: String? = null,
+    val serverInfo: ServerInfo? = null,
+    val tabs: List<TabRecord> = emptyList(),
+    val closedTabs: List<TabRecord> = emptyList(),
+    val selectedTabId: String? = null,
+    val lastCwd: String? = null,
+    val loadingTabIds: Set<String> = emptySet(),
+    val bannerMessage: String? = null,
+    val daemonUpdateStatus: DaemonUpdateStatus? = null,
+    val finishedTabIds: Set<String> = emptySet(),
+    val throughput: List<ModelThroughput> = emptyList(),
+) {
+    val canCreateTab: Boolean
+        get() = tabs.size < MAX_OPEN_TABS
+
+    val activeTab: TabRecord?
+        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
+
+    /**
+     * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
+     * The tab on screen never counts, since its result is already in front of the user. Each tab
+     * counted here carries an unread dot in the drawer.
+     */
+    val attentionCount: Int
+        get() = tabs.count { isTabUnread(it) }
+
+    fun isTabUnread(tab: TabRecord): Boolean = tab.unread && tab.id != activeTab?.id
+
+    /** Every tab is in exactly one of the three [TabActivity] states. */
+    fun activityOf(tab: TabRecord): TabActivity =
+        when {
+            tab.status == "working" -> TabActivity.WORKING
+            isTabFinished(tab) -> TabActivity.FINISHED
+            else -> TabActivity.WAITING
+        }
+
+    fun isTabFinished(tab: TabRecord): Boolean = tab.id in finishedTabIds
+}
+
+/**
+ * Incrementally updates `finishedTabIds` from [prev] to [next], reusing each unchanged tab's
+ * membership in [prevFinished] without re-scanning [WORK_DONE_TOKEN] across untouched tabs.
+ */
+fun computeFinishedTabIdsIncremental(
+    prev: WorkspaceState,
+    next: WorkspaceState,
+    prevFinished: Set<String>,
+): Set<String> {
+    if (next.tabs.isEmpty()) return emptySet()
+    var prevTabById: Map<String, TabRecord>? = null
+    val result = LinkedHashSet<String>(next.tabs.size)
+    for (i in next.tabs.indices) {
+        val tab = next.tabs[i]
+        val prevTab =
+            prev.tabs.getOrNull(i)?.takeIf { it.id == tab.id }
+                ?: (prevTabById ?: prev.tabs.associateBy { it.id }.also { prevTabById = it })[
+                    tab.id,
+                ]
+        val isFinished =
+            if (
+                prevTab === tab &&
+                    (tab.id in next.reopenedTabIds) == (tab.id in prev.reopenedTabIds) &&
+                    next.messagesByTab[tab.id] === prev.messagesByTab[tab.id]
+            ) {
+                tab.id in prevFinished
+            } else {
+                next.isTabFinished(tab)
+            }
+        if (isFinished) {
+            result.add(tab.id)
+        }
+    }
+    return if (result == prevFinished) prevFinished else result
+}
+
+/** Pure event reducer for WebSocket server events — unit-testable without Android runtime. */
+fun reduceWorkspaceEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+    preferredTabId: String? = null,
+): WorkspaceState =
+    appTrace(AppTrace.WS_REDUCE_EVENT) {
+        when (event.type) {
+            "snapshot" -> reduceSnapshotEvent(state, event, preferredTabId)
+            "model_throughput" -> state.copy(throughput = event.throughput.orEmpty())
+            "tab_created" -> reduceTabCreatedEvent(state, event)
+            "tab_updated" -> reduceTabUpdatedEvent(state, event)
+            "tab_deleted" ->
+                event.tabId?.let { id ->
+                    applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
+                } ?: state
+            "message_created" -> reduceMessageCreatedEvent(state, event)
+            "message_delta" -> reduceMessageDeltaEvent(state, event)
+            "tool_update" -> reduceToolUpdateEvent(state, event)
+            "message_updated" -> reduceMessageUpdatedEvent(state, event)
+            "daemon_update_status" -> {
+                val update = event.update ?: return state
+                state.copy(daemonUpdateStatus = if (update.state == "idle") null else update)
+            }
+            "artifact_created",
+            "artifact_updated" -> reduceArtifactEvent(state, event)
+            else -> state
+        }
+    }
+
+private fun reduceSnapshotEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+    preferredTabId: String?,
+): WorkspaceState {
+    val incomingTabs = event.tabs.orEmpty()
+    val validCurrent = state.selectedTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+    val validPreferred = preferredTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+    val validServerActive = event.activeTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+    val nextSelected =
+        validCurrent ?: validPreferred ?: validServerActive ?: incomingTabs.firstOrNull()?.id
+    val nextServer = event.server ?: state.serverInfo
+    val nextUpdateStatus =
+        when {
+            nextServer == null -> null
+            state.daemonUpdateStatus?.isRestarting == true -> null
+            else -> state.daemonUpdateStatus
+        }
+    return state.copy(
+        connectionState = ConnectionState.CONNECTED,
+        connectionError = null,
+        serverInfo = nextServer,
+        throughput = event.throughput.orEmpty(),
+        tabs = incomingTabs,
+        closedTabs = event.closedTabs.orEmpty(),
+        selectedTabId = nextSelected,
+        daemonUpdateStatus = nextUpdateStatus,
+    )
+}
+
+private fun reduceTabCreatedEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tab = event.tab ?: return state
+    val updated =
+        if (state.tabs.any { it.id == tab.id }) {
+            state.tabs.map { if (it.id == tab.id) tab else it }
+        } else {
+            state.tabs + tab
+        }
+    val nextClosed = state.closedTabs.filterNot { it.id == tab.id }
+    return state.copy(
+        tabs = updated,
+        closedTabs = nextClosed,
+        selectedTabId = state.selectedTabId ?: tab.id,
+    )
+}
+
+private fun reduceTabUpdatedEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tab = event.tab ?: return state
+    val updated =
+        if (state.tabs.any { it.id == tab.id }) {
+            state.tabs.map { if (it.id == tab.id) tab else it }
+        } else {
+            state.tabs + tab
+        }
+    val nextReopened =
+        if (tab.status == "working" || tab.status == "done") {
+            state.reopenedTabIds - tab.id
+        } else {
+            state.reopenedTabIds
+        }
+    return state.copy(tabs = updated, reopenedTabIds = nextReopened)
+}
+
+private fun reduceMessageCreatedEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tabId = event.tabId ?: return state
+    val msg = event.message ?: return state
+    val existing = state.messagesByTab[tabId].orEmpty()
+    val updated =
+        if (existing.any { it.id == msg.id }) {
+            existing.map { if (it.id == msg.id) msg else it }
+        } else {
+            existing + msg
+        }
+    return state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+}
+
+private fun reduceMessageDeltaEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tabId = event.tabId ?: return state
+    val msgId = event.messageId ?: return state
+    val existing = state.messagesByTab[tabId] ?: return state
+    for (idx in existing.lastIndex downTo 0) {
+        val msg = existing[idx]
+        if (msg.id == msgId) {
+            val updatedMsg = applyDeltaToMessage(msg, event.textDelta, event.thinkingDelta)
+            if (updatedMsg === msg) return state
+            val updatedList = ArrayList(existing).apply { set(idx, updatedMsg) }
+            return state.copy(messagesByTab = state.messagesByTab + (tabId to updatedList))
+        }
+    }
+    return state
+}
+
+private fun reduceToolUpdateEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tabId = event.tabId ?: return state
+    val msgId = event.messageId ?: return state
+    val tc = event.toolCall ?: return state
+    val existing = state.messagesByTab[tabId] ?: return state
+    for (idx in existing.lastIndex downTo 0) {
+        val msg = existing[idx]
+        if (msg.id == msgId) {
+            val tools =
+                if (msg.toolCalls.any { it.id == tc.id }) {
+                    msg.toolCalls.map { if (it.id == tc.id) tc else it }
+                } else {
+                    msg.toolCalls + tc
+                }
+            val updatedMsg =
+                msg.copy(
+                    toolCalls = tools,
+                    segments = appendToolToSegments(msg.segments, tc.id),
+                )
+            val updatedList = ArrayList(existing).apply { set(idx, updatedMsg) }
+            return state.copy(messagesByTab = state.messagesByTab + (tabId to updatedList))
+        }
+    }
+    return state
+}
+
+private fun reduceMessageUpdatedEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tabId = event.tabId ?: return state
+    val msg = event.message ?: return state
+    val existing = state.messagesByTab[tabId].orEmpty()
+    val updated =
+        if (existing.any { it.id == msg.id }) {
+            existing.map { cur ->
+                if (cur.id == msg.id) {
+                    val reconciled = reconcileUpdatedMessageSegments(cur, msg)
+                    if (reconciled.artifacts.isEmpty() && cur.artifacts.isNotEmpty()) {
+                        reconciled.copy(artifacts = cur.artifacts)
+                    } else {
+                        reconciled
+                    }
+                } else {
+                    cur
+                }
+            }
+        } else {
+            existing + msg
+        }
+    val nextArtifacts =
+        if (msg.artifacts.isNotEmpty()) {
+            val normalized =
+                msg.artifacts.map { art ->
+                    if (art.tabId.isBlank()) art.copy(tabId = tabId) else art
+                }
+            state.artifactsByTab +
+                (tabId to mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), normalized))
+        } else {
+            state.artifactsByTab
+        }
+    return state.copy(
+        messagesByTab = state.messagesByTab + (tabId to updated),
+        artifactsByTab = nextArtifacts,
+    )
+}
+
+private fun reduceArtifactEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val artifact = event.artifact ?: return state
+    val tabId =
+        event.tabId?.takeIf { it.isNotBlank() }
+            ?: artifact.tabId.takeIf { it.isNotBlank() }
+            ?: return state
+    return upsertArtifactInWorkspace(state, tabId, artifact)
+}
+
+fun mergeArtifactLists(
+    existing: List<HtmlArtifact>,
+    incoming: List<HtmlArtifact>,
+): List<HtmlArtifact> {
+    if (incoming.isEmpty()) return existing
+    val byId = LinkedHashMap<String, HtmlArtifact>(existing.size + incoming.size)
+    for (item in existing) byId[item.id] = item
+    for (item in incoming) byId[item.id] = item
+    return byId.values.sortedBy { it.createdAt }
+}
+
+fun upsertArtifactInWorkspace(
+    state: WorkspaceState,
+    tabId: String,
+    rawArtifact: HtmlArtifact,
+): WorkspaceState {
+    val artifact = if (rawArtifact.tabId.isBlank()) rawArtifact.copy(tabId = tabId) else rawArtifact
+    val nextTabArtifacts =
+        mergeArtifactLists(state.artifactsByTab[tabId].orEmpty(), listOf(artifact))
+    val msgId = artifact.messageId?.takeIf { it.isNotBlank() }
+    // The owning message gains the artifact. Any other message already showing it (a later reply
+    // that updated it) gets the new metadata too.
+    val nextMessagesByTab =
+        state.messagesByTab[tabId]
+            ?.takeIf { msgs ->
+                msgs.any { it.id == msgId || it.artifacts.any { shown -> shown.id == artifact.id } }
+            }
+            ?.let { msgs ->
+                val updatedMessages = msgs.map { msg ->
+                    if (msg.id == msgId || msg.artifacts.any { it.id == artifact.id }) {
+                        msg.copy(artifacts = mergeArtifactLists(msg.artifacts, listOf(artifact)))
+                    } else {
+                        msg
+                    }
+                }
+                state.messagesByTab + (tabId to updatedMessages)
+            } ?: state.messagesByTab
+    return state.copy(
+        messagesByTab = nextMessagesByTab,
+        artifactsByTab = state.artifactsByTab + (tabId to nextTabArtifacts),
+    )
+}
+
+fun applyDeletedTab(
+    state: WorkspaceState,
+    tabId: String,
+    archived: TabRecord?,
+    prunedTabIds: List<String>,
+): WorkspaceState {
+    val remaining = state.tabs.filterNot { it.id == tabId }
+    val nextSelected =
+        if (state.selectedTabId == tabId) remaining.lastOrNull()?.id else state.selectedTabId
+    // The daemon may already have expired older tabs during a periodic prune.
+    val expiresBefore = archived?.closedAt?.minus(CLOSED_TAB_RETENTION_MS)
+    val retained =
+        state.closedTabs.filterNot {
+            it.id in prunedTabIds || (expiresBefore != null && (it.closedAt ?: 0L) <= expiresBefore)
+        }
+    val nextClosed =
+        if (archived == null || archived in retained) retained
+        else
+            (listOf(archived) + retained.filterNot { it.id == tabId })
+                .sortedByDescending { it.closedAt }
+                .take(MAX_CLOSED_TABS)
+    return state.copy(
+        tabs = remaining,
+        closedTabs = nextClosed,
+        selectedTabId = nextSelected,
+        messagesByTab = state.messagesByTab - tabId,
+        artifactsByTab = state.artifactsByTab - tabId,
+        loadingTabIds = state.loadingTabIds - tabId,
+        syncedTabIds = state.syncedTabIds - tabId,
+        loadingOlderTabIds = state.loadingOlderTabIds - tabId,
+        hasMoreBeforeByTab = state.hasMoreBeforeByTab - tabId,
+        historyErrorByTab = state.historyErrorByTab - tabId,
+        olderPageErrorByTab = state.olderPageErrorByTab - tabId,
+        reopenedTabIds = state.reopenedTabIds - tabId,
+    )
+}

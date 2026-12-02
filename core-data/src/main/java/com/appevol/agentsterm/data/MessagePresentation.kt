@@ -183,26 +183,63 @@ fun formatToolRunSummary(toolCalls: List<ToolCallItem>): String {
  * Removes a task summary tag that opens assistant text. The daemon strips it while streaming, but
  * messages saved by daemons that only did so on a tab's first turn still carry it.
  */
-fun stripLeadingTaskSummaryTag(text: String): String =
-    LEADING_TASK_SUMMARY_TAG_RE.replaceFirst(text, "")
+fun stripLeadingTaskSummaryTag(text: String): String {
+    var idx = 0
+    val len = text.length
+    while (idx < len && text[idx].isWhitespace()) {
+        idx++
+    }
+    if (idx >= len || text[idx] != '<') return text
+    return LEADING_TASK_SUMMARY_TAG_RE.replaceFirst(text, "")
+}
 
 private fun cleanAssistantText(text: String): String =
     stripLeadingTaskSummaryTag(stripWorkDoneToken(text))
 
-fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock> {
+private fun buildLegacyAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock> {
+    val blocks = mutableListOf<AssistantDisplayBlock>()
+    if (message.toolCalls.isNotEmpty()) {
+        blocks.add(AssistantDisplayBlock.ToolRunBlock(message.toolCalls))
+    }
     val cleanMessageText = cleanAssistantText(message.text)
+    if (cleanMessageText.isNotBlank()) {
+        blocks.add(AssistantDisplayBlock.TextBlock(cleanMessageText))
+    }
+    return blocks
+}
+
+private fun appendDisplayTextBlock(blocks: MutableList<AssistantDisplayBlock>, raw: String) {
+    val prev = blocks.lastOrNull() as? AssistantDisplayBlock.TextBlock
+    if (prev != null) {
+        val sep =
+            when {
+                prev.text.endsWith("\n\n") -> ""
+                prev.text.endsWith("\n") -> "\n"
+                else -> "\n\n"
+            }
+        blocks[blocks.lastIndex] = AssistantDisplayBlock.TextBlock(prev.text + sep + raw)
+    } else {
+        blocks.add(AssistantDisplayBlock.TextBlock(raw))
+    }
+}
+
+fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock> {
     if (message.segments.isEmpty()) {
-        val blocks = mutableListOf<AssistantDisplayBlock>()
-        if (message.toolCalls.isNotEmpty()) {
-            blocks.add(AssistantDisplayBlock.ToolRunBlock(message.toolCalls))
+        return buildLegacyAssistantDisplayBlocks(message)
+    }
+    if (
+        message.toolCalls.isEmpty() &&
+            message.segments.size == 1 &&
+            message.segments[0].type == "text"
+    ) {
+        val singleText = cleanAssistantText(message.segments[0].text.orEmpty())
+        if (singleText.isNotBlank()) {
+            return listOf(AssistantDisplayBlock.TextBlock(singleText))
         }
-        if (cleanMessageText.isNotBlank()) {
-            blocks.add(AssistantDisplayBlock.TextBlock(cleanMessageText))
-        }
-        return blocks
     }
 
-    val toolById = message.toolCalls.associateBy { it.id }
+    val toolById =
+        if (message.toolCalls.isEmpty()) emptyMap() else message.toolCalls.associateBy { it.id }
     val seenToolIds = LinkedHashSet<String>()
     val blocks = mutableListOf<AssistantDisplayBlock>()
     val pendingTools = mutableListOf<ToolCallItem>()
@@ -211,21 +248,6 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
         if (pendingTools.isNotEmpty()) {
             blocks.add(AssistantDisplayBlock.ToolRunBlock(pendingTools.toList()))
             pendingTools.clear()
-        }
-    }
-
-    fun addText(raw: String) {
-        val prev = blocks.lastOrNull() as? AssistantDisplayBlock.TextBlock
-        if (prev != null) {
-            val sep =
-                when {
-                    prev.text.endsWith("\n\n") -> ""
-                    prev.text.endsWith("\n") -> "\n"
-                    else -> "\n\n"
-                }
-            blocks[blocks.lastIndex] = AssistantDisplayBlock.TextBlock(prev.text + sep + raw)
-        } else {
-            blocks.add(AssistantDisplayBlock.TextBlock(raw))
         }
     }
 
@@ -242,7 +264,7 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
                 val text = cleanAssistantText(seg.text.orEmpty())
                 if (text.isNotBlank()) {
                     flushTools()
-                    addText(text)
+                    appendDisplayTextBlock(blocks, text)
                 }
             }
         }
@@ -255,25 +277,163 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
     }
     flushTools()
 
-    if (blocks.none { it is AssistantDisplayBlock.TextBlock } && cleanMessageText.isNotBlank()) {
-        addText(cleanMessageText)
+    if (blocks.none { it is AssistantDisplayBlock.TextBlock }) {
+        val cleanMessageText = cleanAssistantText(message.text)
+        if (cleanMessageText.isNotBlank()) {
+            appendDisplayTextBlock(blocks, cleanMessageText)
+        }
     }
     return blocks
+}
+
+/**
+ * Applies streaming text and/or thinking deltas to [msg] while minimizing allocations:
+ * - Builds [ChatMessage.text] directly from `msg.text` + [textDelta] into a single pre-sized
+ *   [StringBuilder].
+ * - Reuses the exact `nextText` [String] reference inside a single `"text"` segment for pure-text
+ *   messages so streaming does not allocate a duplicate full-response string copy.
+ * - Replaces only the tail element via a single [ArrayList] copy for multi-segment messages.
+ */
+fun applyDeltaToMessage(
+    msg: ChatMessage,
+    textDelta: CharSequence?,
+    thinkingDelta: CharSequence?,
+): ChatMessage {
+    val hasTextDelta = textDelta != null && textDelta.isNotEmpty()
+    val hasThinkingDelta = thinkingDelta != null
+    if (!hasTextDelta && !hasThinkingDelta) return msg
+
+    val nextText =
+        if (hasTextDelta) {
+            if (msg.text.isEmpty()) {
+                textDelta.toString()
+            } else {
+                StringBuilder(msg.text.length + textDelta.length)
+                    .append(msg.text)
+                    .append(textDelta)
+                    .toString()
+            }
+        } else {
+            msg.text
+        }
+
+    val nextThinking =
+        when {
+            !hasThinkingDelta -> msg.thinking
+            msg.thinking.isNullOrEmpty() -> thinkingDelta.toString()
+            thinkingDelta.isEmpty() -> msg.thinking
+            else ->
+                StringBuilder(msg.thinking.length + thinkingDelta.length)
+                    .append(msg.thinking)
+                    .append(thinkingDelta)
+                    .toString()
+        }
+
+    val nextSegments =
+        if (hasTextDelta) {
+            appendTextDeltaToSegmentsInternal(
+                segments = msg.segments,
+                textDelta = textDelta,
+                previousMessageText = msg.text,
+                nextMessageText = nextText,
+            )
+        } else {
+            msg.segments
+        }
+
+    return msg.copy(
+        text = nextText,
+        thinking = nextThinking,
+        segments = nextSegments,
+    )
+}
+
+private fun matchesFullMessageText(prevSegText: String?, previousMessageText: String?): Boolean {
+    if (previousMessageText == null) return false
+    if (prevSegText === previousMessageText) return true
+    if (prevSegText == null) return previousMessageText.isEmpty()
+    return prevSegText == previousMessageText
+}
+
+private fun appendToLastTextSegment(
+    segments: List<MessageSegment>,
+    last: MessageSegment,
+    textDelta: CharSequence,
+    previousMessageText: String?,
+    nextMessageText: String?,
+): List<MessageSegment> {
+    if (
+        segments.size == 1 &&
+            nextMessageText != null &&
+            matchesFullMessageText(last.text, previousMessageText)
+    ) {
+        return listOf(MessageSegment(type = "text", text = nextMessageText))
+    }
+    val prevSegText = last.text
+    val combined =
+        if (prevSegText.isNullOrEmpty()) {
+            textDelta.toString()
+        } else {
+            StringBuilder(prevSegText.length + textDelta.length)
+                .append(prevSegText)
+                .append(textDelta)
+                .toString()
+        }
+    if (segments.size == 1) {
+        return listOf(last.copy(text = combined))
+    }
+    val copy = ArrayList<MessageSegment>(segments)
+    copy[copy.lastIndex] = last.copy(text = combined)
+    return copy
+}
+
+private fun appendTextSegmentAfterNonText(
+    segments: List<MessageSegment>,
+    textDelta: CharSequence,
+): List<MessageSegment> {
+    var start = 0
+    val len = textDelta.length
+    while (start < len && (textDelta[start] == '\r' || textDelta[start] == '\n')) {
+        start++
+    }
+    if (start >= len) return segments
+    val chunk =
+        if (start == 0) textDelta.toString() else textDelta.subSequence(start, len).toString()
+    val copy = ArrayList<MessageSegment>(segments.size + 1)
+    copy.addAll(segments)
+    copy.add(MessageSegment(type = "text", text = chunk))
+    return copy
+}
+
+private fun appendTextDeltaToSegmentsInternal(
+    segments: List<MessageSegment>,
+    textDelta: CharSequence,
+    previousMessageText: String?,
+    nextMessageText: String?,
+): List<MessageSegment> {
+    if (textDelta.isEmpty()) return segments
+    if (segments.isEmpty()) {
+        val text = nextMessageText ?: textDelta.toString()
+        return listOf(MessageSegment(type = "text", text = text))
+    }
+    val last = segments[segments.lastIndex]
+    return if (last.type == "text") {
+        appendToLastTextSegment(segments, last, textDelta, previousMessageText, nextMessageText)
+    } else {
+        appendTextSegmentAfterNonText(segments, textDelta)
+    }
 }
 
 fun appendTextDeltaToSegments(
     segments: List<MessageSegment>,
     textDelta: String,
-): List<MessageSegment> {
-    if (textDelta.isEmpty()) return segments
-    val last = segments.lastOrNull()
-    if (last != null && last.type == "text") {
-        return segments.dropLast(1) + last.copy(text = last.text.orEmpty() + textDelta)
-    }
-    val chunk = if (segments.isNotEmpty()) textDelta.trimStart('\r', '\n') else textDelta
-    if (chunk.isEmpty()) return segments
-    return segments + MessageSegment(type = "text", text = chunk)
-}
+): List<MessageSegment> =
+    appendTextDeltaToSegmentsInternal(
+        segments = segments,
+        textDelta = textDelta,
+        previousMessageText = null,
+        nextMessageText = null,
+    )
 
 fun appendToolToSegments(segments: List<MessageSegment>, toolCallId: String): List<MessageSegment> {
     if (segments.any { it.type == "tool" && it.toolCallId == toolCallId }) return segments

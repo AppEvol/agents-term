@@ -233,4 +233,34 @@ class AgentsTermApiClientTest {
         }
         Unit
     }
+
+    @Test
+    fun getTabMessagesQueryParamsAndToolCallDetailsUrlEncodeCleanly() = runBlocking {
+        val api = AgentsTermApiClient()
+        val msgResp =
+            """{"tab":{"id":"t1","title":"T","agent":"claude","cwd":"/","messageCount":25,"lastMessageId":"m25"},"messages":[],"hasMore":true,"totalCount":25,"incremental":true}"""
+        server.enqueue(MockResponse().setBody(msgResp))
+        server.enqueue(MockResponse().setBody(msgResp))
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"toolCall":{"id":"tc/1","name":"Bash","inputSummary":"ls","inputJson":"{\"command\":\"ls\"}","output":"ok","status":"done","hasDetails":true}}""",
+                ),
+        )
+
+        val delta = api.getTabMessages(config, "t1", after = "m20", limit = 20)
+        assertTrue(delta.incremental)
+        assertEquals(25, delta.totalCount)
+        assertEquals("/api/tabs/t1/messages?after=m20&limit=20", server.takeRequest().path)
+
+        val older = api.getTabMessages(config, "t1", before = "m6", limit = 20)
+        assertTrue(older.hasMore)
+        assertEquals("/api/tabs/t1/messages?before=m6&limit=20", server.takeRequest().path)
+
+        val tc = api.getToolCallDetails(config, "t1", "m/25", "tc/1")
+        assertEquals("ok", tc.output)
+        assertEquals("""{"command":"ls"}""", tc.inputJson)
+        assertTrue(tc.hasDetails)
+        assertEquals("/api/tabs/t1/messages/m%2F25/tools/tc%2F1", server.takeRequest().path)
+    }
 }

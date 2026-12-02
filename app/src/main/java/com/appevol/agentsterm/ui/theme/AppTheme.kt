@@ -120,6 +120,22 @@ data class PanelInks(
 @Immutable data class GearworkTexture(val sky: Color, val metal: Color, val stain: Color)
 
 /**
+ * One soft light of a [GlowTexture]: [color] at [alpha] in its middle, fading to nothing at
+ * [radius]. [x], [y] and [radius] are in screen widths, with [y] measured from the top.
+ */
+@Immutable
+data class GlowOrb(
+    val color: Color,
+    val alpha: Float,
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+)
+
+/** A night sky: soft lights that show through a theme's see-through panels. See Glass.kt. */
+@Immutable data class GlowTexture(val orbs: List<GlowOrb>)
+
+/**
  * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
  * [warm] at the bottom, over faint [stain]s.
  */
@@ -172,6 +188,13 @@ data class ChromeStyle(
     val gearwork: GearworkTexture? = null,
     /** Set by themes with hand-drawn panels ([ControlStyle.COMIC], [ControlStyle.STEAMPUNK]). */
     val inks: PanelInks? = null,
+    /**
+     * When set, screens are lit by these lights, and bars leave them showing. The theme's container
+     * colors may then be see-through. See Glass.kt.
+     */
+    val glow: GlowTexture? = null,
+    /** When set, the buttons a screen expects you to press are filled with this. */
+    val primaryActionBrush: Brush? = null,
 )
 
 /** The fonts a theme sets its text in. Chat Markdown follows this too. */
