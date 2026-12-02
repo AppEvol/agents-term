@@ -130,8 +130,10 @@ import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
+import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.newTabButtonLabel
 import com.appevol.agentsterm.ui.rememberThroughputLabels
 import com.appevol.agentsterm.ui.sidebarColor
@@ -387,6 +389,7 @@ internal fun WorkspaceScaffold(
                 syncThresholdChars = syncParseThreshold,
             )
         }
+    val markdownLinkHandler = rememberMarkdownLinkHandler()
     DisposableEffect(markdownCacheStore) {
         onDispose { markdownCacheStore.cancelAll() }
     }
@@ -978,7 +981,10 @@ internal fun WorkspaceScaffold(
                 )
             }
         } else {
-            CompositionLocalProvider(LocalChatMarkdownCacheStore provides markdownCacheStore) {
+            CompositionLocalProvider(
+                LocalChatMarkdownCacheStore provides markdownCacheStore,
+                LocalMarkdownLinkHandler provides markdownLinkHandler,
+            ) {
                 ActiveTabChatContent(
                     bindings =
                         ActiveTabChatBindings(

@@ -11,8 +11,10 @@ import com.appevol.agentsterm.trace.appTrace
  * Also fast-paths open top-level fenced code blocks in O(delta) time without re-parsing Markdown
  * until a candidate closing fence line arrives.
  *
- * When [isStreaming] transitions to `false` (or for non-streaming renders), runs a single
- * authoritative [MarkdownParser.parse] pass unless the exact same text was already parsed in full.
+ * When [isStreaming] transitions to `false`, reuses the already-verified streaming blocks by
+ * reference when no unparsed tail or open fast-path fence remains (and re-parses only the unfrozen
+ * tail when a trailing delta or open fence arrives without link reference definitions), preserving
+ * downstream `MdBlock` / `MdInline` object identity across caches.
  */
 class StreamingMarkdownState {
     private var lastMarkdown: String = ""
@@ -52,7 +54,11 @@ class StreamingMarkdownState {
     fun estimatedWorkChars(markdown: String, isStreaming: Boolean): Int {
         if (markdown.isEmpty() || isUpToDate(markdown, isStreaming)) return 0
         if (!isStreaming) {
-            return if (markdown == lastMarkdown && frozenOffset == 0) 0 else markdown.length
+            return when {
+                markdown == lastMarkdown && activeOpenFence == null -> 0
+                canReuseFrozenPrefix(markdown) -> (markdown.length - frozenOffset).coerceAtLeast(0)
+                else -> markdown.length
+            }
         }
         val canAppend =
             wasStreaming && markdown.startsWith(lastMarkdown) && markdown.length >= frozenOffset
@@ -62,6 +68,11 @@ class StreamingMarkdownState {
             return (markdown.length - fence.lineStartOffset).coerceAtLeast(0)
         }
         return (markdown.length - frozenOffset).coerceAtLeast(0)
+    }
+
+    private fun canReuseFrozenPrefix(markdown: String): Boolean {
+        if (!wasStreaming || hasLinkRefDef || frozenOffset <= 0) return false
+        return markdown.length >= frozenOffset && markdown.startsWith(lastMarkdown)
     }
 
     fun update(markdown: String, isStreaming: Boolean): List<MdBlock> {
@@ -84,9 +95,27 @@ class StreamingMarkdownState {
     }
 
     private fun updateStatic(markdown: String): List<MdBlock> {
-        // Static message or turn just finished: run one authoritative full parse unless the
-        // exact same text was already parsed in full (frozenOffset == 0 and no fast-path state).
-        if (markdown != lastMarkdown || frozenOffset > 0 || activeOpenFence != null) {
+        // Static message or turn just finished:
+        // 1. If the exact same text was already parsed authoritatively without an active open-fence
+        //    fast path (including frozen prefix + verified tail), reuse cachedBlocks directly so
+        //    InlineTextCache, CodeChipKey, and MarkdownTableColumnWidthCache keep 100% identity.
+        // 2. If a streaming turn finishes with a trailing delta or an unclosed fast-path fence and
+        //    no link reference definitions were seen, re-parse only the unfrozen tail so all
+        //    frozenBlocks keep exact object identity (falling back to a full parse if the tail
+        //    introduces a link reference definition).
+        // 3. Otherwise, run a single authoritative full parse.
+        if (markdown == lastMarkdown && activeOpenFence == null) {
+            // Reuse cachedBlocks as-is.
+        } else if (canReuseFrozenPrefix(markdown)) {
+            val tail = markdown.substring(frozenOffset)
+            val parsed = MarkdownParser.parseDocument(tail)
+            cachedBlocks =
+                if (parsed.hasLinkReferenceDefinition) {
+                    MarkdownParser.parse(markdown)
+                } else {
+                    combineWithTail(parsed.blocks, fromIndex = 0)
+                }
+        } else {
             cachedBlocks = MarkdownParser.parse(markdown)
         }
         frozenOffset = 0

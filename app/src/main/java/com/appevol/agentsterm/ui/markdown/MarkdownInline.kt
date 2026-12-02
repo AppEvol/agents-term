@@ -245,7 +245,9 @@ internal class InlineTextCache(
     }
 
     companion object {
-        private const val DEFAULT_MAX_ENTRIES = 512
+        // Heavy chat tabs with multi-row tables and lists easily exceed 512 inline runs; a 2048
+        // per-tab cap prevents scroll-time LRU thrashing and cascading CodeChip misses.
+        internal const val DEFAULT_MAX_ENTRIES = 2048
     }
 }
 
