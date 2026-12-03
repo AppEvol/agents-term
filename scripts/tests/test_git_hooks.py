@@ -140,3 +140,96 @@ class GitHooksTest(unittest.TestCase):
             self.git(self.feature, "log", "-1", "--format=%s").stdout.strip(),
             "Add note mentioning Claude harness",
         )
+
+    def local_branches(self):
+        out = self.git(self.main, "for-each-ref", "--format=%(refname:short)", "refs/heads/").stdout
+        return set(out.splitlines())
+
+    def remote_branches(self):
+        out = self.git(self.main, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/").stdout
+        return set(out.splitlines())
+
+    def test_prunes_stale_remote_and_merged_local_branches(self):
+        # 1. Merged branch whose tracked remote branch is deleted ([gone]).
+        self.git(self.main, "branch", "merged-gone", "origin/main")
+        self.git(self.main, "push", "--no-verify", "-u", "origin", "merged-gone")
+        self.git(self.remote, "branch", "-D", "merged-gone")
+
+        # 2. Merged branch tracking origin/main (created via worktree add -b ... origin/main)
+        #    and pushed without -u, then remote branch deleted and worktree removed.
+        self.git(self.main, "branch", "--track", "merged-from-main", "origin/main")
+
+        # 3. Merged branch with no upstream at all.
+        self.git(self.main, "branch", "--no-track", "merged-untracked", "origin/main")
+
+        # 4. Unmerged branch whose tracked remote branch is deleted (closed PR) -> must be kept.
+        self.git(
+            self.main,
+            "fast-import",
+            input="commit refs/heads/closed-unmerged\n"
+            "committer Fixture <fixture@localhost> 3 +0000\ndata 8\nunmerged\n"
+            "from refs/heads/main^0\n\ndone\n",
+        )
+        self.git(self.main, "push", "--no-verify", "-u", "origin", "closed-unmerged")
+        self.git(self.remote, "branch", "-D", "closed-unmerged")
+
+        # 5. Merged branch whose remote branch still exists on origin -> must be kept.
+        self.git(self.main, "branch", "--no-track", "still-open", "origin/main")
+        self.git(self.remote, "branch", "still-open", "main")
+
+        # 6. Merged branch tracking another remote -> must be kept.
+        other_remote = self.main.parent / "upstream-remote"
+        self.git(self.main.parent, "init", "--bare", "-b", "main", other_remote)
+        self.git(self.main, "remote", "add", "upstream", other_remote)
+        self.git(self.main, "branch", "--no-track", "other-remote-branch", "origin/main")
+        self.git(self.main, "push", "--no-verify", "-u", "upstream", "other-remote-branch")
+
+        # 7. Unoccupied merged branch being pushed right now -> must be kept and pushed.
+        self.git(self.main, "branch", "--no-track", "pushing-now", "origin/main")
+
+        # Sanity-check stale remote tracking ref exists locally before push.
+        self.assertIn("origin/merged-gone", self.remote_branches())
+
+        result = self.git(self.feature, "push", "origin", "pushing-now:refs/heads/pushing-now")
+
+        self.assertIn("Removed stale branch: merged-gone", result.stderr)
+        self.assertIn("Removed stale branch: merged-from-main", result.stderr)
+        self.assertIn("Removed stale branch: merged-untracked", result.stderr)
+
+        branches = self.local_branches()
+        self.assertNotIn("merged-gone", branches)
+        self.assertNotIn("merged-from-main", branches)
+        self.assertNotIn("merged-untracked", branches)
+
+        # Protected branches remain intact.
+        self.assertIn("main", branches)
+        self.assertIn("feature", branches)
+        self.assertIn("closed-unmerged", branches)
+        self.assertIn("still-open", branches)
+        self.assertIn("other-remote-branch", branches)
+        self.assertIn("pushing-now", branches)
+
+        # Deleted remote-tracking branches were pruned.
+        remotes = self.remote_branches()
+        self.assertNotIn("origin/merged-gone", remotes)
+        self.assertNotIn("origin/closed-unmerged", remotes)
+        self.assertIn("origin/still-open", remotes)
+        self.assertIn("origin/pushing-now", remotes)
+
+    def test_prunes_stale_branches_when_main_is_dirty_or_detached_from_subdir(self):
+        self.git(self.main, "branch", "--no-track", "stale-while-dirty", "origin/main")
+        dirty = self.main / "untracked"
+        dirty.touch()
+        res = self.push("dirty-prune")
+        dirty.unlink()
+        self.assertIn("local changes", res.stderr)
+        self.assertNotIn("stale-while-dirty", self.local_branches())
+
+        # Also verify unoccupied main fast-forward + stale cleanup from a subdirectory.
+        self.git(self.main, "switch", "--detach")
+        self.git(self.main, "branch", "--no-track", "stale-from-subdir", "origin/main")
+        subdir = self.feature / "nested"
+        subdir.mkdir()
+        self.git(subdir, "push", "origin", "HEAD:refs/heads/subdir-push")
+        self.assertEqual(self.git(self.main, "show", "main:version").stdout, "two")
+        self.assertNotIn("stale-from-subdir", self.local_branches())
