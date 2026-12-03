@@ -103,6 +103,7 @@ pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<MessageAttachment,
         .write(true)
         .create_new(true)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&path)
         .and_then(|mut file| file.write_all(bytes));
     if let Err(err) = written {
@@ -112,18 +113,37 @@ pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<MessageAttachment,
     Ok(describe(&id, ext, mime, bytes.len() as u64, &path))
 }
 
-/// Finds a staged attachment of a tab by id.
-pub fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
+fn find_attachment_in(dir: &Path, id: &str) -> Option<MessageAttachment> {
     if !is_safe_attachment_id(id) {
         return None;
     }
-    let dir = tab_attachments_dir(tab_id)?;
+    let dir_meta = fs::symlink_metadata(dir).ok()?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return None;
+    }
     IMAGE_TYPES.iter().find_map(|(ext, mime)| {
         let path = dir.join(format!("{id}.{ext}"));
-        let meta = fs::metadata(&path).ok()?;
-        meta.is_file()
-            .then(|| describe(id, ext, mime, meta.len(), &path))
+        let lmeta = fs::symlink_metadata(&path).ok()?;
+        if lmeta.file_type().is_symlink() || !lmeta.is_file() {
+            return None;
+        }
+        // Open with O_NOFOLLOW to defeat symlink swaps and verify the opened inode is a regular file.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&path)
+            .ok()?;
+        let fmeta = file.metadata().ok()?;
+        fmeta
+            .is_file()
+            .then(|| describe(id, ext, mime, fmeta.len(), &path))
     })
+}
+
+/// Finds a staged attachment of a tab by id.
+pub fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
+    let dir = tab_attachments_dir(tab_id)?;
+    find_attachment_in(&dir, id)
 }
 
 /// Resolves the attachment ids of a message into descriptions, in order and without
@@ -212,10 +232,13 @@ fn count_unstaged_in_dir(dir: &Path, referenced: &HashSet<String>) -> usize {
     entries
         .flatten()
         .filter(|entry| {
-            let path = entry.path();
-            if !path.is_file() {
+            let Ok(ft) = entry.file_type() else {
+                return false;
+            };
+            if ft.is_symlink() || !ft.is_file() {
                 return false;
             }
+            let path = entry.path();
             let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             !referenced.contains(id)
         })
@@ -381,6 +404,36 @@ mod tests {
         let referenced: HashSet<String> = ["att_ref".to_string()].into_iter().collect();
 
         assert_eq!(count_unstaged_in_dir(&dir, &referenced), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn find_attachment_and_count_unstaged_reject_symlinks() {
+        let dir = std::env::temp_dir().join(format!("agentsterm-att-sym-{}", rand_hex(6)));
+        let att_dir = dir.join("attachments");
+        fs::create_dir_all(&att_dir).unwrap();
+
+        let secret = dir.join("secret.txt");
+        fs::write(&secret, b"sensitive").unwrap();
+
+        // Regular attachment is found.
+        fs::write(att_dir.join("att_0123abcd.png"), b"\x89PNG\r\n\x1a\nok").unwrap();
+        let found = find_attachment_in(&att_dir, "att_0123abcd").unwrap();
+        assert_eq!(found.id, "att_0123abcd");
+
+        // Symlinked attachment file is rejected.
+        std::os::unix::fs::symlink(&secret, att_dir.join("att_deadbeef.png")).unwrap();
+        assert!(find_attachment_in(&att_dir, "att_deadbeef").is_none());
+
+        // Symlinked attachments directory itself is rejected.
+        let sym_dir = dir.join("attachments_link");
+        std::os::unix::fs::symlink(&att_dir, &sym_dir).unwrap();
+        assert!(find_attachment_in(&sym_dir, "att_0123abcd").is_none());
+
+        // Symlinks are ignored when counting unstaged uploads.
+        let referenced = HashSet::new();
+        assert_eq!(count_unstaged_in_dir(&att_dir, &referenced), 1);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

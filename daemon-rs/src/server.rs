@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::SocketAddr;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -92,9 +92,9 @@ fn dump_segment_re() -> &'static Regex {
 pub(crate) fn sanitize_dump_segment(raw: Option<&str>) -> String {
     let s = raw.unwrap_or("").trim();
     let cleaned = dump_segment_re().replace_all(s, "_");
-    let trimmed = cleaned.trim_matches('_');
+    let trimmed = cleaned.trim_matches(['_', '.']);
     let truncated: String = trimmed.chars().take(64).collect();
-    if truncated.is_empty() {
+    if truncated.is_empty() || truncated.contains("..") {
         rand_hex(4)
     } else {
         truncated
@@ -121,29 +121,64 @@ fn nonblank(v: Option<&str>) -> bool {
     v.map(|s| !s.trim().is_empty()).unwrap_or(false)
 }
 
+fn failed_debug_dump_response(safe_id: String) -> DebugDumpUploadResponse {
+    DebugDumpUploadResponse {
+        ok: false,
+        dump_id: safe_id,
+        remote_dir: String::new(),
+        latest_symlink: None,
+        files: Vec::new(),
+    }
+}
+
 pub fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadResponse {
-    let _ = ensure_config_dir();
-    let root = debug_dumps_root();
-    let _ = ensure_dir_0700(&root);
+    if ensure_config_dir().is_err() {
+        return failed_debug_dump_response(sanitize_dump_segment(payload.dump_id.as_deref()));
+    }
+    save_debug_dump_in(&debug_dumps_root(), payload)
+}
+
+fn save_debug_dump_in(root: &Path, payload: &DebugDumpUploadRequest) -> DebugDumpUploadResponse {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let safe_id = sanitize_dump_segment(payload.dump_id.as_deref());
+    if ensure_dir_0700(root).is_err() {
+        return failed_debug_dump_response(safe_id);
+    }
 
     let created_at = payload.created_at.unwrap_or_else(now_ms);
-    let safe_id = sanitize_dump_segment(payload.dump_id.as_deref());
-    let dir_name = format!("{}_{safe_id}", utc_stamp(created_at));
-    let remote_dir = root.join(&dir_name);
-    let _ = fs::create_dir_all(&remote_dir);
-    let _ = fs::set_permissions(&remote_dir, fs::Permissions::from_mode(0o700));
+    let stamp = utc_stamp(created_at);
+    let mut dir_builder = fs::DirBuilder::new();
+    dir_builder.mode(0o700);
+    let mut created_dir: Option<(String, PathBuf)> = None;
+    for _ in 0..8 {
+        let candidate_name = format!("{stamp}_{safe_id}_{}", rand_hex(4));
+        let candidate_path = root.join(&candidate_name);
+        match dir_builder.create(&candidate_path) {
+            Ok(()) => {
+                created_dir = Some((candidate_name, candidate_path));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return failed_debug_dump_response(safe_id),
+        }
+    }
+    let Some((dir_name, remote_dir)) = created_dir else {
+        return failed_debug_dump_response(safe_id);
+    };
 
     let mut files: Vec<String> = Vec::new();
     let write_file = |files: &mut Vec<String>, name: &str, bytes: &[u8]| {
         if let Ok(mut f) = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(remote_dir.join(name))
         {
-            let _ = f.write_all(bytes);
-            files.push(name.to_string());
+            if f.write_all(bytes).is_ok() {
+                files.push(name.to_string());
+            }
         }
     };
 
@@ -291,23 +326,38 @@ pub fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadRespo
     write_file(&mut files, "summary.md", summary.join("\n").as_bytes());
 
     let latest = root.join("latest");
-    let tmp_link = root.join(format!(
-        ".latest.tmp.{}.{}",
-        std::process::id(),
-        next_atomic_seq()
-    ));
-    let _ = fs::remove_file(&tmp_link);
-    if std::os::unix::fs::symlink(&dir_name, &tmp_link).is_ok() {
-        let _ = fs::rename(&tmp_link, &latest);
-    }
+    let latest_can_replace = match fs::symlink_metadata(&latest) {
+        Ok(meta) => meta.file_type().is_symlink(),
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    };
+    let latest_symlink = if latest_can_replace {
+        let tmp_link = root.join(format!(
+            ".latest.tmp.{}.{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        let _ = fs::remove_file(&tmp_link);
+        if std::os::unix::fs::symlink(&dir_name, &tmp_link).is_ok() {
+            if fs::rename(&tmp_link, &latest).is_ok() {
+                Some(latest.to_string_lossy().into_owned())
+            } else {
+                let _ = fs::remove_file(&tmp_link);
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
-    prune_old_debug_dumps(&root, MAX_DEBUG_DUMPS, Some(&dir_name));
+    prune_old_debug_dumps(root, MAX_DEBUG_DUMPS, Some(&dir_name));
 
     DebugDumpUploadResponse {
         ok: true,
         dump_id: safe_id,
         remote_dir: remote_dir.to_string_lossy().into_owned(),
-        latest_symlink: Some(latest.to_string_lossy().into_owned()),
+        latest_symlink,
         files,
     }
 }
@@ -3138,5 +3188,67 @@ mod tests {
         assert_eq!(state.store.get_tab(&tab_id).unwrap().model, None);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn save_debug_dump_adds_collision_free_suffix_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "agentsterm-dump-sec-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let dumps_root = base.join("debug-dumps");
+
+        let payload = DebugDumpUploadRequest {
+            dump_id: Some("same-id".to_string()),
+            created_at: Some(1_700_000_000_000),
+            note: Some("first".to_string()),
+            app_version: Some("1.0".to_string()),
+            device_info: None,
+            connection_summary: None,
+            workspace_state_json: None,
+            events_ndjson: Some("{\"ev\":1}\n".to_string()),
+            logcat: None,
+            last_crash: None,
+            screenshot_png_base64: None,
+        };
+        let first = save_debug_dump_in(&dumps_root, &payload);
+        let second = save_debug_dump_in(&dumps_root, &payload);
+        assert!(first.ok);
+        assert!(second.ok);
+        assert_ne!(
+            first.remote_dir, second.remote_dir,
+            "uploads with identical timestamp and dump_id must not collide"
+        );
+        let dir_mode = fs::symlink_metadata(&first.remote_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        let meta_mode = fs::symlink_metadata(Path::new(&first.remote_dir).join("meta.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(meta_mode, 0o600);
+
+        // Symlinked debug-dumps root is rejected without writing into target.
+        let victim_dir = base.join("victim");
+        fs::create_dir(&victim_dir).unwrap();
+        let sym_root = base.join("sym-dumps");
+        std::os::unix::fs::symlink(&victim_dir, &sym_root).unwrap();
+        let refused = save_debug_dump_in(&sym_root, &payload);
+        assert!(!refused.ok);
+        assert_eq!(fs::read_dir(&victim_dir).unwrap().count(), 0);
+
+        // Dot segments are never returned by sanitize_dump_segment.
+        assert_ne!(sanitize_dump_segment(Some("..")), "..");
+        assert_ne!(sanitize_dump_segment(Some(".")), ".");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

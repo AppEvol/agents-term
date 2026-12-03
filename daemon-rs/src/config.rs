@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -157,11 +157,40 @@ pub fn tabs_root() -> PathBuf {
 
 pub fn is_safe_tab_id(tab_id: &str) -> bool {
     !tab_id.is_empty()
-        && tab_id != "."
-        && tab_id != ".."
-        && !tab_id.contains('/')
-        && !tab_id.contains('\\')
-        && !tab_id.contains('\0')
+        && tab_id.len() <= 128
+        && !tab_id.starts_with('.')
+        && !tab_id.contains("..")
+        && tab_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+/// Validates a host string accepted on CLI flags, `AGENTSTERM_HOST`, `config.json`, or HTTP
+/// requests: only a valid IPv4/IPv6 literal (optionally bracketed IPv6) or a plain RFC-1123
+/// hostname is permitted (no whitespace, newlines, `%`, quotes, or control characters).
+pub fn is_valid_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if host.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'%') {
+        return false;
+    }
+    if host.parse::<Ipv4Addr>().is_ok() || host.parse::<Ipv6Addr>().is_ok() {
+        return true;
+    }
+    if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return inner.parse::<Ipv6Addr>().is_ok();
+    }
+    // Plain RFC-1123 hostname (labels of 1..=63 ASCII alphanumeric/hyphen bytes, no leading/trailing '-').
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 pub fn tab_dir(tab_id: &str) -> Option<PathBuf> {
@@ -190,10 +219,140 @@ pub fn live_debugging_doc_path() -> PathBuf {
     agents_term_home().join("live-debugging.md")
 }
 
-pub fn ensure_dir_0700(dir: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+fn verify_and_tighten_private_dir(dir: &Path, expected_uid: u32) -> std::io::Result<()> {
+    let meta = fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Refusing symlink for private directory {}", dir.display()),
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Path is not a directory: {}", dir.display()),
+        ));
+    }
+    if meta.uid() != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "Private directory {} is owned by uid {}, expected {}",
+                dir.display(),
+                meta.uid(),
+                expected_uid
+            ),
+        ));
+    }
+    let dir_file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir)?;
+    let fmeta = dir_file.metadata()?;
+    if !fmeta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("Path is not a directory: {}", dir.display()),
+        ));
+    }
+    if fmeta.uid() != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "Private directory {} is owned by uid {}, expected {}",
+                dir.display(),
+                fmeta.uid(),
+                expected_uid
+            ),
+        ));
+    }
+    if (fmeta.permissions().mode() & 0o7777) != 0o700 {
+        dir_file.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
     Ok(())
+}
+
+fn create_missing_dirs_0700(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut missing = Vec::new();
+    let mut cursor = dir.to_path_buf();
+    loop {
+        match fs::symlink_metadata(&cursor) {
+            Ok(_) => break,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(cursor.clone());
+                match cursor.parent() {
+                    Some(parent) if !parent.as_os_str().is_empty() && parent != cursor => {
+                        cursor = parent.to_path_buf();
+                    }
+                    _ => break,
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    let mut created = Vec::with_capacity(missing.len());
+    for path in missing.into_iter().rev() {
+        match builder.create(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+        created.push(path);
+    }
+    Ok(created)
+}
+
+fn ensure_dir_0700_with_uid(dir: &Path, expected_uid: u32) -> std::io::Result<()> {
+    if dir.as_os_str().is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Directory path must not be empty",
+        ));
+    }
+
+    let private_root = agents_term_home();
+    if let Ok(rel) = dir.strip_prefix(&private_root) {
+        // Ensure any missing ancestor above `private_root` exists (e.g. a nested test
+        // AGENTSTERM_HOME) without altering pre-existing system dirs like `/tmp` or `$HOME`.
+        if let Some(parent) = private_root.parent() {
+            if !parent.as_os_str().is_empty() {
+                create_missing_dirs_0700(parent)?;
+            }
+        }
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        let mut cur = private_root;
+        match builder.create(&cur) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+        verify_and_tighten_private_dir(&cur, expected_uid)?;
+        for comp in rel.components() {
+            cur.push(comp);
+            match builder.create(&cur) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+            }
+            verify_and_tighten_private_dir(&cur, expected_uid)?;
+        }
+        return Ok(());
+    }
+
+    let created = create_missing_dirs_0700(dir)?;
+    for path in &created {
+        if path != dir {
+            verify_and_tighten_private_dir(path, expected_uid)?;
+        }
+    }
+    verify_and_tighten_private_dir(dir, expected_uid)
+}
+
+pub fn ensure_dir_0700(dir: &Path) -> std::io::Result<()> {
+    ensure_dir_0700_with_uid(dir, unsafe { libc::geteuid() })
 }
 
 pub fn ensure_config_dir() -> std::io::Result<()> {
@@ -213,9 +372,11 @@ pub fn acquire_daemon_lock() -> Result<DaemonLock, String> {
         .create(true)
         .truncate(false)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&path)
         .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
-    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("Failed to set permissions on {}: {e}", path.display()))?;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc != 0 {
         let err = std::io::Error::last_os_error();
@@ -317,7 +478,11 @@ pub fn sweep_stale_tmp_files(dir: &Path, include_self_pid: bool) {
 pub fn write_atomic_file(path: &Path, content: &[u8], mode: u32) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         failpoint::check_io("atomic_write.create_dir", path)?;
-        fs::create_dir_all(parent)?;
+        if parent.starts_with(agents_term_home()) {
+            ensure_dir_0700(parent)?;
+        } else {
+            fs::create_dir_all(parent)?;
+        }
     }
     let tmp_name = format!(
         ".{}.tmp.{}.{}",
@@ -485,7 +650,7 @@ fn load_config_detailed() -> ConfigLoadResult {
         .get("host")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !is_wildcard_host(s))
+        .filter(|s| !s.is_empty() && !is_wildcard_host(s) && is_valid_host(s))
         .map(str::to_string);
     let port = obj
         .get("port")
@@ -1102,5 +1267,122 @@ mod tests {
             cache.get_fresh_for(&env_key).is_none(),
             "in-flight probe result must not repopulate cache after invalidation"
         );
+    }
+
+    #[test]
+    fn validates_hosts_strictly() {
+        for good in [
+            "127.0.0.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "[::1]",
+            "::",
+            "[::]",
+            "fd7a:115c:a1e0::1",
+            "localhost",
+            "my-vm.tail1234.ts.net",
+            "host01.example.com",
+        ] {
+            assert!(is_valid_host(good), "expected valid host: {good}");
+        }
+        for bad in [
+            "",
+            " ",
+            "127.0.0.1 --extra-flag",
+            "127.0.0.1\nExecStart=/bin/sh",
+            "127.0.0.1\r\nX-Injected: 1",
+            "127.0.0.1\0",
+            "host%h",
+            "fe80::1%eth0",
+            "-leading-hyphen",
+            "trailing-hyphen-",
+            "a..b",
+            ".leading-dot",
+            "trailing-dot.",
+            "127.0.0.1:7501",
+            "http://127.0.0.1",
+            "host/path",
+            "host\"quote",
+        ] {
+            assert!(!is_valid_host(bad), "expected invalid host: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn is_safe_tab_id_rejects_traversal_and_unsafe_chars() {
+        for good in ["tab_0123abcd", "open-1", "tab.v1", "T1"] {
+            assert!(is_safe_tab_id(good), "expected safe tab id: {good}");
+        }
+        let too_long = "a".repeat(129);
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "a..b",
+            "../escape",
+            "a/b",
+            "a\\b",
+            "a\0b",
+            "tab with space",
+            "tab;rm",
+            too_long.as_str(),
+        ] {
+            assert!(!is_safe_tab_id(bad), "expected unsafe tab id: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn ensure_dir_0700_creates_atomically_tightens_and_rejects_symlink_or_wrong_uid() {
+        let base = std::env::temp_dir().join(format!(
+            "agentsterm-dir0700-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&base).unwrap();
+
+        // Nested creation sets mode 0700 on every newly created intermediate directory.
+        let nested = base.join("a/b/c");
+        ensure_dir_0700(&nested).unwrap();
+        for rel in ["a", "a/b", "a/b/c"] {
+            let mode = fs::symlink_metadata(base.join(rel))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700, "expected 0700 on {rel}, got {mode:o}");
+        }
+
+        // Pre-existing 0755 directory owned by current user is tightened to 0700.
+        let loose = base.join("loose");
+        fs::create_dir(&loose).unwrap();
+        fs::set_permissions(&loose, fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_dir_0700(&loose).unwrap();
+        assert_eq!(
+            fs::symlink_metadata(&loose).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+
+        // Symlinked directory is rejected.
+        let real_target = base.join("real-target");
+        fs::create_dir(&real_target).unwrap();
+        let sym_dir = base.join("sym-dir");
+        std::os::unix::fs::symlink(&real_target, &sym_dir).unwrap();
+        let err = ensure_dir_0700(&sym_dir).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        // Regular file at target path is rejected.
+        let regular_file = base.join("not-a-dir");
+        fs::write(&regular_file, b"hi").unwrap();
+        let err = ensure_dir_0700(&regular_file).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        // Ownership mismatch fails with PermissionDenied.
+        let foreign_uid = unsafe { libc::geteuid() }.wrapping_add(1);
+        let err = ensure_dir_0700_with_uid(&loose, foreign_uid).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

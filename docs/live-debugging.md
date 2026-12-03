@@ -31,12 +31,12 @@ agents_term_app_cli logs --grep timeout          # Substring match across event/
 agents_term_app_cli logs -f                      # Follow live events (one JSON object per line)
 agents_term_app_cli logcat --lines 800 --raw     # Android logcat for the app process
 agents_term_app_cli crash --raw                  # Last uncaught exception stack trace, if any
-agents_term_app_cli screenshot -o /tmp/app.png   # Capture PNG of the current app window
-agents_term_app_cli artifact-preview --file page.html -o /tmp/page.png  # Render an HTML artifact in the phone's WebView, off screen
+agents_term_app_cli screenshot                   # Capture PNG of the current app window (saved to ~/.agents-term/tmp/)
+agents_term_app_cli artifact-preview --file page.html  # Render an HTML artifact in the phone's WebView, off screen
 agents_term_app_cli ui --brief                   # List visible Compose UI nodes and centers
 agents_term_app_cli dump --note "repro context"  # Upload full bundle to ~/.agents-term/debug-dumps/latest/
 agents_term_app_cli record start                 # Ask the user to approve, then record the screen
-agents_term_app_cli record stop -o /tmp/flow.mp4 # Stop and download the video
+agents_term_app_cli record stop                  # Stop and download the video (saved to ~/.agents-term/tmp/)
 agents_term_app_cli raw ping --args '{}'         # Send any command by name with a JSON args object
 ```
 
@@ -82,7 +82,7 @@ agents_term_app_cli wait --text "Repository is clean"   # poll until on screen (
 agents_term_app_cli wait --tag menu_app_settings --gone
 ```
 
-- Every control action accepts `-s /tmp/after.png` (`--screenshot`) and `--settle SEC` (default `0.6`) to capture the resulting screen in the same call.
+- Every control action accepts `-s ~/.agents-term/tmp/after.png` (`--screenshot`) and `--settle SEC` (default `0.6`) to capture the resulting screen in the same call.
 - `ui` lists only what is currently on screen. To reach items further down a list: `scroll`, then `ui` again.
 - When several elements match, the first one in the front-most window is used; pick another with `--index N`.
 - Dialogs, bottom sheets, and popup menus are separate windows (`window` >= 1 in `ui`).
@@ -102,7 +102,7 @@ agents_term_app_cli wait --tag menu_app_settings --gone
 ```bash
 agents_term_app_cli record start --max-duration 120 --fps 15  # waits up to 75 s for the user to approve
 agents_term_app_cli tap --tag send_button               # ...drive the app...
-agents_term_app_cli record stop -o /tmp/flow.mp4        # stop and download; prints path, bytes, durationMs
+agents_term_app_cli record stop                           # stop and download to ~/.agents-term/tmp/; prints path, bytes, durationMs
 agents_term_app_cli record status                       # idle | recording | finished
 ```
 
@@ -120,7 +120,7 @@ agents_term_app_cli record status                       # idle | recording | fin
 `artifact-preview` (also `agentsterm-daemon artifact preview`) shows an agent what its HTML artifact looks like on the user's phone before it registers it. A desktop browser is not a substitute: the phone's WebView can lay a page out differently.
 
 ```bash
-agentsterm-daemon artifact preview --file deck.html -o /tmp/deck.png   # a file that is not registered yet
+agentsterm-daemon artifact preview --file deck.html                    # a file that is not registered yet (saved to ~/.agents-term/tmp/)
 agentsterm-daemon artifact preview art_0123456789abcdef                # an artifact already on this tab
 agentsterm-daemon artifact preview --file deck.html --wait-ms 4000     # let animations run longer first
 ```

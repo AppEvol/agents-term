@@ -15,15 +15,19 @@ use chrono::Local;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::config::{agents_term_home, config_path, home_dir, tmp_dir};
+use crate::config::{
+    agents_term_home, config_path, ensure_config_dir, ensure_dir_0700, home_dir, next_atomic_seq,
+    tmp_dir,
+};
 use crate::http_client::http_request;
+use crate::util::rand_hex;
 
 const EXIT_USAGE: i32 = 1;
 const EXIT_DAEMON: i32 = 2;
@@ -250,26 +254,127 @@ fn emit(val: &Value, pretty: bool) {
     let _ = stdout.flush();
 }
 
+fn reject_symlink_or_foreign_target(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("refusing to write through symlink {}", path.display()),
+                ));
+            }
+            if meta.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("target path is a directory: {}", path.display()),
+                ));
+            }
+            let my_uid = unsafe { libc::geteuid() };
+            if meta.uid() != my_uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!(
+                        "refusing to overwrite {} owned by uid {} (expected {})",
+                        path.display(),
+                        meta.uid(),
+                        my_uid
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+struct TempCaptureFile {
+    path: PathBuf,
+    file: Option<fs::File>,
+    committed: bool,
+}
+
+impl TempCaptureFile {
+    fn create_near(target: &Path) -> io::Result<Self> {
+        reject_symlink_or_foreign_target(target)?;
+        let parent = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let tmp_name = format!(
+            ".agentsterm-capture.tmp.{}.{}.{}",
+            std::process::id(),
+            next_atomic_seq(),
+            rand_hex(4)
+        );
+        let tmp_path = parent.join(tmp_name);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&tmp_path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(Self {
+            path: tmp_path,
+            file: Some(file),
+            committed: false,
+        })
+    }
+
+    fn file_mut(&mut self) -> &mut fs::File {
+        self.file
+            .as_mut()
+            .expect("capture temp file already committed")
+    }
+
+    fn commit(mut self, target: &Path) -> io::Result<()> {
+        if let Some(mut f) = self.file.take() {
+            f.flush()?;
+        }
+        reject_symlink_or_foreign_target(target)?;
+        fs::rename(&self.path, target)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for TempCaptureFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = self.file.take();
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn write_capture_file_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp = TempCaptureFile::create_near(target)?;
+    tmp.file_mut().write_all(bytes)?;
+    tmp.commit(target)
+}
+
 /// Where a screenshot or recording goes: `output` if given, else a new file under
 /// `~/.agents-term/tmp/`. Creates the parent directory.
 fn capture_output_path(output: Option<&str>, kind: &str, ext: &str) -> Result<PathBuf, CliErr> {
     let out_path = match output {
         Some(p) => expand_tilde(p),
         None => {
-            let root = agents_term_home();
-            let root_existed = root.exists();
+            ensure_config_dir().map_err(|e| {
+                CliErr::new(
+                    format!("Failed to prepare {}: {e}", agents_term_home().display()),
+                    EXIT_USAGE,
+                    Some("io_error"),
+                )
+            })?;
             let dir = tmp_dir();
-            if let Err(e) = fs::create_dir_all(&dir) {
-                return Err(CliErr::new(
+            ensure_dir_0700(&dir).map_err(|e| {
+                CliErr::new(
                     format!("Failed to create {}: {e}", dir.display()),
                     EXIT_USAGE,
                     Some("io_error"),
-                ));
-            }
-            if !root_existed {
-                let _ = fs::set_permissions(&root, fs::Permissions::from_mode(0o700));
-            }
-            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+                )
+            })?;
             dir.join(format!(
                 "agentsterm-{kind}-{}-{}.{ext}",
                 Local::now().format("%Y%m%d-%H%M%S"),
@@ -279,7 +384,18 @@ fn capture_output_path(output: Option<&str>, kind: &str, ext: &str) -> Result<Pa
     };
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
-            let _ = fs::create_dir_all(parent);
+            let res = if parent.starts_with(agents_term_home()) {
+                ensure_dir_0700(parent)
+            } else {
+                fs::create_dir_all(parent)
+            };
+            if let Err(e) = res {
+                return Err(CliErr::new(
+                    format!("Failed to create {}: {e}", parent.display()),
+                    EXIT_USAGE,
+                    Some("io_error"),
+                ));
+            }
         }
     }
     Ok(out_path)
@@ -308,7 +424,7 @@ fn fetch_recording(
             Some("io_error"),
         )
     };
-    let mut file = fs::File::create(&out_path).map_err(io_err)?;
+    let mut tmp = TempCaptureFile::create_near(&out_path).map_err(io_err)?;
     let mut offset: u64 = 0;
     loop {
         let resp = client.command(
@@ -326,7 +442,7 @@ fn fetch_recording(
                     .trim(),
             )
             .map_err(|e| bad_chunk(&e.to_string()))?;
-        file.write_all(&chunk).map_err(io_err)?;
+        tmp.file_mut().write_all(&chunk).map_err(io_err)?;
         offset += chunk.len() as u64;
         if result.get("eof").and_then(Value::as_bool) == Some(true) {
             break;
@@ -335,7 +451,7 @@ fn fetch_recording(
             return Err(bad_chunk("empty before the end of the file"));
         }
     }
-    file.flush().map_err(io_err)?;
+    tmp.commit(&out_path).map_err(io_err)?;
     Ok((fs::canonicalize(&out_path).unwrap_or(out_path), offset))
 }
 
@@ -420,7 +536,7 @@ fn save_png_command(
         })?;
 
     let out_path = capture_output_path(output, &kind, "png")?;
-    fs::write(&out_path, &bytes).map_err(|e| {
+    write_capture_file_atomic(&out_path, &bytes).map_err(|e| {
         CliErr::new(
             format!("Failed to write {}: {e}", out_path.display()),
             EXIT_USAGE,
@@ -634,13 +750,14 @@ RECOMMENDED AGENT WORKFLOW
        rather than retrying in a loop. Check `controlReady` before sending UI actions.
   2. Look before acting:
        {prog} ui --brief
-       {prog} screenshot -o /tmp/app.png
+       {prog} screenshot
+     Screenshots default to ~/.agents-term/tmp/ (owner-only 0600); pass `-o PATH` to override.
      All coordinates are in screenshot pixels (shared by `screenshot`, `ui`, `tap`, `swipe`).
      `ui --brief` prints each element's `[x,y]` center, role, text/value/description, `tag=...`,
      and interactive flags.
   3. Drive the app cleanly:
      - Prefer `--tag` (most stable), then `--text`, then screenshot pixel `X Y` coordinates.
-     - Pass `-s /tmp/after.png` on any action to capture the screen right after it settles.
+     - Pass `-s ~/.agents-term/tmp/after.png` on any action to capture the screen right after it settles.
      - Use `wait --tag ...` or `wait --text ...` (and `--gone`) instead of sleeping.
      - `ui` only lists what is currently on screen; use `scroll` then `ui` to reach off-screen items.
   4. Verify & collect evidence:
@@ -689,7 +806,7 @@ UI CONTROL COMMANDS (need remote control opt-in; all accept -s/--screenshot and 
 EXAMPLES
   {prog} status
   {prog} ui --brief
-  {prog} tap --tag send_button -s /tmp/after-send.png
+  {prog} tap --tag send_button -s ~/.agents-term/tmp/after-send.png
   {prog} tap 980 2200
   {prog} long-press --text \"Summarize\" --duration-ms 1000
   {prog} type \"hello\" --tag composer_input --replace --submit
@@ -700,7 +817,7 @@ EXAMPLES
   {prog} logs --category error --category ws --limit 50
   {prog} dump --note \"repro context\"
   {prog} record start --max-duration 120 --fps 15
-  {prog} record stop -o /tmp/flow.mp4
+  {prog} record stop
 
 OUTPUT & EXIT CODES
   Stdout is JSON (unless `--raw` or `--brief`).
@@ -2383,5 +2500,121 @@ mod tests {
         assert!(help.contains("--token-stdin"));
         assert!(help.contains("AGENTSTERM_TOKEN"));
         assert!(help.contains("ps/argv"));
+    }
+
+    struct FakeCaptureClient {
+        responses: RefCell<Vec<Result<Value, CliErr>>>,
+    }
+
+    impl AppClient for FakeCaptureClient {
+        fn status(&self) -> Result<Value, CliErr> {
+            unreachable!()
+        }
+
+        fn command(&self, _cmd: &str, _args: Value, _timeout_s: f64) -> Result<Value, CliErr> {
+            self.responses.borrow_mut().remove(0)
+        }
+    }
+
+    #[test]
+    fn screenshot_and_recording_are_mode_0600_and_refuse_symlinks() {
+        let dir = std::env::temp_dir().join(format!(
+            "agentsterm-capture-sec-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let png_bytes = b"\x89PNG\r\n\x1a\nsecret-phone-screen";
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+
+        // 1. Screenshot writes atomically with mode 0600.
+        let shot_path = dir.join("shot.png");
+        let client = FakeCaptureClient {
+            responses: RefCell::new(vec![Ok(json!({ "result": { "pngBase64": png_b64 } }))]),
+        };
+        let resp = save_screenshot(&client, 5.0, Some(shot_path.to_str().unwrap())).unwrap();
+        assert_eq!(resp["result"]["bytes"], png_bytes.len());
+        assert_eq!(fs::read(&shot_path).unwrap(), png_bytes);
+        let shot_mode = fs::symlink_metadata(&shot_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(shot_mode, 0o600);
+
+        // 2. Screenshot refuses to write through a symlink and leaves victim untouched.
+        let victim = dir.join("victim.txt");
+        fs::write(&victim, b"untouched").unwrap();
+        let shot_link = dir.join("shot-link.png");
+        std::os::unix::fs::symlink(&victim, &shot_link).unwrap();
+        let client = FakeCaptureClient {
+            responses: RefCell::new(vec![Ok(json!({ "result": { "pngBase64": png_b64 } }))]),
+        };
+        let err = save_screenshot(&client, 5.0, Some(shot_link.to_str().unwrap())).unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("io_error"));
+        assert_eq!(fs::read(&victim).unwrap(), b"untouched");
+
+        // 3. Recording writes atomically with mode 0600.
+        let mp4_bytes = b"\x00\x00\x00\x18ftypmp42-secret-video";
+        let chunk_b64 = base64::engine::general_purpose::STANDARD.encode(mp4_bytes);
+        let rec_path = dir.join("rec.mp4");
+        let client = FakeCaptureClient {
+            responses: RefCell::new(vec![Ok(json!({
+                "result": { "dataBase64": chunk_b64, "eof": true }
+            }))]),
+        };
+        let (_, written) =
+            fetch_recording(&client, 5.0, "rec_1", Some(rec_path.to_str().unwrap())).unwrap();
+        assert_eq!(written as usize, mp4_bytes.len());
+        assert_eq!(fs::read(&rec_path).unwrap(), mp4_bytes);
+        let rec_mode = fs::symlink_metadata(&rec_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(rec_mode, 0o600);
+
+        // 4. Recording refuses symlink target and leaves victim untouched.
+        let rec_link = dir.join("rec-link.mp4");
+        std::os::unix::fs::symlink(&victim, &rec_link).unwrap();
+        let client = FakeCaptureClient {
+            responses: RefCell::new(vec![Ok(json!({
+                "result": { "dataBase64": chunk_b64, "eof": true }
+            }))]),
+        };
+        let err =
+            fetch_recording(&client, 5.0, "rec_2", Some(rec_link.to_str().unwrap())).unwrap_err();
+        assert_eq!(err.code.as_deref(), Some("io_error"));
+        assert_eq!(fs::read(&victim).unwrap(), b"untouched");
+
+        // 5. Mid-stream recording error leaves no partial file at target.
+        let failed_rec = dir.join("failed.mp4");
+        let client = FakeCaptureClient {
+            responses: RefCell::new(vec![
+                Ok(json!({ "result": { "dataBase64": chunk_b64, "eof": false } })),
+                Err(CliErr::new("disconnect", EXIT_APP, Some("app_error"))),
+            ]),
+        };
+        assert!(
+            fetch_recording(&client, 5.0, "rec_3", Some(failed_rec.to_str().unwrap())).is_err()
+        );
+        assert!(!failed_rec.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn help_text_and_embedded_docs_avoid_world_tmp_capture_paths() {
+        let help = main_help("agents_term_app_cli");
+        assert!(
+            !help.contains(" /tmp/") && !help.contains("`/tmp/"),
+            "help should not recommend world-writable /tmp"
+        );
+        assert!(
+            !crate::config::EMBEDDED_LIVE_DEBUGGING_MD.contains(" /tmp/")
+                && !crate::config::EMBEDDED_LIVE_DEBUGGING_MD.contains("`/tmp/"),
+            "docs/live-debugging.md should not recommend world-writable /tmp"
+        );
     }
 }

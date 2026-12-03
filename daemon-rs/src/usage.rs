@@ -44,6 +44,8 @@ pub(crate) enum UsageHttpError {
     Network(String),
     #[error("Malformed HTTP status from {tool}: '{raw}'")]
     MalformedStatus { tool: &'static str, raw: String },
+    #[error("Invalid HTTP request input: {0}")]
+    InvalidInput(String),
 }
 
 pub(crate) fn round1(v: f64) -> f64 {
@@ -101,14 +103,70 @@ pub(crate) fn strip_thinking_suffix(name: &str) -> String {
 }
 
 pub(crate) fn escape_curl_config_value(val: &str) -> String {
-    val.replace(['\r', '\n'], " ")
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
+    let mut out = String::with_capacity(val.len());
+    for ch in val.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\t' => out.push_str("\\t"),
+            '\r' | '\n' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn validate_https_inputs(
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+) -> Result<(), UsageHttpError> {
+    if method.is_empty()
+        || !method
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | b'_'))
+    {
+        return Err(UsageHttpError::InvalidInput("invalid HTTP method".into()));
+    }
+    if url.is_empty() || url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err(UsageHttpError::InvalidInput(
+            "URL contains disallowed whitespace or control characters".into(),
+        ));
+    }
+    for (k, v) in headers {
+        if k.is_empty()
+            || k.bytes()
+                .any(|b| b <= 0x20 || b == 0x7f || b == b':' || b == b'\r' || b == b'\n')
+        {
+            return Err(UsageHttpError::InvalidInput(
+                "header name contains disallowed characters".into(),
+            ));
+        }
+        if v.bytes()
+            .any(|b| b == b'\r' || b == b'\n' || b == 0 || (b < 0x20 && b != b'\t') || b == 0x7f)
+        {
+            return Err(UsageHttpError::InvalidInput(format!(
+                "header '{k}' contains disallowed control characters"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn sanitize_header_line(key: &str, val: &str) -> String {
-    let clean_key = key.replace(['\r', '\n'], "");
-    let clean_val = val.replace(['\r', '\n'], " ");
+    let clean_key: String = key
+        .chars()
+        .filter(|&c| !c.is_control() && c != ':')
+        .collect();
+    let clean_val: String = val
+        .chars()
+        .filter_map(|c| match c {
+            '\r' | '\n' => Some(' '),
+            c if c.is_control() && c != '\t' => None,
+            c => Some(c),
+        })
+        .collect();
     format!("{clean_key}: {clean_val}")
 }
 
@@ -170,6 +228,7 @@ pub(crate) async fn https_request(
     headers: &[(&str, String)],
     body: Option<&str>,
 ) -> Result<(u16, String), UsageHttpError> {
+    validate_https_inputs(method, url, headers)?;
     if let Some(curl_bin) = resolve_binary("curl") {
         return run_curl(&curl_bin, method, url, headers, body).await;
     }
@@ -186,6 +245,7 @@ async fn run_curl(
     headers: &[(&str, String)],
     body: Option<&str>,
 ) -> Result<(u16, String), UsageHttpError> {
+    validate_https_inputs(method, url, headers)?;
     let mut cmd = Command::new(curl_bin);
     cmd.args([
         "-sS",
@@ -263,6 +323,7 @@ async fn run_wget(
     headers: &[(&str, String)],
     body: Option<&str>,
 ) -> Result<(u16, String), UsageHttpError> {
+    validate_https_inputs(method, url, headers)?;
     let gnu = is_gnu_wget(wget_bin).await;
     let mut cmd = Command::new(wget_bin);
     let _cfg_guard: Option<TempFileGuard>;
@@ -570,5 +631,61 @@ exit 1
         assert!(req_headers.starts_with("POST /v1internal:fetchAvailableModels HTTP/"));
         assert!(req_headers.contains("Authorization: Bearer secret-tok"));
         assert_eq!(req_body, "{}");
+    }
+
+    #[test]
+    fn escape_curl_config_value_neutralizes_control_chars_and_directives() {
+        let malicious = "Bearer tok\"\nurl = \"https://evil.invalid\"\r\n\t\\end\0\x1b";
+        let escaped = escape_curl_config_value(malicious);
+        assert!(!escaped.contains('\n'));
+        assert!(!escaped.contains('\r'));
+        assert!(!escaped.contains('\t'));
+        assert!(!escaped.contains('\0'));
+        assert!(!escaped.chars().any(char::is_control));
+        assert!(escaped.contains("\\\""));
+        assert!(escaped.contains("\\\\"));
+        assert!(escaped.contains("\\t"));
+    }
+
+    #[tokio::test]
+    async fn https_request_rejects_crlf_and_nul_in_headers_method_and_url() {
+        let bad_headers = [(
+            "Authorization",
+            "Bearer tok\noutput = /tmp/pwned".to_string(),
+        )];
+        let err = https_request("GET", "https://example.invalid/usage", &bad_headers, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, UsageHttpError::InvalidInput(_)));
+
+        let bad_cr = [("Authorization", "Bearer tok\rEvil: 1".to_string())];
+        assert!(matches!(
+            https_request("GET", "https://example.invalid/usage", &bad_cr, None).await,
+            Err(UsageHttpError::InvalidInput(_))
+        ));
+
+        let bad_nul = [("Authorization", "Bearer tok\0extra".to_string())];
+        assert!(matches!(
+            https_request("GET", "https://example.invalid/usage", &bad_nul, None).await,
+            Err(UsageHttpError::InvalidInput(_))
+        ));
+
+        let bad_key = [("Auth:Injected", "ok".to_string())];
+        assert!(matches!(
+            https_request("GET", "https://example.invalid/usage", &bad_key, None).await,
+            Err(UsageHttpError::InvalidInput(_))
+        ));
+
+        let ok_headers = [("Authorization", "Bearer clean".to_string())];
+        assert!(matches!(
+            https_request(
+                "GET",
+                "https://example.invalid/usage\nEvil",
+                &ok_headers,
+                None
+            )
+            .await,
+            Err(UsageHttpError::InvalidInput(_))
+        ));
     }
 }

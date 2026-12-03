@@ -48,6 +48,50 @@ pub enum HttpClientError {
     BodyTooLarge { limit: usize },
     #[error("Invalid JSON response: {0}")]
     InvalidJson(#[from] serde_json::Error),
+    #[error("Invalid HTTP request {field}: {reason}")]
+    InvalidRequest {
+        field: &'static str,
+        reason: &'static str,
+    },
+}
+
+fn validate_request_parts(
+    method: &str,
+    host: &str,
+    path: &str,
+    token: Option<&str>,
+) -> Result<(), HttpClientError> {
+    if method.is_empty()
+        || !method
+            .bytes()
+            .all(|b| b.is_ascii_alphabetic() || matches!(b, b'-' | b'_'))
+    {
+        return Err(HttpClientError::InvalidRequest {
+            field: "method",
+            reason: "must be a valid HTTP method token",
+        });
+    }
+    if !crate::config::is_valid_host(host) {
+        return Err(HttpClientError::InvalidRequest {
+            field: "host",
+            reason: "must be a valid IP address or RFC-1123 hostname without control characters",
+        });
+    }
+    if !path.starts_with('/') || path.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err(HttpClientError::InvalidRequest {
+            field: "path",
+            reason: "must start with '/' and contain no whitespace or control characters",
+        });
+    }
+    if let Some(tok) = token {
+        if tok.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(HttpClientError::InvalidRequest {
+                field: "token",
+                reason: "must not contain CR, LF, NUL, or other control characters",
+            });
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -260,6 +304,7 @@ fn http_request_with_limit(
     timeout: Duration,
     max_body_bytes: usize,
 ) -> Result<HttpResponse, HttpClientError> {
+    validate_request_parts(method, host, path, token)?;
     let host_port = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -519,5 +564,74 @@ mod tests {
             ),
             "expected UnexpectedEof, got {err:?}"
         );
+    }
+
+    #[test]
+    fn rejects_crlf_and_nul_in_host_path_method_and_token() {
+        let timeout = Duration::from_secs(1);
+
+        for bad_host in [
+            "127.0.0.1\r\nX-Injected: 1",
+            "127.0.0.1\nEvil: 1",
+            "127.0.0.1\0",
+            "127.0.0.1 extra",
+        ] {
+            let err =
+                http_request("GET", bad_host, 7501, "/api/info", None, None, timeout).unwrap_err();
+            assert!(
+                matches!(err, HttpClientError::InvalidRequest { field: "host", .. }),
+                "expected InvalidRequest(host) for {bad_host:?}, got {err:?}"
+            );
+        }
+
+        for bad_path in [
+            "/api/info HTTP/1.1\r\nX-Injected: 1",
+            "/api/info\nEvil: 1",
+            "/api/info\0",
+            "/api/with space",
+            "no-leading-slash",
+        ] {
+            let err =
+                http_request("GET", "127.0.0.1", 7501, bad_path, None, None, timeout).unwrap_err();
+            assert!(
+                matches!(err, HttpClientError::InvalidRequest { field: "path", .. }),
+                "expected InvalidRequest(path) for {bad_path:?}, got {err:?}"
+            );
+        }
+
+        for bad_token in ["tok\r\nX-Evil: 1", "tok\nnext", "tok\0null"] {
+            let err = http_request(
+                "GET",
+                "127.0.0.1",
+                7501,
+                "/api/info",
+                Some(bad_token),
+                None,
+                timeout,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, HttpClientError::InvalidRequest { field: "token", .. }),
+                "expected InvalidRequest(token) for {bad_token:?}, got {err:?}"
+            );
+        }
+
+        let err = http_request(
+            "GET\r\nX-Evil: 1",
+            "127.0.0.1",
+            7501,
+            "/api/info",
+            None,
+            None,
+            timeout,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            HttpClientError::InvalidRequest {
+                field: "method",
+                ..
+            }
+        ));
     }
 }

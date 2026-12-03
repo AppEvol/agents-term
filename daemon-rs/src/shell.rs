@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::config::{enriched_path, ensure_dir_0700, resolve_binary, tmp_dir};
+use crate::config::{enriched_path, ensure_dir_0700, is_safe_tab_id, resolve_binary, tmp_dir};
 use crate::store::resolve_abs_path;
 use crate::util::rand_hex;
 
@@ -233,8 +233,15 @@ async fn finish_fifo_reader(
 
 impl PersistentShell {
     pub fn spawn(tab_id: &str, cwd: &str) -> Result<Self, String> {
-        let session_dir = tmp_dir().join(format!("shell-{tab_id}-{}", rand_hex(6)));
-        ensure_dir_0700(&session_dir)
+        if !is_safe_tab_id(tab_id) {
+            return Err("Refusing to spawn shell for unsafe tab ID".to_string());
+        }
+        let base_tmp = tmp_dir();
+        ensure_dir_0700(&base_tmp).map_err(|e| format!("Failed to prepare shell tmp dir: {e}"))?;
+        let session_dir = base_tmp.join(format!("shell-{tab_id}-{}", rand_hex(6)));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&session_dir)
             .map_err(|e| format!("Failed to create shell session dir: {e}"))?;
 
         let result = Self::spawn_in_dir(tab_id, cwd, session_dir.clone());
@@ -489,4 +496,23 @@ fn cleanup_turn_files(cmd_path: &Path, in_path: &Path, out_path: &Path, err_path
     let _ = fs::remove_file(in_path);
     let _ = fs::remove_file(out_path);
     let _ = fs::remove_file(err_path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_rejects_unsafe_tab_ids() {
+        for bad in ["", ".", "..", "../escape", "a/b", "a\\b", "a\0b", ".hidden"] {
+            let err = match PersistentShell::spawn(bad, "/tmp") {
+                Ok(_) => panic!("expected unsafe tab id {bad:?} to be rejected"),
+                Err(e) => e,
+            };
+            assert!(
+                err.contains("unsafe tab ID"),
+                "unexpected error for {bad:?}: {err}"
+            );
+        }
+    }
 }
