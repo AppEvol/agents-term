@@ -1,0 +1,4 @@
+- **CI test bug-catch & ROI tracking** ([PR #352](https://github.com/AppEvol/agents-term/pull/352)):
+  - Emit compact per-run `test-outcomes` snapshots during `allure-report` on every `pull_request`, `merge_group`, and `main` CI run.
+  - Track confirmed PR bug catches (failed on commit A, passed on newer commit B), merge-queue catches, regression vs. new-test catches, and filtered noise (retry recoveries, same-SHA rerun flakes, mass suite outages) alongside cumulative CI test time.
+  - Publish a static `test-roi.html` dashboard, JSON/JSONL ledgers, and `badges/bug-catches.svg` on GitHub Pages on every `main` deploy plus a daily scheduled workflow (`sync-test-roi.yml`) with optional `--backfill-allure` support for historical runs.

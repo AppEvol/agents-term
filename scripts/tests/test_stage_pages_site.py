@@ -22,6 +22,7 @@ class StagePagesSiteTest(unittest.TestCase):
         *,
         benchmark_dir: Path | None = None,
         macrobenchmark_dir: Path | None = None,
+        test_roi_dir: Path | None = None,
     ) -> subprocess.CompletedProcess:
         env = {
             **os.environ,
@@ -33,6 +34,8 @@ class StagePagesSiteTest(unittest.TestCase):
             env["BENCHMARK_RESULTS_DIR"] = str(benchmark_dir)
         if macrobenchmark_dir is not None:
             env["MACROBENCHMARK_RESULTS_DIR"] = str(macrobenchmark_dir)
+        if test_roi_dir is not None:
+            env["TEST_ROI_RESULTS_DIR"] = str(test_roi_dir)
         return subprocess.run([str(STAGE_SCRIPT)], env=env, capture_output=True, text=True)
 
     def test_stages_allure_root_and_viewer_subpath_without_tests(self) -> None:
@@ -151,6 +154,33 @@ class StagePagesSiteTest(unittest.TestCase):
                 "<svg>macro</svg>",
             )
 
+    def test_stages_optional_test_roi_outputs_when_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allure_dir = root / "allure-report"
+            viewer_dir = root / "viewer"
+            roi_dir = root / "test-roi-results"
+            out_dir = root / "pages-site"
+
+            allure_dir.mkdir()
+            (allure_dir / "index.html").write_text("<html>Allure</html>", encoding="utf-8")
+            viewer_dir.mkdir()
+            (viewer_dir / "index.html").write_text("<html>Viewer</html>", encoding="utf-8")
+            roi_dir.mkdir()
+            (roi_dir / "test-roi.json").write_text('{"schema_version":1}\n', encoding="utf-8")
+            (roi_dir / "test-roi-state.json").write_text('{"schema_version":1}\n', encoding="utf-8")
+            (roi_dir / "bug-catches.jsonl").write_text('{"id":"ev1"}\n', encoding="utf-8")
+            (roi_dir / "test-roi.html").write_text("<html>ROI</html>", encoding="utf-8")
+            (roi_dir / "bug-catches.svg").write_text("<svg>roi</svg>", encoding="utf-8")
+
+            proc = self._run_stage(allure_dir, viewer_dir, out_dir, test_roi_dir=roi_dir)
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertEqual((out_dir / "test-roi.json").read_text(encoding="utf-8"), '{"schema_version":1}\n')
+            self.assertEqual((out_dir / "test-roi-state.json").read_text(encoding="utf-8"), '{"schema_version":1}\n')
+            self.assertEqual((out_dir / "bug-catches.jsonl").read_text(encoding="utf-8"), '{"id":"ev1"}\n')
+            self.assertEqual((out_dir / "test-roi.html").read_text(encoding="utf-8"), "<html>ROI</html>")
+            self.assertEqual((out_dir / "badges" / "bug-catches.svg").read_text(encoding="utf-8"), "<svg>roi</svg>")
+
     def test_ci_workflow_wires_viewer_tests_and_pages_staging(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("--start-dir viewer/tests", workflow)
@@ -163,6 +193,13 @@ class StagePagesSiteTest(unittest.TestCase):
         self.assertIn("scripts/ci/process_benchmarks.py --kind macro", workflow)
         self.assertIn("name: microbenchmark-results", workflow)
         self.assertIn("name: macrobenchmark-results", workflow)
+        self.assertIn("name: test-outcomes", workflow)
+        self.assertIn("scripts/ci/sync_test_roi.py", workflow)
+        self.assertIn("TEST_ROI_RESULTS_DIR: test-roi-results", workflow)
+        sync_workflow = (REPO_ROOT / ".github" / "workflows" / "sync-test-roi.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/ci/sync_test_roi.py", sync_workflow)
+        self.assertIn("--overlay-pages-dir pages-site", sync_workflow)
+        self.assertIn("backfill_allure", sync_workflow)
 
 
 if __name__ == "__main__":
