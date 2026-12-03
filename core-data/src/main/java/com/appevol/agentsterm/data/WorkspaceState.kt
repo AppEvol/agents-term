@@ -241,6 +241,25 @@ private fun reduceSnapshotEvent(
             state.daemonUpdateStatus?.isRestarting == true -> null
             else -> state.daemonUpdateStatus
         }
+    val incomingIds = incomingTabs.mapTo(HashSet(incomingTabs.size * 2)) { it.id }
+    val nextMessages =
+        if (state.messagesByTab.keys.all { it in incomingIds }) {
+            state.messagesByTab
+        } else {
+            state.messagesByTab.filterKeys { it in incomingIds }
+        }
+    val nextArtifacts =
+        if (state.artifactsByTab.keys.all { it in incomingIds }) {
+            state.artifactsByTab
+        } else {
+            state.artifactsByTab.filterKeys { it in incomingIds }
+        }
+    val nextReopened =
+        if (state.reopenedTabIds.all { it in incomingIds }) {
+            state.reopenedTabIds
+        } else {
+            state.reopenedTabIds.filterTo(LinkedHashSet()) { it in incomingIds }
+        }
     return state.copy(
         connectionState = ConnectionState.CONNECTED,
         connectionError = null,
@@ -249,6 +268,9 @@ private fun reduceSnapshotEvent(
         tabs = incomingTabs,
         closedTabs = event.closedTabs.orEmpty(),
         selectedTabId = nextSelected,
+        messagesByTab = nextMessages,
+        artifactsByTab = nextArtifacts,
+        reopenedTabIds = nextReopened,
         daemonUpdateStatus = nextUpdateStatus,
     )
 }
