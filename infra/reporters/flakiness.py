@@ -29,7 +29,8 @@ def write_flakiness_page(output: Path, rows: List[Dict[str, Any]]) -> None:
         'content="width=device-width, initial-scale=1"><title>CI test flakiness</title>'
         "<style>body{font:1rem system-ui;max-width:70rem;margin:auto;padding:1rem;color:#25292e}"
         "table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.5em;border-bottom:1px solid #ccc}"
-        "code{overflow-wrap:anywhere}</style><main><a href='./'>Allure report</a><h1>CI test flakiness</h1>"
+        "code{overflow-wrap:anywhere}</style><main><a href='./'>Allure report</a> · "
+        "<a href='./test-roi.html'>Test ROI &amp; bug catches</a><h1>CI test flakiness</h1>"
         "<p>Counts cover the retained report history. Each test and variant counts once per run in which it executed. "
         "Repeated recovery means at least two runs failed in the suite and recovered in isolation.</p>"
         + body

@@ -10,7 +10,7 @@ use crate::protocol::AgentUsageResponse;
 mod models;
 mod sign_in;
 mod turn;
-mod usage;
+pub(crate) mod usage;
 
 pub struct Claude;
 

@@ -8,6 +8,7 @@ ALLURE_REPORT_DIR="${ALLURE_REPORT_DIR:-allure-report}"
 VIEWER_DIR="${VIEWER_DIR:-viewer}"
 BENCHMARK_RESULTS_DIR="${BENCHMARK_RESULTS_DIR:-}"
 MACROBENCHMARK_RESULTS_DIR="${MACROBENCHMARK_RESULTS_DIR:-}"
+TEST_ROI_RESULTS_DIR="${TEST_ROI_RESULTS_DIR:-}"
 PAGES_OUT_DIR="${PAGES_OUT_DIR:-pages-site}"
 
 if [ ! -f "${ALLURE_REPORT_DIR}/index.html" ]; then
@@ -54,6 +55,23 @@ if [ -n "${MACROBENCHMARK_RESULTS_DIR}" ] && [ -f "${MACROBENCHMARK_RESULTS_DIR}
   if [ -f "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.svg" ]; then
     mkdir -p "${PAGES_OUT_DIR}/badges"
     cp "${MACROBENCHMARK_RESULTS_DIR}/macrobenchmarks.svg" "${PAGES_OUT_DIR}/badges/macrobenchmarks.svg"
+  fi
+fi
+
+if [ -n "${TEST_ROI_RESULTS_DIR}" ] && [ -f "${TEST_ROI_RESULTS_DIR}/test-roi.json" ]; then
+  cp "${TEST_ROI_RESULTS_DIR}/test-roi.json" "${PAGES_OUT_DIR}/test-roi.json"
+  if [ -f "${TEST_ROI_RESULTS_DIR}/test-roi-state.json" ]; then
+    cp "${TEST_ROI_RESULTS_DIR}/test-roi-state.json" "${PAGES_OUT_DIR}/test-roi-state.json"
+  fi
+  if [ -f "${TEST_ROI_RESULTS_DIR}/bug-catches.jsonl" ]; then
+    cp "${TEST_ROI_RESULTS_DIR}/bug-catches.jsonl" "${PAGES_OUT_DIR}/bug-catches.jsonl"
+  fi
+  if [ -f "${TEST_ROI_RESULTS_DIR}/test-roi.html" ]; then
+    cp "${TEST_ROI_RESULTS_DIR}/test-roi.html" "${PAGES_OUT_DIR}/test-roi.html"
+  fi
+  if [ -f "${TEST_ROI_RESULTS_DIR}/bug-catches.svg" ]; then
+    mkdir -p "${PAGES_OUT_DIR}/badges"
+    cp "${TEST_ROI_RESULTS_DIR}/bug-catches.svg" "${PAGES_OUT_DIR}/badges/bug-catches.svg"
   fi
 fi
 

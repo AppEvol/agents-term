@@ -7,10 +7,10 @@ use super::turn::{PreparedTurn, TurnRequest};
 use super::{Harness, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
-mod models;
+pub(crate) mod models;
 mod sign_in;
 mod turn;
-mod usage;
+pub(crate) mod usage;
 
 pub struct Agy;
 

@@ -3,6 +3,7 @@
 [![Android CI](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml)
 [![Tests](https://appevol.github.io/agents-term/badges/tests.svg)](https://appevol.github.io/agents-term/)
 [![Recovered on Retry](https://appevol.github.io/agents-term/badges/recovered.svg)](https://appevol.github.io/agents-term/flakiness.html)
+[![Bug Catches](https://appevol.github.io/agents-term/badges/bug-catches.svg)](https://appevol.github.io/agents-term/test-roi.html)
 [![Pass Rate](https://appevol.github.io/agents-term/badges/pass-rate.svg)](https://appevol.github.io/agents-term/)
 [![Suites](https://appevol.github.io/agents-term/badges/suites.svg)](https://appevol.github.io/agents-term/)
 [![Test Duration](https://appevol.github.io/agents-term/badges/duration.svg)](https://appevol.github.io/agents-term/)
@@ -76,8 +77,10 @@ For token rotation, manual daemon setup, and other VM issues, see [VM Daemon Set
 - [VM Daemon Setup & Operations](docs/vm-daemon.md) — Manual installation, service persistence, CLI commands, token rotation, and troubleshooting
 - [Daemon API Contract](docs/daemon-api.md) — HTTP and WebSocket protocol between the app and VM daemon
 - [Architecture](docs/architecture.md) — System topology, `$HOME/.agents-term/` layout, and tab storage
-- [Development & Releases](docs/development.md) — Building the Android APK, running tests, static checks, and CI releases
+- [Testing Guide](docs/testing.md) — Testing philosophy, full test landscape (unit/UI, PBT, TLA+, fuzzing, crash-consistency, soak, E2E, benchmarks), static checks, and CI gating
+- [Development & Releases](docs/development.md) — Local toolchains, emulator setup, live Perfetto tracing, building the Android APK, and verified releases
 - [Live Debugging](docs/live-debugging.md) — Inspecting and driving the app from VM agents (`agents_term_app_cli`)
 - [Test Dashboard (Allure 3)](https://appevol.github.io/agents-term/) — Live test results, per-suite metrics, and multi-run trend history from `main`
+- [CI Test ROI & Bug Catches](https://appevol.github.io/agents-term/test-roi.html) — Records of tests catching bugs on work branches (`pull_request`) and the merge queue (`merge_group`), paired with CI cost and flake rates
 - [Performance Dashboard (Microbenchmarks)](https://appevol.github.io/agents-term/benchmarks.html) — Android Jetpack Microbenchmark median/min/max latency, allocation counts, and 30-run trends from `main`
 - [Performance Dashboard (Macrobenchmarks)](https://appevol.github.io/agents-term/macrobenchmarks.html) — Android Jetpack Macrobenchmark cold startup and UI scrolling/tab-switching frame timing (P50/P90/P95/P99) trends from `main`

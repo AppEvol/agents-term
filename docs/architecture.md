@@ -157,48 +157,14 @@ GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](https://githu
   - `scripts/ci/cleanup_old_releases.py` — Thin entrypoint into `infra.ci.cleanup_releases`, invoked daily by `.github/workflows/cleanup-old-releases.yml` to delete non-major CI releases (and their git tags) older than 48 hours while preserving major/minor releases (`v0.3`, `v0.4`, ...), `latest`, and the current GitHub Latest release.
 - **`scripts/tests/` — Script unit tests:** Fast `unittest` coverage for the CI/local shell scripts, executed unconditionally alongside `infra/tests/` in CI via the `script-tests` job and hard-required by `ci-gate`.
 
-### Job Topology & Gating
-
-1. **Always-run checks:** `static-checks`, `script-tests`, `daemon-change-check`, and `allure-report` run on every pull request, merge queue group (`merge_group`), push to `main`, and manual dispatch.
-2. **Change-aware daemon checks:** On non-publishing runs (pull requests, merge queue, and non-`main` dispatches), when `daemon-change-check` verifies that the signed `latest` GitHub Release binaries already match `scripts/daemon-build-hash.py`, it reuses them as the `daemon-binaries` artifact and skips `rust-daemon-build-and-test`, `installer-tests`, and `docker-vm-e2e` unless their test paths or shared runner changed or `force_daemon_tests` is enabled. On `main` release runs (`push` or `workflow_dispatch` on `main`), `daemon-change-check` always forces fresh compilation from the checked-out commit.
-3. **Documentation-only fast path:** Pull requests (and their merge queue runs) that modify only `docs/` or top-level Markdown files (excluding the daemon-embedded docs `docs/live-debugging.md` and `docs/agents_debugging_tips.md`) skip `build-and-unit-test` and `e2e-tests`; pushes to `main` and manual runs always build so releases stay verifiable.
-4. **Branch-protection gate & publishing:** `ci-gate` ("All Required CI Checks") checks out the repository and runs `scripts/ci/ci_gate.sh` to enforce that all required jobs (including `allure-report`) succeeded and optional jobs were only skipped when permitted. On green `main` pushes/dispatches, `publish-apk` runs `scripts/ci/publish_versioned_releases.sh` using freshly compiled daemon binaries and the `main`-only `release-signing` environment; non-`main` branches never receive `contents: write` and deliver preview APKs/daemons as read-only workflow artifacts.
-
-### Test Reporting (Allure 3)
-
-Allure 3 (`allure@3.33.0`, configured via [`allurerc.json`](https://github.com/AppEvol/agents-term/blob/main/allurerc.json)) produces a unified interactive test report across every test suite in CI and locally:
-
-- **Per-suite result emission (zero extra test dependencies):**
-  - **Android Unit Tests** (`build-and-unit-test`) & **Android Instrumented E2E** (`e2e-tests`): `scripts/allure_results.py junit` converts Gradle JUnit XML reports and automatically attaches matching Roborazzi `*_compare.png` / `*_actual.png` diffs on `MarkdownGoldenTest` failures.
-  - **Rust VM Daemon** (`rust-daemon-build-and-test`): `scripts/native_test_retries.py cargo` runs all Cargo test targets and records individual tests, panic traces, and captured output.
-  - **Daemon Installer Tests** (`installer-tests`, Python 3.11 & 3.13), **Linux VM E2E Matrix** (`docker-vm-e2e`, 7 Linux distros), and **CI & Utility Script Tests** (`script-tests`): `scripts/native_test_retries.py unittest` wraps `unittest` discovery with `-W error::ResourceWarning`. Matrix shards use unique artifact names (`allure-results-installer-py-<ver>`, `allure-results-docker-vm-<target>`), distinct `suite`/`parameters`, and per-shard `historyId`/`testCaseId` so Allure 3 displays every shard separately instead of collapsing them as retries.
-- After a completed suite fails, CI reruns each failed case individually on the same matrix variant. Two consecutive isolated passes within five retries recover the case. Missing results, incomplete suites, and build or infrastructure errors block the job. The merge gate and APK publishing use the job verdict.
-- Each test counts once per variant. The first failure and isolated attempts remain available in the report. First-run failures measure suite reliability, and recoveries show how often retries allowed the job to proceed.
-- **CI report aggregation (`allure-report` job):** Runs with `if: always() && !cancelled()` so failing test runs still produce a full diagnostic report. It downloads all `allure-results-*` artifacts, runs `scripts/ci/generate_allure_report.py` to write a per-suite Markdown summary table to `$GITHUB_STEP_SUMMARY`, builds a self-contained single-file Allure 3 Awesome report (`allure-report/index.html`, using Node.js 22 and cached `~/.cache/agentsterm-allure`), generates self-hosted SVG metric badges (`allure-report/badges/*.svg`) and `allure-report/metrics.json`, and uploads the `allure-report` artifact (30-day retention).
-- **Hosted Dashboard & README Metrics (`publish-allure-pages` job):** On `push` and `workflow_dispatch` runs on `main`, `scripts/ci/generate_allure_report.py` restores the previously published `history.jsonl` (capped at the last 30 runs) so Allure 3 renders multi-run trend charts via `historyPath`, and `publish-allure-pages` deploys `allure-report/` to GitHub Pages (`https://appevol.github.io/agents-term/`). The repository `README.md` embeds the deployed SVG badges (`badges/tests.svg`, `badges/pass-rate.svg`, `badges/suites.svg`, `badges/duration.svg`) linking straight to the live dashboard. (Requires one-time GitHub repo setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.)
-- **Local usage:** After running local tests (for example `gradle :app:testDebugUnitTest` or emitting results into `allure-results/`), generate and open the report with Node.js >= 22.18:
-
-```sh
-scripts/allure-report.py --open
-```
-
-### Verification
-
-Run locally before pushing CI or script changes:
-
-```sh
-python3 -W error::ResourceWarning -m unittest discover -s scripts/tests -v
-python3 -W error::ResourceWarning -m unittest discover -s infra/tests -t . -v
-scripts/static-checks.sh
-```
-
-Note that `scripts/static-checks.sh` runs `shellcheck` over `git ls-files '*.sh'` (so stage new shell scripts with `git add` before running it) and `actionlint` over `.github/workflows/*.yml`.
+For CI job topology, change-aware skipping, the docs-only fast path, isolated retry policy, Allure 3 test reporting, and local verification commands, see [Testing Guide](testing.md#ci-pipeline-gating-retries--reporting).
 
 ---
 
 ## Related Docs
 
+- [Testing Guide](testing.md) — testing philosophy, full test landscape (PBT, TLA+, fuzzing, crash-consistency, soak, E2E, benchmarks), Allure 3 reporting, and CI gating
 - [Interactive PTY Architecture](pty-architecture.md) — opt-in PTY daemon subsystem, WebSocket replay protocol, `libghostty-vt` JNI bridge, and mobile terminal UI
 - [Daemon API Contract](daemon-api.md) — HTTP and WebSocket endpoints served by `agentsterm-daemon`
 - [VM Daemon Setup & Operations](vm-daemon.md) — installation, service lifecycle, and CLI commands
-- [Development, Testing & Releases](development.md) — local build toolchains, static checks, and test suites
+- [Development & Releases](development.md) — local build toolchains, emulator setup, live tracing, APK builds, and verified releases

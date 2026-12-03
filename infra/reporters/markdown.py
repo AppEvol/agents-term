@@ -74,6 +74,7 @@ def build_markdown_summary(
     if dashboard_url:
         lines.append(f"- Hosted `main` Allure 3 Dashboard (GitHub Pages): {dashboard_url}")
         lines.append(f"- [Per-test flakiness history on main]({dashboard_url.rstrip('/')}/flakiness.html)")
+        lines.append(f"- [CI Test ROI & bug catches]({dashboard_url.rstrip('/')}/test-roi.html)")
 
     if failures:
         lines.extend(["", "### Failures & Broken Tests", ""])

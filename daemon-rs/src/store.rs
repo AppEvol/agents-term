@@ -11,7 +11,10 @@ mod throughput;
 use persistence::{SaveRequest, StoreFiles};
 
 use crate::attachments::normalize_attachments;
-use crate::config::{agents_term_home, home_dir, write_atomic_file};
+use crate::config::{
+    agents_term_home, home_dir, quarantine_corrupt_file, sweep_stale_tmp_files, write_atomic_file,
+};
+use crate::failpoint;
 use crate::log::{log_error, log_warn};
 use crate::protocol::{
     ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment, MessageSkillInput,
@@ -334,6 +337,8 @@ impl StateStore {
         let index_path = files.index_path();
         let ws_path = files.workspace_path();
         let now = now_ms();
+        // Clean up any leftover `.*.tmp.*` files from an earlier crash before loading.
+        sweep_stale_tmp_files(&files.root, true);
         let (mut throughput, mut recovered_any) = match fs::read(files.throughput_path()) {
             Ok(raw) => match serde_json::from_slice::<throughput::Throughput>(&raw) {
                 Ok(parsed) => (parsed, false),
@@ -369,69 +374,107 @@ impl StateStore {
             });
         let mut tabs: Vec<TabRecord> = Vec::new();
         let mut closed_tabs: Vec<TabRecord> = Vec::new();
+        // Only sweep unrecognized tab directories when `tabs.jsonl` exists and parsed cleanly
+        // with zero malformed/unreadable lines, so an I/O error or corrupt index can never wipe
+        // existing tab histories, attachments, or artifacts.
+        let mut allow_orphan_dir_sweep = false;
 
-        if let Ok(raw_lines) = fs::read_to_string(&index_path) {
-            for (line_no, line) in raw_lines.lines().enumerate() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(trimmed) else {
-                    log_warn(&format!(
-                        "Ignoring malformed line {} in {}",
-                        line_no + 1,
-                        index_path.display()
-                    ));
-                    continue;
-                };
-                let state_field = obj
-                    .remove("state")
-                    .and_then(|v| v.as_str().map(str::to_string));
-                let is_closed = state_field.as_deref() == Some("closed");
-
-                let Ok(mut tab) = serde_json::from_value::<TabRecord>(Value::Object(obj)) else {
-                    log_warn(&format!(
-                        "Ignoring unreadable tab record at line {} in {}",
-                        line_no + 1,
-                        index_path.display()
-                    ));
-                    continue;
-                };
-
-                if is_closed {
-                    tab.queued_messages.clear();
-                    tab.unread = false;
-                    if tab.status == "working" {
-                        tab.status = "idle".to_string();
-                        tab.status_detail = None;
-                        recovered_any = true;
-                        index_dirty = true;
+        let index_read = failpoint::check_io("store.read_index", &index_path)
+            .and_then(|()| fs::read_to_string(&index_path));
+        match index_read {
+            Ok(raw_lines) => {
+                let mut had_corrupt_lines = false;
+                for (line_no, line) in raw_lines.lines().enumerate() {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
                     }
-                    if tab.closed_at.is_none() {
-                        tab.closed_at = Some(if tab.updated_at > 0 {
-                            tab.updated_at
-                        } else {
-                            now
-                        });
-                        recovered_any = true;
-                        index_dirty = true;
-                    }
-                    closed_tabs.push(tab);
-                } else {
-                    tab.closed_at = None;
-                    tab.queued_messages = normalize_queued_messages(tab.queued_messages);
-                    if tab.status == "working" {
+                    let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(trimmed) else {
                         log_warn(&format!(
-                            "Startup recovery: resetting working tab {} to idle after daemon restart",
-                            tab.id
+                            "Ignoring malformed line {} in {}",
+                            line_no + 1,
+                            index_path.display()
                         ));
-                        tab.status = "idle".to_string();
-                        tab.status_detail = None;
-                        tab.updated_at = now;
-                        recovered_any = true;
-                        index_dirty = true;
+                        had_corrupt_lines = true;
+                        continue;
+                    };
+                    let state_field = obj
+                        .remove("state")
+                        .and_then(|v| v.as_str().map(str::to_string));
+                    let is_closed = state_field.as_deref() == Some("closed");
+
+                    let Ok(mut tab) = serde_json::from_value::<TabRecord>(Value::Object(obj))
+                    else {
+                        log_warn(&format!(
+                            "Ignoring unreadable tab record at line {} in {}",
+                            line_no + 1,
+                            index_path.display()
+                        ));
+                        had_corrupt_lines = true;
+                        continue;
+                    };
+
+                    if is_closed {
+                        tab.queued_messages.clear();
+                        tab.unread = false;
+                        if tab.status == "working" {
+                            tab.status = "idle".to_string();
+                            tab.status_detail = None;
+                            recovered_any = true;
+                            index_dirty = true;
+                        }
+                        if tab.closed_at.is_none() {
+                            tab.closed_at = Some(if tab.updated_at > 0 {
+                                tab.updated_at
+                            } else {
+                                now
+                            });
+                            recovered_any = true;
+                            index_dirty = true;
+                        }
+                        closed_tabs.push(tab);
+                    } else {
+                        tab.closed_at = None;
+                        tab.queued_messages = normalize_queued_messages(tab.queued_messages);
+                        if tab.status == "working" {
+                            log_warn(&format!(
+                                "Startup recovery: resetting working tab {} to idle after daemon restart",
+                                tab.id
+                            ));
+                            tab.status = "idle".to_string();
+                            tab.status_detail = None;
+                            tab.updated_at = now;
+                            recovered_any = true;
+                            index_dirty = true;
+                        }
+                        tabs.push(tab);
                     }
-                    tabs.push(tab);
+                }
+                if had_corrupt_lines {
+                    if let Some(backup) = quarantine_corrupt_file(&index_path) {
+                        log_warn(&format!(
+                            "Quarantined corrupt {} to {}; skipping orphan directory sweep",
+                            index_path.display(),
+                            backup.display()
+                        ));
+                    }
+                } else {
+                    allow_orphan_dir_sweep = true;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                log_warn(&format!(
+                    "Index file {} missing while workspace.json exists; skipping orphan directory sweep",
+                    index_path.display()
+                ));
+            }
+            Err(err) => {
+                log_error(&format!(
+                    "Failed to read {} ({err}); preserving tab directories without orphan sweep",
+                    index_path.display()
+                ));
+                if err.kind() == io::ErrorKind::InvalidData {
+                    let _ = quarantine_corrupt_file(&index_path);
                 }
             }
         }
@@ -458,19 +501,42 @@ impl StateStore {
             let Some(mpath) = files.messages_path(tab_id) else {
                 continue;
             };
+            if let Some(tab_dir) = mpath.parent() {
+                sweep_stale_tmp_files(tab_dir, true);
+            }
             if !mpath.exists() {
                 messages_by_tab.insert(tab_id.clone(), Vec::new());
                 continue;
             }
-            let Ok(raw_msgs) = fs::read_to_string(&mpath) else {
-                messages_by_tab.insert(tab_id.clone(), Vec::new());
-                continue;
+            let raw_msgs = match failpoint::check_io("store.read_messages", &mpath)
+                .and_then(|()| fs::read_to_string(&mpath))
+            {
+                Ok(raw) => raw,
+                Err(err) => {
+                    log_error(&format!(
+                        "Failed to read messages file {} ({err})",
+                        mpath.display()
+                    ));
+                    if err.kind() == io::ErrorKind::InvalidData {
+                        let _ = quarantine_corrupt_file(&mpath);
+                    }
+                    messages_by_tab.insert(tab_id.clone(), Vec::new());
+                    continue;
+                }
             };
             let Ok(mut msgs) = serde_json::from_str::<Vec<ChatMessage>>(&raw_msgs) else {
-                log_warn(&format!(
-                    "Ignoring malformed messages file at {}",
-                    mpath.display()
-                ));
+                if let Some(backup) = quarantine_corrupt_file(&mpath) {
+                    log_warn(&format!(
+                        "Quarantined malformed messages file {} to {}",
+                        mpath.display(),
+                        backup.display()
+                    ));
+                } else {
+                    log_warn(&format!(
+                        "Ignoring malformed messages file at {}",
+                        mpath.display()
+                    ));
+                }
                 messages_by_tab.insert(tab_id.clone(), Vec::new());
                 continue;
             };
@@ -513,16 +579,18 @@ impl StateStore {
         }
 
         let mut deleted_tab_dirs: HashSet<String> = HashSet::new();
-        if let Ok(entries) = fs::read_dir(&files.root) {
-            for entry in entries.flatten() {
-                let Ok(ft) = entry.file_type() else { continue };
-                if !ft.is_dir() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !known_ids.contains(&name) {
-                    deleted_tab_dirs.insert(name);
-                    recovered_any = true;
+        if allow_orphan_dir_sweep {
+            if let Ok(entries) = fs::read_dir(&files.root) {
+                for entry in entries.flatten() {
+                    let Ok(ft) = entry.file_type() else { continue };
+                    if !ft.is_dir() {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !known_ids.contains(&name) {
+                        deleted_tab_dirs.insert(name);
+                        recovered_any = true;
+                    }
                 }
             }
         }
@@ -1295,5 +1363,9 @@ pub(crate) fn apply_message_delta(
     msg.updated_at = updated_at;
 }
 
+#[cfg(test)]
+mod crash_tests;
+#[cfg(test)]
+mod pbt_tests;
 #[cfg(test)]
 mod persistence_tests;

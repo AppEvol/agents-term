@@ -58,7 +58,7 @@ Other subcommands:
 - `rollback [--host HOST] [--port PORT]` — restore `~/.agents-term/bin/agentsterm-daemon.prev` to `~/.agents-term/bin/agentsterm-daemon` and restart the service. Works both as `agentsterm-daemon rollback` and directly via `~/.agents-term/bin/agentsterm-daemon.prev rollback` (breakglass recovery if the newly installed binary cannot start).
 - `app ...` — inspect or drive the connected Android app (also installed as the `~/.agents-term/bin/agents_term_app_cli` symlink; see [Live Debugging](live-debugging.md)).
 
-To run tests for the daemon and shell installer from source, see [Development, Testing & Releases](development.md).
+To run tests for the daemon and shell installer from source, see the [Testing Guide](testing.md).
 
 ## Troubleshooting
 

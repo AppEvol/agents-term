@@ -20,6 +20,7 @@ require_success_or_skipped() {
 }
 
 require_success "static-checks" "${STATIC_CHECKS:-}"
+require_success "tla-verification" "${TLA_VERIFICATION:-}"
 require_success "script-tests" "${SCRIPT_TESTS:-}"
 require_success "daemon-change-check" "${DAEMON_CHANGE_CHECK:-}"
 # The Android jobs may only be skipped when the change check decided
@@ -36,6 +37,7 @@ else
   require_success "android-macrobenchmark" "${ANDROID_MACROBENCHMARK:-}"
 fi
 require_success_or_skipped "rust-daemon-build-and-test" "${RUST_DAEMON:-}"
+require_success_or_skipped "rust-daemon-fuzz" "${RUST_DAEMON_FUZZ:-}"
 require_success_or_skipped "installer-tests" "${INSTALLER_TESTS:-}"
 require_success_or_skipped "docker-vm-e2e" "${DOCKER_VM_E2E:-}"
 require_success "allure-report" "${ALLURE_REPORT:-}"

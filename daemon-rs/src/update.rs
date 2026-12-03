@@ -19,11 +19,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::{
-    bin_dir, daemon_commit, daemon_lock_path, daemon_log_path, daemon_pid_path,
+    agents_term_home, bin_dir, daemon_commit, daemon_lock_path, daemon_log_path, daemon_pid_path,
     detect_tailscale_ip, ensure_config_dir, installed_daemon_path, load_or_create_config,
-    next_atomic_seq, prev_daemon_path, staged_daemon_path, tmp_dir, update_last_error_path,
-    update_pending_path, update_prev_meta_path, write_atomic_file, BUILD_HASH, SERVER_VERSION,
+    next_atomic_seq, prev_daemon_path, staged_daemon_path, sweep_stale_tmp_files, sync_dir,
+    tmp_dir, update_last_error_path, update_pending_path, update_prev_meta_path, write_atomic_file,
+    BUILD_HASH, SERVER_VERSION,
 };
+use crate::failpoint;
 use crate::install::{
     cmd_exists, ensure_app_cli_symlinks, env_is_one, kill_pid_gracefully, probe_info,
     spawn_detached_daemon, UNIT_NAME,
@@ -327,6 +329,8 @@ pub fn validate_release_base_url(
         return Err("Release base URL is empty".to_string());
     }
     if trimmed.starts_with('-')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
         || trimmed
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
@@ -621,10 +625,19 @@ fn clear_last_error() {
 }
 
 fn rollback_status_snapshot() -> (bool, Option<String>) {
-    if !is_executable_file(&prev_daemon_path()) {
+    let prev = prev_daemon_path();
+    if !is_executable_file(&prev) {
         return (false, None);
     }
     let running = current_running_hash();
+    // Prefer the embedded build hash marker from `.prev` itself as ground truth so a crash
+    // between copying `.prev` and rewriting `update-prev.json` never reports a stale hash.
+    if let Ok(actual_hash) = extract_embedded_build_hash(&prev) {
+        if actual_hash.eq_ignore_ascii_case(&running) {
+            return (false, None);
+        }
+        return (true, Some(actual_hash));
+    }
     match read_prev_meta() {
         Some(meta) => {
             if meta.build_hash.eq_ignore_ascii_case(&running) {
@@ -891,6 +904,11 @@ fn verify_staged_binary(path: &Path, expected_hash: Option<&str>) -> Result<Stri
     Ok(actual_hash)
 }
 
+fn sync_file_data(path: &Path) -> std::io::Result<()> {
+    let f = File::open(path)?;
+    f.sync_all()
+}
+
 fn atomic_copy_or_link(src: &Path, dest: &Path, mode: u32) -> Result<(), String> {
     if let (Ok(src_meta), Ok(dest_meta)) = (fs::metadata(src), fs::metadata(dest)) {
         if src_meta.dev() == dest_meta.dev() && src_meta.ino() == dest_meta.ino() {
@@ -910,9 +928,12 @@ fn atomic_copy_or_link(src: &Path, dest: &Path, mode: u32) -> Result<(), String>
     let tmp_path = dest.with_file_name(tmp_name);
     let _ = fs::remove_file(&tmp_path);
 
-    let linked = fs::hard_link(src, &tmp_path).is_ok();
+    let linked = failpoint::check_io("update.copy_or_link_force_copy", dest).is_ok()
+        && fs::hard_link(src, &tmp_path).is_ok();
     if !linked {
-        if let Err(err) = fs::copy(src, &tmp_path) {
+        if let Err(err) = failpoint::check_io("update.copy_or_link_before_copy", dest)
+            .and_then(|()| fs::copy(src, &tmp_path).map(|_| ()))
+        {
             let _ = fs::remove_file(&tmp_path);
             return Err(format!(
                 "Failed to copy {} to {}: {err}",
@@ -920,7 +941,37 @@ fn atomic_copy_or_link(src: &Path, dest: &Path, mode: u32) -> Result<(), String>
                 tmp_path.display()
             ));
         }
-        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode));
+        if let Err(err) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode)) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed to chmod {}: {err}", tmp_path.display()));
+        }
+        if let Err((no_cleanup, err)) =
+            failpoint::check_crash("update.copy_or_link_before_sync", dest)
+        {
+            if !no_cleanup {
+                let _ = fs::remove_file(&tmp_path);
+            }
+            return Err(format!(
+                "Failed before syncing {}: {err}",
+                tmp_path.display()
+            ));
+        }
+        if let Err(err) = sync_file_data(&tmp_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed to sync {}: {err}", tmp_path.display()));
+        }
+    }
+
+    if let Err((no_cleanup, err)) =
+        failpoint::check_crash("update.copy_or_link_before_rename", dest)
+    {
+        if !no_cleanup {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        return Err(format!(
+            "Failed to atomically replace {}: {err}",
+            dest.display()
+        ));
     }
 
     if let Err(err) = fs::rename(&tmp_path, dest) {
@@ -932,6 +983,9 @@ fn atomic_copy_or_link(src: &Path, dest: &Path, mode: u32) -> Result<(), String>
     }
     // POSIX rename() is a no-op if tmp_path and dest refer to the same hardlinked inode.
     let _ = fs::remove_file(&tmp_path);
+    if let Some(parent) = dest.parent() {
+        sync_dir(parent).map_err(|e| format!("Failed to sync {}: {e}", parent.display()))?;
+    }
     Ok(())
 }
 
@@ -942,7 +996,13 @@ fn atomic_move_file(src: &Path, dest: &Path, mode: u32) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
     }
+    failpoint::check_str("update.move_before_sync", dest)?;
+    sync_file_data(src).map_err(|e| format!("Failed to sync {}: {e}", src.display()))?;
+    failpoint::check_str("update.move_before_rename", dest)?;
     if fs::rename(src, dest).is_ok() {
+        if let Some(parent) = dest.parent() {
+            sync_dir(parent).map_err(|e| format!("Failed to sync {}: {e}", parent.display()))?;
+        }
         return Ok(());
     }
     atomic_copy_or_link(src, dest, mode)?;
@@ -1070,7 +1130,9 @@ pub fn backup_current_binary_if_healthy(new_build_hash: &str) -> Result<Option<S
     }
 
     let current_version = query_binary_version(&src);
-    atomic_copy_or_link(&src, &prev_daemon_path(), 0o755)?;
+    let prev_path = prev_daemon_path();
+    atomic_copy_or_link(&src, &prev_path, 0o755)?;
+    failpoint::check_str("update.backup_after_prev_copy", &prev_path)?;
     let meta = PrevMeta {
         build_hash: current_hash.clone(),
         version: current_version,
@@ -1080,8 +1142,12 @@ pub fn backup_current_binary_if_healthy(new_build_hash: &str) -> Result<Option<S
         "{}\n",
         serde_json::to_string_pretty(&meta).unwrap_or_default()
     );
-    write_atomic_file(&update_prev_meta_path(), serialized.as_bytes(), 0o600)
-        .map_err(|e| format!("Failed to write update-prev.json: {e}"))?;
+    if let Err(e) = write_atomic_file(&update_prev_meta_path(), serialized.as_bytes(), 0o600) {
+        // Remove any older `update-prev.json` so rollback status never reports a stale hash
+        // that disagrees with the newly copied `.prev` binary.
+        let _ = fs::remove_file(update_prev_meta_path());
+        return Err(format!("Failed to write update-prev.json: {e}"));
+    }
     Ok(Some(current_hash))
 }
 
@@ -1208,12 +1274,45 @@ fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str) {
     }
 }
 
+fn cleanup_stale_update_artifacts() {
+    sweep_stale_tmp_files(&agents_term_home(), true);
+    sweep_stale_tmp_files(&bin_dir(), true);
+    let Ok(entries) = fs::read_dir(tmp_dir()) else {
+        return;
+    };
+    let my_pid = std::process::id() as i32;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix("self-update-") else {
+            continue;
+        };
+        let Some(pid) = rest
+            .split('-')
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|&p| p > 0)
+        else {
+            continue;
+        };
+        let stale = if pid == my_pid {
+            true
+        } else {
+            unsafe { libc::kill(pid, 0) != 0 }
+        };
+        if stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Startup crash-loop guard called in `serve` right after acquiring `DaemonLock`.
 /// If `update-pending.json` shows `attempts >= 2`, restores `.prev` and returns a `RestartPlan`
 /// to `execv()` `.prev`; otherwise increments `attempts`.
 pub fn check_startup_crash_loop_guard(
     serve_args: &[String],
 ) -> Result<Option<RestartPlan>, String> {
+    cleanup_stale_update_artifacts();
+
     let pending_path = update_pending_path();
     if !pending_path.exists() {
         return Ok(None);
@@ -1222,6 +1321,32 @@ pub fn check_startup_crash_loop_guard(
         clear_pending_update();
         return Ok(None);
     };
+
+    let running = current_running_hash();
+    // If we crashed after writing `update-pending.json` before the binary swap, or crashed
+    // after restoring `.prev` before clearing `update-pending.json`, the running and installed
+    // binary already match `previous_hash` (not `target_hash`). Clear the stale pending marker
+    // cleanly without triggering a bogus crash-loop rollback.
+    if !pending.target_hash.eq_ignore_ascii_case(&running)
+        && pending
+            .previous_hash
+            .as_deref()
+            .is_some_and(|prev| prev.eq_ignore_ascii_case(&running))
+    {
+        let installed = installed_daemon_path();
+        let installed_is_prev = !installed.is_file()
+            || read_installed_binary_hash(&installed)
+                .map(|h| h.eq_ignore_ascii_case(&running))
+                .unwrap_or(false);
+        if installed_is_prev {
+            clear_pending_update();
+            log_info(&format!(
+                "Cleared stale update-pending.json (daemon already running previous build {})",
+                &running[..running.len().min(12)]
+            ));
+            return Ok(None);
+        }
+    }
 
     if pending.attempts >= 2 {
         log_error(&format!(
@@ -1238,6 +1363,7 @@ pub fn check_startup_crash_loop_guard(
                 Some(&pending.target_hash),
             );
             let restored = restore_prev_into_installed()?;
+            failpoint::check_str("update.rollback_after_restore", &restored)?;
             clear_pending_update();
             return Ok(Some(RestartPlan {
                 binary_path: restored,
@@ -1249,7 +1375,7 @@ pub fn check_startup_crash_loop_guard(
     }
 
     pending.attempts += 1;
-    let _ = write_pending_update(&pending);
+    write_pending_update(&pending)?;
     Ok(None)
 }
 
@@ -1267,6 +1393,16 @@ pub fn confirm_daemon_healthy() {
         log_info(&format!(
             "Confirmed healthy daemon update ({}); cleared update-pending.json",
             &pending.target_hash[..pending.target_hash.len().min(12)]
+        ));
+    } else if pending
+        .previous_hash
+        .as_deref()
+        .is_some_and(|prev| prev.eq_ignore_ascii_case(&running))
+    {
+        clear_pending_update();
+        log_info(&format!(
+            "Confirmed daemon healthy on previous build ({}); cleared stale update-pending.json",
+            &running[..running.len().min(12)]
         ));
     }
 }
@@ -1299,6 +1435,20 @@ fn stop_stuck_daemon_for_this_home() {
             kill_pid_gracefully(pid);
         }
     }
+}
+
+fn rollback_watch_restore_and_clear(reason: &str, target_hash: &str) -> Result<PathBuf, String> {
+    log_error(&format!("rollback-watch: {reason}"));
+    record_last_error(reason, Some(target_hash));
+
+    let restored = restore_prev_into_installed()
+        .map_err(|err| format!("rollback-watch failed to restore .prev: {err}"))?;
+    // Clear `update-pending.json` only AFTER `.prev` is atomically restored into the installed path,
+    // so a failed restore never disables the startup crash-loop guard.
+    failpoint::check_str("update.rollback_after_restore", &restored)
+        .map_err(|err| format!("rollback-watch interrupted after restore: {err}"))?;
+    clear_pending_update();
+    Ok(restored)
 }
 
 fn run_rollback_watch(
@@ -1362,14 +1512,10 @@ fn run_rollback_watch(
     let reason = format!(
         "Updated daemon ({short_target}) failed to become healthy within {timeout_secs}s ({last_err}); automatically rolled back to previous build."
     );
-    log_error(&format!("rollback-watch: {reason}"));
-    record_last_error(&reason, Some(&target_hash));
-    clear_pending_update();
-
-    let restored = match restore_prev_into_installed() {
+    let restored = match rollback_watch_restore_and_clear(&reason, &target_hash) {
         Ok(path) => path,
         Err(err) => {
-            log_error(&format!("rollback-watch failed to restore .prev: {err}"));
+            log_error(&err);
             return 1;
         }
     };
@@ -1522,8 +1668,24 @@ pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
         }
     }
 
-    if let Err(err) = backup_current_binary_if_healthy(&staged.build_hash) {
-        eprintln!("ERROR: Failed to back up current daemon binary: {err}");
+    let prev_hash = match backup_current_binary_if_healthy(&staged.build_hash) {
+        Ok(h) => h,
+        Err(err) => {
+            eprintln!("ERROR: Failed to back up current daemon binary: {err}");
+            let _ = fs::remove_file(&staged.staged_path);
+            return 1;
+        }
+    };
+
+    let prior_pending = read_pending_update();
+    let pending = PendingUpdate {
+        target_hash: staged.build_hash.clone(),
+        previous_hash: prev_hash,
+        started_at: now_ms(),
+        attempts: 0,
+    };
+    if let Err(err) = write_pending_update(&pending) {
+        eprintln!("ERROR: {err}");
         let _ = fs::remove_file(&staged.staged_path);
         return 1;
     }
@@ -1531,6 +1693,12 @@ pub fn run_update_cli(args: &[String], default_port: u16) -> i32 {
     let new_bin = match swap_staged_into_installed(&staged.staged_path) {
         Ok(p) => p,
         Err(err) => {
+            match prior_pending {
+                Some(ref prev) => {
+                    let _ = write_pending_update(prev);
+                }
+                None => clear_pending_update(),
+            }
             eprintln!("ERROR: Failed to replace installed daemon binary: {err}");
             return 1;
         }
@@ -1818,6 +1986,52 @@ struct UpdateStateSnapshot {
     updated_at: i64,
 }
 
+/// Performs the backup -> write pending marker -> atomic swap sequence so `update-pending.json`
+/// is always durable on disk before the installed binary changes.
+fn prepare_staged_update_for_restart(
+    staged_path: &Path,
+    target_hash: &str,
+) -> Result<PathBuf, String> {
+    let prev_hash = backup_current_binary_if_healthy(target_hash)
+        .map_err(|err| format!("Failed to back up current daemon binary: {err}"))?;
+
+    let prior_pending = read_pending_update();
+    let pending = PendingUpdate {
+        target_hash: target_hash.to_string(),
+        previous_hash: prev_hash,
+        started_at: now_ms(),
+        attempts: 0,
+    };
+    write_pending_update(&pending)?;
+    failpoint::check_str("update.restart_after_pending_write", &update_pending_path())?;
+
+    let installed = match swap_staged_into_installed(staged_path) {
+        Ok(p) => p,
+        Err(err) => {
+            match prior_pending {
+                Some(ref prev) => {
+                    let _ = write_pending_update(prev);
+                }
+                None => clear_pending_update(),
+            }
+            return Err(format!("Failed to install staged daemon binary: {err}"));
+        }
+    };
+    failpoint::check_str("update.restart_after_swap", &installed)?;
+    Ok(installed)
+}
+
+/// Restores `.prev` into the installed binary path BEFORE clearing `update-pending.json` and
+/// `update-last-error.json`, so a failed or interrupted restore never drops crash-loop protection.
+fn prepare_rollback_for_restart() -> Result<PathBuf, String> {
+    let restored = restore_prev_into_installed()
+        .map_err(|err| format!("Rollback failed to restore previous binary: {err}"))?;
+    failpoint::check_str("update.rollback_after_restore", &restored)?;
+    clear_pending_update();
+    clear_last_error();
+    Ok(restored)
+}
+
 impl UpdateManager {
     pub fn new(
         host: String,
@@ -1934,31 +2148,13 @@ impl UpdateManager {
             // Allow HTTP 202 and WebSocket `daemon_update_status` ("restarting") frames to flush.
             thread::sleep(RESTART_FLUSH_DELAY);
 
-            let prev_hash = match backup_current_binary_if_healthy(&target_hash) {
-                Ok(h) => h,
-                Err(err) => {
-                    mgr.fail_restart(format!("Failed to back up current daemon binary: {err}"));
-                    return;
-                }
-            };
-
-            let installed = match swap_staged_into_installed(&staged_path) {
+            let installed = match prepare_staged_update_for_restart(&staged_path, &target_hash) {
                 Ok(p) => p,
                 Err(err) => {
-                    mgr.fail_restart(format!("Failed to install staged daemon binary: {err}"));
+                    mgr.fail_restart(err);
                     return;
                 }
             };
-
-            let pending = PendingUpdate {
-                target_hash: target_hash.clone(),
-                previous_hash: prev_hash,
-                started_at: now_ms(),
-                attempts: 0,
-            };
-            if let Err(err) = write_pending_update(&pending) {
-                log_warn(&format!("Failed to write update-pending.json: {err}"));
-            }
 
             spawn_rollback_watchdog(&mgr.host, mgr.port, &target_hash);
 
@@ -1976,12 +2172,10 @@ impl UpdateManager {
         let mgr = Arc::clone(self);
         thread::spawn(move || {
             thread::sleep(RESTART_FLUSH_DELAY);
-            clear_pending_update();
-            clear_last_error();
-            let restored = match restore_prev_into_installed() {
+            let restored = match prepare_rollback_for_restart() {
                 Ok(p) => p,
                 Err(err) => {
-                    mgr.fail_restart(format!("Rollback failed to restore previous binary: {err}"));
+                    mgr.fail_restart(err);
                     return;
                 }
             };
@@ -2693,12 +2887,9 @@ impl UpdateManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
     fn lock_env() -> std::sync::MutexGuard<'static, ()> {
-        ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
+        crate::failpoint::env_lock()
     }
 
     fn make_temp_dir(prefix: &str) -> PathBuf {
@@ -2839,6 +3030,8 @@ mod tests {
             "ftp://example.com/releases",
             "--output=/tmp/evil",
             "https://example.com/has space",
+            "https://example.com/releases?foo=bar",
+            "https://example.com/releases#frag",
             "",
         ] {
             assert!(
@@ -3106,3 +3299,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "update_crash_tests.rs"]
+mod crash_tests;

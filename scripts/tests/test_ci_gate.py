@@ -13,9 +13,11 @@ SCRIPT = REPO_ROOT / "scripts" / "ci" / "ci_gate.sh"
 
 ALL_GREEN_ENV: Dict[str, str] = {
     "STATIC_CHECKS": "success",
+    "TLA_VERIFICATION": "success",
     "SCRIPT_TESTS": "success",
     "DAEMON_CHANGE_CHECK": "success",
     "RUST_DAEMON": "success",
+    "RUST_DAEMON_FUZZ": "success",
     "BUILD_AND_UNIT_TEST": "success",
     "INSTALLER_TESTS": "success",
     "DOCKER_VM_E2E": "success",
@@ -39,6 +41,7 @@ class CiGateTest(unittest.TestCase):
     def test_optional_daemon_jobs_skipped_passes(self) -> None:
         proc = self._run_gate(
             RUST_DAEMON="skipped",
+            RUST_DAEMON_FUZZ="skipped",
             INSTALLER_TESTS="skipped",
             DOCKER_VM_E2E="skipped",
         )
@@ -52,6 +55,7 @@ class CiGateTest(unittest.TestCase):
             ANDROID_MICROBENCHMARK="skipped",
             ANDROID_MACROBENCHMARK="skipped",
             RUST_DAEMON="skipped",
+            RUST_DAEMON_FUZZ="skipped",
             INSTALLER_TESTS="skipped",
             DOCKER_VM_E2E="skipped",
         )
@@ -72,6 +76,7 @@ class CiGateTest(unittest.TestCase):
     def test_required_jobs_must_succeed(self) -> None:
         for var, job in (
             ("STATIC_CHECKS", "static-checks"),
+            ("TLA_VERIFICATION", "tla-verification"),
             ("SCRIPT_TESTS", "script-tests"),
             ("DAEMON_CHANGE_CHECK", "daemon-change-check"),
             ("ALLURE_REPORT", "allure-report"),
@@ -85,6 +90,7 @@ class CiGateTest(unittest.TestCase):
     def test_failed_optional_jobs_block_gate(self) -> None:
         for var, job in (
             ("RUST_DAEMON", "rust-daemon-build-and-test"),
+            ("RUST_DAEMON_FUZZ", "rust-daemon-fuzz"),
             ("INSTALLER_TESTS", "installer-tests"),
             ("DOCKER_VM_E2E", "docker-vm-e2e"),
         ):

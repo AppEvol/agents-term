@@ -109,11 +109,6 @@ fn task_summary_wrapper_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)</?tab_task_summary>").unwrap())
 }
 
-fn task_summary_tag_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?s)<tab_task_summary>.*?</tab_task_summary>\s*").unwrap())
-}
-
 fn model_slash_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)^/model(?:\s|$)").unwrap())
@@ -412,11 +407,7 @@ impl TaskSummaryStreamFilter {
             return (String::new(), None);
         }
         if self.done {
-            let mut out = chunk.to_string();
-            if !self.emitted_any {
-                out = task_summary_tag_re().replace(&out, "").to_string();
-            }
-            out = self.consume_post_tag_ws(&out);
+            let out = self.consume_post_tag_ws(chunk);
             if !out.is_empty() {
                 self.emitted_any = true;
             }
@@ -430,9 +421,18 @@ impl TaskSummaryStreamFilter {
 
         while !data.is_empty() {
             if !self.in_tag {
+                if self.strip_post_tag_ws {
+                    let trimmed = self.consume_post_tag_ws(&data);
+                    data = trimmed;
+                    if data.is_empty() {
+                        break;
+                    }
+                }
                 if let Some(idx) = data.find(TASK_SUMMARY_OPEN_TAG) {
                     let before = &data[..idx];
-                    if self.strip_only && (self.emitted_any || !before.trim().is_empty()) {
+                    if (self.strip_only || self.summary.is_some())
+                        && (self.emitted_any || !before.trim().is_empty())
+                    {
                         visible.push_str(&data);
                         self.emitted_any = true;
                         self.done = true;
@@ -481,22 +481,24 @@ impl TaskSummaryStreamFilter {
 
             if let Some(close_idx) = data.find(TASK_SUMMARY_CLOSE_TAG) {
                 let raw_summary = &data[..close_idx];
-                if !self.strip_only {
+                if !self.strip_only && self.summary.is_none() {
                     if let Some(cleaned) = summarize_task_prompt(raw_summary, 160) {
                         self.summary = Some(cleaned.clone());
                         extracted = Some(cleaned);
                     }
                 }
                 self.in_tag = false;
-                self.done = true;
                 self.strip_post_tag_ws = true;
-                let rest =
-                    self.consume_post_tag_ws(&data[close_idx + TASK_SUMMARY_CLOSE_TAG.len()..]);
-                if !rest.is_empty() {
-                    visible.push_str(&rest);
-                    self.emitted_any = true;
+                data = data[close_idx + TASK_SUMMARY_CLOSE_TAG.len()..].to_string();
+                if self.emitted_any {
+                    self.done = true;
+                    let rest = self.consume_post_tag_ws(&data);
+                    if !rest.is_empty() {
+                        visible.push_str(&rest);
+                    }
+                    break;
                 }
-                break;
+                continue;
             }
 
             if data.chars().count() > Self::MAX_TAG_BODY_LEN {
@@ -512,7 +514,11 @@ impl TaskSummaryStreamFilter {
             break;
         }
 
-        if self.strip_only && self.emitted_any && !self.in_tag && !self.done {
+        if (self.strip_only || self.summary.is_some())
+            && self.emitted_any
+            && !self.in_tag
+            && !self.done
+        {
             visible.push_str(&std::mem::take(&mut self.buf));
             self.done = true;
         }
@@ -557,6 +563,7 @@ pub struct WorkDoneStreamFilter {
 
 impl WorkDoneStreamFilter {
     const MAX_FENCE_HEADER_HOLD: usize = 128;
+    const MAX_PENDING_RUN_HOLD: usize = 128;
 
     pub fn new() -> Self {
         Self {
@@ -669,19 +676,25 @@ impl WorkDoneStreamFilter {
                             p += 1;
                         }
                         if p == bytes.len() {
-                            if !flush {
+                            if !flush && (p - line_start) < Self::MAX_PENDING_RUN_HOLD {
                                 self.buf.push_str(&data[line_start..]);
                                 break;
                             }
                             out.push_str(&data[line_start..]);
                             pos = bytes.len();
-                            if count >= flen {
+                            if flush && count >= flen {
                                 self.fence = None;
+                                self.at_line_start = false;
+                            } else if !flush {
                                 self.at_line_start = false;
                             }
                             continue;
                         }
-                        if bytes[p] == b'\r' && p + 1 == bytes.len() && !flush {
+                        if bytes[p] == b'\r'
+                            && p + 1 == bytes.len()
+                            && !flush
+                            && (p - line_start) < Self::MAX_PENDING_RUN_HOLD
+                        {
                             self.buf.push_str(&data[line_start..]);
                             break;
                         }
@@ -725,7 +738,10 @@ impl WorkDoneStreamFilter {
                     while pos < bytes.len() && bytes[pos] == b'`' {
                         pos += 1;
                     }
-                    if pos == bytes.len() && !flush {
+                    if pos == bytes.len()
+                        && !flush
+                        && (pos - run_start) < Self::MAX_PENDING_RUN_HOLD
+                    {
                         self.buf.push_str(&data[run_start..]);
                         break;
                     }
@@ -775,7 +791,7 @@ impl WorkDoneStreamFilter {
                     while p < bytes.len() && bytes[p] == fc {
                         p += 1;
                     }
-                    if p == bytes.len() && !flush {
+                    if p == bytes.len() && !flush && (p - line_start) < Self::MAX_PENDING_RUN_HOLD {
                         self.buf.push_str(&data[line_start..]);
                         break;
                     }
@@ -807,7 +823,10 @@ impl WorkDoneStreamFilter {
                             self.at_line_start = false;
                             continue;
                         }
-                        if nl_idx.is_none() && !flush && rest.len() < Self::MAX_FENCE_HEADER_HOLD {
+                        if nl_idx.is_none()
+                            && !flush
+                            && (data.len() - line_start) < Self::MAX_FENCE_HEADER_HOLD
+                        {
                             self.buf.push_str(&data[line_start..]);
                             break;
                         }
@@ -845,7 +864,7 @@ impl WorkDoneStreamFilter {
                 while pos < bytes.len() && bytes[pos] == b'`' {
                     pos += 1;
                 }
-                if pos == bytes.len() && !flush {
+                if pos == bytes.len() && !flush && (pos - run_start) < Self::MAX_PENDING_RUN_HOLD {
                     self.buf.push_str(&data[run_start..]);
                     break;
                 }
@@ -982,6 +1001,22 @@ mod tests {
         visible.push_str(&f.flush());
         assert!(f.detected());
         assert_eq!(visible.trim_end(), "Look at foo`bar above.\n\nDone!");
+    }
+
+    #[test]
+    fn work_done_filter_bounds_internal_buffer_on_long_backtick_and_tilde_runs() {
+        for ch in ["`", "~"] {
+            let mut f = WorkDoneStreamFilter::new();
+            for _ in 0..2048 {
+                let _ = f.feed(ch);
+                assert!(
+                    f.buf.len() <= WorkDoneStreamFilter::MAX_PENDING_RUN_HOLD + 8,
+                    "buffer grew unbounded: {}",
+                    f.buf.len()
+                );
+            }
+            let _ = f.flush();
+        }
     }
 
     #[test]

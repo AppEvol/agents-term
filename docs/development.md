@@ -1,6 +1,6 @@
-# Development, Testing & Releases
+# Development & Releases
 
-Guide for building, testing, and releasing the AgentsTerm Android client (Kotlin + Jetpack Compose + Material 3) and VM daemon (`daemon-rs/`).
+Guide for setting up local toolchains, running the emulator, live tracing, building APKs, and publishing verified releases for the AgentsTerm Android client (Kotlin + Jetpack Compose + Material 3) and VM daemon (`daemon-rs/`). For the full testing landscape, static checks, test commands, and CI gating, see the [Testing Guide](testing.md).
 
 ## Prerequisites
 
@@ -54,41 +54,9 @@ adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sl
 
 Fresh clones and git worktrees therefore build out of the box with no manual keystore setup.
 
-## Static Checks
+## Testing & Static Checks
 
-Linting, formatting, import order, and dead-code detection for Kotlin, Python, shell scripts, and GitHub workflows run from one script (CI runs the same one). It needs a JDK on `PATH` plus `uv` or `python3 -m venv`, and downloads its pinned tools into `~/.cache/agentsterm-static-checks` on first use:
-
-```bash
-scripts/static-checks.sh          # check
-scripts/static-checks.sh --fix    # apply automatic fixes, then check
-gradle :app:lintDebug             # Android Lint (needs the Android SDK)
-```
-
-## Running Tests
-
-### Android Unit & Golden Tests
-
-```bash
-# Run all Android unit tests (including Markdown golden tests via Robolectric)
-gradle :app:testDebugUnitTest
-
-# Run protocol models, pairing URI parser, WebSocket state reducer, and SSH bootstrap tests
-gradle :app:testDebugUnitTest --tests "com.appevol.agentsterm.ModelsAndStateTest"
-
-# Re-record Markdown golden images on Linux after an intentional rendering change
-gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record
-```
-
-### VM Daemon & Installer Tests
-
-```bash
-cargo test --manifest-path daemon-rs/Cargo.toml
-python3 -m unittest discover -s daemon-rs/tests
-```
-
-### Multi-Distro Docker VM & Android Emulator E2E Tests
-
-See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for running headless multi-distro VM daemon E2E suites and Android Emulator ↔ Docker VM instrumented tests.
+All testing philosophy, static checks, unit/UI/golden tests, property-based tests, TLA+ formal verification, daemon fuzzing, crash-consistency fault injection, soak tests, E2E suites, benchmarks, and CI gating are documented in the [Testing Guide](testing.md).
 
 ## Tracing the VM Daemon (Perfetto)
 
@@ -129,19 +97,7 @@ Timestamps use `CLOCK_BOOTTIME`, Perfetto's default clock, so a system trace rec
 
 To trace more code, add a probe from `daemon-rs/src/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
 
-### Traces of the Daemon E2E Tests
-
-Every CI run records the daemons its tests start and uploads the traces as artifacts, kept for 7 days, also when the job fails:
-
-| Artifact | Daemons | How they are traced |
-| --- | --- | --- |
-| `daemon-traces-rust-tests` | The Rust integration tests (`daemon-rs/tests/`) | The test helpers pass `serve --trace-dir`. Each test has its own folder, named after the test. |
-| `daemon-traces-docker-vm-<target>` | The Linux VM E2E suite, one artifact per distro | The VM asks its daemon to `trace start` every two seconds, because these tests install and restart the daemon the way a user's VM does. A restarted daemon is recording again within two seconds. |
-| `daemon-traces-android-e2e` | The real-VM daemon of the Android E2E tests | Same as the Linux VM suite. |
-
-**One-click viewing.** The traces of the latest `main` run (both Android app and VM daemon suites) are published at <https://appevol.github.io/agents-term/traces/>. Each trace there has an **Open** link that loads it straight into the Perfetto UI, with no download and no sign-in. The page is rebuilt by every `main` run. A suite that the run did not record (the Rust and Linux VM suites are skipped when the daemon did not change) keeps the traces of the last run that recorded it, and the page says which run each suite came from. Traces of pull request runs are only available as the artifacts above: GitHub serves artifacts zipped and behind a sign-in, which the Perfetto UI cannot fetch.
-
-To get the same traces locally, set `AGENTSTERM_TEST_TRACE_DIR=<folder>` for `cargo test`, set `E2E_TRACE_DIR=<folder>` for the Linux VM suite. A container you start yourself with `e2e/docker-vm/start_vm.sh --trace-dir <folder>` keeps its traces inside until you run `e2e/docker-vm/collect_traces.sh <container> <folder>`.
+For CI-recorded daemon and Android Perfetto trace artifacts and one-click viewing at <https://appevol.github.io/agents-term/traces/>, see [Perfetto Traces from CI Tests](testing.md#perfetto-traces-from-ci-tests).
 
 ## Tracing the Android App (Perfetto)
 
@@ -154,29 +110,12 @@ Instrumented hot paths (static names only, no user content):
 - **WebSocket & state:** `Ws.decodeEnvelope`, `Ws.applyEnvelope`, `Ws.reduceEvent`, `Ws.flushDeltas`, `Workspace.toChromeState`
 - **Terminal:** `TerminalCanvas.draw`, `Terminal.decodeFrame`, `Terminal.linkDetect`, `Terminal.plainText`
 
-Every CI run also captures Android Perfetto traces as 7-day artifacts and publishes representative traces at <https://appevol.github.io/agents-term/traces/>:
-
-| Artifact | Source | Notes |
-| --- | --- | --- |
-| `app-traces-android-e2e` | `:app:connectedDebugAndroidTest` | Recorded via `adb shell perfetto` (24 MB ring buffer) around the E2E suite (`scripts/ci/run_android_e2e.py`). |
-| `app-traces-macrobenchmark` | `:macrobenchmark:connectedBenchmarkAndroidTest` | Full Perfetto + Compose composable tracing (`androidx.benchmark.fullTracing.enable=true`) and `TraceSectionMetric` measurements. Pages publishes the final iteration per benchmark (gzipped). |
-| `app-traces-microbenchmark` | `:microbenchmark:connectedReleaseAndroidTest` | `MicrobenchmarkConfig(traceAppTagEnabled = true)` captures `core-markdown` trace sections. |
+For CI-captured Android Perfetto trace artifacts (`app-traces-android-e2e`, `app-traces-macrobenchmark`, `app-traces-microbenchmark`) and CI pipeline timing analysis, see the [Testing Guide](testing.md).
 
 ### Real-Device JankStats & Baseline Profiles
 
 - **JankStats (`androidx.metrics:metrics-performance`)**: `MainActivity` tracks UI frame jank tagged with the active screen (`connect`, `settings`, `workspace:chat`, `workspace:terminal`, `workspace:empty`). Aggregated counters, per-screen breakdown, and recent jank samples are surfaced via `agents_term_app_cli state` (`ui.jankStats`), severe jank frames (>= 50 ms, rate-limited) are logged to `DebugRecorder`, and debug dumps record a `jank_summary` event.
 - **Baseline Profiles (`androidx.profileinstaller:profileinstaller`)**: `app/src/main/baseline-prof.txt` ships a checked-in ART Baseline Profile compiled into `assets/dexopt/baseline.prof`. `BaselineProfileGenerator` in `:macrobenchmark` runs in CI and exports fresh `*-baseline-prof.txt` profiles into the `macrobenchmark-results/baseline-profile/` artifact for refreshing it. Both `StartupMacrobenchmark` and `ChatScrollMacrobenchmark` measure `CompilationMode.None()` alongside `CompilationMode.Partial(BaselineProfileMode.Require)` to verify the packaged Baseline Profile in CI.
-
-## CI Pipeline Layout and Timing
-
-- Setup shared by several jobs lives in composite actions under `.github/actions/`: `setup-python` (the one Python pin), `setup-android` (JDK 21, Android SDK, Gradle, and optional keystore, Robolectric and libghostty-vt caches), `cache-cargo` and `run-android-emulator` (KVM plus the CI emulator profile). Change versions and cache keys there, not in each job.
-- The last job of every run, `CI Timing Report`, writes a Gantt chart of the jobs, the likely critical path, and the slowest and most repeated steps to the run summary. It uploads every job and step with timestamps, queue time and durations as the `ci-timing` artifact (`timing.json`, kept 90 days). It is not part of `ci-gate` and never blocks a merge.
-- To see where a run spent its time:
-
-  ```sh
-  gh run download <run-id> -n ci-timing -D /tmp/ci-timing   # runs that had the job
-  python3 scripts/ci/ci_timing_report.py --run-id <run-id> --output-dir /tmp/ci-timing   # any run, computed now
-  ```
 
 ## Building & Installing the Android APK
 

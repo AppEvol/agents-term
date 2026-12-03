@@ -31,6 +31,9 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 [build-dependencies]
 sha2 = "0.10"
 
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
 [profile.release]
 opt-level = "s"
 lto = true
