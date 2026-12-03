@@ -76,7 +76,8 @@ For token rotation, manual daemon setup, and other VM issues, see [VM Daemon Set
 - [VM Daemon Setup & Operations](docs/vm-daemon.md) — Manual installation, service persistence, CLI commands, token rotation, and troubleshooting
 - [Daemon API Contract](docs/daemon-api.md) — HTTP and WebSocket protocol between the app and VM daemon
 - [Architecture](docs/architecture.md) — System topology, `$HOME/.agents-term/` layout, and tab storage
-- [Development & Releases](docs/development.md) — Building the Android APK, running tests, static checks, and CI releases
+- [Testing Guide](docs/testing.md) — Testing philosophy, full test landscape (unit/UI, PBT, TLA+, fuzzing, crash-consistency, soak, E2E, benchmarks), static checks, and CI gating
+- [Development & Releases](docs/development.md) — Local toolchains, emulator setup, live Perfetto tracing, building the Android APK, and verified releases
 - [Live Debugging](docs/live-debugging.md) — Inspecting and driving the app from VM agents (`agents_term_app_cli`)
 - [Test Dashboard (Allure 3)](https://appevol.github.io/agents-term/) — Live test results, per-suite metrics, and multi-run trend history from `main`
 - [Performance Dashboard (Microbenchmarks)](https://appevol.github.io/agents-term/benchmarks.html) — Android Jetpack Microbenchmark median/min/max latency, allocation counts, and 30-run trends from `main`

@@ -296,4 +296,5 @@ All PTY tests run in GitHub Actions (`.github/workflows/ci.yml`) and are require
 
 - [Architecture](architecture.md) — `$HOME/.agents-term/` storage layout, single-writer ownership, and CI job topology
 - [Daemon API Contract](daemon-api.md) — HTTP and WebSocket endpoints served by `agentsterm-daemon`
-- [Development, Testing & Releases](development.md) — local toolchain setup, static checks, and running test suites
+- [Testing Guide](testing.md) — testing philosophy, static checks, and the full test & CI landscape
+- [Development & Releases](development.md) — local toolchain setup, emulator, live tracing, and releases
