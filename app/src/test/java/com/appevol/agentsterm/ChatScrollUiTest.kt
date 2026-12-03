@@ -1,11 +1,12 @@
 package com.appevol.agentsterm
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,14 +18,22 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
-import org.junit.Assert.assertTrue
+import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/**
+ * Scroll-pinning UI tests.
+ *
+ * Streaming replies past the sync threshold parse Markdown off the UI thread. These tests provide
+ * [Dispatchers.Unconfined] as the parse dispatcher so that work completes before
+ * [androidx.compose.ui.test.junit4.ComposeTestRule.waitForIdle] returns (see #336).
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ChatScrollUiTest {
@@ -44,6 +53,16 @@ class ChatScrollUiTest {
         (1..count).joinToString("\n\n") { idx ->
             "$prefix paragraph $idx: Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt."
         }
+
+    private fun setChatContent(content: @Composable () -> Unit) {
+        composeRule.setContent {
+            // Unconfined keeps off-UI markdown parses synchronized with waitForIdle() instead of
+            // racing Dispatchers.Default under full-suite load (issue #336).
+            CompositionLocalProvider(LocalMarkdownParseDispatcher provides Dispatchers.Unconfined) {
+                AgentsTermTheme { content() }
+            }
+        }
+    }
 
     private fun scrollUp(times: Int, startFraction: Float = 0.25f, endFraction: Float = 0.85f) {
         repeat(times) {
@@ -107,15 +126,13 @@ class ChatScrollUiTest {
     fun scrollToBottomFabAppearsWhenScrollingUpAfterStartingEmpty() {
         var messages by mutableStateOf<List<ChatMessage>>(emptyList())
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
+        setChatContent {
+            ChatWorkspace(
+                tab = testTab,
+                messages = messages,
+                isLoading = false,
+                isConnected = true,
+            )
         }
 
         // Start from an empty tab (repro for stale remember capture of initial empty messages).
@@ -147,15 +164,13 @@ class ChatScrollUiTest {
         val baseUser =
             ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "FIRST_PROMPT_AT_TOP")
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab.copy(status = "working"),
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
+        setChatContent {
+            ChatWorkspace(
+                tab = testTab.copy(status = "working"),
+                messages = messages,
+                isLoading = false,
+                isConnected = true,
+            )
         }
 
         val chunk1 =
@@ -217,15 +232,13 @@ class ChatScrollUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
+        setChatContent {
+            ChatWorkspace(
+                tab = testTab,
+                messages = messages,
+                isLoading = false,
+                isConnected = true,
+            )
         }
 
         composeRule.waitForIdle()
@@ -267,15 +280,13 @@ class ChatScrollUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab.copy(status = "working"),
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
+        setChatContent {
+            ChatWorkspace(
+                tab = testTab.copy(status = "working"),
+                messages = messages,
+                isLoading = false,
+                isConnected = true,
+            )
         }
 
         composeRule.waitForIdle()
@@ -322,28 +333,26 @@ class ChatScrollUiTest {
     fun sendingMessageWhileScrolledUpRepinsToBottom() {
         var messages by mutableStateOf(multiTurnConversation())
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                    actions =
-                        ChatWorkspaceActions(
-                            onSendMessage = { text ->
-                                messages =
-                                    messages +
-                                        ChatMessage(
-                                            id = "u_new",
-                                            tabId = testTab.id,
-                                            role = "user",
-                                            text = text,
-                                        )
-                            },
-                        ),
-                )
-            }
+        setChatContent {
+            ChatWorkspace(
+                tab = testTab,
+                messages = messages,
+                isLoading = false,
+                isConnected = true,
+                actions =
+                    ChatWorkspaceActions(
+                        onSendMessage = { text ->
+                            messages =
+                                messages +
+                                    ChatMessage(
+                                        id = "u_new",
+                                        tabId = testTab.id,
+                                        role = "user",
+                                        text = text,
+                                    )
+                        },
+                    ),
+            )
         }
 
         composeRule.waitForIdle()
@@ -363,12 +372,7 @@ class ChatScrollUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("NEW_SENT_PROMPT_MARKER").assertIsDisplayed()
-        assertTrue(
-            composeRule
-                .onAllNodesWithText("NEW_SENT_PROMPT_MARKER")
-                .fetchSemanticsNodes()
-                .isNotEmpty(),
-        )
         composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
-}
+
+    }
