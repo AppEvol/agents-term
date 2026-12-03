@@ -20,6 +20,7 @@ require_success_or_skipped() {
 }
 
 require_success "static-checks" "${STATIC_CHECKS:-}"
+require_success "tla-verification" "${TLA_VERIFICATION:-}"
 require_success "script-tests" "${SCRIPT_TESTS:-}"
 require_success "daemon-change-check" "${DAEMON_CHANGE_CHECK:-}"
 # The Android jobs may only be skipped when the change check decided

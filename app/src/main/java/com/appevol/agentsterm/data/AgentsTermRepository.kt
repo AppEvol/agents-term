@@ -704,6 +704,18 @@ class AgentsTermRepository(
     private fun handleMessageDelta(envelope: WsServerEnvelope, generation: Long) {
         synchronized(socketLock) {
             if (generation != socketGeneration || !shouldStayConnected) return
+            val tabId = envelope.tabId
+            val msgId = envelope.messageId
+            if (tabId != null && msgId != null) {
+                val existing = _state.value.messagesByTab[tabId]
+                val hasMessage =
+                    existing != null &&
+                        (existing.lastOrNull()?.id == msgId || existing.any { it.id == msgId })
+                if (!hasMessage) {
+                    tabMessageSync.onUnknownMessageDeltaLocked(tabId, msgId)
+                    return
+                }
+            }
             pendingDeltas.recordDelta(
                 envelope = envelope,
                 activeTabId = _state.value.activeTab?.id,

@@ -13,6 +13,7 @@ SCRIPT = REPO_ROOT / "scripts" / "ci" / "ci_gate.sh"
 
 ALL_GREEN_ENV: Dict[str, str] = {
     "STATIC_CHECKS": "success",
+    "TLA_VERIFICATION": "success",
     "SCRIPT_TESTS": "success",
     "DAEMON_CHANGE_CHECK": "success",
     "RUST_DAEMON": "success",
@@ -72,6 +73,7 @@ class CiGateTest(unittest.TestCase):
     def test_required_jobs_must_succeed(self) -> None:
         for var, job in (
             ("STATIC_CHECKS", "static-checks"),
+            ("TLA_VERIFICATION", "tla-verification"),
             ("SCRIPT_TESTS", "script-tests"),
             ("DAEMON_CHANGE_CHECK", "daemon-change-check"),
             ("ALLURE_REPORT", "allure-report"),
