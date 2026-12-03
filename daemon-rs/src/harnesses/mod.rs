@@ -8,9 +8,9 @@
 use futures_util::future::BoxFuture;
 use std::path::Path;
 
-mod agy;
-mod claude;
-mod codex;
+pub(crate) mod agy;
+pub(crate) mod claude;
+pub(crate) mod codex;
 pub(crate) mod turn;
 
 use crate::protocol::{AgentModelOption, AgentUsageResponse};

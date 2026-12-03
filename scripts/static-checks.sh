@@ -134,6 +134,7 @@ if $fix; then
   run "ruff format" "$venv/bin/ruff" format .
   run "ktfmt (Kotlin formatting)" java -jar "$ktfmt" --kotlinlang-style --quiet "${kotlin_sources[@]}"
   run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon-rs/Cargo.toml
+  run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon-rs/fuzz/Cargo.toml
 fi
 
 run "ruff check (Python lint, import order)" "$venv/bin/ruff" check .
@@ -148,6 +149,7 @@ run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
   --config config/detekt/detekt.yml \
   --baseline config/detekt/baseline.xml
 run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon-rs/Cargo.toml --check
+run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon-rs/fuzz/Cargo.toml --check
 run "cargo clippy (Rust lints)" cargo clippy --manifest-path daemon-rs/Cargo.toml --all-targets -- -D warnings
 run "shellcheck (shell scripts)" "$shellcheck" "${shell_scripts[@]}"
 run "actionlint (GitHub workflows)" "$actionlint" -shellcheck "$shellcheck"

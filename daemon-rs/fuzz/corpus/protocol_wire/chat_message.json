@@ -1,0 +1,1 @@
+{"id":"m1","tabId":"tab_1","role":"assistant","text":"hi","toolCalls":[{"id":"t1","name":"Bash","inputJson":"{\"command\":\"ls\"}","output":"a\nb"}],"skills":[{"id":"html-artifacts","name":"HTML"}]}

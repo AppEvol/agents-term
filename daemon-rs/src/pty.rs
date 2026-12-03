@@ -79,10 +79,105 @@ pub struct PtyAttachSnapshot {
     pub rx: mpsc::Receiver<PtyServerEvent>,
 }
 
-struct PtyStreamState {
+pub(crate) struct PtyRingBuffer {
     buffer: VecDeque<u8>,
+    capacity: usize,
     base_seq: u64,
     next_seq: u64,
+}
+
+impl PtyRingBuffer {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            buffer: VecDeque::with_capacity(capacity.min(64 * 1024)),
+            capacity,
+            base_seq: 0,
+            next_seq: 0,
+        }
+    }
+
+    pub(crate) fn base_seq(&self) -> u64 {
+        self.base_seq
+    }
+
+    pub(crate) fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.buffer.len()
+    }
+
+    pub(crate) fn append(&mut self, chunk: &[u8]) -> u64 {
+        let start_seq = self.next_seq;
+        if self.capacity == 0 {
+            self.buffer.clear();
+            self.base_seq = start_seq.saturating_add(chunk.len() as u64);
+            self.next_seq = self.base_seq;
+            return start_seq;
+        }
+        if chunk.len() >= self.capacity {
+            let keep_from = chunk.len() - self.capacity;
+            self.buffer.clear();
+            self.buffer.extend(&chunk[keep_from..]);
+            self.base_seq = start_seq.saturating_add(keep_from as u64);
+        } else {
+            let total = self.buffer.len() + chunk.len();
+            if total > self.capacity {
+                let drop_n = total - self.capacity;
+                self.buffer.drain(..drop_n);
+                self.base_seq = self.base_seq.saturating_add(drop_n as u64);
+            }
+            self.buffer.extend(chunk);
+        }
+        self.next_seq = start_seq.saturating_add(chunk.len() as u64);
+        start_seq
+    }
+
+    pub(crate) fn replay(
+        &self,
+        session_mismatch: bool,
+        after_seq: u64,
+        chunk_bytes: usize,
+    ) -> (u64, bool, Vec<(u64, Vec<u8>)>) {
+        let chunk_bytes = chunk_bytes.max(1);
+        let out_of_range = after_seq < self.base_seq || after_seq > self.next_seq;
+        let truncated = session_mismatch || out_of_range;
+        let replay_from = if truncated { self.base_seq } else { after_seq };
+
+        let start_idx = (replay_from - self.base_seq) as usize;
+        let total_replay = self.buffer.len().saturating_sub(start_idx);
+        let mut replay_chunks = Vec::new();
+        if total_replay > 0 {
+            let mut cursor = start_idx;
+            let mut chunk_seq = replay_from;
+            let (head, tail) = self.buffer.as_slices();
+            while cursor < self.buffer.len() {
+                let end = (cursor + chunk_bytes).min(self.buffer.len());
+                let mut data = Vec::with_capacity(end - cursor);
+                if cursor < head.len() {
+                    let h_end = end.min(head.len());
+                    data.extend_from_slice(&head[cursor..h_end]);
+                    if end > head.len() {
+                        data.extend_from_slice(&tail[..(end - head.len())]);
+                    }
+                } else {
+                    let t_start = cursor - head.len();
+                    let t_end = end - head.len();
+                    data.extend_from_slice(&tail[t_start..t_end]);
+                }
+                let len = data.len() as u64;
+                replay_chunks.push((chunk_seq, data));
+                chunk_seq += len;
+                cursor = end;
+            }
+        }
+        (replay_from, truncated, replay_chunks)
+    }
+}
+
+struct PtyStreamState {
+    ring: PtyRingBuffer,
     cols: u16,
     rows: u16,
     running: bool,
@@ -241,16 +336,15 @@ fn pidfd_send_signal(pidfd: &OwnedFd, sig: libc::c_int) -> bool {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ProcStat {
-    pid: libc::pid_t,
-    pgrp: libc::pid_t,
-    sid: libc::pid_t,
-    tty_nr: i32,
-    is_zombie: bool,
+pub(crate) struct ProcStat {
+    pub(crate) pid: libc::pid_t,
+    pub(crate) pgrp: libc::pid_t,
+    pub(crate) sid: libc::pid_t,
+    pub(crate) tty_nr: i32,
+    pub(crate) is_zombie: bool,
 }
 
-fn read_proc_stat(pid: libc::pid_t) -> Option<ProcStat> {
-    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+pub(crate) fn parse_proc_stat(pid: libc::pid_t, raw: &str) -> Option<ProcStat> {
     let rparen = raw.rfind(')')?;
     let rest = raw.get(rparen + 1..)?.trim_start();
     let mut fields = rest.split_ascii_whitespace();
@@ -266,6 +360,11 @@ fn read_proc_stat(pid: libc::pid_t) -> Option<ProcStat> {
         tty_nr,
         is_zombie: matches!(state, "Z" | "X" | "x"),
     })
+}
+
+fn read_proc_stat(pid: libc::pid_t) -> Option<ProcStat> {
+    let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_proc_stat(pid, &raw)
 }
 
 fn find_session_procs(target_sid: libc::pid_t, required_tty_nr: Option<i32>) -> Vec<ProcStat> {
@@ -329,22 +428,7 @@ fn append_pty_chunk(state: &Mutex<PtyStreamState>, chunk: Vec<u8>) {
     let mut span = trace::span("pty.output");
     span.arg_int("bytes", chunk.len() as i64);
     let mut st = state.lock_recovered();
-    let start_seq = st.next_seq;
-    if chunk.len() >= PTY_BUFFER_BYTES {
-        let keep_from = chunk.len() - PTY_BUFFER_BYTES;
-        st.buffer.clear();
-        st.buffer.extend(&chunk[keep_from..]);
-        st.base_seq = start_seq + keep_from as u64;
-    } else {
-        let total = st.buffer.len() + chunk.len();
-        if total > PTY_BUFFER_BYTES {
-            let drop_n = total - PTY_BUFFER_BYTES;
-            st.buffer.drain(..drop_n);
-            st.base_seq += drop_n as u64;
-        }
-        st.buffer.extend(&chunk);
-    }
-    st.next_seq = start_seq + chunk.len() as u64;
+    let start_seq = st.ring.append(&chunk);
     let ev = PtyServerEvent::Output {
         start_seq,
         data: chunk,
@@ -461,9 +545,7 @@ impl PtySession {
             .and_then(|fd| unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.ok());
 
         let state = Arc::new(Mutex::new(PtyStreamState {
-            buffer: VecDeque::with_capacity(64 * 1024),
-            base_seq: 0,
-            next_seq: 0,
+            ring: PtyRingBuffer::new(PTY_BUFFER_BYTES),
             cols,
             rows,
             running: true,
@@ -717,37 +799,9 @@ impl PtySession {
         let session_mismatch = client_session_id
             .filter(|s| !s.is_empty())
             .is_some_and(|s| s != self.session_id);
-        let out_of_range = after_seq < st.base_seq || after_seq > st.next_seq;
-        let truncated = session_mismatch || out_of_range;
-        let replay_from = if truncated { st.base_seq } else { after_seq };
-
-        let start_idx = (replay_from - st.base_seq) as usize;
-        let total_replay = st.buffer.len().saturating_sub(start_idx);
-        let mut replay_chunks = Vec::new();
-        if total_replay > 0 {
-            let mut cursor = start_idx;
-            let mut chunk_seq = replay_from;
-            while cursor < st.buffer.len() {
-                let end = (cursor + PTY_REPLAY_CHUNK_BYTES).min(st.buffer.len());
-                let mut data = Vec::with_capacity(end - cursor);
-                let (head, tail) = st.buffer.as_slices();
-                if cursor < head.len() {
-                    let h_end = end.min(head.len());
-                    data.extend_from_slice(&head[cursor..h_end]);
-                    if end > head.len() {
-                        data.extend_from_slice(&tail[..(end - head.len())]);
-                    }
-                } else {
-                    let t_start = cursor - head.len();
-                    let t_end = end - head.len();
-                    data.extend_from_slice(&tail[t_start..t_end]);
-                }
-                let len = data.len() as u64;
-                replay_chunks.push((chunk_seq, data));
-                chunk_seq += len;
-                cursor = end;
-            }
-        }
+        let (replay_from, truncated, replay_chunks) =
+            st.ring
+                .replay(session_mismatch, after_seq, PTY_REPLAY_CHUNK_BYTES);
 
         st.subscribers.insert(sub_id, tx);
 
@@ -755,8 +809,8 @@ impl PtySession {
             session_id: self.session_id.clone(),
             cols: st.cols,
             rows: st.rows,
-            base_seq: st.base_seq,
-            next_seq: st.next_seq,
+            base_seq: st.ring.base_seq(),
+            next_seq: st.ring.next_seq(),
             replay_from,
             truncated,
             running: st.running,
@@ -1400,9 +1454,7 @@ mod tests {
     #[tokio::test]
     async fn lagging_subscriber_is_disconnected_when_bounded_queue_fills() {
         let state = Mutex::new(PtyStreamState {
-            buffer: VecDeque::new(),
-            base_seq: 0,
-            next_seq: 0,
+            ring: PtyRingBuffer::new(PTY_BUFFER_BYTES),
             cols: 80,
             rows: 24,
             running: true,

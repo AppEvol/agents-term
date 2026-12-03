@@ -75,6 +75,7 @@ if [ "${BINARY_CHANGED}" = "true" ]; then
 fi
 
 DAEMON_RS_TESTS_CHANGED="false"
+DAEMON_FUZZ_CHANGED="false"
 DAEMON_E2E_HARNESS_CHANGED="false"
 INSTALLER_TESTS_CHANGED="false"
 DOCS_ONLY="false"
@@ -93,6 +94,9 @@ if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; t
   CHANGED_FILES="$(git diff --name-only "${BASE_SHA}" HEAD || true)"
   if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(contracts/|daemon-rs/tests/.*\.rs$|rust-toolchain\.toml$|scripts/ci/(build_rust_daemon|setup_rust_toolchain)\.sh$)'; then
     DAEMON_RS_TESTS_CHANGED="true"
+  fi
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(daemon-rs/fuzz/|scripts/ci/(setup|run)_rust_fuzz\.sh$)'; then
+    DAEMON_FUZZ_CHANGED="true"
   fi
   if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(e2e/docker-vm/|scripts/daemon-build-hash\.py$)'; then
     DAEMON_E2E_HARNESS_CHANGED="true"
@@ -124,6 +128,7 @@ if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; t
 fi
 
 RUN_RUST_DAEMON_BUILD="false"
+RUN_RUST_DAEMON_FUZZ="false"
 RUN_DAEMON_VM_E2E="false"
 RUN_INSTALLER_TESTS="false"
 RUN_ANDROID_BUILD="true"
@@ -131,8 +136,9 @@ RUN_ANDROID_BUILD="true"
 if [ "${DOCS_ONLY}" = "true" ]; then
   RUN_ANDROID_BUILD="false"
 fi
-if [ "${BINARY_CHANGED}" = "true" ] || [ "${DAEMON_RS_TESTS_CHANGED}" = "true" ] || [ "${FORCE_DAEMON_TESTS}" = "true" ]; then
+if [ "${BINARY_CHANGED}" = "true" ] || [ "${DAEMON_RS_TESTS_CHANGED}" = "true" ] || [ "${DAEMON_FUZZ_CHANGED}" = "true" ] || [ "${FORCE_DAEMON_TESTS}" = "true" ]; then
   RUN_RUST_DAEMON_BUILD="true"
+  RUN_RUST_DAEMON_FUZZ="true"
 fi
 if [ "${BINARY_CHANGED}" = "true" ] || [ "${DAEMON_E2E_HARNESS_CHANGED}" = "true" ] || [ "${FORCE_DAEMON_TESTS}" = "true" ]; then
   RUN_DAEMON_VM_E2E="true"
@@ -144,6 +150,7 @@ fi
 {
   echo "binary_changed=${BINARY_CHANGED}"
   echo "run_rust_daemon_build=${RUN_RUST_DAEMON_BUILD}"
+  echo "run_rust_daemon_fuzz=${RUN_RUST_DAEMON_FUZZ}"
   echo "run_daemon_vm_e2e=${RUN_DAEMON_VM_E2E}"
   echo "run_installer_tests=${RUN_INSTALLER_TESTS}"
   echo "run_android_build=${RUN_ANDROID_BUILD}"
@@ -156,6 +163,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "- Latest release hash: \`${PUBLISHED_HASH}\`"
     echo "- Binary changed: \`${BINARY_CHANGED}\`"
     echo "- Run Rust daemon build & tests: \`${RUN_RUST_DAEMON_BUILD}\`"
+    echo "- Run Rust daemon fuzzing: \`${RUN_RUST_DAEMON_FUZZ}\`"
     echo "- Run multi-distro Linux VM E2E matrix: \`${RUN_DAEMON_VM_E2E}\`"
     echo "- Run installer tests: \`${RUN_INSTALLER_TESTS}\`"
     echo "- Documentation-only pull request: \`${DOCS_ONLY}\`"

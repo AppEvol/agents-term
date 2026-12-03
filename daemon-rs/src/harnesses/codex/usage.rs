@@ -40,7 +40,7 @@ fn push_codex_window(
         .or_else(|| {
             obj.get("windowDurationMins")
                 .and_then(Value::as_i64)
-                .map(|m| m * 60)
+                .and_then(|m| m.checked_mul(60))
         })
         .unwrap_or(0);
     let window_label = format_window_label(window_secs);
@@ -56,10 +56,10 @@ fn push_codex_window(
         .or_else(|| {
             obj.get("reset_after_seconds")
                 .and_then(Value::as_i64)
-                .map(|after| (now_ms() / 1000) + after)
+                .and_then(|after| (now_ms() / 1000).checked_add(after))
         });
     let resets_at = reset_secs.and_then(epoch_secs_to_iso);
-    let resets_at_ms = reset_secs.map(|s| s * 1000);
+    let resets_at_ms = reset_secs.and_then(|s| s.checked_mul(1000));
 
     items.push(AgentUsageItem {
         id,
@@ -417,5 +417,28 @@ mod tests {
         assert_eq!(rpc_items.len(), 1);
         assert_eq!(rpc_items[0].label, "Weekly limit");
         assert_eq!(rpc_items[0].remaining_percent, 98.0);
+    }
+
+    #[test]
+    fn handles_extreme_i64_timestamps_and_durations_without_overflow() {
+        let extreme = json!({
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 50,
+                    "windowDurationMins": i64::MAX,
+                    "reset_after_seconds": i64::MAX
+                },
+                "secondary_window": {
+                    "used_percent": 10,
+                    "windowDurationMins": i64::MIN,
+                    "reset_at": i64::MAX
+                }
+            }
+        });
+        let (_plan, items) = parse_codex_usage(&extreme);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "Usage limit");
+        assert_eq!(items[0].resets_at_ms, None);
+        assert_eq!(items[1].resets_at_ms, None);
     }
 }

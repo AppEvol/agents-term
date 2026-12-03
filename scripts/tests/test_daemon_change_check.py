@@ -227,6 +227,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
             {
                 "binary_changed": "false",
                 "run_rust_daemon_build": "false",
+                "run_rust_daemon_fuzz": "false",
                 "run_daemon_vm_e2e": "false",
                 "run_installer_tests": "false",
                 "run_android_build": "true",
@@ -242,6 +243,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         outputs, _ = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
         self.assertEqual(outputs["binary_changed"], "true")
         self.assertEqual(outputs["run_rust_daemon_build"], "true")
+        self.assertEqual(outputs["run_rust_daemon_fuzz"], "true")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "true")
         self.assertEqual(outputs["run_installer_tests"], "true")
         self.assertFalse((self.repo / "dist-daemon").exists())
@@ -326,6 +328,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
                     {
                         "binary_changed": "true",
                         "run_rust_daemon_build": "true",
+                        "run_rust_daemon_fuzz": "true",
                         "run_daemon_vm_e2e": "true",
                         "run_installer_tests": "true",
                         "run_android_build": "true",
@@ -341,6 +344,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         outputs, _ = self._run_script(EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/feat/demo")
         self.assertEqual(outputs["binary_changed"], "false")
         self.assertEqual(outputs["run_rust_daemon_build"], "false")
+        self.assertEqual(outputs["run_rust_daemon_fuzz"], "false")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "false")
         self.assertEqual(outputs["run_installer_tests"], "false")
         self.assertEqual(outputs["run_android_build"], "true")
@@ -454,6 +458,9 @@ class DaemonChangeCheckTest(unittest.TestCase):
         cases = [
             ("contracts/wire-v1/server_info.json", "true", "false", "false"),
             ("daemon-rs/tests/integration.rs", "true", "false", "false"),
+            ("daemon-rs/fuzz/corpus/protocol_wire/seed.json", "true", "false", "false"),
+            ("scripts/ci/run_rust_fuzz.sh", "true", "false", "false"),
+            ("scripts/ci/setup_rust_fuzz.sh", "true", "false", "false"),
             ("rust-toolchain.toml", "true", "false", "false"),
             ("scripts/ci/build_rust_daemon.sh", "true", "false", "false"),
             ("scripts/ci/setup_rust_toolchain.sh", "true", "false", "false"),
@@ -471,6 +478,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
                 outputs, _ = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
                 self.assertEqual(outputs["binary_changed"], "false")
                 self.assertEqual(outputs["run_rust_daemon_build"], exp_rust)
+                self.assertEqual(outputs["run_rust_daemon_fuzz"], exp_rust)
                 self.assertEqual(outputs["run_daemon_vm_e2e"], exp_vm)
                 self.assertEqual(outputs["run_installer_tests"], exp_inst)
 
@@ -478,6 +486,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
         outputs, _ = self._run_script(EVENT_NAME="workflow_dispatch", FORCE_DAEMON_TESTS="true")
         self.assertEqual(outputs["binary_changed"], "false")
         self.assertEqual(outputs["run_rust_daemon_build"], "true")
+        self.assertEqual(outputs["run_rust_daemon_fuzz"], "true")
         self.assertEqual(outputs["run_daemon_vm_e2e"], "true")
         self.assertEqual(outputs["run_installer_tests"], "true")
 

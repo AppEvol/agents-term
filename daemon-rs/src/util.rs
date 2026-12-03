@@ -557,6 +557,7 @@ pub struct WorkDoneStreamFilter {
 
 impl WorkDoneStreamFilter {
     const MAX_FENCE_HEADER_HOLD: usize = 128;
+    const MAX_PENDING_RUN_HOLD: usize = 128;
 
     pub fn new() -> Self {
         Self {
@@ -669,19 +670,25 @@ impl WorkDoneStreamFilter {
                             p += 1;
                         }
                         if p == bytes.len() {
-                            if !flush {
+                            if !flush && (p - line_start) < Self::MAX_PENDING_RUN_HOLD {
                                 self.buf.push_str(&data[line_start..]);
                                 break;
                             }
                             out.push_str(&data[line_start..]);
                             pos = bytes.len();
-                            if count >= flen {
+                            if flush && count >= flen {
                                 self.fence = None;
+                                self.at_line_start = false;
+                            } else if !flush {
                                 self.at_line_start = false;
                             }
                             continue;
                         }
-                        if bytes[p] == b'\r' && p + 1 == bytes.len() && !flush {
+                        if bytes[p] == b'\r'
+                            && p + 1 == bytes.len()
+                            && !flush
+                            && (p - line_start) < Self::MAX_PENDING_RUN_HOLD
+                        {
                             self.buf.push_str(&data[line_start..]);
                             break;
                         }
@@ -725,7 +732,10 @@ impl WorkDoneStreamFilter {
                     while pos < bytes.len() && bytes[pos] == b'`' {
                         pos += 1;
                     }
-                    if pos == bytes.len() && !flush {
+                    if pos == bytes.len()
+                        && !flush
+                        && (pos - run_start) < Self::MAX_PENDING_RUN_HOLD
+                    {
                         self.buf.push_str(&data[run_start..]);
                         break;
                     }
@@ -775,7 +785,7 @@ impl WorkDoneStreamFilter {
                     while p < bytes.len() && bytes[p] == fc {
                         p += 1;
                     }
-                    if p == bytes.len() && !flush {
+                    if p == bytes.len() && !flush && (p - line_start) < Self::MAX_PENDING_RUN_HOLD {
                         self.buf.push_str(&data[line_start..]);
                         break;
                     }
@@ -807,7 +817,10 @@ impl WorkDoneStreamFilter {
                             self.at_line_start = false;
                             continue;
                         }
-                        if nl_idx.is_none() && !flush && rest.len() < Self::MAX_FENCE_HEADER_HOLD {
+                        if nl_idx.is_none()
+                            && !flush
+                            && (data.len() - line_start) < Self::MAX_FENCE_HEADER_HOLD
+                        {
                             self.buf.push_str(&data[line_start..]);
                             break;
                         }
@@ -845,7 +858,7 @@ impl WorkDoneStreamFilter {
                 while pos < bytes.len() && bytes[pos] == b'`' {
                     pos += 1;
                 }
-                if pos == bytes.len() && !flush {
+                if pos == bytes.len() && !flush && (pos - run_start) < Self::MAX_PENDING_RUN_HOLD {
                     self.buf.push_str(&data[run_start..]);
                     break;
                 }
@@ -982,6 +995,22 @@ mod tests {
         visible.push_str(&f.flush());
         assert!(f.detected());
         assert_eq!(visible.trim_end(), "Look at foo`bar above.\n\nDone!");
+    }
+
+    #[test]
+    fn work_done_filter_bounds_internal_buffer_on_long_backtick_and_tilde_runs() {
+        for ch in ["`", "~"] {
+            let mut f = WorkDoneStreamFilter::new();
+            for _ in 0..2048 {
+                let _ = f.feed(ch);
+                assert!(
+                    f.buf.len() <= WorkDoneStreamFilter::MAX_PENDING_RUN_HOLD + 8,
+                    "buffer grew unbounded: {}",
+                    f.buf.len()
+                );
+            }
+            let _ = f.flush();
+        }
     }
 
     #[test]

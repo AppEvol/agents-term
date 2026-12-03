@@ -140,8 +140,11 @@ fn sum_opt_u64(iter: impl Iterator<Item = Option<u64>>) -> Option<u64> {
 
 fn sum_opt_f64(iter: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     let mut sum: Option<f64> = None;
-    for val in iter.flatten() {
-        sum = Some(sum.unwrap_or(0.0) + val);
+    for val in iter.flatten().filter(|v| v.is_finite()) {
+        let next = sum.unwrap_or(0.0) + val;
+        if next.is_finite() {
+            sum = Some(next);
+        }
     }
     sum
 }
@@ -390,6 +393,7 @@ impl TurnParser for AgyTurn {
                         let reported_ms = step
                             .get("duration_seconds")
                             .and_then(is_finite_number)
+                            .filter(|&d| d >= 0.0)
                             .map(|d| (d * 1000.0).round() as i64);
                         let tracked_start = self.tool_starts.remove(&tool_id);
                         let dur = reported_ms.or_else(|| tracked_start.map(|s| end - s));

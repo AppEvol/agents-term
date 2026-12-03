@@ -140,6 +140,34 @@ fn create_fifo_0600(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn drain_utf8_pending<F: FnMut(String)>(pending: &mut Vec<u8>, cb: &mut F) {
+    loop {
+        match std::str::from_utf8(pending) {
+            Ok(s) => {
+                if !s.is_empty() {
+                    cb(s.to_string());
+                }
+                pending.clear();
+                break;
+            }
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0 {
+                    let valid = String::from_utf8_lossy(&pending[..valid_len]).into_owned();
+                    cb(valid);
+                    pending.drain(..valid_len);
+                }
+                if let Some(err_len) = err.error_len() {
+                    cb("\u{FFFD}".to_string());
+                    pending.drain(..err_len);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn pump_fifo_utf8<F: FnMut(String)>(path: PathBuf, opened: Arc<AtomicBool>, mut cb: F) {
     let file = OpenOptions::new()
         .read(true)
@@ -158,32 +186,7 @@ fn pump_fifo_utf8<F: FnMut(String)>(path: PathBuf, opened: Arc<AtomicBool>, mut 
             Ok(0) => break,
             Ok(n) => {
                 pending.extend_from_slice(&buf[..n]);
-                loop {
-                    match std::str::from_utf8(&pending) {
-                        Ok(s) => {
-                            if !s.is_empty() {
-                                cb(s.to_string());
-                            }
-                            pending.clear();
-                            break;
-                        }
-                        Err(err) => {
-                            let valid_len = err.valid_up_to();
-                            if valid_len > 0 {
-                                let valid =
-                                    String::from_utf8_lossy(&pending[..valid_len]).into_owned();
-                                cb(valid);
-                                pending.drain(..valid_len);
-                            }
-                            if let Some(err_len) = err.error_len() {
-                                cb("\u{FFFD}".to_string());
-                                pending.drain(..err_len);
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                }
+                drain_utf8_pending(&mut pending, &mut cb);
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => break,
