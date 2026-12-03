@@ -142,9 +142,17 @@ fun AgentsTermApp(viewModel: MainViewModel) {
             ConnectScreenActions(
                 onCancel = { viewModel.closeConnectionSettingsIfConfigured() },
                 onConnect = { viewModel.connectToVm(it) },
-                onStartSshBootstrap = { viewModel.startSshBootstrap(it) },
-                onCancelSshBootstrap = { viewModel.cancelSshBootstrap() },
-                onTrustNewHostKeyAndRetry = { viewModel.trustChangedHostKeyAndRetry(it) },
+                onStartSshBootstrap = { viewModel.sshBootstrapController.start(it) },
+                onCancelSshBootstrap = { viewModel.sshBootstrapController.cancel() },
+                onConfirmUnknownHostKey = {
+                    viewModel.sshBootstrapController.confirmUnknownHostKeyAndConnect(it)
+                },
+                onDismissUnknownHostKey = {
+                    viewModel.sshBootstrapController.dismissUnknownHostKeyConfirmation()
+                },
+                onTrustNewHostKeyAndRetry = {
+                    viewModel.sshBootstrapController.trustChangedHostKeyAndRetry(it)
+                },
                 onConsumedPendingPairing = { viewModel.clearPendingPairingConfig() },
                 onConsumedPendingSshAutofill = { viewModel.clearPendingSshAutofill() },
                 onOpenAppSettings = { viewModel.openAppSettings() },

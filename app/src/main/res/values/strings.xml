@@ -153,6 +153,9 @@
     <string name="ssh_copy_logs">Copy bootstrap logs</string>
     <string name="ssh_keep_screen_on_hint">Keeping screen awake while bootstrapping…</string>
     <string name="ssh_trust_new_key">Trust New Host Key &amp; Retry</string>
+    <string name="ssh_verify_host_key_title">Verify SSH Host Key</string>
+    <string name="ssh_verify_host_key_body">First time connecting to %1$s outside Tailscale. Verify this SHA-256 fingerprint before sending SSH credentials:</string>
+    <string name="ssh_verify_host_key_confirm">Trust &amp; Connect</string>
     <string name="ssh_phase_connecting">Connecting to VM over Tailscale SSH…</string>
     <string name="ssh_phase_installing_daemon">Installing AgentsTerm daemon on VM…</string>
     <string name="ssh_phase_verifying">Pairing with AgentsTerm VM daemon…</string>

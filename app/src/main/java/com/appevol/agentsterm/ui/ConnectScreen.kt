@@ -109,9 +109,11 @@ import com.appevol.agentsterm.ui.theme.HeroBanner
 import com.appevol.agentsterm.ui.theme.MascotRobot
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.RetroHillBackdrop
+import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
+import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
@@ -187,6 +189,8 @@ data class ConnectScreenActions(
     val onConnect: (ConnectionConfig) -> Unit = {},
     val onStartSshBootstrap: (SshBootstrapConfig) -> Unit = {},
     val onCancelSshBootstrap: () -> Unit = {},
+    val onConfirmUnknownHostKey: (SshBootstrapConfig) -> Unit = {},
+    val onDismissUnknownHostKey: () -> Unit = {},
     val onTrustNewHostKeyAndRetry: (SshBootstrapConfig) -> Unit = {},
     val onConsumedPendingPairing: () -> Unit = {},
     val onConsumedPendingSshAutofill: () -> Unit = {},
@@ -214,10 +218,6 @@ fun ConnectScreen(
     val errorMessage = state.errorMessage
     val canCancel = state.canCancel
     val preferSshMode = state.preferSshMode
-
-    if (canCancel) {
-        BackHandler(onBack = actions.onCancel)
-    }
 
     // Keep the screen awake during SSH bootstrap so Android does not suspend the SSH socket.
     val view = LocalView.current
@@ -274,6 +274,32 @@ fun ConnectScreen(
     var sshPassphrase by remember { mutableStateOf("") }
     var sshAutofillFeedback by remember { mutableStateOf<String?>(null) }
 
+    fun clearSshSecrets() {
+        sshPassword = ""
+        showSshPassword = false
+        sshPrivateKey = ""
+        sshPassphrase = ""
+    }
+
+    LaunchedEffect(bootstrapState.phase) {
+        if (bootstrapState.phase == BootstrapPhase.SUCCEEDED) {
+            clearSshSecrets()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            clearSshSecrets()
+        }
+    }
+
+    if (canCancel) {
+        BackHandler {
+            clearSshSecrets()
+            actions.onCancel()
+        }
+    }
+
     val pasteSuccessMsg = stringResource(R.string.connect_paste_success)
     val linkReviewMsg = stringResource(R.string.connect_link_review)
     val pasteInvalidMsg = stringResource(R.string.connect_paste_invalid)
@@ -320,10 +346,64 @@ fun ConnectScreen(
             sshPort = sPort,
             username = sshUsername.trim(),
             authMethod = sshAuthMethod,
-            password = sshPassword,
-            privateKey = sshPrivateKey,
-            passphrase = sshPassphrase,
+            password = if (sshAuthMethod == SshAuthMethod.PASSWORD) sshPassword else "",
+            privateKey = if (sshAuthMethod == SshAuthMethod.PRIVATE_KEY) sshPrivateKey else "",
+            passphrase = if (sshAuthMethod == SshAuthMethod.PRIVATE_KEY) sshPassphrase else "",
             daemonPort = dPort,
+            isTailscaleVpnActive = tailscaleStatus !is TailscaleStatus.NotDetected,
+        )
+    }
+
+    bootstrapState.pendingHostKeyConfirmation?.let { pending ->
+        ThemedAlertDialog(
+            onDismissRequest = actions.onDismissUnknownHostKey,
+            title = { Text(stringResource(R.string.ssh_verify_host_key_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.ssh_verify_host_key_body,
+                                "${pending.host}:${pending.port}",
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = themedCorner(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = pending.fingerprint,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier =
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("ssh_host_key_dialog_fingerprint"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                ThemedTextButton(
+                    onClick = { actions.onConfirmUnknownHostKey(buildSshConfig()) },
+                    modifier = Modifier.testTag("ssh_confirm_host_key_button"),
+                ) {
+                    Text(stringResource(R.string.ssh_verify_host_key_confirm))
+                }
+            },
+            dismissButton = {
+                ThemedTextButton(
+                    onClick = actions.onDismissUnknownHostKey,
+                    modifier = Modifier.testTag("ssh_cancel_host_key_button"),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
         )
     }
 
@@ -338,7 +418,10 @@ fun ConnectScreen(
                     navigationIcon = {
                         if (canCancel) {
                             TitleBarIconButton(
-                                onClick = actions.onCancel,
+                                onClick = {
+                                    clearSshSecrets()
+                                    actions.onCancel()
+                                },
                                 modifier = Modifier.testTag("connect_back_button"),
                             ) {
                                 Icon(
@@ -758,8 +841,10 @@ fun ConnectScreen(
                             ThemedFilterChip(
                                 selected = sshAuthMethod == SshAuthMethod.TAILSCALE_SSH,
                                 onClick = {
-                                    if (!bootstrapState.isRunning)
+                                    if (!bootstrapState.isRunning) {
                                         sshAuthMethod = SshAuthMethod.TAILSCALE_SSH
+                                        clearSshSecrets()
+                                    }
                                 },
                                 label = { Text(stringResource(R.string.ssh_auth_tailscale)) },
                                 leadingIcon = {
@@ -774,8 +859,11 @@ fun ConnectScreen(
                             ThemedFilterChip(
                                 selected = sshAuthMethod == SshAuthMethod.PRIVATE_KEY,
                                 onClick = {
-                                    if (!bootstrapState.isRunning)
+                                    if (!bootstrapState.isRunning) {
                                         sshAuthMethod = SshAuthMethod.PRIVATE_KEY
+                                        sshPassword = ""
+                                        showSshPassword = false
+                                    }
                                 },
                                 label = { Text(stringResource(R.string.ssh_auth_key)) },
                                 leadingIcon = {
@@ -790,8 +878,11 @@ fun ConnectScreen(
                             ThemedFilterChip(
                                 selected = sshAuthMethod == SshAuthMethod.PASSWORD,
                                 onClick = {
-                                    if (!bootstrapState.isRunning)
+                                    if (!bootstrapState.isRunning) {
                                         sshAuthMethod = SshAuthMethod.PASSWORD
+                                        sshPrivateKey = ""
+                                        sshPassphrase = ""
+                                    }
                                 },
                                 label = { Text(stringResource(R.string.ssh_auth_password)) },
                                 modifier = Modifier.testTag("auth_password"),

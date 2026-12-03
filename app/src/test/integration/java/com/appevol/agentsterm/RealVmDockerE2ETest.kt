@@ -282,6 +282,10 @@ class RealVmDockerE2ETest {
             .onNodeWithTag("ssh_bootstrap_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
+        // First connect to a non-Tailscale host (127.0.0.1 / Docker VM) prompts to confirm its
+        // SHA-256 host key fingerprint before sending password credentials.
+        waitForTag("ssh_confirm_host_key_button", timeoutMs = 20_000L)
+        composeRule.onNodeWithTag("ssh_confirm_host_key_button").performClick()
         // Wait until ConnectScreen closes and the workspace top bar appears (works with 0 or >0
         // tabs).
         waitForTag("top_new_tab_button", timeoutMs = 60_000L)
