@@ -210,6 +210,9 @@ internal class InlineTextCache(
         return chips
     }
 
+    internal val entryCount: Int
+        get() = map.size
+
     fun clear() {
         map.clear()
         chipMap.clear()

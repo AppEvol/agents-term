@@ -286,16 +286,18 @@ internal class TabMessageSyncTracker(
         selectedAfter: String?,
         activeUnsyncedNeedsRecovery: Boolean,
         onSnapshot: () -> Unit,
-        onTabDeleted: (String) -> Unit,
+        toolCallDetailsCache: ToolCallDetailsCache,
     ) {
         when (envelope.type) {
             "tab_deleted" -> {
-                envelope.tabId?.let(onTabDeleted)
+                envelope.tabId?.let(toolCallDetailsCache::clearTab)
                 if (selectedBefore != selectedAfter) {
                     selectedAfter?.let(::refreshIfNeeded)
                 }
             }
             "snapshot" -> {
+                val openIds = envelope.tabs.orEmpty().mapTo(HashSet()) { it.id }
+                toolCallDetailsCache.retainTabs(openIds)
                 onSnapshot()
                 selectedAfter?.let(::refreshIfNeeded)
             }

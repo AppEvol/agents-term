@@ -1226,6 +1226,9 @@ class PtySessionManager(
         }
     }
 
+    internal val sessionCount: Int
+        get() = synchronized(lock) { sessions.size }
+
     fun closeAll() {
         val all =
             synchronized(lock) {
