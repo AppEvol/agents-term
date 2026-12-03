@@ -7,8 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,9 +18,9 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
-import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
-import org.junit.Assert.assertTrue
+import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,11 +30,9 @@ import org.robolectric.annotation.Config
 /**
  * Scroll-pinning UI tests.
  *
- * Tall streaming replies parse Markdown off the UI thread once they exceed the streaming sync
- * threshold. Under a busy `:app:testDebugUnitTest` worker that background work can finish after
- * [androidx.compose.ui.test.junit4.ComposeTestRule.waitForIdle], so one-shot `assertIsDisplayed()`
- * calls flake (see #336). These tests isolate scroll behavior by forcing synchronous Markdown
- * parsing and by waiting until the expected nodes are actually on screen.
+ * Streaming replies past the sync threshold parse Markdown off the UI thread. These tests provide
+ * [Dispatchers.Unconfined] as the parse dispatcher so that work completes before
+ * [androidx.compose.ui.test.junit4.ComposeTestRule.waitForIdle] returns (see #336).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
@@ -60,49 +56,12 @@ class ChatScrollUiTest {
 
     private fun setChatContent(content: @Composable () -> Unit) {
         composeRule.setContent {
-            // Keep scroll assertions on the UI thread's parse path so full-suite CPU contention on
-            // Dispatchers.Default cannot delay markdownCommitVersion / auto-scroll (issue #336).
-            CompositionLocalProvider(LocalMarkdownSyncParseThreshold provides Int.MAX_VALUE) {
+            // Unconfined keeps off-UI markdown parses synchronized with waitForIdle() instead of
+            // racing Dispatchers.Default under full-suite load (issue #336).
+            CompositionLocalProvider(LocalMarkdownParseDispatcher provides Dispatchers.Unconfined) {
                 AgentsTermTheme { content() }
             }
         }
-    }
-
-    private fun waitUntilTextDisplayed(
-        text: String,
-        substring: Boolean = false,
-        timeoutMillis: Long = WAIT_TIMEOUT_MS,
-    ) {
-        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
-            composeRule
-                .onAllNodesWithText(text, substring = substring)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .isNotEmpty()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(text, substring = substring).assertIsDisplayed()
-    }
-
-    private fun waitUntilTagDisplayed(tag: String, timeoutMillis: Long = WAIT_TIMEOUT_MS) {
-        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
-            composeRule
-                .onAllNodesWithTag(tag)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .isNotEmpty()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(tag).assertIsDisplayed()
-    }
-
-    private fun waitUntilTagGone(tag: String, timeoutMillis: Long = WAIT_TIMEOUT_MS) {
-        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
-            composeRule
-                .onAllNodesWithTag(tag)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false)
-                .isEmpty()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(tag).assertDoesNotExist()
     }
 
     private fun scrollUp(times: Int, startFraction: Float = 0.25f, endFraction: Float = 0.85f) {
@@ -183,20 +142,20 @@ class ChatScrollUiTest {
         composeRule.waitForIdle()
 
         // Should land at the bottom of the last message with FAB hidden.
-        waitUntilTextDisplayed("FINAL_BOTTOM_MARKER", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("FINAL_BOTTOM_MARKER", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         // Scroll up multiple screens; FAB must appear.
         scrollUp(times = 3)
 
-        waitUntilTagDisplayed("scroll_to_bottom_fab")
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
 
         // Tapping FAB returns to the bottom of the last message and hides the FAB.
         composeRule.onNodeWithTag("scroll_to_bottom_fab").performClick()
         composeRule.waitForIdle()
 
-        waitUntilTextDisplayed("FINAL_BOTTOM_MARKER", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("FINAL_BOTTOM_MARKER", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 
     @Test
@@ -219,38 +178,38 @@ class ChatScrollUiTest {
         messages = streamingTurn(baseUser, chunk1)
         composeRule.waitForIdle()
         // Tall streaming reply must stay pinned to its bottom, not yanked to its top.
-        waitUntilTextDisplayed("LIVE_TAIL_CHUNK_1", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("LIVE_TAIL_CHUNK_1", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         val chunk2 = "$chunk1\n\n${longParagraphs("Stream B", 6)}\n\nLIVE_TAIL_CHUNK_2"
         messages = streamingTurn(baseUser, chunk2)
         composeRule.waitForIdle()
-        waitUntilTextDisplayed("LIVE_TAIL_CHUNK_2", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("LIVE_TAIL_CHUNK_2", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         // User scrolls up to read the top of the conversation while streaming continues.
         scrollUp(times = 8, startFraction = 0.2f, endFraction = 0.9f)
-        waitUntilTextDisplayed("FIRST_PROMPT_AT_TOP")
-        waitUntilTagDisplayed("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("FIRST_PROMPT_AT_TOP").assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
 
         // Further streaming deltas (>40 chars) must NOT yank the viewport back down.
         val chunk3 = "$chunk2\n\n${longParagraphs("Stream C", 4)}\n\nLIVE_TAIL_CHUNK_3"
         messages = streamingTurn(baseUser, chunk3)
         composeRule.waitForIdle()
-        waitUntilTextDisplayed("FIRST_PROMPT_AT_TOP")
-        waitUntilTagDisplayed("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("FIRST_PROMPT_AT_TOP").assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
 
         // Tapping FAB scrolls to the bottom of the streaming reply and resumes auto-scroll.
         composeRule.onNodeWithTag("scroll_to_bottom_fab").performClick()
         composeRule.waitForIdle()
-        waitUntilTextDisplayed("LIVE_TAIL_CHUNK_3", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("LIVE_TAIL_CHUNK_3", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         val chunk4 = "$chunk3\n\n${longParagraphs("Stream D", 3)}\n\nLIVE_TAIL_CHUNK_4"
         messages = streamingTurn(baseUser, chunk4)
         composeRule.waitForIdle()
-        waitUntilTextDisplayed("LIVE_TAIL_CHUNK_4", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("LIVE_TAIL_CHUNK_4", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 
     @Test
@@ -283,8 +242,8 @@ class ChatScrollUiTest {
         }
 
         composeRule.waitForIdle()
-        waitUntilTextDisplayed("END_OF_TALL_MESSAGE", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("END_OF_TALL_MESSAGE", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         // Scroll up modestly while still inside the same last message item.
         composeRule.onNodeWithTag("chat_message_list").performTouchInput {
@@ -292,14 +251,14 @@ class ChatScrollUiTest {
         }
         composeRule.waitForIdle()
 
-        waitUntilTagDisplayed("scroll_to_bottom_fab")
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
 
         // Tapping FAB returns to the bottom of that tall message (not its top).
         composeRule.onNodeWithTag("scroll_to_bottom_fab").performClick()
         composeRule.waitForIdle()
 
-        waitUntilTextDisplayed("END_OF_TALL_MESSAGE", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("END_OF_TALL_MESSAGE", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 
     @Test
@@ -331,7 +290,7 @@ class ChatScrollUiTest {
         }
 
         composeRule.waitForIdle()
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         // Scroll up to pause auto-scroll.
         repeat(2) {
@@ -340,7 +299,7 @@ class ChatScrollUiTest {
             }
             composeRule.waitForIdle()
         }
-        waitUntilTagDisplayed("scroll_to_bottom_fab")
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
 
         // Manually scroll all the way back down to the bottom.
         repeat(6) {
@@ -349,7 +308,7 @@ class ChatScrollUiTest {
             }
             composeRule.waitForIdle()
         }
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
 
         // New streaming content should auto-scroll again.
         streamText = "$streamText\n\n${longParagraphs("More", 4)}\n\nRESUMED_STREAM_END"
@@ -366,8 +325,8 @@ class ChatScrollUiTest {
             )
         composeRule.waitForIdle()
 
-        waitUntilTextDisplayed("RESUMED_STREAM_END", substring = true)
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("RESUMED_STREAM_END", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 
     @Test
@@ -405,24 +364,15 @@ class ChatScrollUiTest {
             }
             composeRule.waitForIdle()
         }
-        waitUntilTagDisplayed("scroll_to_bottom_fab")
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertIsDisplayed()
 
         // Send a new message; viewport must scroll to show it and hide the FAB.
         composeRule.onNodeWithTag("composer_input").performTextInput("NEW_SENT_PROMPT_MARKER")
         composeRule.onNodeWithTag("send_button").performClick()
         composeRule.waitForIdle()
 
-        waitUntilTextDisplayed("NEW_SENT_PROMPT_MARKER")
-        assertTrue(
-            composeRule
-                .onAllNodesWithText("NEW_SENT_PROMPT_MARKER")
-                .fetchSemanticsNodes()
-                .isNotEmpty(),
-        )
-        waitUntilTagGone("scroll_to_bottom_fab")
+        composeRule.onNodeWithText("NEW_SENT_PROMPT_MARKER").assertIsDisplayed()
+        composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
     }
 
-    companion object {
-        private const val WAIT_TIMEOUT_MS = 5_000L
     }
-}
