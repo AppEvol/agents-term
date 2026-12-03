@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use crate::harnesses::turn::{
     denied_from, json_flag_present, tool_output_text, truncate_chars, union_interval_ms,
-    value_as_u64, GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
-    MAX_TOOL_OUTPUT,
+    validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
+    TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
 use crate::util::{block_separator, is_finite_number, now_ms, BlockBreaks};
@@ -24,7 +24,6 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
 
     let mut args = vec![
         "-p".to_string(),
-        prompt,
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--verbose".to_string(),
@@ -48,13 +47,17 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     let session = tab.session_ref.clone();
     if let Some(sid) = session
         .as_ref()
-        .filter(|s| s.kind == "claude" && !s.value.is_empty())
+        .filter(|s| s.kind == "claude" && validate_session_id(&s.value).is_ok())
         .map(|s| s.value.as_str())
     {
         args.push("--resume".to_string());
         args.push(sid.to_string());
     }
-    if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(model) = tab
+        .model
+        .as_deref()
+        .filter(|s| validate_model_name(s).is_ok())
+    {
         args.push("--model".to_string());
         args.push(model.to_string());
     }
@@ -64,6 +67,10 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         // Lets the agent open attached images when its permission mode limits file access.
         args.push(format!("--add-dir={dir}"));
     }
+    // Terminate CLI options before the positional prompt so dash-prefixed prompts
+    // (e.g. "- fix bug" or "--dangerously-skip-permissions") are never parsed as flags.
+    args.push("--".to_string());
+    args.push(prompt);
 
     let parser = ClaudeTurn {
         session_ref: session,
@@ -361,7 +368,6 @@ mod tests {
             turn.args,
             [
                 "-p",
-                "hello",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -370,6 +376,8 @@ mod tests {
                 "acceptEdits",
                 "--append-system-prompt",
                 "SYS",
+                "--",
+                "hello",
             ]
         );
     }
@@ -382,7 +390,6 @@ mod tests {
             turn.args,
             [
                 "-p",
-                "hello",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -394,11 +401,48 @@ mod tests {
                 "opus",
                 "--append-system-prompt",
                 "SYS",
+                "--",
+                "hello",
             ]
         );
         let other = test_tab(None, Some(("codex", "t-1")));
         let turn = prepare_turn(test_request(other, "default", false));
         assert!(!turn.args.iter().any(|a| a == "--resume"));
+    }
+
+    #[test]
+    fn dash_prefixed_prompts_follow_end_of_options_marker() {
+        for prompt in ["- fix bug", "--dangerously-skip-permissions"] {
+            let mut req = test_request(test_tab(None, None), "plan", false);
+            req.prompt = prompt.to_string();
+            let turn = prepare_turn(req);
+            let tail = &turn.args[turn.args.len() - 2..];
+            assert_eq!(tail, ["--", prompt]);
+            // Flag injection text must only appear after `--`, never before it.
+            let marker_idx = turn.args.iter().position(|a| a == "--").unwrap();
+            assert!(
+                !turn.args[..marker_idx]
+                    .iter()
+                    .any(|a| a == "--dangerously-skip-permissions"),
+                "unexpected flag before `--`: {:?}",
+                turn.args
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_model_and_session_id_are_never_forwarded_to_cli() {
+        let tab = test_tab(
+            Some("--dangerously-skip-permissions"),
+            Some(("claude", "--bad-session")),
+        );
+        let turn = prepare_turn(test_request(tab, "plan", false));
+        assert!(!turn.args.iter().any(|a| a == "--model"));
+        assert!(!turn.args.iter().any(|a| a == "--resume"));
+        assert!(!turn
+            .args
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions" || a == "--bad-session"));
     }
 
     #[test]

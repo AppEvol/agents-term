@@ -3546,11 +3546,14 @@ fn skills_validation_and_immediate_next_message_only_prompt_injection() {
 set -eu
 prompt=""
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-p" ]; then
+  if [ "$1" = "--" ]; then
     shift
-    prompt="$1"
+    if [ "$#" -gt 0 ]; then
+      prompt="$1"
+    fi
+    break
   fi
-  shift || true
+  shift
 done
 c=$(cat "{count}")
 c=$((c + 1))
@@ -3765,11 +3768,14 @@ fn skills_queued_messages_merge_delete_and_interrupt_run() {
 set -eu
 prompt=""
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-p" ]; then
+  if [ "$1" = "--" ]; then
     shift
-    prompt="$1"
+    if [ "$#" -gt 0 ]; then
+      prompt="$1"
+    fi
+    break
   fi
-  shift || true
+  shift
 done
 c=$(cat "{count}")
 c=$((c + 1))
@@ -4806,6 +4812,175 @@ fn ws_rejects_query_token_and_origin_and_json_content_type_enforced() {
     assert_eq!(
         st, 200,
         "binary image attachment upload must remain 200: {uploaded}"
+    );
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn harness_cli_injection_guards_and_codex_resume_sandbox() {
+    let home = make_temp_dir("agentsterm-rs-harness-sec");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let claude_argv_log = home.join("claude-argv.log");
+    let codex_argv_log = home.join("codex-argv.log");
+
+    write_exec(
+        &fake_bin.join("claude"),
+        &format!(
+            r#"#!/usr/bin/env sh
+set -eu
+for a in "$@"; do
+  printf '%s\n' "$a" >> "{log}"
+done
+printf '===END===\n' >> "{log}"
+printf '{{"type":"stream_event","session_id":"sess-sec-1","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"ok"}}}}}}\n'
+printf '{{"type":"result","session_id":"sess-sec-1"}}\n'
+"#,
+            log = claude_argv_log.display()
+        ),
+    );
+    write_exec(
+        &fake_bin.join("codex"),
+        &format!(
+            r#"#!/usr/bin/env sh
+set -eu
+for a in "$@"; do
+  printf '%s\n' "$a" >> "{log}"
+done
+printf '===END===\n' >> "{log}"
+printf '{{"type":"thread.started","thread_id":"thread-sec-1"}}\n'
+printf '{{"type":"item.completed","item":{{"id":"m1","type":"agent_message","text":"ok"}}}}\n'
+printf '{{"type":"turn.completed","usage":{{"input_tokens":5,"output_tokens":5}}}}\n'
+"#,
+            log = codex_argv_log.display()
+        ),
+    );
+
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+
+    // HTTP endpoints reject dash-prefixed and control-char model names with 400.
+    let (st, _) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "claude",
+            "cwd": home.to_string_lossy(),
+            "model": "--dangerously-skip-permissions",
+        })),
+    );
+    assert_eq!(st, 400);
+
+    // Claude plan tab with dash-prefixed prompt places `--` before the prompt.
+    let (st, created_claude) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "claude",
+            "cwd": home.to_string_lossy(),
+            "permissionMode": "plan",
+        })),
+    );
+    assert_eq!(st, 200);
+    let claude_tab = created_claude["tab"]["id"].as_str().unwrap().to_string();
+
+    let (st, _) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{claude_tab}"),
+        Some(json!({ "model": "opus\n--bad" })),
+    );
+    assert_eq!(st, 400);
+
+    // Send a first normal turn so turn 2 sends the raw dash-prefixed prompt without task-summary padding.
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{claude_tab}/messages"),
+        Some(json!({ "text": "first turn" })),
+    );
+    assert_eq!(st, 200);
+    daemon.wait_settled(&claude_tab, 2);
+
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{claude_tab}/messages"),
+        Some(json!({ "text": "--dangerously-skip-permissions" })),
+    );
+    assert_eq!(st, 200);
+    daemon.wait_settled(&claude_tab, 4);
+
+    let claude_log = fs::read_to_string(&claude_argv_log).unwrap();
+    let claude_turn2: Vec<&str> = claude_log
+        .split("===END===\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .collect();
+    let dash_pos = claude_turn2.iter().position(|&a| a == "--").unwrap();
+    assert_eq!(claude_turn2[dash_pos + 1], "--dangerously-skip-permissions");
+    assert!(
+        !claude_turn2[..dash_pos].contains(&"--dangerously-skip-permissions"),
+        "flag leaked before `--`: {claude_turn2:?}"
+    );
+
+    // Codex tab starts in full-access, then downgrades to plan on resume:
+    // turn 2 must explicitly enforce `-c sandbox_mode="read-only"` and `--` before positional args.
+    let (st, created_codex) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "codex",
+            "cwd": home.to_string_lossy(),
+            "permissionMode": "full-access",
+        })),
+    );
+    assert_eq!(st, 200);
+    let codex_tab = created_codex["tab"]["id"].as_str().unwrap().to_string();
+
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{codex_tab}/messages"),
+        Some(json!({ "text": "start codex" })),
+    );
+    assert_eq!(st, 200);
+    daemon.wait_settled(&codex_tab, 2);
+
+    let (st, _) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{codex_tab}"),
+        Some(json!({ "permissionMode": "plan" })),
+    );
+    assert_eq!(st, 200);
+
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{codex_tab}/messages"),
+        Some(json!({ "text": "- fix bug" })),
+    );
+    assert_eq!(st, 200);
+    daemon.wait_settled(&codex_tab, 4);
+
+    let codex_log = fs::read_to_string(&codex_argv_log).unwrap();
+    let codex_turn2: Vec<&str> = codex_log
+        .split("===END===\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .collect();
+    assert!(
+        codex_turn2
+            .windows(2)
+            .any(|w| w == ["-c", "sandbox_mode=\"read-only\""]),
+        "resumed codex plan turn must enforce read-only sandbox: {codex_turn2:?}"
+    );
+    assert!(
+        !codex_turn2.contains(&"--dangerously-bypass-approvals-and-sandbox"),
+        "downgraded codex tab must not bypass sandbox: {codex_turn2:?}"
+    );
+    let codex_dash_pos = codex_turn2.iter().position(|&a| a == "--").unwrap();
+    assert_eq!(
+        &codex_turn2[codex_dash_pos..],
+        ["--", "thread-sec-1", "- fix bug"]
     );
 
     drop(daemon);

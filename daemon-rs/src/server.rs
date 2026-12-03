@@ -41,6 +41,7 @@ use crate::config::{
     ensure_config_dir, ensure_debugging_docs, ensure_dir_0700, home_dir, next_atomic_seq,
     traces_dir, ServerInfoProbeCache, SERVER_VERSION,
 };
+use crate::harnesses::turn::parse_optional_model_name;
 use crate::log::{log_info, log_warn};
 use crate::models::{get_agent_models, warm_agent_models_cache};
 use crate::protocol::{
@@ -979,12 +980,19 @@ async fn post_tabs(
     let Some(agent) = req.agent.as_deref().filter(|s| !s.is_empty()) else {
         return error_status(StatusCode::BAD_REQUEST, "Missing required field: agent");
     };
+    let model = match req.model.as_deref() {
+        Some(raw) => match parse_optional_model_name(raw) {
+            Ok(parsed) => parsed,
+            Err(err) => return error_status(StatusCode::BAD_REQUEST, err),
+        },
+        None => None,
+    };
     let tab = match st.store.create_tab(
         agent,
         req.title.as_deref(),
         req.cwd.as_deref(),
         req.permission_mode.as_deref(),
-        req.model.as_deref(),
+        model.as_deref(),
         req.system_prompt.as_deref(),
         req.shell_mode.as_deref(),
     ) {
@@ -1053,10 +1061,10 @@ async fn patch_tab(
     match req.model {
         PatchOption::Absent => {}
         PatchOption::Null => patch.model = Some(None),
-        PatchOption::Value(s) => {
-            let trimmed = s.trim();
-            patch.model = Some((!trimmed.is_empty()).then(|| trimmed.to_string()));
-        }
+        PatchOption::Value(s) => match parse_optional_model_name(&s) {
+            Ok(parsed) => patch.model = Some(parsed),
+            Err(err) => return error_status(StatusCode::BAD_REQUEST, err),
+        },
     }
     let mut system_prompt_changed = false;
     match req.system_prompt {
@@ -3001,5 +3009,134 @@ mod tests {
         cache.invalidate_many(&["tab_a".to_string(), "tab_b".to_string()]);
         assert!(cache.get("tab_a").is_none());
         assert!(cache.get("tab_b").is_none());
+    }
+
+    #[tokio::test]
+    async fn tab_create_and_patch_validate_model_names() {
+        let tmp = std::env::temp_dir().join(format!(
+            "agentsterm-model-val-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let store = StateStore::open_in(tmp.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            None,
+            runner.clone(),
+            noop_broadcast,
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("secret"),
+            store,
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", HeaderValue::from_static("Bearer secret"));
+        headers.insert("content-type", HeaderValue::from_static("application/json"));
+
+        // Invalid model names on POST /api/tabs must return 400 Bad Request.
+        for bad_model in [
+            "--dangerously-skip-permissions",
+            "-m",
+            "opus\n--bad",
+            "opus\0",
+            "opus bad",
+        ] {
+            let body = serde_json::to_vec(&json!({
+                "agent": "claude",
+                "cwd": tmp.to_string_lossy(),
+                "model": bad_model,
+            }))
+            .unwrap();
+            let resp = post_tabs(State(state.clone()), headers.clone(), body.into()).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "POST /api/tabs should reject invalid model {bad_model:?}"
+            );
+        }
+
+        // Valid model name succeeds on POST /api/tabs.
+        let ok_body = serde_json::to_vec(&json!({
+            "agent": "claude",
+            "cwd": tmp.to_string_lossy(),
+            "model": "claude-opus-5-5[1m]",
+        }))
+        .unwrap();
+        let ok_resp = post_tabs(State(state.clone()), headers.clone(), ok_body.into()).await;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        let tab_id = state.store.list_tabs().tabs[0].id.clone();
+        assert_eq!(
+            state.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("claude-opus-5-5[1m]")
+        );
+
+        // Invalid model names on PATCH /api/tabs/{id} must return 400 and leave tab.model intact.
+        for bad_model in ["--bad", "-x", "gpt\n5", "gpt\x005", "gpt 5"] {
+            let body = serde_json::to_vec(&json!({ "model": bad_model })).unwrap();
+            let resp = patch_tab(
+                State(state.clone()),
+                headers.clone(),
+                AxumPath(tab_id.clone()),
+                body.into(),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "PATCH /api/tabs/{{id}} should reject invalid model {bad_model:?}"
+            );
+        }
+        assert_eq!(
+            state.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("claude-opus-5-5[1m]")
+        );
+
+        // Valid update and blank reset succeed on PATCH /api/tabs/{id}.
+        let update_body = serde_json::to_vec(&json!({
+            "model": "us.anthropic.claude-sonnet-4-6-v1:0",
+        }))
+        .unwrap();
+        let update_resp = patch_tab(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(tab_id.clone()),
+            update_body.into(),
+        )
+        .await;
+        assert_eq!(update_resp.status(), StatusCode::OK);
+        assert_eq!(
+            state.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("us.anthropic.claude-sonnet-4-6-v1:0")
+        );
+
+        let clear_body = serde_json::to_vec(&json!({ "model": "   " })).unwrap();
+        let clear_resp = patch_tab(
+            State(state.clone()),
+            headers,
+            AxumPath(tab_id.clone()),
+            clear_body.into(),
+        )
+        .await;
+        assert_eq!(clear_resp.status(), StatusCode::OK);
+        assert_eq!(state.store.get_tab(&tab_id).unwrap().model, None);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

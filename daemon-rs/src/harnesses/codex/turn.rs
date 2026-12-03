@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use crate::harnesses::turn::{
     cumulative_delta, session_ref_value, toml_basic_string, truncate_chars, union_interval_ms,
-    value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline, TurnOutcome, TurnParser,
-    TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
+    SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, ToolCallItem, UsageStats};
 use crate::util::{
@@ -28,7 +28,7 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     let session = tab.session_ref.clone();
     let resume_id = session
         .as_ref()
-        .filter(|s| s.kind == "codex" && !s.value.is_empty())
+        .filter(|s| s.kind == "codex" && validate_session_id(&s.value).is_ok())
         .map(|s| s.value.clone());
     let is_resume = resume_id.is_some();
 
@@ -51,15 +51,27 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
 
     if permission_mode == "full-access" {
         args.push("--dangerously-bypass-approvals-and-sandbox".to_string());
-    } else if !is_resume {
-        args.push("-s".to_string());
-        args.push(if permission_mode == "plan" {
-            "read-only".to_string()
+    } else {
+        let sandbox_mode = if permission_mode == "plan" {
+            "read-only"
         } else {
-            "workspace-write".to_string()
-        });
+            "workspace-write"
+        };
+        if is_resume {
+            // `codex exec resume` does not accept `-s/--sandbox`, so override `sandbox_mode`
+            // via `-c` so plan/default sandboxing stays enforced on every resumed turn.
+            args.push("-c".to_string());
+            args.push(format!("sandbox_mode={}", toml_basic_string(sandbox_mode)));
+        } else {
+            args.push("-s".to_string());
+            args.push(sandbox_mode.to_string());
+        }
     }
-    if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(model) = tab
+        .model
+        .as_deref()
+        .filter(|s| validate_model_name(s).is_ok())
+    {
         args.push("-m".to_string());
         args.push(model.to_string());
     }
@@ -68,6 +80,9 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         "developer_instructions={}",
         toml_basic_string(&system_prompt)
     ));
+    // Terminate CLI options before positional arguments so dash-prefixed prompts
+    // are never parsed as Codex options or subcommands.
+    args.push("--".to_string());
     if let Some(ref tid) = resume_id {
         args.push(tid.clone());
         args.push(prompt);
@@ -317,6 +332,7 @@ mod tests {
                 "read-only",
                 "-c",
                 "developer_instructions=\"SYS\"",
+                "--",
                 "hello",
             ]
         );
@@ -333,14 +349,100 @@ mod tests {
                 "resume",
                 "--json",
                 "--skip-git-repo-check",
+                "-c",
+                "sandbox_mode=\"workspace-write\"",
                 "-m",
                 "gpt-x",
                 "-c",
                 "developer_instructions=\"SYS\"",
+                "--",
                 "thread-1",
                 "hello",
             ]
         );
+    }
+
+    #[test]
+    fn resume_enforces_sandbox_for_plan_default_and_full_access_modes() {
+        let tab = test_tab(Some("gpt-x"), Some(("codex", "thread-1")));
+
+        let plan_turn = prepare_turn(test_request(tab.clone(), "plan", false));
+        assert!(
+            plan_turn
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", "sandbox_mode=\"read-only\""]),
+            "plan resume must enforce read-only sandbox: {:?}",
+            plan_turn.args
+        );
+        assert!(!plan_turn
+            .args
+            .iter()
+            .any(|a| a == "--dangerously-bypass-approvals-and-sandbox"));
+
+        let default_turn = prepare_turn(test_request(tab.clone(), "default", false));
+        assert!(
+            default_turn
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", "sandbox_mode=\"workspace-write\""]),
+            "default resume must enforce workspace-write sandbox: {:?}",
+            default_turn.args
+        );
+
+        let accept_edits_turn = prepare_turn(test_request(tab.clone(), "accept-edits", false));
+        assert!(
+            accept_edits_turn
+                .args
+                .windows(2)
+                .any(|w| w == ["-c", "sandbox_mode=\"workspace-write\""]),
+            "accept-edits resume must enforce workspace-write sandbox: {:?}",
+            accept_edits_turn.args
+        );
+
+        let full_turn = prepare_turn(test_request(tab, "full-access", false));
+        assert!(full_turn
+            .args
+            .iter()
+            .any(|a| a == "--dangerously-bypass-approvals-and-sandbox"));
+        assert!(!full_turn
+            .args
+            .iter()
+            .any(|a| a.starts_with("sandbox_mode=")));
+    }
+
+    #[test]
+    fn dash_prefixed_prompts_follow_end_of_options_marker() {
+        for prompt in ["- fix bug", "--dangerously-bypass-approvals-and-sandbox"] {
+            let mut new_req = test_request(test_tab(None, None), "plan", false);
+            new_req.prompt = prompt.to_string();
+            let new_turn = prepare_turn(new_req);
+            assert_eq!(&new_turn.args[new_turn.args.len() - 2..], ["--", prompt]);
+
+            let mut resume_req =
+                test_request(test_tab(None, Some(("codex", "thread-1"))), "plan", false);
+            resume_req.prompt = prompt.to_string();
+            let resume_turn = prepare_turn(resume_req);
+            assert_eq!(
+                &resume_turn.args[resume_turn.args.len() - 3..],
+                ["--", "thread-1", prompt]
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_model_and_session_id_are_never_forwarded_to_cli() {
+        let tab = test_tab(
+            Some("--dangerously-bypass-approvals-and-sandbox"),
+            Some(("codex", "--last")),
+        );
+        let turn = prepare_turn(test_request(tab, "plan", false));
+        assert!(!turn.args.iter().any(|a| a == "resume"));
+        assert!(!turn.args.iter().any(|a| a == "-m"));
+        assert!(!turn
+            .args
+            .iter()
+            .any(|a| a == "--dangerously-bypass-approvals-and-sandbox" || a == "--last"));
     }
 
     #[test]

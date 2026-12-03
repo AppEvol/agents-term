@@ -21,11 +21,27 @@ pos1=""
 pos2=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --)
+      shift
+      if [ $# -gt 0 ]; then
+        pos1="$1"
+        shift
+      fi
+      if [ $# -gt 0 ]; then
+        pos2="$1"
+        shift
+      fi
+      break
+      ;;
     --json|--skip-git-repo-check|--dangerously-bypass-approvals-and-sandbox)
       shift
       ;;
     -c)
-      dev_instructions="${2:-}"
+      case "${2:-}" in
+        developer_instructions=*)
+          dev_instructions="${2:-}"
+          ;;
+      esac
       shift 2
       ;;
     -C|-s)

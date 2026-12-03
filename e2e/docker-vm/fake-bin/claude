@@ -11,9 +11,16 @@ add_dir=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -p)
-      prompt="${2:-}"
-      shift 2
+    --)
+      shift
+      if [ $# -gt 0 ]; then
+        prompt="$1"
+        shift
+      fi
+      break
+      ;;
+    -p|--print|--verbose|--include-partial-messages)
+      shift
       ;;
     --resume)
       session_id="${2:-}"
@@ -39,6 +46,9 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     *)
+      if [ -z "$prompt" ]; then
+        prompt="$1"
+      fi
       shift
       ;;
   esac
