@@ -109,11 +109,6 @@ fn task_summary_wrapper_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)</?tab_task_summary>").unwrap())
 }
 
-fn task_summary_tag_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?s)<tab_task_summary>.*?</tab_task_summary>\s*").unwrap())
-}
-
 fn model_slash_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)^/model(?:\s|$)").unwrap())
@@ -412,11 +407,7 @@ impl TaskSummaryStreamFilter {
             return (String::new(), None);
         }
         if self.done {
-            let mut out = chunk.to_string();
-            if !self.emitted_any {
-                out = task_summary_tag_re().replace(&out, "").to_string();
-            }
-            out = self.consume_post_tag_ws(&out);
+            let out = self.consume_post_tag_ws(chunk);
             if !out.is_empty() {
                 self.emitted_any = true;
             }
@@ -430,9 +421,18 @@ impl TaskSummaryStreamFilter {
 
         while !data.is_empty() {
             if !self.in_tag {
+                if self.strip_post_tag_ws {
+                    let trimmed = self.consume_post_tag_ws(&data);
+                    data = trimmed;
+                    if data.is_empty() {
+                        break;
+                    }
+                }
                 if let Some(idx) = data.find(TASK_SUMMARY_OPEN_TAG) {
                     let before = &data[..idx];
-                    if self.strip_only && (self.emitted_any || !before.trim().is_empty()) {
+                    if (self.strip_only || self.summary.is_some())
+                        && (self.emitted_any || !before.trim().is_empty())
+                    {
                         visible.push_str(&data);
                         self.emitted_any = true;
                         self.done = true;
@@ -481,22 +481,24 @@ impl TaskSummaryStreamFilter {
 
             if let Some(close_idx) = data.find(TASK_SUMMARY_CLOSE_TAG) {
                 let raw_summary = &data[..close_idx];
-                if !self.strip_only {
+                if !self.strip_only && self.summary.is_none() {
                     if let Some(cleaned) = summarize_task_prompt(raw_summary, 160) {
                         self.summary = Some(cleaned.clone());
                         extracted = Some(cleaned);
                     }
                 }
                 self.in_tag = false;
-                self.done = true;
                 self.strip_post_tag_ws = true;
-                let rest =
-                    self.consume_post_tag_ws(&data[close_idx + TASK_SUMMARY_CLOSE_TAG.len()..]);
-                if !rest.is_empty() {
-                    visible.push_str(&rest);
-                    self.emitted_any = true;
+                data = data[close_idx + TASK_SUMMARY_CLOSE_TAG.len()..].to_string();
+                if self.emitted_any {
+                    self.done = true;
+                    let rest = self.consume_post_tag_ws(&data);
+                    if !rest.is_empty() {
+                        visible.push_str(&rest);
+                    }
+                    break;
                 }
-                break;
+                continue;
             }
 
             if data.chars().count() > Self::MAX_TAG_BODY_LEN {
@@ -512,7 +514,11 @@ impl TaskSummaryStreamFilter {
             break;
         }
 
-        if self.strip_only && self.emitted_any && !self.in_tag && !self.done {
+        if (self.strip_only || self.summary.is_some())
+            && self.emitted_any
+            && !self.in_tag
+            && !self.done
+        {
             visible.push_str(&std::mem::take(&mut self.buf));
             self.done = true;
         }

@@ -1,0 +1,1198 @@
+package com.appevol.agentsterm.pbt
+
+import com.appevol.agentsterm.data.AgentsTermApiClient
+import com.appevol.agentsterm.data.AgentsTermRepository
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.ConnectionSettings
+import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MESSAGES_PAGE_SIZE
+import com.appevol.agentsterm.data.PendingDeltaBuffer
+import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.applyDeltaToMessage
+import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
+import com.appevol.agentsterm.data.mergeLoadedMessages
+import com.appevol.agentsterm.data.prependOlderMessages
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okhttp3.Request
+import okhttp3.WebSocket
+import okio.ByteString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TabHistorySyncPbtTest {
+
+    private class MemorySettings(private var cfg: ConnectionConfig) : ConnectionSettings {
+        private var lastTabId: String? = null
+
+        override fun loadConnection(): ConnectionConfig = cfg
+
+        override fun saveConnection(config: ConnectionConfig) {
+            cfg = config
+        }
+
+        override fun loadLastTabId(): String? = lastTabId
+
+        override fun saveLastTabId(tabId: String?) {
+            lastTabId = tabId
+        }
+
+        override fun loadLastCwd(host: String): String? = null
+
+        override fun saveLastCwd(host: String, cwd: String?) = Unit
+    }
+
+    private class FakeSocket(
+        private val onOpenCb: () -> Unit,
+        private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onClosedCb: (String?, Int?) -> Unit,
+    ) : WebSocket {
+        var closed = false
+
+        fun emitOpen() = onOpenCb()
+
+        fun emitEvent(ev: WsServerEnvelope) {
+            if (!closed) onEventCb(ev)
+        }
+
+        fun emitClosed(reason: String = "EOF") {
+            if (!closed) {
+                closed = true
+                onClosedCb(reason, null)
+            }
+        }
+
+        override fun request(): Request = Request.Builder().url("http://127.0.0.1:7501/ws").build()
+
+        override fun queueSize(): Long = 0L
+
+        override fun send(text: String): Boolean = !closed
+
+        override fun send(bytes: ByteString): Boolean = !closed
+
+        override fun close(code: Int, reason: String?): Boolean {
+            closed = true
+            return true
+        }
+
+        override fun cancel() {
+            closed = true
+        }
+    }
+
+    private data class MessageFetchCall(
+        val tabId: String,
+        val after: String?,
+        val before: String?,
+        val limit: Int?,
+    )
+
+    private class HeldGet(
+        val snapshot: TabMessagesResponse?,
+        val error: Throwable?,
+        val gate: CompletableDeferred<Unit> = CompletableDeferred(),
+    )
+
+    private class OracleApiClient : AgentsTermApiClient() {
+        val sockets = ArrayList<FakeSocket>()
+        val messageCalls = ArrayList<MessageFetchCall>()
+        val openTabIds = ArrayList<String>()
+        val messagesByTab = LinkedHashMap<String, MutableList<ChatMessage>>()
+        val artifactsByTab = LinkedHashMap<String, MutableList<HtmlArtifact>>()
+        var failNextMessageGets = 0
+        var holdGets = false
+        val heldGets = ArrayList<HeldGet>()
+        var nextMsgSeq = 1
+        var nextTabSeq = 1
+        var nextToolSeq = 1
+        var nextArtifactSeq = 1
+        var nextTimestamp = 1_000L
+
+        val currentSocket: FakeSocket?
+            get() = sockets.lastOrNull()?.takeUnless { it.closed }
+
+        fun tabRecord(tabId: String): TabRecord {
+            val msgs = messagesByTab[tabId].orEmpty()
+            return TabRecord(
+                id = tabId,
+                title = "Tab $tabId",
+                agent = "claude",
+                cwd = "/work",
+                status = if (msgs.lastOrNull()?.status == "streaming") "working" else "idle",
+                lastMessagePreview = msgs.lastOrNull()?.text?.take(40),
+                messageCount = msgs.size,
+                lastMessageId = msgs.lastOrNull()?.id,
+            )
+        }
+
+        fun allTabRecords(): List<TabRecord> = openTabIds.map(::tabRecord)
+
+        fun createServerTab(initialMessages: Int): TabRecord {
+            val tabId = "tab_${nextTabSeq++}"
+            openTabIds.add(tabId)
+            val msgs = ArrayList<ChatMessage>()
+            repeat(initialMessages) {
+                val ts = nextTimestamp++
+                val id = "m${nextMsgSeq++}"
+                msgs.add(
+                    ChatMessage(
+                        id = id,
+                        tabId = tabId,
+                        role = if (it % 2 == 0) "user" else "assistant",
+                        text = "init_$id",
+                        status = "complete",
+                        createdAt = ts,
+                        updatedAt = ts,
+                    ),
+                )
+            }
+            messagesByTab[tabId] = msgs
+            artifactsByTab[tabId] = ArrayList()
+            return tabRecord(tabId)
+        }
+
+        fun deleteServerTab(tabId: String) {
+            openTabIds.remove(tabId)
+            messagesByTab.remove(tabId)
+            artifactsByTab.remove(tabId)
+        }
+
+        override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
+
+        override suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse {
+            deleteServerTab(tabId)
+            return DeleteTabResponse(ok = true)
+        }
+
+        override fun openWebSocket(
+            config: ConnectionConfig,
+            onOpen: () -> Unit,
+            onEvent: (WsServerEnvelope) -> Unit,
+            onClosed: (String?, Int?) -> Unit,
+        ): WebSocket = FakeSocket(onOpen, onEvent, onClosed).also { sockets.add(it) }
+
+        override suspend fun getTabMessages(
+            config: ConnectionConfig,
+            tabId: String,
+            after: String?,
+            before: String?,
+            limit: Int?,
+        ): TabMessagesResponse {
+            messageCalls.add(MessageFetchCall(tabId, after, before, limit))
+            val computedError =
+                if (failNextMessageGets > 0) {
+                    failNextMessageGets--
+                    IOException("Transient daemon failure")
+                } else {
+                    null
+                }
+            val computedResponse =
+                if (computedError == null) {
+                    buildMessagesResponse(tabId, after, before, limit)
+                } else {
+                    null
+                }
+            if (holdGets) {
+                val held = HeldGet(computedResponse, computedError)
+                heldGets.add(held)
+                held.gate.await()
+            }
+            if (computedError != null) throw computedError
+            return computedResponse!!
+        }
+
+        fun releaseHeld(oldest: Boolean) {
+            if (heldGets.isEmpty()) return
+            val idx = if (oldest) 0 else heldGets.lastIndex
+            heldGets.removeAt(idx).gate.complete(Unit)
+        }
+
+        fun releaseAllHeld() {
+            val copy = heldGets.toList()
+            heldGets.clear()
+            for (held in copy) {
+                held.gate.complete(Unit)
+            }
+        }
+
+        private fun buildMessagesResponse(
+            tabId: String,
+            after: String?,
+            before: String?,
+            limit: Int?,
+        ): TabMessagesResponse {
+            val all = messagesByTab[tabId].orEmpty().toList()
+            val arts = artifactsByTab[tabId].orEmpty().toList()
+            val tab = tabRecord(tabId)
+            val pageSize = (limit ?: MESSAGES_PAGE_SIZE).coerceAtLeast(1)
+            return when {
+                after != null -> {
+                    val pos = all.indexOfFirst { it.id == after }
+                    if (pos >= 0) {
+                        TabMessagesResponse(
+                            tab = tab,
+                            messages = all.subList(pos + 1, all.size),
+                            artifacts = arts,
+                            hasMore = false,
+                            totalCount = all.size,
+                            incremental = true,
+                        )
+                    } else {
+                        val start = (all.size - pageSize).coerceAtLeast(0)
+                        TabMessagesResponse(
+                            tab = tab,
+                            messages = all.subList(start, all.size),
+                            artifacts = arts,
+                            hasMore = start > 0,
+                            totalCount = all.size,
+                            incremental = false,
+                        )
+                    }
+                }
+
+                before != null -> {
+                    val pos = all.indexOfFirst { it.id == before }
+                    val start = (pos - pageSize).coerceAtLeast(0)
+                    TabMessagesResponse(
+                        tab = tab,
+                        messages = if (pos > 0) all.subList(start, pos) else emptyList(),
+                        artifacts = arts,
+                        hasMore = start > 0,
+                        totalCount = all.size,
+                        incremental = false,
+                    )
+                }
+
+                else -> {
+                    val start = (all.size - pageSize).coerceAtLeast(0)
+                    TabMessagesResponse(
+                        tab = tab,
+                        messages = all.subList(start, all.size),
+                        artifacts = arts,
+                        hasMore = start > 0,
+                        totalCount = all.size,
+                        incremental = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private sealed interface SyncAction {
+        data class CreateTab(val initialMessages: Int) : SyncAction
+
+        data class SelectTab(val idx: Int) : SyncAction
+
+        data class DeleteTabRemote(val idx: Int) : SyncAction
+
+        data class DeleteTabLocal(val idx: Int) : SyncAction
+
+        data class AppendMessage(
+            val tabIdx: Int,
+            val streaming: Boolean,
+            val withTool: Boolean,
+            val withArtifact: Boolean,
+            val emitWs: Boolean,
+        ) : SyncAction
+
+        data class EmitDelta(
+            val tabIdx: Int,
+            val textDelta: String?,
+            val thinkingDelta: String?,
+            val emitWs: Boolean,
+        ) : SyncAction
+
+        data class UpdateToolStatus(val tabIdx: Int, val nextStatus: String, val emitWs: Boolean) :
+            SyncAction
+
+        data class FinalizeTail(val tabIdx: Int, val suffix: String, val emitWs: Boolean) :
+            SyncAction
+
+        data class LoadOlder(val tabIdx: Int) : SyncAction
+
+        data class RetryHistory(val tabIdx: Int) : SyncAction
+
+        data class FailNextGets(val count: Int) : SyncAction
+
+        data class ToggleHoldGets(val hold: Boolean) : SyncAction
+
+        data class ReleaseHeldGet(val oldest: Boolean) : SyncAction
+
+        data class Reconnect(val switchHost: Boolean) : SyncAction
+
+        data object BackgroundForeground : SyncAction
+
+        data class AdvanceTime(val ms: Long) : SyncAction
+    }
+
+    private sealed interface DeltaOp {
+        data class Record(
+            val tabIdx: Int,
+            val msgIdx: Int,
+            val text: String?,
+            val thinking: String?,
+            val advanceMs: Long,
+        ) : DeltaOp
+
+        data class SwitchActive(val tabIdx: Int) : DeltaOp
+
+        data object FlushScheduled : DeltaOp
+
+        data class PrepareNonDeltaEvent(val tabIdx: Int, val type: String) : DeltaOp
+    }
+
+    @Test
+    fun statefulTabHistorySyncAndRecoveryMatchesOracle() = runTest {
+        forAllSuspend(
+            name = "stateful_tab_history_sync_and_recovery",
+            config = PropertyConfig(iterations = 90, baseSeed = 0x5359_4E43_0001L),
+            generate = ::generateSyncActions,
+            shrink = { actions, isFailing ->
+                shrinkListSuspend(actions, maxSteps = 200, isFailing = isFailing)
+            },
+            check = { actions -> runSyncScenario(actions) },
+        )
+    }
+
+    @Test
+    fun pendingDeltaBufferMatchesDirectDeltaApplication() = runTest {
+        forAllSuspend(
+            name = "pending_delta_buffer_equivalence",
+            config = PropertyConfig(iterations = 120, baseSeed = 0x5359_4E43_0002L),
+            generate = ::generateDeltaOps,
+            shrink = { ops, isFailing ->
+                shrinkListSuspend(ops, maxSteps = 180, isFailing = isFailing)
+            },
+            check = { ops -> verifyPendingDeltaBuffer(ops) },
+        )
+    }
+
+    @Test
+    fun mergeAndPrependPreserveUniquenessOrderAndPrefixIdentity() {
+        forAll(
+            name = "merge_loaded_messages_invariants",
+            config = PropertyConfig(iterations = 150, baseSeed = 0x5359_4E43_0003L),
+            generate = ::generateMergeScenario,
+            check = ::verifyMergeScenario,
+        )
+    }
+
+    private suspend fun runSyncScenario(actions: List<SyncAction>) = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var virtualNowMs = 10_000L
+        val api = OracleApiClient()
+        var cfg = ConnectionConfig(host = "127.0.0.1", port = 7501, token = "tok")
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = MemorySettings(cfg),
+                deltaFlushIntervalMs = 60L,
+                clockMs = { virtualNowMs },
+                ioDispatcher = dispatcher,
+            )
+
+        // Start with one initial tab so every scenario immediately exercises live sync.
+        val t0 = api.createServerTab(initialMessages = 3)
+        repo.connect(cfg)
+        api.sockets.last().emitOpen()
+        api.sockets
+            .last()
+            .emitEvent(
+                WsServerEnvelope(
+                    type = "snapshot",
+                    tabs = api.allTabRecords(),
+                    activeTabId = t0.id,
+                ),
+            )
+        runCurrent()
+
+        var prevState = repo.state.value
+        var prevFinished = prevState.finishedTabIds
+        val ctx =
+            SyncRunContext(
+                api = api,
+                repo = repo,
+                config = cfg,
+                advanceVirtualTime = { deltaMs ->
+                    advanceTimeBy(deltaMs)
+                    virtualNowMs += deltaMs
+                },
+                runScheduled = { runCurrent() },
+                bumpClock = { deltaMs -> virtualNowMs += deltaMs },
+            )
+
+        for ((step, action) in actions.withIndex()) {
+            executeSyncAction(ctx, action)
+            runCurrent()
+            val curState = repo.state.value
+            assertStepInvariants(
+                stepLabel = "step #$step ($action)",
+                api = api,
+                repo = repo,
+                prevState = prevState,
+                prevFinished = prevFinished,
+            )
+            prevFinished = computeFinishedTabIdsIncremental(prevState, curState, prevFinished)
+            prevState = curState
+        }
+
+        quiesceAndVerify(api, repo, virtualNowMs) { deltaMs ->
+            advanceTimeBy(deltaMs)
+            virtualNowMs += deltaMs
+            runCurrent()
+        }
+    }
+
+    private class SyncRunContext(
+        val api: OracleApiClient,
+        val repo: AgentsTermRepository,
+        var config: ConnectionConfig,
+        val advanceVirtualTime: (Long) -> Unit,
+        val runScheduled: () -> Unit,
+        val bumpClock: (Long) -> Unit,
+    )
+
+    private suspend fun executeSyncAction(ctx: SyncRunContext, action: SyncAction) {
+        when (action) {
+            is SyncAction.CreateTab -> executeCreateTab(ctx, action)
+            is SyncAction.SelectTab -> pickOpenTab(ctx.api, action.idx)?.let(ctx.repo::selectTab)
+            is SyncAction.DeleteTabRemote -> executeDeleteTabRemote(ctx, action.idx)
+            is SyncAction.DeleteTabLocal -> executeDeleteTabLocal(ctx, action.idx)
+            is SyncAction.AppendMessage -> applyAppendMessage(ctx.api, action)
+            is SyncAction.EmitDelta -> applyEmitDelta(ctx.api, action)
+            is SyncAction.UpdateToolStatus -> applyUpdateToolStatus(ctx.api, action)
+            is SyncAction.FinalizeTail -> applyFinalizeTail(ctx.api, action)
+            is SyncAction.LoadOlder ->
+                pickOpenTab(ctx.api, action.tabIdx)?.let(ctx.repo::loadOlderMessages)
+            is SyncAction.RetryHistory ->
+                pickOpenTab(ctx.api, action.tabIdx)?.let(ctx.repo::retryTabHistory)
+            is SyncAction.FailNextGets -> {
+                ctx.api.failNextMessageGets =
+                    (ctx.api.failNextMessageGets + action.count).coerceAtMost(2)
+            }
+            is SyncAction.ToggleHoldGets -> {
+                ctx.api.holdGets = action.hold
+                if (!action.hold) ctx.api.releaseAllHeld()
+            }
+            is SyncAction.ReleaseHeldGet -> ctx.api.releaseHeld(action.oldest)
+            is SyncAction.Reconnect -> executeReconnect(ctx, action.switchHost)
+            SyncAction.BackgroundForeground -> {
+                ctx.repo.onBackground()
+                ctx.bumpClock(2_500L)
+                ctx.repo.ensureConnectedOnForeground()
+            }
+            is SyncAction.AdvanceTime -> ctx.advanceVirtualTime(action.ms)
+        }
+    }
+
+    private fun executeCreateTab(ctx: SyncRunContext, action: SyncAction.CreateTab) {
+        if (ctx.api.openTabIds.size >= 6) return
+        val created = ctx.api.createServerTab(action.initialMessages)
+        ctx.api.currentSocket?.emitEvent(WsServerEnvelope(type = "tab_created", tab = created))
+    }
+
+    private fun executeDeleteTabRemote(ctx: SyncRunContext, idx: Int) {
+        val tabId = pickOpenTab(ctx.api, idx) ?: return
+        if (ctx.api.openTabIds.size <= 1) return
+        ctx.api.deleteServerTab(tabId)
+        ctx.api.currentSocket?.emitEvent(WsServerEnvelope(type = "tab_deleted", tabId = tabId))
+    }
+
+    private suspend fun executeDeleteTabLocal(ctx: SyncRunContext, idx: Int) {
+        val tabId = pickOpenTab(ctx.api, idx) ?: return
+        if (ctx.api.openTabIds.size <= 1) return
+        ctx.repo.deleteTab(tabId)
+    }
+
+    private fun executeReconnect(ctx: SyncRunContext, switchHost: Boolean) {
+        ctx.api.holdGets = false
+        ctx.api.releaseAllHeld()
+        ctx.api.currentSocket?.emitClosed("simulated_drop")
+        if (switchHost) {
+            ctx.config = ctx.config.copy(port = if (ctx.config.port == 7501) 7502 else 7501)
+            ctx.repo.connect(ctx.config)
+        } else {
+            ctx.advanceVirtualTime(2_000L)
+            ctx.runScheduled()
+        }
+        val nextSock = ctx.api.sockets.last()
+        nextSock.emitOpen()
+        nextSock.emitEvent(
+            WsServerEnvelope(
+                type = "snapshot",
+                tabs = ctx.api.allTabRecords(),
+                activeTabId = ctx.api.openTabIds.firstOrNull(),
+            ),
+        )
+    }
+
+    private fun quiesceAndVerify(
+        api: OracleApiClient,
+        repo: AgentsTermRepository,
+        virtualNowMs: Long,
+        advance: (Long) -> Unit,
+    ) {
+        api.failNextMessageGets = 0
+        api.holdGets = false
+        api.releaseAllHeld()
+        advance(0L)
+        repeat(4) { advance(5_000L) }
+        val activeId = repo.state.value.activeTab?.id
+        if (activeId != null && activeId in repo.state.value.historyErrorByTab) {
+            repo.retryTabHistory(activeId)
+            advance(0L)
+        }
+        assertQuiescenceInvariants(api, repo, virtualNowMs, advance)
+    }
+
+    private fun applyAppendMessage(api: OracleApiClient, action: SyncAction.AppendMessage) {
+        val tabId = pickOpenTab(api, action.tabIdx) ?: return
+        val list = api.messagesByTab[tabId] ?: return
+        val ts = api.nextTimestamp++
+        val id = "m${api.nextMsgSeq++}"
+        val tools =
+            if (action.withTool) {
+                listOf(
+                    ToolCallItem(
+                        id = "tc_${api.nextToolSeq++}",
+                        name = "Bash",
+                        inputSummary = "echo $id",
+                        status = if (action.streaming) "running" else "done",
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        val artifacts =
+            if (action.withArtifact) {
+                val art =
+                    HtmlArtifact(
+                        id = "art_${api.nextArtifactSeq++}",
+                        tabId = tabId,
+                        messageId = id,
+                        title = "Art $id",
+                        createdAt = ts,
+                    )
+                api.artifactsByTab.getOrPut(tabId) { ArrayList() }.add(art)
+                listOf(art)
+            } else {
+                emptyList()
+            }
+        val msg =
+            ChatMessage(
+                id = id,
+                tabId = tabId,
+                role = if (action.streaming) "assistant" else "user",
+                text = "body_$id",
+                toolCalls = tools,
+                artifacts = artifacts,
+                status = if (action.streaming) "streaming" else "complete",
+                createdAt = ts,
+                updatedAt = ts,
+            )
+        list.add(msg)
+        if (action.emitWs) {
+            api.currentSocket?.emitEvent(
+                WsServerEnvelope(type = "message_created", tabId = tabId, message = msg),
+            )
+        }
+    }
+
+    private fun applyEmitDelta(api: OracleApiClient, action: SyncAction.EmitDelta) {
+        val tabId = pickOpenTab(api, action.tabIdx) ?: return
+        val list = api.messagesByTab[tabId] ?: return
+        val lastIdx = list.lastIndex
+        if (lastIdx < 0 || list[lastIdx].status != "streaming") return
+        val updated = applyDeltaToMessage(list[lastIdx], action.textDelta, action.thinkingDelta)
+        list[lastIdx] = updated
+        if (action.emitWs) {
+            api.currentSocket?.emitEvent(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = tabId,
+                    messageId = updated.id,
+                    textDelta = action.textDelta,
+                    thinkingDelta = action.thinkingDelta,
+                ),
+            )
+        }
+    }
+
+    private fun applyUpdateToolStatus(api: OracleApiClient, action: SyncAction.UpdateToolStatus) {
+        val tabId = pickOpenTab(api, action.tabIdx) ?: return
+        val list = api.messagesByTab[tabId] ?: return
+        val lastIdx = list.lastIndex
+        if (lastIdx < 0) return
+        val msg = list[lastIdx]
+        if (msg.status != "streaming" || msg.toolCalls.isEmpty()) return
+        val updatedTool = msg.toolCalls.last().copy(status = action.nextStatus, output = "ok")
+        val nextTools = msg.toolCalls.dropLast(1) + updatedTool
+        list[lastIdx] = msg.copy(toolCalls = nextTools)
+        if (action.emitWs) {
+            api.currentSocket?.emitEvent(
+                WsServerEnvelope(
+                    type = "tool_update",
+                    tabId = tabId,
+                    messageId = msg.id,
+                    toolCall = updatedTool,
+                ),
+            )
+        }
+    }
+
+    private fun applyFinalizeTail(api: OracleApiClient, action: SyncAction.FinalizeTail) {
+        val tabId = pickOpenTab(api, action.tabIdx) ?: return
+        val list = api.messagesByTab[tabId] ?: return
+        val lastIdx = list.lastIndex
+        if (lastIdx < 0 || list[lastIdx].status != "streaming") return
+        val finalized =
+            applyDeltaToMessage(list[lastIdx], action.suffix, null).copy(status = "complete")
+        list[lastIdx] = finalized
+        if (action.emitWs) {
+            api.currentSocket?.emitEvent(
+                WsServerEnvelope(type = "message_updated", tabId = tabId, message = finalized),
+            )
+            api.currentSocket?.emitEvent(
+                WsServerEnvelope(type = "tab_updated", tab = api.tabRecord(tabId)),
+            )
+        }
+    }
+
+    private fun assertStepInvariants(
+        stepLabel: String,
+        api: OracleApiClient,
+        repo: AgentsTermRepository,
+        prevState: WorkspaceState,
+        prevFinished: Set<String>,
+    ) {
+        val state = repo.state.value
+        val openIds = state.tabs.mapTo(HashSet()) { it.id }
+
+        // 1. No resurrected/leaked deleted tab IDs in sync metadata maps/sets.
+        assertTrue(
+            "$stepLabel: syncedTabIds leaked deleted tab (${state.syncedTabIds} vs $openIds)",
+            openIds.containsAll(state.syncedTabIds),
+        )
+        assertTrue(
+            "$stepLabel: loadingTabIds leaked deleted tab",
+            openIds.containsAll(state.loadingTabIds),
+        )
+        assertTrue(
+            "$stepLabel: loadingOlderTabIds leaked deleted tab",
+            openIds.containsAll(state.loadingOlderTabIds),
+        )
+        assertTrue(
+            "$stepLabel: historyErrorByTab leaked deleted tab",
+            openIds.containsAll(state.historyErrorByTab.keys),
+        )
+        assertTrue(
+            "$stepLabel: olderPageErrorByTab leaked deleted tab",
+            openIds.containsAll(state.olderPageErrorByTab.keys),
+        )
+        assertTrue(
+            "$stepLabel: messagesByTab leaked deleted tab (${state.messagesByTab.keys} vs $openIds)",
+            openIds.containsAll(state.messagesByTab.keys),
+        )
+
+        // 2. No duplicate message IDs in any tab, and order matches canonical server order.
+        for ((tabId, localMsgs) in state.messagesByTab) {
+            val ids = localMsgs.map { it.id }
+            assertEquals("$stepLabel: duplicate message IDs in $tabId", ids.toSet().size, ids.size)
+            val serverOrder = api.messagesByTab[tabId]?.mapIndexed { i, m -> m.id to i }?.toMap()
+            if (serverOrder != null) {
+                var prevPos = -1
+                for (id in ids) {
+                    val pos = serverOrder[id] ?: continue
+                    assertTrue(
+                        "$stepLabel: out-of-order messages in $tabId ($ids)",
+                        pos > prevPos,
+                    )
+                    prevPos = pos
+                }
+            }
+        }
+
+        // 3. Derived flows stay in lockstep with canonical WorkspaceState.
+        assertEquals(
+            "$stepLabel: chromeState diverged from state",
+            state.toChromeState(),
+            repo.chromeState.value,
+        )
+        assertEquals(
+            "$stepLabel: activeMessages diverged from state",
+            state.activeMessages,
+            repo.activeMessages.value,
+        )
+        assertEquals(
+            "$stepLabel: activeArtifacts diverged from state",
+            state.activeArtifacts,
+            repo.activeArtifacts.value,
+        )
+        assertEquals(
+            "$stepLabel: incremental finishedTabIds diverged",
+            state.finishedTabIds,
+            computeFinishedTabIdsIncremental(prevState, state, prevFinished),
+        )
+    }
+
+    private fun assertQuiescenceInvariants(
+        api: OracleApiClient,
+        repo: AgentsTermRepository,
+        virtualNowMs: Long,
+        advance: (Long) -> Unit,
+    ) {
+        val state = repo.state.value
+        assertTrue(
+            "Stuck loadingTabIds after quiescence: ${state.loadingTabIds}",
+            state.loadingTabIds.isEmpty(),
+        )
+        assertTrue(
+            "Stuck loadingOlderTabIds after quiescence: ${state.loadingOlderTabIds}",
+            state.loadingOlderTabIds.isEmpty(),
+        )
+
+        val activeTab = state.activeTab ?: return
+        val tabId = activeTab.id
+        // If offline WS events were skipped (emitWs=false), a foreground resume probe catches up.
+        if (
+            state.messagesByTab[tabId]?.map { it.id } !=
+                api.messagesByTab[tabId]?.takeLast(state.messagesByTab[tabId]?.size ?: 0)?.map {
+                    it.id
+                } || tabId !in state.syncedTabIds
+        ) {
+            repo.onBackground()
+            advance(2_500L)
+            repo.ensureConnectedOnForeground()
+            advance(100L)
+        } else {
+            // Even when IDs match, probe once if server modified text/status/tools without WS.
+            repo.onBackground()
+            advance(2_500L)
+            repo.ensureConnectedOnForeground()
+            advance(100L)
+        }
+
+        val syncedState = repo.state.value
+        val historyUi = syncedState.activeTabHistoryState
+        assertTrue("Active tab $tabId should be synced (t=$virtualNowMs)", historyUi.isSynced)
+        assertFalse("Active tab $tabId should not be loading", historyUi.isLoading)
+        assertNull("Active tab $tabId should have no history error", historyUi.historyError)
+
+        // Load all remaining older pages and assert 100% reconstruction + reference identity.
+        var safety = 0
+        while (repo.state.value.activeTabHistoryState.hasMoreBefore && safety++ < 20) {
+            val beforeMsgs = repo.state.value.activeMessages
+            val firstBefore = beforeMsgs.firstOrNull()
+            repo.loadOlderMessages(tabId)
+            advance(100L)
+            val afterMsgs = repo.state.value.activeMessages
+            if (firstBefore != null) {
+                val idx = afterMsgs.indexOfFirst { it.id == firstBefore.id }
+                assertTrue("Existing message disappeared after prepend", idx >= 0)
+                assertSame(
+                    "Prepending older page broke object identity",
+                    firstBefore,
+                    afterMsgs[idx],
+                )
+            }
+        }
+
+        val fullLocal = repo.state.value.activeMessages
+        val fullServer = api.messagesByTab[tabId].orEmpty()
+        assertEquals(
+            "Full history IDs mismatch for $tabId",
+            fullServer.map { it.id },
+            fullLocal.map { it.id },
+        )
+        for (i in fullServer.indices) {
+            val s = fullServer[i]
+            val l = fullLocal[i]
+            assertEquals("Text mismatch for ${s.id}", s.text, l.text)
+            assertEquals("Status mismatch for ${s.id}", s.status, l.status)
+            assertEquals("ToolCalls mismatch for ${s.id}", s.toolCalls, l.toolCalls)
+            assertEquals("Artifacts mismatch for ${s.id}", s.artifacts, l.artifacts)
+        }
+
+        // If all messages are finalized, reconnecting with an unchanged snapshot must issue 0 GETs.
+        if (fullServer.none { it.status == "streaming" }) {
+            val callsBefore = api.messageCalls.size
+            val firstRef = fullLocal.firstOrNull()
+            api.currentSocket?.emitClosed("idle_reconnect")
+            advance(2_000L)
+            val nextSock = api.sockets.last()
+            nextSock.emitOpen()
+            nextSock.emitEvent(
+                WsServerEnvelope(
+                    type = "snapshot",
+                    tabs = api.allTabRecords(),
+                    activeTabId = tabId,
+                ),
+            )
+            advance(100L)
+            assertEquals(
+                "Unchanged finalized tab must issue 0 HTTP GETs on reconnect",
+                callsBefore,
+                api.messageCalls.size,
+            )
+            if (firstRef != null) {
+                assertSame(firstRef, repo.state.value.activeMessages.first())
+            }
+        }
+    }
+
+    private suspend fun verifyPendingDeltaBuffer(ops: List<DeltaOp>) = runTest {
+        val tabs = listOf("t1", "t2")
+        val initialMsgs = tabs.associateWith { tid ->
+            listOf(
+                ChatMessage(
+                    id = "${tid}_m1",
+                    tabId = tid,
+                    role = "assistant",
+                    status = "streaming",
+                ),
+                ChatMessage(
+                    id = "${tid}_m2",
+                    tabId = tid,
+                    role = "assistant",
+                    status = "streaming",
+                ),
+            )
+        }
+        var bufferedState =
+            WorkspaceState(
+                tabs = tabs.map { TabRecord(id = it, title = it, agent = "claude", cwd = "/w") },
+                selectedTabId = "t1",
+                messagesByTab = initialMsgs,
+            )
+        var directState = bufferedState
+        var nowMs = 1_000L
+        lateinit var buffer: PendingDeltaBuffer
+        buffer =
+            PendingDeltaBuffer(
+                scope = this,
+                flushIntervalMs = 60L,
+                clockMs = { nowMs },
+            )
+
+        for (op in ops) {
+            when (op) {
+                is DeltaOp.Record -> {
+                    nowMs += op.advanceMs
+                    val tabId = tabs[op.tabIdx % tabs.size]
+                    val msgId = "${tabId}_m${(op.msgIdx % 2) + 1}"
+                    val env =
+                        WsServerEnvelope(
+                            type = "message_delta",
+                            tabId = tabId,
+                            messageId = msgId,
+                            textDelta = op.text,
+                            thinkingDelta = op.thinking,
+                        )
+                    buffer.recordDelta(
+                        envelope = env,
+                        activeTabId = bufferedState.selectedTabId,
+                        flushNow = { id ->
+                            bufferedState =
+                                buffer.applyTo(bufferedState, tabId = id, consume = true)
+                        },
+                        onScheduledFlush = {
+                            buffer.onScheduledFlushEntered()
+                            val active = bufferedState.selectedTabId
+                            if (active != null) {
+                                bufferedState =
+                                    buffer.applyTo(bufferedState, tabId = active, consume = true)
+                                buffer.markActiveFlushed(nowMs)
+                            }
+                        },
+                    )
+                    directState = applyDirectDelta(directState, tabId, msgId, op.text, op.thinking)
+                }
+
+                is DeltaOp.SwitchActive -> {
+                    val nextTab = tabs[op.tabIdx % tabs.size]
+                    buffer.cancelScheduledFlush()
+                    bufferedState =
+                        buffer
+                            .applyTo(bufferedState, tabId = nextTab, consume = true)
+                            .copy(selectedTabId = nextTab)
+                    buffer.markActiveFlushed(nowMs)
+                    directState = directState.copy(selectedTabId = nextTab)
+                }
+
+                DeltaOp.FlushScheduled -> {
+                    advanceTimeBy(100L)
+                    nowMs += 100L
+                    runCurrent()
+                }
+
+                is DeltaOp.PrepareNonDeltaEvent -> {
+                    val tabId = tabs[op.tabIdx % tabs.size]
+                    val env =
+                        WsServerEnvelope(
+                            type = op.type,
+                            tabId = tabId,
+                            tab =
+                                TabRecord(id = tabId, title = tabId, agent = "claude", cwd = "/w"),
+                        )
+                    bufferedState = buffer.prepareStateForEvent(bufferedState, env)
+                }
+            }
+            // Point-in-time snapshot with pending deltas must ALWAYS equal direct state!
+            val snapshot = buffer.applyTo(bufferedState, consume = false)
+            assertEquals(directState.messagesByTab, snapshot.messagesByTab)
+        }
+
+        // After draining everything, bufferedState itself must equal directState.
+        val drained = buffer.applyTo(bufferedState, consume = true)
+        assertEquals(directState.messagesByTab, drained.messagesByTab)
+    }
+
+    private fun applyDirectDelta(
+        state: WorkspaceState,
+        tabId: String,
+        msgId: String,
+        textDelta: String?,
+        thinkingDelta: String?,
+    ): WorkspaceState {
+        val list = state.messagesByTab[tabId] ?: return state
+        val updated = list.map { msg ->
+            if (msg.id == msgId) applyDeltaToMessage(msg, textDelta, thinkingDelta) else msg
+        }
+        return state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+    }
+
+    private data class MergeScenario(
+        val existing: List<ChatMessage>,
+        val incoming: List<ChatMessage>,
+        val anchorId: String?,
+        val incremental: Boolean,
+        val older: List<ChatMessage>,
+        val artifacts: List<HtmlArtifact>,
+    )
+
+    private fun buildCanonicalMessages(rng: PbtRng, total: Int): List<ChatMessage> =
+        (1..total).map { i ->
+            val isLast = i == total
+            val streaming = isLast && rng.nextBoolean()
+            val tools =
+                if (isLast && rng.nextBoolean()) {
+                    listOf(ToolCallItem(id = "tc1", name = "Bash", status = "running"))
+                } else {
+                    emptyList()
+                }
+            ChatMessage(
+                id = "m$i",
+                tabId = "t1",
+                role = if (i % 2 == 1) "user" else "assistant",
+                text = "v1_$i" + if (streaming) "_long_stream" else "",
+                thinking = if (streaming && rng.nextBoolean()) "think_short" else null,
+                toolCalls = tools,
+                status = if (streaming) "streaming" else "complete",
+                createdAt = i.toLong() * 10L,
+            )
+        }
+
+    private fun maybeStaleIncoming(rng: PbtRng, msg: ChatMessage): ChatMessage {
+        if (msg.status != "streaming" || !rng.nextBoolean()) return msg
+        return msg.copy(
+            text = msg.text.dropLast(rng.nextInt(0, msg.text.length.coerceAtMost(6))),
+            thinking = msg.thinking.orEmpty() + "_more_thinking",
+            toolCalls = msg.toolCalls.map { it.copy(status = "done", output = "finished") },
+        )
+    }
+
+    private fun generateMergeScenario(rng: PbtRng): MergeScenario {
+        val total = rng.nextInt(1, 14)
+        val canonical = buildCanonicalMessages(rng, total)
+        val split = rng.nextInt(0, total + 1)
+        val existing = canonical.subList(0, split).toList()
+        val incremental = rng.nextBoolean() && existing.isNotEmpty()
+        val anchorIdx = if (incremental) rng.nextInt(0, existing.size) else -1
+        val anchorId = if (anchorIdx >= 0) existing[anchorIdx].id else null
+        val incomingStart = if (incremental) anchorIdx + 1 else rng.nextInt(0, total + 1)
+        val incoming = canonical.subList(incomingStart, total).map { maybeStaleIncoming(rng, it) }
+        val older =
+            (0 until rng.nextInt(0, 4)).map { k ->
+                ChatMessage(
+                    id = "old_$k",
+                    tabId = "t1",
+                    role = "user",
+                    text = "old $k",
+                    createdAt = k.toLong(),
+                )
+            }
+        val artifacts =
+            if (rng.nextBoolean()) {
+                listOf(HtmlArtifact(id = "a1", tabId = "t1", title = "Updated", createdAt = 5L))
+            } else {
+                emptyList()
+            }
+        return MergeScenario(existing, incoming, anchorId, incremental, older, artifacts)
+    }
+
+    private fun verifyMergeScenario(s: MergeScenario) {
+        val merged =
+            mergeLoadedMessages(
+                existing = s.existing,
+                incoming = s.incoming,
+                requestedAfterId = s.anchorId,
+                incremental = s.incremental,
+                serverArtifacts = s.artifacts,
+            )
+        val ids = merged.map { it.id }
+        assertEquals("Duplicate IDs after mergeLoadedMessages", ids.toSet().size, ids.size)
+        verifyPrefixIdentity(s, merged)
+        verifyStreamingReconciliation(s, merged)
+
+        val prepended = prependOlderMessages(merged, s.older, s.artifacts)
+        val prepIds = prepended.map { it.id }
+        assertEquals("Duplicate IDs after prependOlderMessages", prepIds.toSet().size, prepIds.size)
+        assertTrue("Prepended list lost existing messages", prepIds.containsAll(ids))
+    }
+
+    private fun verifyPrefixIdentity(s: MergeScenario, merged: List<ChatMessage>) {
+        if (!s.incremental || s.anchorId == null) return
+        val anchorIdx = s.existing.indexOfLast { it.id == s.anchorId }
+        if (anchorIdx < 0) return
+        for (i in 0..anchorIdx) {
+            assertEquals(s.existing[i].id, merged[i].id)
+            if (s.existing[i].artifacts.isEmpty()) {
+                assertSame(s.existing[i], merged[i])
+            }
+        }
+    }
+
+    private fun verifyStreamingReconciliation(s: MergeScenario, merged: List<ChatMessage>) {
+        val existingById = s.existing.associateBy { it.id }
+        val mergedById = merged.associateBy { it.id }
+        for (inc in s.incoming) {
+            val ex = existingById[inc.id] ?: continue
+            val res = mergedById[inc.id] ?: continue
+            if (ex.status != "streaming" || inc.status != "streaming") continue
+            val incDone = inc.toolCalls.count { it.status == "done" }
+            val resDone = res.toolCalls.count { it.status == "done" }
+            assertTrue(
+                "Reconciliation dropped completed tool call status on ${inc.id}",
+                resDone >= incDone,
+            )
+            val expectedMinThinking = maxOf(ex.thinking?.length ?: 0, inc.thinking?.length ?: 0)
+            assertTrue(
+                "Reconciliation regressed thinking length on ${inc.id}",
+                (res.thinking?.length ?: 0) >= expectedMinThinking,
+            )
+        }
+    }
+
+    private fun pickOpenTab(api: OracleApiClient, idx: Int): String? {
+        if (api.openTabIds.isEmpty()) return null
+        return api.openTabIds[Math.floorMod(idx, api.openTabIds.size)]
+    }
+
+    private fun generateSyncActions(rng: PbtRng): List<SyncAction> {
+        val count = rng.nextInt(8, 28)
+        return List(count) {
+            rng.weighted(
+                listOf(
+                    2 to { SyncAction.CreateTab(rng.pick(listOf(0, 1, 5, 23))) },
+                    3 to { SyncAction.SelectTab(rng.nextInt(6)) },
+                    2 to { SyncAction.DeleteTabRemote(rng.nextInt(6)) },
+                    1 to { SyncAction.DeleteTabLocal(rng.nextInt(6)) },
+                    5 to
+                        {
+                            SyncAction.AppendMessage(
+                                tabIdx = rng.nextInt(6),
+                                streaming = rng.nextBoolean(),
+                                withTool = rng.chance(1, 3),
+                                withArtifact = rng.chance(1, 4),
+                                emitWs = rng.chance(3, 4),
+                            )
+                        },
+                    4 to
+                        {
+                            SyncAction.EmitDelta(
+                                tabIdx = rng.nextInt(6),
+                                textDelta =
+                                    if (rng.chance(3, 4)) " ${rng.nextAsciiWord(1, 5)}" else null,
+                                thinkingDelta =
+                                    if (rng.chance(1, 3)) " th_${rng.nextAsciiWord(1, 3)}"
+                                    else null,
+                                emitWs = rng.chance(3, 4),
+                            )
+                        },
+                    2 to
+                        {
+                            SyncAction.UpdateToolStatus(
+                                tabIdx = rng.nextInt(6),
+                                nextStatus = rng.pick(listOf("done", "error")),
+                                emitWs = rng.chance(3, 4),
+                            )
+                        },
+                    3 to
+                        {
+                            SyncAction.FinalizeTail(
+                                tabIdx = rng.nextInt(6),
+                                suffix = if (rng.nextBoolean()) " done." else "",
+                                emitWs = rng.chance(3, 4),
+                            )
+                        },
+                    2 to { SyncAction.LoadOlder(rng.nextInt(6)) },
+                    1 to { SyncAction.RetryHistory(rng.nextInt(6)) },
+                    2 to { SyncAction.FailNextGets(rng.nextInt(1, 3)) },
+                    2 to { SyncAction.ToggleHoldGets(rng.nextBoolean()) },
+                    2 to { SyncAction.ReleaseHeldGet(rng.nextBoolean()) },
+                    2 to { SyncAction.Reconnect(switchHost = rng.chance(1, 4)) },
+                    2 to { SyncAction.BackgroundForeground },
+                    2 to { SyncAction.AdvanceTime(rng.pick(listOf(30L, 80L, 1_100L))) },
+                ),
+            )
+        }
+    }
+
+    private fun generateDeltaOps(rng: PbtRng): List<DeltaOp> {
+        val count = rng.nextInt(5, 25)
+        return List(count) {
+            rng.weighted(
+                listOf(
+                    6 to
+                        {
+                            DeltaOp.Record(
+                                tabIdx = rng.nextInt(2),
+                                msgIdx = rng.nextInt(2),
+                                text = if (rng.chance(3, 4)) rng.nextAsciiWord(1, 6) else null,
+                                thinking = if (rng.chance(1, 2)) rng.nextAsciiWord(1, 4) else null,
+                                advanceMs = rng.pick(listOf(0L, 10L, 30L, 70L)),
+                            )
+                        },
+                    2 to { DeltaOp.SwitchActive(rng.nextInt(2)) },
+                    2 to { DeltaOp.FlushScheduled },
+                    2 to
+                        {
+                            DeltaOp.PrepareNonDeltaEvent(
+                                tabIdx = rng.nextInt(2),
+                                type =
+                                    rng.pick(
+                                        listOf("tool_update", "message_updated", "tab_updated"),
+                                    ),
+                            )
+                        },
+                ),
+            )
+        }
+    }
+}

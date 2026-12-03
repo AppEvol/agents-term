@@ -222,12 +222,12 @@ pub(crate) fn union_interval_ms(
         if s <= cur_e {
             cur_e = cur_e.max(e);
         } else {
-            total = total.saturating_add((cur_e - cur_s) as u64);
+            total = total.saturating_add(cur_e.abs_diff(cur_s));
             cur_s = s;
             cur_e = e;
         }
     }
-    total.saturating_add((cur_e - cur_s) as u64)
+    total.saturating_add(cur_e.abs_diff(cur_s))
 }
 
 pub(crate) fn tool_output_text(raw: Option<&Value>) -> Option<String> {
@@ -401,6 +401,10 @@ impl Drop for TestTurnEnv {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
+
+#[cfg(test)]
+#[path = "turn_pbt_tests.rs"]
+mod turn_pbt_tests;
 
 #[cfg(test)]
 mod tests {
