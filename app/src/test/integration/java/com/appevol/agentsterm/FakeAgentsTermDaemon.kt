@@ -426,7 +426,7 @@ class FakeAgentsTermDaemon(
         val method = request.method.orEmpty().uppercase()
         recordedRequests.add("$method ${request.path.orEmpty()} (url=${request.requestUrl})")
 
-        if (!isAuthorized(request, path)) {
+        if (!isAuthorized(request)) {
             return jsonResponse(401, """{"error":"Invalid bearer token"}""")
         }
 
@@ -612,12 +612,10 @@ class FakeAgentsTermDaemon(
         return jsonResponse(404, """{"error":"Unknown endpoint $method $path"}""")
     }
 
-    private fun isAuthorized(request: RecordedRequest, path: String): Boolean {
+    private fun isAuthorized(request: RecordedRequest): Boolean {
         if (token.isBlank()) return true
         val authHeader = request.getHeader("Authorization")
-        if (authHeader == "Bearer $token") return true
-        if (path == "/ws" && request.requestUrl?.queryParameter("token") == token) return true
-        return false
+        return authHeader == "Bearer $token"
     }
 
     private fun handleWebSocketUpgrade(): MockResponse {

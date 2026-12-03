@@ -2,10 +2,13 @@ package com.appevol.agentsterm
 
 import com.appevol.agentsterm.data.AgentsTermApiClient
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DebugRecorder
 import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
 import com.appevol.agentsterm.data.HttpStatusException
+import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +16,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -20,6 +26,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -262,5 +269,66 @@ class AgentsTermApiClientTest {
         assertEquals("""{"command":"ls"}""", tc.inputJson)
         assertTrue(tc.hasDetails)
         assertEquals("/api/tabs/t1/messages/m%2F25/tools/tc%2F1", server.takeRequest().path)
+    }
+
+    @Test
+    fun openWebSocketUsesAuthorizationHeaderOnlyWithoutQueryToken() {
+        val api = AgentsTermApiClient()
+        val specialTokenConfig = config.copy(token = "tok&with#special=chars")
+        val opened = CountDownLatch(1)
+        server.enqueue(
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.close(1000, "done")
+                        }
+                    },
+                ),
+        )
+
+        val ws =
+            api.openWebSocket(
+                config = specialTokenConfig,
+                onOpen = { opened.countDown() },
+                onEvent = {},
+                onClosed = { _, _ -> },
+            )
+        try {
+            assertTrue("WebSocket should open", opened.await(3, TimeUnit.SECONDS))
+            val req = server.takeRequest(2, TimeUnit.SECONDS)
+            assertEquals("/ws", req?.path)
+            assertNull(
+                "WebSocket URL must not include ?token=",
+                req?.requestUrl?.queryParameter("token"),
+            )
+            assertEquals("Bearer tok&with#special=chars", req?.getHeader("Authorization"))
+            assertNull("Native client must not send browser Origin", req?.getHeader("Origin"))
+        } finally {
+            ws.cancel()
+        }
+    }
+
+    @Test
+    fun jsonPostAndPatchRequestsSendJsonContentTypeAndNoOrigin() = runBlocking {
+        val api = AgentsTermApiClient()
+        val tabJson = """{"tab":{"id":"t1","title":"Shell","agent":"shell","cwd":"/tmp"}}"""
+        server.enqueue(MockResponse().setBody(tabJson))
+        server.enqueue(MockResponse().setBody(tabJson))
+
+        api.createTab(config, CreateTabRequest(agent = "shell", title = "Shell"))
+        api.updateTab(config, "t1", UpdateTabRequest(title = "Renamed"))
+
+        val postReq = server.takeRequest(2, TimeUnit.SECONDS)
+        assertEquals("POST", postReq?.method)
+        assertEquals("application/json; charset=utf-8", postReq?.getHeader("Content-Type"))
+        assertEquals("Bearer secret-token", postReq?.getHeader("Authorization"))
+        assertNull(postReq?.getHeader("Origin"))
+
+        val patchReq = server.takeRequest(2, TimeUnit.SECONDS)
+        assertEquals("PATCH", patchReq?.method)
+        assertEquals("application/json; charset=utf-8", patchReq?.getHeader("Content-Type"))
+        assertEquals("Bearer secret-token", patchReq?.getHeader("Authorization"))
+        assertNull(patchReq?.getHeader("Origin"))
     }
 }

@@ -6,8 +6,8 @@ AgentsTerm communicates with `agentsterm-daemon` over HTTP and WebSocket inside 
 
 Bearer authentication is always enabled:
 
-- REST endpoints require `Authorization: Bearer <token>`.
-- The WebSocket endpoint (`/ws`) accepts `Authorization: Bearer <token>` or `?token=<token>`.
+- REST and WebSocket endpoints (`/ws` and `/api/tabs/:id/pty`) require `Authorization: Bearer <token>` (query-string `?token=` is not accepted).
+- Requests carrying a browser `Origin` header or cross-site/same-site `Sec-Fetch-Site` header are rejected with HTTP `403`, and non-empty JSON `POST`/`PATCH`/`PUT` requests require `Content-Type: application/json` (`415` otherwise).
 
 The app and the daemon always run matching versions (each APK pins the daemon release built from the same commit, and the daemon self-updates to it), so a payload change can update both sides together without supporting older builds. Typed Rust wire models live in `daemon-rs/src/protocol.rs`, and bidirectional Rust ↔ Kotlin contract fixtures live in `contracts/wire-v1/`.
 
@@ -51,7 +51,7 @@ The app and the daemon always run matching versions (each APK pins the daemon re
 | `DELETE /api/debug/trace` | Stops the recording and returns `{path, events, dropped, bytes}`. Returns `409` when nothing is being recorded. |
 | `GET /api/app/status` | App state reporter: reports whether a connected app has remote inspection (`ready`) and remote control (`controlReady`) enabled. |
 | `POST /api/app/command` | App state reporter: relays `{command, args, timeoutMs}` to the connected app over WebSocket and returns its result (used by `agents_term_app_cli` / `agentsterm-daemon app`). |
-| `WS /ws?token=...` | Real-time stream of `snapshot` (`{type, server, tabs, activeTabId, closedTabs, throughput, ts}`), `tab_created` (`{type, tab}`), `tab_updated`, `tab_deleted` (`{type, tabId, closedTab, prunedTabIds}`), `message_created`, `message_delta`, `tool_update`, `message_updated`, `artifact_created` (`{type, tabId, artifact}`), `artifact_updated` (`{type, tabId, artifact}`), `model_throughput` (`{type, throughput: [{agent, model, tokensPerSecond, expiresAt}]}`), and `daemon_update_status` (`{type, update, ts}`) events. Clients may send `send_stdin` (`{type: "send_stdin", tabId, data?, eof?}`), `app_hello`, and `app_state_response` frames, and the daemon sends `app_state_request` frames (see [Live Debugging](live-debugging.md)). |
+| `WS /ws` | Real-time stream of `snapshot` (`{type, server, tabs, activeTabId, closedTabs, throughput, ts}`), `tab_created` (`{type, tab}`), `tab_updated`, `tab_deleted` (`{type, tabId, closedTab, prunedTabIds}`), `message_created`, `message_delta`, `tool_update`, `message_updated`, `artifact_created` (`{type, tabId, artifact}`), `artifact_updated` (`{type, tabId, artifact}`), `model_throughput` (`{type, throughput: [{agent, model, tokensPerSecond, expiresAt}]}`), and `daemon_update_status` (`{type, update, ts}`) events. Clients may send `send_stdin` (`{type: "send_stdin", tabId, data?, eof?}`), `app_hello`, and `app_state_response` frames, and the daemon sends `app_state_request` frames (see [Live Debugging](live-debugging.md)). |
 
 ## Related Docs
 

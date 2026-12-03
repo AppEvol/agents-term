@@ -12,6 +12,7 @@ use regex::Regex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -504,7 +505,7 @@ struct WsClientHandle {
 
 struct AppState {
     host: String,
-    token: String,
+    token_hash: Option<[u8; 32]>,
     store: StateStore,
     app_state: AppStateBroker,
     runner: AgentRunner,
@@ -516,31 +517,48 @@ struct AppState {
     ws_clients: Mutex<HashMap<u64, WsClientHandle>>,
 }
 
-fn is_authorized_request(
-    expected_token: &str,
-    headers: &HeaderMap,
-    query_token: Option<&str>,
-    allow_query: bool,
-) -> bool {
-    if expected_token.is_empty() {
+fn sha256_bytes(input: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(input);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+fn token_digest(token: &str) -> Option<[u8; 32]> {
+    if token.is_empty() {
+        return None;
+    }
+    Some(sha256_bytes(token.as_bytes()))
+}
+
+fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+fn is_authorized_request(expected_hash: Option<[u8; 32]>, headers: &HeaderMap) -> bool {
+    let Some(expected) = expected_hash else {
         return false;
-    }
-    if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-        if auth == format!("Bearer {expected_token}") {
-            return true;
-        }
-    }
-    allow_query && query_token == Some(expected_token)
+    };
+    let Some(auth) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(provided) = auth.strip_prefix("Bearer ") else {
+        return false;
+    };
+    let provided_hash = sha256_bytes(provided.as_bytes());
+    ct_eq_32(&expected, &provided_hash)
 }
 
 impl AppState {
-    fn authorized(
-        &self,
-        headers: &HeaderMap,
-        query_token: Option<&str>,
-        allow_query: bool,
-    ) -> bool {
-        is_authorized_request(&self.token, headers, query_token, allow_query)
+    fn authorized(&self, headers: &HeaderMap) -> bool {
+        is_authorized_request(self.token_hash, headers)
     }
 
     fn broadcast_raw(&self, raw: String) {
@@ -627,8 +645,40 @@ fn error_status(status: StatusCode, message: impl Into<String>) -> Response {
     json_status(status, ErrorResponse::new(message))
 }
 
-fn parse_optional_json<T: DeserializeOwned + Default>(body: &[u8]) -> Result<T, Box<Response>> {
-    if body.iter().all(|b| b.is_ascii_whitespace()) {
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let mut values = headers.get_all(axum::http::header::CONTENT_TYPE).iter();
+    let Some(first) = values.next() else {
+        return false;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    let Ok(raw) = first.to_str() else {
+        return false;
+    };
+    let media_type = raw.split(';').next().unwrap_or("").trim();
+    media_type.eq_ignore_ascii_case("application/json")
+}
+
+fn reject_non_json_content_type(headers: &HeaderMap, has_body: bool) -> Result<(), Box<Response>> {
+    if (has_body || headers.contains_key(axum::http::header::CONTENT_TYPE))
+        && !is_json_content_type(headers)
+    {
+        return Err(Box::new(error_status(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type must be application/json",
+        )));
+    }
+    Ok(())
+}
+
+fn parse_optional_json<T: DeserializeOwned + Default>(
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<T, Box<Response>> {
+    let is_empty = body.iter().all(|b| b.is_ascii_whitespace());
+    reject_non_json_content_type(headers, !is_empty)?;
+    if is_empty {
         return Ok(T::default());
     }
     serde_json::from_slice::<Option<T>>(body)
@@ -641,15 +691,61 @@ fn parse_optional_json<T: DeserializeOwned + Default>(body: &[u8]) -> Result<T, 
         })
 }
 
+fn parse_required_json<T: DeserializeOwned>(
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<T, Box<Response>> {
+    let is_empty = body.iter().all(|b| b.is_ascii_whitespace());
+    reject_non_json_content_type(headers, !is_empty)?;
+    serde_json::from_slice::<T>(body).map_err(|err| {
+        Box::new(error_status(
+            StatusCode::BAD_REQUEST,
+            format!("Invalid JSON body: {err}"),
+        ))
+    })
+}
+
+fn check_browser_origin_headers(headers: &HeaderMap) -> Option<Response> {
+    if headers.contains_key(axum::http::header::ORIGIN) {
+        return Some(error_status(
+            StatusCode::FORBIDDEN,
+            "Browser cross-origin requests are not allowed",
+        ));
+    }
+    for value in headers.get_all("sec-fetch-site") {
+        let Ok(raw) = value.to_str() else {
+            return Some(error_status(
+                StatusCode::FORBIDDEN,
+                "Browser cross-origin requests are not allowed",
+            ));
+        };
+        let site = raw.trim();
+        if site.eq_ignore_ascii_case("cross-site") || site.eq_ignore_ascii_case("same-site") {
+            return Some(error_status(
+                StatusCode::FORBIDDEN,
+                "Browser cross-origin requests are not allowed",
+            ));
+        }
+    }
+    None
+}
+
+async fn reject_browser_origin(req: Request, next: Next) -> Response {
+    if let Some(resp) = check_browser_origin_headers(req.headers()) {
+        return resp;
+    }
+    next.run(req).await
+}
+
 async fn get_info(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     json_status(StatusCode::OK, st.server_info().await)
 }
 
 async fn get_daemon_update(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     json_status(StatusCode::OK, st.update_manager.status_async().await)
@@ -660,10 +756,10 @@ async fn post_daemon_update(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
-    let req: DaemonUpdateRequest = match parse_optional_json(&body) {
+    let req: DaemonUpdateRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -700,7 +796,7 @@ async fn post_daemon_update(
 }
 
 async fn delete_daemon_update(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     match st.update_manager.cancel_update().await {
@@ -718,10 +814,10 @@ async fn post_daemon_rollback(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
-    let req: DaemonRollbackRequest = match parse_optional_json(&body) {
+    let req: DaemonRollbackRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -745,7 +841,7 @@ async fn get_models(
     AxumPath(agent): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let refresh = matches!(
@@ -760,7 +856,7 @@ async fn get_usage(
     headers: HeaderMap,
     AxumPath(agent): AxumPath<String>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     json_status(StatusCode::OK, get_agent_usage(&agent).await)
@@ -771,7 +867,7 @@ async fn get_fs(
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let req_path = params.get("path").cloned();
@@ -787,7 +883,7 @@ async fn get_fs(
 }
 
 async fn get_dumps(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let res = tokio::task::spawn_blocking(list_debug_dumps)
@@ -804,10 +900,10 @@ async fn post_dumps(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
-    let req: DebugDumpUploadRequest = match parse_optional_json(&body) {
+    let req: DebugDumpUploadRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -818,7 +914,7 @@ async fn post_dumps(
 }
 
 async fn get_app_status(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     st.app_state.wait_for_hello().await;
@@ -830,10 +926,10 @@ async fn post_app_command(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
-    let req: AppCommandRequest = match parse_optional_json(&body) {
+    let req: AppCommandRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -862,7 +958,7 @@ async fn post_app_command(
 }
 
 async fn get_tabs(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     json_status(StatusCode::OK, st.store.list_tabs())
@@ -873,10 +969,10 @@ async fn post_tabs(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
-    let req: CreateTabRequest = match parse_optional_json(&body) {
+    let req: CreateTabRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -914,13 +1010,13 @@ async fn patch_tab(
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(existing) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     };
-    let req: UpdateTabRequest = match parse_optional_json(&body) {
+    let req: UpdateTabRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -1015,7 +1111,7 @@ async fn delete_tab(
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     st.runner.kill_if_running(&tab_id);
@@ -1040,7 +1136,7 @@ async fn delete_tab(
 }
 
 async fn get_closed_tabs(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     json_status(
@@ -1056,8 +1152,11 @@ async fn post_revive_closed_tab(
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
+    }
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
     }
     match st.store.revive_tab(&tab_id) {
         Ok(tab) => {
@@ -1105,7 +1204,7 @@ async fn get_tab_messages(
     AxumPath(tab_id): AxumPath<String>,
     Query(query): Query<TabMessagesQuery>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
@@ -1137,7 +1236,7 @@ async fn get_tab_message_tool_call(
     headers: HeaderMap,
     AxumPath((tab_id, message_id, tool_id)): AxumPath<(String, String, String)>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
@@ -1155,7 +1254,7 @@ async fn post_tab_messages(
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
@@ -1167,7 +1266,7 @@ async fn post_tab_messages(
             "Interactive PTY tabs use the PTY WebSocket stream",
         );
     }
-    let req: SendMessageRequest = match parse_optional_json(&body) {
+    let req: SendMessageRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -1231,7 +1330,7 @@ async fn post_tab_attachment(
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
@@ -1283,7 +1382,7 @@ async fn get_tab_attachment(
     headers: HeaderMap,
     AxumPath((tab_id, attachment_id)): AxumPath<(String, String)>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let loaded = tokio::task::spawn_blocking(move || {
@@ -1317,7 +1416,7 @@ async fn get_tab_artifacts(
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
@@ -1333,17 +1432,15 @@ async fn post_tab_artifact(
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let req: CreateArtifactRequest = match serde_json::from_slice(&body) {
+    let req: CreateArtifactRequest = match parse_required_json(&headers, &body) {
         Ok(r) => r,
-        Err(err) => {
-            return error_status(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {err}"));
-        }
+        Err(resp) => return *resp,
     };
     let Some(html) = req.html else {
         return error_status(
@@ -1416,7 +1513,7 @@ async fn get_tab_artifact(
     headers: HeaderMap,
     AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
@@ -1438,17 +1535,15 @@ async fn put_tab_artifact(
     AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let req: UpdateArtifactRequest = match serde_json::from_slice(&body) {
+    let req: UpdateArtifactRequest = match parse_required_json(&headers, &body) {
         Ok(r) => r,
-        Err(err) => {
-            return error_status(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {err}"));
-        }
+        Err(resp) => return *resp,
     };
     let Some(html) = req.html else {
         return error_status(
@@ -1514,7 +1609,7 @@ async fn get_tab_artifact_content(
     headers: HeaderMap,
     AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
@@ -1572,13 +1667,13 @@ async fn post_tab_artifact_publish_gist(
     AxumPath((tab_id, artifact_id)): AxumPath<(String, String)>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let req: PublishArtifactGistRequest = match parse_optional_json(&body) {
+    let req: PublishArtifactGistRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -1646,7 +1741,7 @@ async fn delete_tab_queue_item(
     headers: HeaderMap,
     AxumPath((tab_id, item_id)): AxumPath<(String, String)>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     if st.store.get_tab(&tab_id).is_none() {
@@ -1668,8 +1763,11 @@ async fn post_tab_sign_in(
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
+    }
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
     }
     let Some(agent_tab) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
@@ -1714,7 +1812,7 @@ async fn post_tab_interrupt(
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
@@ -1726,7 +1824,7 @@ async fn post_tab_interrupt(
             "Interactive PTY tabs use the PTY WebSocket stream",
         );
     }
-    let req: InterruptTabRequest = match parse_optional_json(&body) {
+    let req: InterruptTabRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -1779,7 +1877,7 @@ async fn post_tab_stdin(
     AxumPath(tab_id): AxumPath<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
@@ -1791,7 +1889,7 @@ async fn post_tab_stdin(
             "Interactive PTY tabs use the PTY WebSocket stream",
         );
     }
-    let req: SendStdinRequest = match parse_optional_json(&body) {
+    let req: SendStdinRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -1812,8 +1910,11 @@ async fn post_tab_read(
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
+    }
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
     }
     if st.store.get_tab(&tab_id).is_none() {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
@@ -1831,11 +1932,9 @@ async fn post_tab_read(
 async fn ws_handler(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(params): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let q_tok = params.get("token").map(String::as_str);
-    if !st.authorized(&headers, q_tok, true) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     ws.max_message_size(WS_MAX_MESSAGE_BYTES)
@@ -1954,8 +2053,7 @@ async fn pty_ws_handler(
     Query(params): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let q_tok = params.get("token").map(String::as_str);
-    if !st.authorized(&headers, q_tok, true) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     let Some(tab) = st.store.get_tab(&tab_id) else {
@@ -2296,10 +2394,10 @@ async fn post_debug_trace(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
-    let req: StartTraceRequest = match parse_optional_json(&body) {
+    let req: StartTraceRequest = match parse_optional_json(&headers, &body) {
         Ok(r) => r,
         Err(resp) => return *resp,
     };
@@ -2334,7 +2432,7 @@ async fn post_debug_trace(
 
 /// Stops the recording and reports the finished trace file.
 async fn delete_debug_trace(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if !st.authorized(&headers, None, false) {
+    if !st.authorized(&headers) {
         return unauthorized();
     }
     match tokio::task::spawn_blocking(trace::stop).await {
@@ -2440,6 +2538,7 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/tabs/{id}/pty", get(pty_ws_handler))
         .route("/api/tabs/{id}/read", post(post_tab_read))
         .fallback(not_found)
+        .layer(axum::middleware::from_fn(reject_browser_origin))
         .layer(axum::middleware::from_fn(trace_http_request))
         .with_state(state)
 }
@@ -2489,7 +2588,7 @@ pub async fn run_daemon(
         );
         AppState {
             host: host.clone(),
-            token: token.clone(),
+            token_hash: token_digest(&token),
             store: store.clone(),
             app_state: app_state.clone(),
             runner,
@@ -2599,38 +2698,131 @@ mod tests {
     #[test]
     fn empty_token_never_authorizes_requests() {
         let mut headers = HeaderMap::new();
-        assert!(!is_authorized_request("", &headers, None, false));
-        assert!(!is_authorized_request("", &headers, Some(""), true));
+        assert!(!is_authorized_request(token_digest(""), &headers));
 
         headers.insert("authorization", HeaderValue::from_static("Bearer "));
-        assert!(!is_authorized_request("", &headers, None, false));
+        assert!(!is_authorized_request(token_digest(""), &headers));
     }
 
     #[test]
-    fn bearer_and_optional_query_token_auth() {
+    fn bearer_token_constant_time_auth() {
+        let expected = token_digest("secret-tok_123");
         let mut headers = HeaderMap::new();
-        assert!(!is_authorized_request("secret", &headers, None, false));
-        assert!(!is_authorized_request(
-            "secret",
-            &headers,
-            Some("secret"),
-            false
-        ));
-        assert!(is_authorized_request(
-            "secret",
-            &headers,
-            Some("secret"),
-            true
-        ));
-        assert!(!is_authorized_request(
-            "secret",
-            &headers,
-            Some("wrong"),
-            true
-        ));
+        assert!(!is_authorized_request(expected, &headers));
 
-        headers.insert("authorization", HeaderValue::from_static("Bearer secret"));
-        assert!(is_authorized_request("secret", &headers, None, false));
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Basic c2VjcmV0LXRva18xMjM="),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("bearer secret-tok_123"),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok_124"),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok_1234"),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok_123"),
+        );
+        assert!(is_authorized_request(expected, &headers));
+
+        // Constant-time digest helper directly checks all 32 bytes.
+        let a = sha256_bytes(b"token-a");
+        let mut b = a;
+        assert!(ct_eq_32(&a, &b));
+        b[31] ^= 0x01;
+        assert!(!ct_eq_32(&a, &b));
+        let mut c = a;
+        c[0] ^= 0x80;
+        assert!(!ct_eq_32(&a, &c));
+    }
+
+    #[test]
+    fn browser_origin_and_cross_site_headers_return_403() {
+        let empty = HeaderMap::new();
+        assert!(check_browser_origin_headers(&empty).is_none());
+
+        for origin in ["https://evil.example", "http://localhost:3000", "null", ""] {
+            let mut h = HeaderMap::new();
+            h.insert("origin", HeaderValue::from_str(origin).unwrap());
+            let resp =
+                check_browser_origin_headers(&h).expect("Origin header must be rejected with 403");
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        for site in ["cross-site", "Cross-Site", "same-site", " same-site "] {
+            let mut h = HeaderMap::new();
+            h.insert("sec-fetch-site", HeaderValue::from_str(site).unwrap());
+            let resp = check_browser_origin_headers(&h)
+                .expect("cross-site / same-site Sec-Fetch-Site must be rejected with 403");
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        for allowed_site in ["none", "same-origin"] {
+            let mut h = HeaderMap::new();
+            h.insert(
+                "sec-fetch-site",
+                HeaderValue::from_str(allowed_site).unwrap(),
+            );
+            assert!(check_browser_origin_headers(&h).is_none());
+        }
+    }
+
+    #[test]
+    fn json_content_type_enforcement_returns_415_on_non_json() {
+        let mut ok_plain = HeaderMap::new();
+        ok_plain.insert("content-type", HeaderValue::from_static("application/json"));
+        assert!(is_json_content_type(&ok_plain));
+
+        let mut ok_charset = HeaderMap::new();
+        ok_charset.insert(
+            "content-type",
+            HeaderValue::from_static("Application/JSON; charset=utf-8"),
+        );
+        assert!(is_json_content_type(&ok_charset));
+
+        for bad in [
+            "text/plain",
+            "text/plain; charset=utf-8",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=xyz",
+            "application/json-patch+json",
+            "",
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert("content-type", HeaderValue::from_str(bad).unwrap());
+            assert!(!is_json_content_type(&h), "should reject {bad}");
+            let err = parse_optional_json::<CreateTabRequest>(&h, br#"{"agent":"shell"}"#)
+                .expect_err("non-JSON Content-Type should fail");
+            assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+
+        // Missing Content-Type is rejected for non-empty JSON bodies, allowed for empty bodies.
+        let no_ct = HeaderMap::new();
+        let err = parse_optional_json::<CreateTabRequest>(&no_ct, br#"{"agent":"shell"}"#)
+            .expect_err("missing Content-Type on non-empty body should 415");
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(parse_optional_json::<CreateTabRequest>(&no_ct, b"").is_ok());
+        assert!(parse_optional_json::<CreateTabRequest>(&no_ct, b"   \n").is_ok());
+
+        // Valid JSON with charset succeeds.
+        let req = parse_optional_json::<CreateTabRequest>(&ok_charset, br#"{"agent":"shell"}"#)
+            .expect("application/json; charset=utf-8 should succeed");
+        assert_eq!(req.agent.as_deref(), Some("shell"));
     }
 
     #[tokio::test]
@@ -2665,7 +2857,7 @@ mod tests {
         );
         let state = AppState {
             host: "127.0.0.1".to_string(),
-            token: "secret".to_string(),
+            token_hash: token_digest("secret"),
             store,
             app_state: app_state.clone(),
             runner,

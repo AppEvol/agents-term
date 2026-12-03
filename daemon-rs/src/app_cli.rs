@@ -48,6 +48,8 @@ const RECORD_START_TIMEOUT_S: f64 = 75.0;
 const RECORD_MAX_FPS: u64 = 60;
 /// Bytes of video asked for per `record_read` round trip (the app's own maximum).
 const RECORD_CHUNK_BYTES: u64 = 512 * 1024;
+/// Upper bound on a bearer token read via `--token-stdin`.
+const MAX_STDIN_TOKEN_BYTES: usize = 8 * 1024;
 
 #[derive(Debug)]
 struct CliErr {
@@ -654,7 +656,9 @@ USAGE
 GLOBAL FLAGS (accepted before or after COMMAND)
   --host HOST        Daemon host (default: config.json / AGENTS_TERM_HOST / 127.0.0.1)
   --port PORT        Daemon port (default: config.json / AGENTS_TERM_PORT / 7501)
-  --token TOKEN      Bearer token (default: config.json / AGENTS_TERM_TOKEN)
+  --token-stdin      Read bearer token from stdin (safe on shared hosts)
+  --token TOKEN      Bearer token (discouraged: visible in ps/argv on shared hosts;
+                     prefer config.json, AGENTSTERM_TOKEN / AGENTS_TERM_TOKEN, or --token-stdin)
   --config PATH      Daemon config JSON path (default: ~/.agents-term/config.json)
   --timeout SEC      Seconds to wait for the app to answer (default: 15)
   --pretty           Pretty-print JSON output
@@ -949,6 +953,29 @@ fn take_opt_val(
     }
 }
 
+fn read_token_from_reader(reader: &mut impl Read) -> Result<String, CliErr> {
+    let mut buf = Vec::new();
+    reader
+        .take((MAX_STDIN_TOKEN_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| CliErr::bad_args(format!("Failed to read bearer token from stdin: {e}")))?;
+    if buf.len() > MAX_STDIN_TOKEN_BYTES {
+        return Err(CliErr::bad_args("Bearer token on stdin is too long"));
+    }
+    let raw = String::from_utf8(buf)
+        .map_err(|_| CliErr::bad_args("Bearer token on stdin must be valid UTF-8"))?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CliErr::bad_args("No bearer token provided on stdin"));
+    }
+    if trimmed.contains(['\r', '\n', '\0']) {
+        return Err(CliErr::bad_args(
+            "Bearer token on stdin must be a single line without control characters",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 fn load_connection(
     host_arg: Option<String>,
     port_arg: Option<u16>,
@@ -1026,10 +1053,9 @@ fn load_connection(
 
     let token = match token_arg {
         Some(t) => t,
-        None => match env::var("AGENTS_TERM_TOKEN") {
-            Ok(t) => t,
-            Err(_) => cfg_token.unwrap_or_default(),
-        },
+        None => env::var("AGENTSTERM_TOKEN")
+            .or_else(|_| env::var("AGENTS_TERM_TOKEN"))
+            .unwrap_or_else(|_| cfg_token.unwrap_or_default()),
     };
 
     Ok(Client {
@@ -1119,6 +1145,7 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
     let mut host: Option<String> = None;
     let mut port: Option<u16> = None;
     let mut token: Option<String> = None;
+    let mut token_stdin = false;
     let mut config_arg: Option<String> = None;
     let mut timeout_s: f64 = 15.0;
     let mut pretty = false;
@@ -1151,6 +1178,14 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
                 );
             }
             "--token" => token = Some(take_opt_val(raw_args, &mut i, "--token", inline)?),
+            "--token-stdin" => {
+                if inline.is_some() {
+                    return Err(CliErr::bad_args(format!(
+                        "--token-stdin takes no value: {a}"
+                    )));
+                }
+                token_stdin = true;
+            }
             "--config" => config_arg = Some(take_opt_val(raw_args, &mut i, "--config", inline)?),
             "--pretty" => {
                 if inline.is_some() {
@@ -1219,6 +1254,23 @@ fn run_app_cli_inner(prog: &str, raw_args: &[String]) -> Result<i32, CliErr> {
         }
         print!("{}", main_help(prog));
         return Ok(0);
+    }
+
+    if token_stdin {
+        if token.is_some() {
+            return Err(CliErr::bad_args("Cannot combine --token and --token-stdin"));
+        }
+        if sub == "artifact-preview"
+            && sub_args
+                .iter()
+                .take_while(|a| a.as_str() != "--")
+                .any(|a| a == "--stdin")
+        {
+            return Err(CliErr::bad_args(
+                "Cannot combine --token-stdin with --stdin",
+            ));
+        }
+        token = Some(read_token_from_reader(&mut io::stdin().lock())?);
     }
 
     let client = load_connection(host, port, token, config_arg)?;
@@ -2304,5 +2356,32 @@ mod tests {
                 "[440,2200] \"Message\" value=\"dra\\\"ft\" tag=composer_input toggle=on selected=false editable focused disabled window=1",
             ]
         );
+    }
+
+    #[test]
+    fn read_token_from_reader_trims_and_validates() {
+        let mut ok = io::Cursor::new(b"  tok_secret_123\r\n");
+        assert_eq!(read_token_from_reader(&mut ok).unwrap(), "tok_secret_123");
+
+        let mut empty = io::Cursor::new(b"   \n\t ");
+        assert!(read_token_from_reader(&mut empty).is_err());
+
+        let mut multiline = io::Cursor::new(b"line1\nline2\n");
+        assert!(read_token_from_reader(&mut multiline).is_err());
+
+        let mut nul = io::Cursor::new(b"tok\0bad");
+        assert!(read_token_from_reader(&mut nul).is_err());
+
+        let huge_bytes = vec![b'a'; MAX_STDIN_TOKEN_BYTES + 1];
+        let mut huge = io::Cursor::new(huge_bytes);
+        assert!(read_token_from_reader(&mut huge).is_err());
+    }
+
+    #[test]
+    fn main_help_documents_safe_token_input_and_warns_against_argv() {
+        let help = main_help("agents_term_app_cli");
+        assert!(help.contains("--token-stdin"));
+        assert!(help.contains("AGENTSTERM_TOKEN"));
+        assert!(help.contains("ps/argv"));
     }
 }
