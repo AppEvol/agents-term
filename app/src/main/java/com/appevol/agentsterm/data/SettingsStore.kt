@@ -2,6 +2,7 @@ package com.appevol.agentsterm.data
 
 import android.content.Context
 import androidx.core.content.edit
+import java.util.Locale
 
 interface ConnectionSettings {
     fun loadConnection(): ConnectionConfig
@@ -146,15 +147,48 @@ class SettingsStore(
         }
     }
 
-    fun getTrustedHostFingerprint(host: String, port: Int): String? =
-        prefs.getString(hostKeyPrefKey(host, port), null)
+    fun getTrustedHostFingerprint(host: String, port: Int): String? {
+        val canonicalKey = hostKeyPrefKey(host, port)
+        prefs.getString(canonicalKey, null)?.let {
+            return it
+        }
+
+        val rawLegacyKey = rawHostKeyPrefKey(host, port)
+        val matchedLegacyKey =
+            if (rawLegacyKey != canonicalKey && prefs.contains(rawLegacyKey)) {
+                rawLegacyKey
+            } else {
+                findLegacyHostKeys(canonicalKey).minOrNull()
+            } ?: return null
+
+        val legacyFingerprint = prefs.getString(matchedLegacyKey, null) ?: return null
+        prefs.edit {
+            putString(canonicalKey, legacyFingerprint)
+            remove(matchedLegacyKey)
+        }
+        return legacyFingerprint
+    }
 
     fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String) {
-        prefs.edit { putString(hostKeyPrefKey(host, port), fingerprint) }
+        val canonicalKey = hostKeyPrefKey(host, port)
+        val legacyKeys = findLegacyHostKeys(canonicalKey)
+        prefs.edit {
+            putString(canonicalKey, fingerprint)
+            for (legacyKey in legacyKeys) {
+                remove(legacyKey)
+            }
+        }
     }
 
     fun clearTrustedHostFingerprint(host: String, port: Int) {
-        prefs.edit { remove(hostKeyPrefKey(host, port)) }
+        val canonicalKey = hostKeyPrefKey(host, port)
+        val legacyKeys = findLegacyHostKeys(canonicalKey)
+        prefs.edit {
+            remove(canonicalKey)
+            for (legacyKey in legacyKeys) {
+                remove(legacyKey)
+            }
+        }
     }
 
     fun isHostBootstrapped(host: String): Boolean {
@@ -304,7 +338,17 @@ class SettingsStore(
     }
 
     private fun hostKeyPrefKey(host: String, port: Int): String =
+        "${KEY_HOST_KEY_PREFIX}${cleanHost(host).lowercase(Locale.ROOT)}:$port"
+
+    private fun rawHostKeyPrefKey(host: String, port: Int): String =
         "${KEY_HOST_KEY_PREFIX}${cleanHost(host)}:$port"
+
+    private fun findLegacyHostKeys(canonicalKey: String): List<String> =
+        prefs.all.keys.filter { key ->
+            key.startsWith(KEY_HOST_KEY_PREFIX) &&
+                key != canonicalKey &&
+                key.lowercase(Locale.ROOT) == canonicalKey
+        }
 
     private fun lastCwdPrefKey(normalizedHost: String): String =
         "${KEY_LAST_CWD_PREFIX}$normalizedHost"

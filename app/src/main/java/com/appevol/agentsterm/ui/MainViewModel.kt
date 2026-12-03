@@ -19,7 +19,6 @@ import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.data.AppUiController
 import com.appevol.agentsterm.data.ArtifactPreviewCommands
 import com.appevol.agentsterm.data.AttachmentImageStore
-import com.appevol.agentsterm.data.BootstrapPhase
 import com.appevol.agentsterm.data.BootstrapUiState
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -35,7 +34,6 @@ import com.appevol.agentsterm.data.DebugSharingSettings
 import com.appevol.agentsterm.data.ForegroundActivityTracker
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
-import com.appevol.agentsterm.data.HostKeyMismatchException
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.HtmlArtifactController
 import com.appevol.agentsterm.data.JankStatsTracker
@@ -44,7 +42,6 @@ import com.appevol.agentsterm.data.ScreenRecordingCommands
 import com.appevol.agentsterm.data.ScreenRecordingService
 import com.appevol.agentsterm.data.SettingsStore
 import com.appevol.agentsterm.data.SshBootstrapClient
-import com.appevol.agentsterm.data.SshBootstrapConfig
 import com.appevol.agentsterm.data.SshProfile
 import com.appevol.agentsterm.data.SshSetupAutofill
 import com.appevol.agentsterm.data.TabHistoryController
@@ -54,7 +51,6 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.buildDeviceInfoSummary
 import com.appevol.agentsterm.data.buildSanitizedWorkspaceJson
 import com.appevol.agentsterm.data.captureWindowScreenshotBase64
-import com.appevol.agentsterm.data.cleanHost
 import com.appevol.agentsterm.data.clearExportedDebugBundles
 import com.appevol.agentsterm.data.collectAppLogcat
 import com.appevol.agentsterm.data.exportDebugBundleZip
@@ -68,11 +64,8 @@ import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.terminal.PtySessionManager
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,11 +125,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingSshAutofill = MutableStateFlow<SshSetupAutofill?>(null)
     val pendingSshAutofill: StateFlow<SshSetupAutofill?> = _pendingSshAutofill.asStateFlow()
 
-    private val _sshProfile = MutableStateFlow(settings.loadSshProfile())
-    val sshProfile: StateFlow<SshProfile> = _sshProfile.asStateFlow()
+    val sshBootstrapController =
+        SshBootstrapController(
+            settings = settings,
+            repo = repo,
+            sshClient = sshClient,
+            debugRecorder = debugRecorder,
+            scope = viewModelScope,
+            onBeforeConnect = { revokeRemoteDebugAccessIfVmChanged(it) },
+            onBootstrapConnected = { _route.update { it.closeConnect() } },
+        )
 
-    private val _bootstrapState = MutableStateFlow(BootstrapUiState())
-    val bootstrapState: StateFlow<BootstrapUiState> = _bootstrapState.asStateFlow()
+    val sshProfile: StateFlow<SshProfile>
+        get() = sshBootstrapController.sshProfile
+
+    val bootstrapState: StateFlow<BootstrapUiState>
+        get() = sshBootstrapController.bootstrapState
 
     private val _debugSettings = MutableStateFlow(settings.loadDebugSharingSettings())
     val debugSettings: StateFlow<DebugSharingSettings> = _debugSettings.asStateFlow()
@@ -213,8 +217,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _revivingTabId = MutableStateFlow<String?>(null)
     val revivingTabId: StateFlow<String?> = _revivingTabId.asStateFlow()
-
-    private var bootstrapJob: Job? = null
 
     private val appVersionLabel =
         "${BuildConfig.VERSION_NAME} (code=${BuildConfig.VERSION_CODE}, debug=${BuildConfig.DEBUG})"
@@ -336,7 +338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConnectionSettings(preferSsh: Boolean = false) {
-        _sshProfile.value = settings.loadSshProfile()
+        sshBootstrapController.refreshProfile()
         _route.update { it.openConnect(preferSsh = preferSsh) }
     }
 
@@ -344,6 +346,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeConnectionSettingsIfConfigured() {
         if (state.value.config.isValid) {
+            sshBootstrapController.resetIfIdle()
             _route.update { it.closeConnect() }
         }
     }
@@ -522,7 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             themeKey = _appTheme.value.storageKey,
             isTestingConnection = _isTestingConnection.value,
             hasPendingPairing = _pendingPairingConfig.value != null,
-            bootstrap = _bootstrapState.value,
+            bootstrap = bootstrapState.value,
             debug = _debugSettings.value,
             debugEventCount = debugRecorder.count,
             hasLastCrash = CrashLogStore.hasLastCrash(getApplication()),
@@ -557,132 +560,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (result.isSuccess) {
                 _route.update { it.closeConnect() }
             }
-        }
-    }
-
-    fun startSshBootstrap(config: SshBootstrapConfig) {
-        bootstrapJob?.cancel()
-        val nonSecretProfile =
-            SshProfile(
-                host = config.host.trim(),
-                sshPort = config.sshPort,
-                username = config.username.trim(),
-                authMethod = config.authMethod,
-                daemonPort = config.daemonPort,
-                isBootstrapped = settings.isHostBootstrapped(config.host),
-            )
-        settings.saveSshProfile(nonSecretProfile)
-        _sshProfile.value = nonSecretProfile
-
-        _bootstrapState.value =
-            BootstrapUiState(
-                phase = BootstrapPhase.CONNECTING_SSH,
-                logs = emptyList(),
-            )
-
-        bootstrapJob = viewModelScope.launch {
-            try {
-                val result =
-                    sshClient.bootstrapVm(
-                        config = config,
-                        onPhase = { phase ->
-                            _bootstrapState.update { it.copy(phase = phase) }
-                        },
-                        onHostFingerprint = { fp ->
-                            _bootstrapState.update { it.copy(hostFingerprint = fp) }
-                        },
-                        onLog = { line ->
-                            appendBootstrapLog(line)
-                        },
-                    )
-
-                _bootstrapState.update {
-                    it.copy(
-                        phase = BootstrapPhase.VERIFYING_DAEMON,
-                        detectedPairingUri = result.rawPairingUri,
-                    )
-                }
-
-                // Retry connecting up to 3 times to give a newly started daemon a moment to bind
-                var connected = false
-                var lastErr: String? = null
-                revokeRemoteDebugAccessIfVmChanged(result.connectionConfig)
-                for (attempt in 1..3) {
-                    val connRes = repo.testAndConnect(result.connectionConfig)
-                    if (connRes.isSuccess) {
-                        connected = true
-                        break
-                    }
-                    lastErr = connRes.exceptionOrNull()?.message
-                    if (attempt < 3) {
-                        appendBootstrapLog(
-                            "Waiting for daemon on ${result.connectionConfig.host}:${result.connectionConfig.port} (attempt $attempt/3)…",
-                        )
-                        delay(1500)
-                    }
-                }
-
-                if (connected) {
-                    settings.markHostBootstrapped(config.host)
-                    _sshProfile.value = settings.loadSshProfile()
-                    _bootstrapState.update {
-                        it.copy(
-                            phase = BootstrapPhase.SUCCEEDED,
-                            errorMessage = null,
-                        )
-                    }
-                    _route.update { it.closeConnect() }
-                } else {
-                    _bootstrapState.update {
-                        it.copy(
-                            phase = BootstrapPhase.ERROR,
-                            errorMessage =
-                                "VM bootstrap finished, but could not reach ${result.connectionConfig.httpBaseUrl()}: ${lastErr ?: "connection refused"}. Verify Tailscale is active on your phone.",
-                        )
-                    }
-                }
-            } catch (_: CancellationException) {
-                appendBootstrapLog("Bootstrap cancelled.")
-                _bootstrapState.update {
-                    it.copy(
-                        phase = BootstrapPhase.IDLE,
-                        errorMessage = null,
-                    )
-                }
-            } catch (mismatch: HostKeyMismatchException) {
-                _bootstrapState.update {
-                    it.copy(
-                        phase = BootstrapPhase.ERROR,
-                        errorMessage = mismatch.message,
-                        isHostKeyMismatch = true,
-                    )
-                }
-            } catch (err: Throwable) {
-                _bootstrapState.update {
-                    it.copy(
-                        phase = BootstrapPhase.ERROR,
-                        errorMessage = err.message ?: "SSH bootstrap failed",
-                        isHostKeyMismatch = false,
-                    )
-                }
-            }
-        }
-    }
-
-    fun cancelSshBootstrap() {
-        bootstrapJob?.cancel()
-        bootstrapJob = null
-    }
-
-    fun trustChangedHostKeyAndRetry(config: SshBootstrapConfig) {
-        settings.clearTrustedHostFingerprint(cleanHost(config.host), config.sshPort)
-        startSshBootstrap(config)
-    }
-
-    private fun appendBootstrapLog(line: String) {
-        debugRecorder.record("ssh", "bootstrap_log", line)
-        _bootstrapState.update { cur ->
-            cur.copy(logs = (cur.logs + line).takeLast(MAX_BOOTSTRAP_LOG_LINES))
         }
     }
 
@@ -868,7 +745,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        private const val MAX_BOOTSTRAP_LOG_LINES = 400
         private const val AUTO_UPLOAD_COOLDOWN_MS = 60_000L
         private const val CONTROL_NOTICE_INTERVAL_MS = 30_000L
 
@@ -1002,6 +878,7 @@ private fun formatAppStateUiMap(
                 "isRunning" to bootstrap.isRunning,
                 "errorMessage" to bootstrap.errorMessage?.let { sanitizeDebugText(it) },
                 "isHostKeyMismatch" to bootstrap.isHostKeyMismatch,
+                "hasPendingHostKeyConfirmation" to (bootstrap.pendingHostKeyConfirmation != null),
                 "recentLogs" to bootstrap.logs.takeLast(20).map { sanitizeDebugText(it) },
             ),
         "debugSettings" to

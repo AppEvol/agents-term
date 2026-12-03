@@ -73,6 +73,8 @@ data class SshBootstrapConfig(
     val privateKey: String = "",
     val passphrase: String = "",
     val daemonPort: Int = 7501,
+    val approvedHostFingerprint: String? = null,
+    val isTailscaleVpnActive: Boolean = true,
 ) {
     val isValid: Boolean
         get() =
@@ -80,6 +82,13 @@ data class SshBootstrapConfig(
                 isValidUsername(username) &&
                 sshPort in 1..65535 &&
                 daemonPort in 1..65535
+
+    override fun toString(): String =
+        "SshBootstrapConfig(host=$host, sshPort=$sshPort, username=$username, " +
+            "authMethod=$authMethod, password=<redacted>, privateKey=<redacted>, " +
+            "passphrase=<redacted>, daemonPort=$daemonPort, " +
+            "approvedHostFingerprint=$approvedHostFingerprint, " +
+            "isTailscaleVpnActive=$isTailscaleVpnActive)"
 }
 
 enum class BootstrapPhase {
@@ -91,6 +100,19 @@ enum class BootstrapPhase {
     ERROR,
 }
 
+data class PendingHostKeyConfirmation(
+    val host: String,
+    val port: Int,
+    val fingerprint: String,
+)
+
+data class PendingHostKeyMismatch(
+    val host: String,
+    val port: Int,
+    val expectedFingerprint: String,
+    val receivedFingerprint: String,
+)
+
 data class BootstrapUiState(
     val phase: BootstrapPhase = BootstrapPhase.IDLE,
     val logs: List<String> = emptyList(),
@@ -98,6 +120,8 @@ data class BootstrapUiState(
     val detectedPairingUri: String? = null,
     val errorMessage: String? = null,
     val isHostKeyMismatch: Boolean = false,
+    val hostKeyMismatch: PendingHostKeyMismatch? = null,
+    val pendingHostKeyConfirmation: PendingHostKeyConfirmation? = null,
 ) {
     val isRunning: Boolean
         get() =
@@ -105,6 +129,12 @@ data class BootstrapUiState(
                 phase == BootstrapPhase.INSTALLING_DAEMON ||
                 phase == BootstrapPhase.VERIFYING_DAEMON
 }
+
+class UnknownHostKeyException(
+    val host: String,
+    val port: Int,
+    val fingerprint: String,
+) : Exception("Verify SSH host key for $host:$port before connecting.\nFingerprint: $fingerprint")
 
 class HostKeyMismatchException(
     val host: String,

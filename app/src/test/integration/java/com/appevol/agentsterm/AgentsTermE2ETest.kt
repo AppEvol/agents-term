@@ -1103,11 +1103,17 @@ class AgentsTermE2ETest {
             .performTextReplacement(activeDaemon.port.toString())
         closeSoftKeyboard()
 
-        // Start SSH bootstrap against the in-process fake VM SSH server
+        // Start SSH bootstrap against the in-process fake VM SSH server (non-Tailscale 127.0.0.1)
         composeRule
             .onNodeWithTag("ssh_bootstrap_button")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
+
+        // First connect outside Tailscale prompts for explicit SHA-256 host-key confirmation
+        // before sending credentials.
+        waitForTag("ssh_confirm_host_key_button")
+        composeRule.onNodeWithTag("ssh_host_key_dialog_fingerprint").assertIsDisplayed()
+        composeRule.onNodeWithTag("ssh_confirm_host_key_button").performClick()
 
         // App connects over real JSch, parses streamed agy JSON, extracts pairing URI,
         // verifies /api/info on FakeAgentsTermDaemon, and opens the workspace automatically.
@@ -1753,16 +1759,36 @@ class AgentsTermE2ETest {
         val settings = com.appevol.agentsterm.data.SettingsStore(context)
         val client = com.appevol.agentsterm.data.SshBootstrapClient(settings)
         val logs = mutableListOf<String>()
+        val baseConfig =
+            com.appevol.agentsterm.data.SshBootstrapConfig(
+                host = fakeSsh.host,
+                sshPort = fakeSsh.port,
+                username = "ned",
+                authMethod = com.appevol.agentsterm.data.SshAuthMethod.TAILSCALE_SSH,
+                daemonPort = activeDaemon.port,
+            )
+        // First connect to non-Tailscale 127.0.0.1 must refuse blind TOFU and surface the key
+        // fingerprint before running any remote command.
+        val unknown =
+            try {
+                runBlocking {
+                    client.rollbackVmDaemon(
+                        config = baseConfig,
+                        onPhase = {},
+                        onHostFingerprint = {},
+                        onLog = { logs += it },
+                    )
+                }
+                throw AssertionError(
+                    "Expected UnknownHostKeyException on first connect to 127.0.0.1",
+                )
+            } catch (e: com.appevol.agentsterm.data.UnknownHostKeyException) {
+                e
+            }
+        assertTrue(fakeSsh.receivedCommands.isEmpty())
         val result = runBlocking {
             client.rollbackVmDaemon(
-                config =
-                    com.appevol.agentsterm.data.SshBootstrapConfig(
-                        host = fakeSsh.host,
-                        sshPort = fakeSsh.port,
-                        username = "ned",
-                        authMethod = com.appevol.agentsterm.data.SshAuthMethod.TAILSCALE_SSH,
-                        daemonPort = activeDaemon.port,
-                    ),
+                config = baseConfig.copy(approvedHostFingerprint = unknown.fingerprint),
                 onPhase = {},
                 onHostFingerprint = {},
                 onLog = { logs += it },

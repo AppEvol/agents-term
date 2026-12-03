@@ -9,6 +9,7 @@ import android.net.NetworkRequest
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -67,6 +68,74 @@ fun findTailscaleAddress(addresses: Iterable<InetAddress>): String? {
     val match = v4 ?: addresses.firstOrNull { it is Inet6Address && it.isTailscaleRange() }
     return match?.hostAddress
 }
+
+/**
+ * True when [rawHost] unambiguously names a Tailscale target:
+ * - IPv4 literal in Tailscale's CGNAT range (`100.64.0.0/10`)
+ * - IPv6 literal in Tailscale's ULA prefix (`fd7a:115c:a1e0::/48`)
+ * - MagicDNS hostname under `.ts.net` (e.g. `my-vm.tail1234.ts.net`)
+ *
+ * Purely syntactic — never performs DNS lookups.
+ */
+fun isTailscaleHost(rawHost: String): Boolean {
+    val cleaned = cleanHost(rawHost).trim('[', ']').lowercase(Locale.ROOT)
+    if (cleaned.isEmpty()) return false
+
+    val dnsHost = cleaned.trimEnd('.')
+    if (isTailscaleMagicDnsHost(dnsHost)) return true
+
+    parseTailscaleIpv4Literal(cleaned)?.let {
+        return it
+    }
+    return isTailscaleIpv6Literal(cleaned)
+}
+
+private fun isTailscaleMagicDnsHost(dnsHost: String): Boolean {
+    if (!dnsHost.endsWith(TAILSCALE_MAGIC_DNS_SUFFIX)) return false
+    val prefix = dnsHost.removeSuffix(TAILSCALE_MAGIC_DNS_SUFFIX)
+    if (prefix.isEmpty() || prefix.startsWith('.') || prefix.endsWith('.')) return false
+    return !prefix.contains("..")
+}
+
+/**
+ * Silent trust-on-first-use (TOFU) is only allowed inside an active Tailscale tunnel targeting a
+ * Tailscale IP or `.ts.net` MagicDNS host.
+ */
+fun shouldAllowSilentTofu(rawHost: String, isTailscaleVpnActive: Boolean = true): Boolean =
+    isTailscaleVpnActive && isTailscaleHost(rawHost)
+
+private const val TAILSCALE_MAGIC_DNS_SUFFIX = ".ts.net"
+
+private fun parseTailscaleIpv4Literal(host: String): Boolean? {
+    val parts = host.split('.')
+    if (parts.size != 4) return null
+    val octets = IntArray(4)
+    for (i in parts.indices) {
+        val part = parts[i]
+        if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return null
+        if (part.length > 1 && part[0] == '0') return null
+        val value = part.toIntOrNull() ?: return null
+        if (value !in 0..BYTE_MASK) return null
+        octets[i] = value
+    }
+    return octets[0] == IPV4_FIRST_OCTET &&
+        (octets[1] and IPV4_SECOND_OCTET_MASK) == IPV4_SECOND_OCTET_CGNAT
+}
+
+private fun isTailscaleIpv6Literal(host: String): Boolean {
+    if (host.count { it == ':' } < 2) return false
+    if (!host.all(::isIpv6LiteralChar)) return false
+    val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
+    return when (addr) {
+        is Inet6Address -> addr.isTailscaleRange()
+        is Inet4Address -> addr.isTailscaleRange()
+        else -> false
+    }
+}
+
+private const val IPV6_LITERAL_CHARS = "0123456789abcdef:."
+
+private fun isIpv6LiteralChar(ch: Char): Boolean = ch in IPV6_LITERAL_CHARS
 
 /**
  * Emits this phone's [TailscaleStatus] and keeps it current as VPNs connect and disconnect. Needs
