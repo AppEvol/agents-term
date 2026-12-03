@@ -765,6 +765,10 @@ jobs:
         id: report
         env:
           ALLURE_PAGES_URL: https://appevol.github.io/agents-term
+          TEST_OUTCOMES_DIR: test-outcomes
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: scripts/ci/generate_allure_report.py
 
       - name: Upload Allure 3 HTML report
@@ -776,6 +780,15 @@ jobs:
           retention-days: 30
           if-no-files-found: error
           include-hidden-files: true
+
+      - name: Upload compact test outcomes (for bug-catch & ROI tracking)
+        if: steps.report.outputs.has_report == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-outcomes
+          path: test-outcomes/
+          retention-days: 30
+          if-no-files-found: ignore
 
   publish-allure-pages:
     name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
@@ -827,14 +840,35 @@ jobs:
           name: macrobenchmark-results
           path: macrobenchmark-results
 
-      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks JSON, and HTML Artifact Viewer at /view/)
-        env:
-          BENCHMARK_RESULTS_DIR: benchmark-results
-          MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
-        run: scripts/ci/stage_pages_site.sh
+      - name: Download current run test outcomes
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: test-outcomes
+          path: test-outcomes
 
       - name: Set up Python
         uses: ./.github/actions/setup-python
+
+      - name: Sync CI Test ROI & bug-catch ledger from recent PR and merge-queue runs
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+        run: >-
+          python3 -W error::ResourceWarning scripts/ci/sync_test_roi.py
+          --pages-url https://appevol.github.io/agents-term
+          --local-outcomes test-outcomes/outcomes.json
+          --output-dir test-roi-results
+          --max-runs 50
+
+      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks, Test ROI, and HTML Artifact Viewer at /view/)
+        env:
+          BENCHMARK_RESULTS_DIR: benchmark-results
+          MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
+          TEST_ROI_RESULTS_DIR: test-roi-results
+        run: scripts/ci/stage_pages_site.sh
 
       - name: Download daemon Perfetto traces
         uses: actions/download-artifact@v4

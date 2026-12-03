@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
 from infra.analytics.badges import generate_badges
+from infra.analytics.outcomes import OUTCOMES_FILENAME, write_run_outcomes
+from infra.ci.sync_test_roi import main as sync_test_roi_main
 from infra.reporters.allure_cli import generate_report
 from infra.reporters.allure_model import parse_key_values
 from infra.reporters.ci_report import run_ci_report
@@ -162,6 +164,25 @@ def _cmd_android_e2e(args: argparse.Namespace) -> int:
     return run_android_e2e(args.gradle_args)
 
 
+def _cmd_outcomes(args: argparse.Namespace) -> int:
+    out_path = Path(args.output)
+    if out_path.is_dir():
+        out_path = out_path / OUTCOMES_FILENAME
+    outcomes = write_run_outcomes(Path(args.results_dir), out_path, os.environ)
+    print(
+        f"Wrote {out_path} ({len(outcomes['tests'])} tests, "
+        f"{len(outcomes['failures'])} unresolved failures, {len(outcomes['recovered'])} recovered)"
+    )
+    return 0
+
+
+def _cmd_test_roi(args: argparse.Namespace) -> int:
+    roi_args = list(args.roi_args)
+    if roi_args and roi_args[0] == "--":
+        roi_args = roi_args[1:]
+    return sync_test_roi_main(roi_args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Allure 3 test-result and runner CLI for AgentsTerm")
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
@@ -246,6 +267,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_e2e = subparsers.add_parser("android-e2e", help="Configure ADB tunnels and run connectedDebugAndroidTest")
     p_e2e.add_argument("gradle_args", nargs=argparse.REMAINDER, help="Additional Gradle arguments")
     p_e2e.set_defaults(func=_cmd_android_e2e)
+
+    p_outcomes = subparsers.add_parser(
+        "outcomes", help="Extract compact per-run outcomes.json from merged Allure results"
+    )
+    p_outcomes.add_argument("--results-dir", required=True, help="Merged Allure results directory")
+    p_outcomes.add_argument("--output", required=True, help="Output file or directory for outcomes.json")
+    p_outcomes.set_defaults(func=_cmd_outcomes)
+
+    p_roi = subparsers.add_parser("test-roi", help="Sync CI test outcomes and build Test ROI ledger and HTML dashboard")
+    p_roi.add_argument("roi_args", nargs=argparse.REMAINDER, help="Arguments forwarded to sync_test_roi")
+    p_roi.set_defaults(func=_cmd_test_roi)
 
     return parser
 

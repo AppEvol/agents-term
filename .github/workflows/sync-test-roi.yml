@@ -1,0 +1,100 @@
+name: Sync CI Test ROI
+
+on:
+  schedule:
+    # Run daily at 04:23 UTC so PR and merge-queue bug catches stay fresh even without main pushes.
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      backfill_allure:
+        description: 'Backfill older runs from allure-results-* artifacts when test-outcomes is missing'
+        type: boolean
+        required: false
+        default: false
+      max_runs:
+        description: 'Maximum unseen CI runs to ingest in this sync'
+        type: string
+        required: false
+        default: '100'
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  sync-test-roi:
+    name: Sync Test ROI Ledger & Publish Dashboard
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Sync Test ROI ledger and overlay onto latest GitHub Pages bundle
+        id: sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          BACKFILL_ALLURE: ${{ inputs.backfill_allure || false }}
+          MAX_RUNS: ${{ inputs.max_runs || '100' }}
+        run: |
+          set -euo pipefail
+          args=(
+            --pages-url https://appevol.github.io/agents-term
+            --output-dir test-roi-results
+            --max-runs "${MAX_RUNS}"
+            --overlay-pages-dir pages-site
+          )
+          if [ "${BACKFILL_ALLURE}" = "true" ]; then
+            args+=(--backfill-allure --max-pages 5)
+          fi
+          python3 -W error::ResourceWarning scripts/ci/sync_test_roi.py "${args[@]}"
+
+      - name: Upload Test ROI outputs artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-roi-results
+          path: test-roi-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Configure GitHub Pages
+        if: steps.sync.outputs.has_pages == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        id: upload_pages
+        if: steps.sync.outputs.has_pages == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-site
+
+      - name: Wait for GitHub Pages artifact metadata to propagate
+        if: steps.sync.outputs.has_pages == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          ARTIFACT_NAME: github-pages
+          EXPECTED_ARTIFACT_ID: ${{ steps.upload_pages.outputs.artifact_id }}
+        run: scripts/ci/wait_for_run_artifact.sh
+
+      - name: Deploy GitHub Pages bundle
+        id: deployment
+        if: steps.sync.outputs.has_pages == 'true'
+        uses: actions/deploy-pages@v4

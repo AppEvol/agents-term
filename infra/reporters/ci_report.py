@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from infra import REPO_ROOT
 from infra.analytics.badges import generate_badges
 from infra.analytics.history import cap_history_file, filter_valid_jsonl_lines
+from infra.analytics.outcomes import OUTCOMES_FILENAME, write_run_outcomes
 from infra.reporters.allure_cli import generate_report
 from infra.reporters.markdown import build_markdown_summary, write_summary_outputs
 from infra.reporters.merger import merge_results
@@ -62,6 +63,7 @@ def run_ci_report(env: Optional[Mapping[str, str]] = None, *, repo_root: Path = 
     history_max_entries = int(cfg.get("ALLURE_HISTORY_MAX_ENTRIES") or "30")
     pages_url = cfg.get("ALLURE_PAGES_URL") or ""
     report_script = cfg.get("ALLURE_REPORT_SCRIPT") or ""
+    outcomes_dir_raw = cfg.get("TEST_OUTCOMES_DIR") or ""
 
     gh_server = cfg.get("GITHUB_SERVER_URL") or ""
     gh_repo = cfg.get("GITHUB_REPOSITORY") or ""
@@ -186,6 +188,14 @@ def run_ci_report(env: Optional[Mapping[str, str]] = None, *, repo_root: Path = 
         dashboard_url=dashboard_url,
     )
     print(f"Generated SVG badges and metrics.json ({metrics['passed']}/{metrics['total']} passed) in {report_dir}")
+
+    if outcomes_dir_raw:
+        outcomes_path = _resolve_path(outcomes_dir_raw, repo_root) / OUTCOMES_FILENAME
+        outcomes = write_run_outcomes(merged_dir, outcomes_path, cfg)
+        print(
+            f"Wrote compact test outcomes ({len(outcomes['tests'])} tests, "
+            f"{len(outcomes['failures'])} unresolved failures) to {outcomes_path}"
+        )
 
     _write_github_output(github_output, "has_report", "true")
     return 0
