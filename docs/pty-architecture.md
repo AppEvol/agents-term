@@ -59,7 +59,7 @@ Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, a
 │ VM Daemon (daemon-rs/)                                                    │
 │                                                                           │
 │  server.rs (pty_ws_handler / handle_pty_ws)                               │
-│   ├── Bearer / ?token auth, tab & shellMode validation                    │
+│   ├── Bearer header auth, tab & shellMode validation                      │
 │   ├── 15s WS write timeout, 25s ping keepalive, ws_shutdown select        │
 │   └── PtyManager / PtySession (pty.rs)                                    │
 │        ├── Non-blocking AsyncFd<OwnedFd> master reader & writer tasks     │
@@ -141,7 +141,7 @@ Implementation lives in [`daemon-rs/src/pty.rs`](../daemon-rs/src/pty.rs), wired
 
 Endpoint: `WS /api/tabs/:id/pty`
 
-Authentication uses `Authorization: Bearer <token>` (preferred by the Android client) or `?token=<token>`. Requests fail before WebSocket upgrade with HTTP `401` (unauthorized), `404` (tab missing), or `400` (tab is not `shellMode: "pty"`).
+Authentication uses `Authorization: Bearer <token>` (query-string `?token=` is not accepted). Requests fail before WebSocket upgrade with HTTP `403` (browser `Origin` / cross-site `Sec-Fetch-Site`), `401` (unauthorized), `404` (tab missing), or `400` (tab is not `shellMode: "pty"`).
 
 | Query Param | Default | Description |
 | :--- | :--- | :--- |
@@ -150,7 +150,6 @@ Authentication uses `Authorization: Bearer <token>` (preferred by the Android cl
 | `sessionId` | *(none)* | Client's previously attached PTY `sessionId` for warm reconnect |
 | `afterSeq` | `0` | Last contiguous output byte offset already applied by the client |
 | `restart` | `false` | If `1` or `true`, terminates any existing session and spawns a fresh PTY before attaching at `afterSeq = 0` |
-| `token` | *(none)* | Optional bearer token fallback when headers cannot be supplied |
 
 ### Frame Formats
 

@@ -725,18 +725,20 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
             self.assertEqual(self.api("GET", path, token=None)[0], 401, f"Missing token should 401 on {path}")
             self.assertEqual(self.api("GET", path, token="wrong-token")[0], 401, f"Wrong token should 401 on {path}")
 
-        # WebSocket rejects missing/invalid token and accepts query-param token.
+        # WebSocket requires Authorization: Bearer header and rejects query-param ?token=.
         with self.assertRaises(ConnectionError):
             MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", token=None)
         with self.assertRaises(ConnectionError):
             MinimalWsClient("127.0.0.1", self.daemon_port, "/ws?token=wrong-token", token=None)
-        ws_query = MinimalWsClient("127.0.0.1", self.daemon_port, f"/ws?token={self.token}", token=None)
+        with self.assertRaises(ConnectionError):
+            MinimalWsClient("127.0.0.1", self.daemon_port, f"/ws?token={self.token}", token=None)
+        ws_header = MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", token=self.token)
         try:
-            snap = ws_query.recv_json()
+            snap = ws_header.recv_json()
             self.assertEqual(snap["type"], "snapshot")
             self.assertEqual(snap["server"]["runtime"], "rust")
         finally:
-            ws_query.close()
+            ws_header.close()
 
         # Unknown endpoint -> 404.
         st, body = self.api("GET", "/api/does-not-exist")
@@ -853,7 +855,7 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
     def test_05_shell_runner_multi_ws_broadcast_and_issue_52_cleanup(self) -> None:
         self.ensure_bootstrapped()
         ws1 = MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", self.token)
-        ws2 = MinimalWsClient("127.0.0.1", self.daemon_port, f"/ws?token={self.token}", None)
+        ws2 = MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", self.token)
         try:
             self.assertEqual(ws1.recv_json()["type"], "snapshot")
             self.assertEqual(ws2.recv_json()["type"], "snapshot")

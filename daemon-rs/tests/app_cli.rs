@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -454,6 +454,7 @@ impl CliHarness {
             .env("HOME", &self.tmp)
             .env_remove("AGENTS_TERM_HOST")
             .env_remove("AGENTS_TERM_PORT")
+            .env_remove("AGENTSTERM_TOKEN")
             .env_remove("AGENTS_TERM_TOKEN");
         for (k, v) in extra_env {
             cmd.env(k, v);
@@ -1279,4 +1280,98 @@ fn help_and_subcommand_help_work_without_daemon() {
     assert_eq!(help_cmd.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&help_cmd.stdout).contains("--replace"));
     assert!(String::from_utf8_lossy(&help_cmd.stdout).contains("--field"));
+}
+
+#[test]
+fn non_argv_token_input_via_env_and_stdin() {
+    let h = CliHarness::new();
+
+    // AGENTSTERM_TOKEN overrides config.json (both bad and valid).
+    let env_bad = h.run_with_env(&["ping"], &[("AGENTSTERM_TOKEN", "wrong")]);
+    assert_eq!(env_bad.status.code(), Some(EXIT_DAEMON));
+    assert_eq!(parse_json(&env_bad.stderr)["code"], json!("unauthorized"));
+
+    // Config with wrong token + valid AGENTSTERM_TOKEN succeeds.
+    let bad_cfg = h.tmp.join("wrong-token.json");
+    fs::write(
+        &bad_cfg,
+        json!({ "token": "wrong", "host": "127.0.0.1", "port": h.server.port }).to_string(),
+    )
+    .unwrap();
+    let env_ok = Command::new(&h.cli_link)
+        .args(["--config", &bad_cfg.to_string_lossy(), "ping"])
+        .env("HOME", &h.tmp)
+        .env("AGENTSTERM_TOKEN", TOKEN)
+        .env_remove("AGENTS_TERM_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(
+        env_ok.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&env_ok.stderr)
+    );
+
+    // --token-stdin reads bearer token safely from stdin without placing it in argv.
+    let mut child = Command::new(&h.cli_link)
+        .args([
+            "--config",
+            &bad_cfg.to_string_lossy(),
+            "--token-stdin",
+            "ping",
+        ])
+        .env("HOME", &h.tmp)
+        .env_remove("AGENTSTERM_TOKEN")
+        .env_remove("AGENTS_TERM_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{TOKEN}\n").as_bytes())
+        .unwrap();
+    let stdin_ok = child.wait_with_output().unwrap();
+    assert_eq!(
+        stdin_ok.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&stdin_ok.stderr)
+    );
+
+    // Empty stdin with --token-stdin fails with bad_args.
+    let mut empty_child = Command::new(&h.cli_link)
+        .args([
+            "--config",
+            &bad_cfg.to_string_lossy(),
+            "--token-stdin",
+            "ping",
+        ])
+        .env("HOME", &h.tmp)
+        .env_remove("AGENTSTERM_TOKEN")
+        .env_remove("AGENTS_TERM_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(empty_child.stdin.take());
+    let stdin_empty = empty_child.wait_with_output().unwrap();
+    assert_eq!(stdin_empty.status.code(), Some(EXIT_USAGE));
+    assert_eq!(parse_json(&stdin_empty.stderr)["code"], json!("bad_args"));
+
+    // Combining --token and --token-stdin or artifact-preview --stdin fails with bad_args.
+    let conflict = h.run(&["--token", TOKEN, "--token-stdin", "ping"]);
+    assert_eq!(conflict.status.code(), Some(EXIT_USAGE));
+    assert_eq!(parse_json(&conflict.stderr)["code"], json!("bad_args"));
+
+    let stdin_conflict = h.run(&["--token-stdin", "artifact-preview", "--stdin"]);
+    assert_eq!(stdin_conflict.status.code(), Some(EXIT_USAGE));
+    assert_eq!(
+        parse_json(&stdin_conflict.stderr)["code"],
+        json!("bad_args")
+    );
 }

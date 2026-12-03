@@ -2264,6 +2264,15 @@ enum TestWsFrame {
 
 impl TestWsClient {
     fn connect(port: u16, path_and_query: &str, token: Option<&str>) -> Result<Self, u16> {
+        Self::connect_with_headers(port, path_and_query, token, &[])
+    }
+
+    fn connect_with_headers(
+        port: u16,
+        path_and_query: &str,
+        token: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<Self, u16> {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect ws");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -2278,6 +2287,9 @@ impl TestWsClient {
         );
         if let Some(tok) = token {
             req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+        }
+        for (name, value) in extra_headers {
+            req.push_str(&format!("{name}: {value}\r\n"));
         }
         req.push_str("\r\n");
         stream.write_all(req.as_bytes()).unwrap();
@@ -4542,6 +4554,260 @@ printf '{"type":"stream_event","session_id":"sess-tools","event":{"type":"conten
     assert!(revived_tool.get("output").is_none());
 
     drop(ws);
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+fn send_http_with_headers(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> (u16, Value) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect http");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        req.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if let Some(bytes) = body {
+        req.push_str(&format!("Content-Length: {}\r\n", bytes.len()));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    if let Some(bytes) = body {
+        stream.write_all(bytes).unwrap();
+    }
+    stream.flush().unwrap();
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, body_str) = raw.split_once("\r\n\r\n").expect("HTTP response head");
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let parsed = serde_json::from_str(body_str).unwrap_or(Value::Null);
+    (status, parsed)
+}
+
+#[test]
+fn ws_rejects_query_token_and_origin_and_json_content_type_enforced() {
+    let home = make_temp_dir("http-auth-origin-ct");
+    let daemon = TestDaemon::start(&home, None);
+    let auth_header = format!("Bearer {}", daemon.token);
+
+    // 1. /ws rejects ?token=<valid> without Authorization header (401), accepts Bearer header.
+    assert_eq!(
+        TestWsClient::connect(daemon.port, &format!("/ws?token={}", daemon.token), None).err(),
+        Some(401),
+        "/ws must reject ?token= query-parameter auth"
+    );
+    let mut ok_ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token))
+        .expect("/ws with Authorization header should connect");
+    drop(ok_ws.read_frame());
+    drop(ok_ws);
+
+    // Create a PTY shell tab and an agent tab for endpoint checks.
+    let (st, pty_created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "shell", "shellMode": "pty" })),
+    );
+    assert_eq!(st, 200, "{pty_created}");
+    let pty_tab_id = pty_created["tab"]["id"].as_str().unwrap().to_string();
+
+    let (st, agent_created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "title": "CT Test" })),
+    );
+    assert_eq!(st, 200, "{agent_created}");
+    let agent_tab_id = agent_created["tab"]["id"].as_str().unwrap().to_string();
+
+    // /api/tabs/:id/pty also rejects ?token=<valid> without Authorization header (401).
+    assert_eq!(
+        TestWsClient::connect(
+            daemon.port,
+            &format!("/api/tabs/{pty_tab_id}/pty?token={}", daemon.token),
+            None,
+        )
+        .err(),
+        Some(401),
+        "PTY WS must reject ?token= query-parameter auth"
+    );
+
+    // 2. Browser Origin and cross-site/same-site Sec-Fetch-Site headers return 403 on HTTP & WS
+    //    (even when unauthenticated or with a valid bearer token).
+    for (hdr_name, hdr_val) in [
+        ("Origin", "https://evil.example"),
+        ("Origin", "null"),
+        ("Sec-Fetch-Site", "cross-site"),
+        ("Sec-Fetch-Site", "same-site"),
+    ] {
+        // REST GET with valid auth -> 403
+        let (st, _) = send_http_with_headers(
+            daemon.port,
+            "GET",
+            "/api/info",
+            &[("Authorization", &auth_header), (hdr_name, hdr_val)],
+            None,
+        );
+        assert_eq!(
+            st, 403,
+            "GET /api/info with {hdr_name}: {hdr_val} should 403"
+        );
+
+        // REST POST without auth -> 403 (middleware runs before auth)
+        let (st, _) = send_http_with_headers(
+            daemon.port,
+            "POST",
+            "/api/tabs",
+            &[(hdr_name, hdr_val), ("Content-Type", "application/json")],
+            Some(br#"{"agent":"shell"}"#),
+        );
+        assert_eq!(
+            st, 403,
+            "POST /api/tabs with {hdr_name}: {hdr_val} should 403"
+        );
+
+        // Main /ws upgrade with valid auth -> 403
+        assert_eq!(
+            TestWsClient::connect_with_headers(
+                daemon.port,
+                "/ws",
+                Some(&daemon.token),
+                &[(hdr_name, hdr_val)],
+            )
+            .err(),
+            Some(403),
+            "/ws with {hdr_name}: {hdr_val} should 403"
+        );
+
+        // PTY WS upgrade with valid auth -> 403
+        assert_eq!(
+            TestWsClient::connect_with_headers(
+                daemon.port,
+                &format!("/api/tabs/{pty_tab_id}/pty"),
+                Some(&daemon.token),
+                &[(hdr_name, hdr_val)],
+            )
+            .err(),
+            Some(403),
+            "PTY WS with {hdr_name}: {hdr_val} should 403"
+        );
+    }
+
+    // 3. JSON Content-Type enforcement: non-JSON or missing Content-Type on non-empty POST/PATCH -> 415.
+    let tab_body = br#"{"agent":"shell","title":"Rejected"}"#;
+    for ct in [
+        Some("text/plain"),
+        Some("application/x-www-form-urlencoded"),
+        None,
+    ] {
+        let mut hdrs = vec![("Authorization", auth_header.as_str())];
+        if let Some(c) = ct {
+            hdrs.push(("Content-Type", c));
+        }
+        let (st, _) =
+            send_http_with_headers(daemon.port, "POST", "/api/tabs", &hdrs, Some(tab_body));
+        assert_eq!(
+            st, 415,
+            "POST /api/tabs with Content-Type {ct:?} should 415"
+        );
+    }
+
+    let (st, _) = send_http_with_headers(
+        daemon.port,
+        "PATCH",
+        &format!("/api/tabs/{agent_tab_id}"),
+        &[
+            ("Authorization", &auth_header),
+            ("Content-Type", "text/plain"),
+        ],
+        Some(br#"{"title":"Evil"}"#),
+    );
+    assert_eq!(st, 415, "PATCH /api/tabs/:id with text/plain should 415");
+
+    let (st, _) = send_http_with_headers(
+        daemon.port,
+        "POST",
+        &format!("/api/tabs/{agent_tab_id}/artifacts"),
+        &[
+            ("Authorization", &auth_header),
+            ("Content-Type", "text/plain"),
+        ],
+        Some(br#"{"html":"<h1>x</h1>"}"#),
+    );
+    assert_eq!(
+        st, 415,
+        "POST /api/tabs/:id/artifacts with text/plain should 415"
+    );
+
+    // Valid application/json (with charset parameter and mixed case) succeeds with 200.
+    let (st, patched) = send_http_with_headers(
+        daemon.port,
+        "PATCH",
+        &format!("/api/tabs/{agent_tab_id}"),
+        &[
+            ("Authorization", &auth_header),
+            ("Content-Type", "Application/JSON; charset=utf-8"),
+        ],
+        Some(br#"{"title":"Renamed"}"#),
+    );
+    assert_eq!(
+        st, 200,
+        "PATCH with application/json; charset=utf-8 should 200: {patched}"
+    );
+    assert_eq!(patched["tab"]["title"].as_str(), Some("Renamed"));
+
+    // Empty-body POST endpoints still allow omitted Content-Type and reject text/plain.
+    let (st, _) = send_http_with_headers(
+        daemon.port,
+        "POST",
+        &format!("/api/tabs/{agent_tab_id}/read"),
+        &[("Authorization", &auth_header)],
+        None,
+    );
+    assert_eq!(st, 200, "empty POST /read without Content-Type should 200");
+    let (st, _) = send_http_with_headers(
+        daemon.port,
+        "POST",
+        &format!("/api/tabs/{agent_tab_id}/read"),
+        &[
+            ("Authorization", &auth_header),
+            ("Content-Type", "text/plain"),
+        ],
+        None,
+    );
+    assert_eq!(st, 415, "POST /read with text/plain should 415");
+
+    // Non-JSON binary attachment upload still succeeds with image/png.
+    let tiny_png = fake_png(7, 128);
+    let (st, uploaded) = send_http_with_headers(
+        daemon.port,
+        "POST",
+        &format!("/api/tabs/{agent_tab_id}/attachments"),
+        &[
+            ("Authorization", &auth_header),
+            ("Content-Type", "image/png"),
+        ],
+        Some(&tiny_png),
+    );
+    assert_eq!(
+        st, 200,
+        "binary image attachment upload must remain 200: {uploaded}"
+    );
+
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
