@@ -165,10 +165,12 @@
       ],
       "updatedAt": 1700000006550,
       "usage": {
+        "cachedInputTokens": 2300000000,
         "costUsd": 0.1234,
         "durationMs": 3450,
         "inputTokens": 2500000000,
         "outputTokens": 2200000000,
+        "sessionCostUsd": 1.5678,
         "thinkingTokens": 2150000000
       }
     },

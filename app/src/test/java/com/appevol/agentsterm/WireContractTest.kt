@@ -193,8 +193,11 @@ class WireContractTest {
         val usage = assistantMsg.usage
         assertNotNull(usage)
         assertEquals(2_500_000_000L, usage?.inputTokens)
+        assertEquals(2_300_000_000L, usage?.cachedInputTokens)
         assertEquals(2_200_000_000L, usage?.outputTokens)
         assertEquals(2_150_000_000L, usage?.thinkingTokens)
+        assertEquals(0.1234, usage?.costUsd ?: 0.0, 1e-9)
+        assertEquals(1.5678, usage?.sessionCostUsd ?: 0.0, 1e-9)
         assertEquals(3_450L, usage?.durationMs)
     }
 

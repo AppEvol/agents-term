@@ -65,6 +65,8 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         input_tokens: Some(1_000),
         output_tokens: Some(250),
         thinking_tokens: Some(50),
+        cached_input_tokens: Some(400),
+        cost_usd_nanos: Some(50_000_000),
         valid: (mode_byte & 16) == 0,
     });
     let tab = TabRecord {
@@ -192,7 +194,13 @@ fn run_harness_turn_fuzz(agent: &str, data: &[u8]) -> String {
     let outcome = prepared.parser.finish();
     if let Some(ref usage) = outcome.usage {
         if let Some(cost) = usage.cost_usd {
-            assert!(cost.is_finite(), "non-finite cost_usd: {cost}");
+            assert!(cost.is_finite() && cost >= 0.0, "invalid cost_usd: {cost}");
+        }
+        if let Some(session_cost) = usage.session_cost_usd {
+            assert!(
+                session_cost.is_finite() && session_cost >= 0.0,
+                "invalid session_cost_usd: {session_cost}"
+            );
         }
         if let Some(dur) = usage.duration_ms {
             assert!(dur >= 0, "negative usage.duration_ms: {dur}");

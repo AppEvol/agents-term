@@ -2252,17 +2252,53 @@ private fun ShellExitCodeBadge(
     }
 }
 
-private fun formatUsage(usage: UsageStats?): String? {
+internal fun formatCompactTokenCount(tokens: Long): String =
+    when {
+        tokens <= 0L -> "0"
+        tokens < 1_000L -> tokens.toString()
+        tokens < 10_000L -> {
+            val tenths = (tokens + 50L) / 100L
+            if (tenths >= 100L || tenths % 10L == 0L) {
+                "${tenths / 10L}k"
+            } else {
+                "${tenths / 10L}.${tenths % 10L}k"
+            }
+        }
+        tokens < 1_000_000L -> {
+            val thousands = (tokens + 500L) / 1_000L
+            if (thousands >= 1_000L) "1M" else "${thousands}k"
+        }
+        else -> {
+            val tenthsM = (tokens + 50_000L) / 100_000L
+            if (tenthsM % 10L == 0L) {
+                "${tenthsM / 10L}M"
+            } else {
+                "${tenthsM / 10L}.${tenthsM % 10L}M"
+            }
+        }
+    }
+
+internal fun formatUsage(usage: UsageStats?): String? {
     if (usage == null) return null
     val parts = mutableListOf<String>()
-    if (usage.inputTokens != null || usage.outputTokens != null) {
+    val cachedTok = usage.cachedInputTokens?.takeIf { it > 0L }
+    if (usage.inputTokens != null || cachedTok != null || usage.outputTokens != null) {
         val inTok = usage.inputTokens ?: 0L
         val outTok = usage.outputTokens ?: 0L
-        parts.add("$inTok in · $outTok out")
+        val inputPart =
+            if (cachedTok != null) {
+                "$inTok in + ${formatCompactTokenCount(cachedTok)} cached"
+            } else {
+                "$inTok in"
+            }
+        parts.add("$inputPart · $outTok out")
     }
     val costUsd = usage.costUsd
+    val sessionCostUsd = usage.sessionCostUsd
     if (costUsd != null && costUsd > 0.0) {
         parts.add(String.format(Locale.US, "$%.4f", costUsd))
+    } else if (sessionCostUsd != null && sessionCostUsd > 0.0) {
+        parts.add(String.format(Locale.US, "$%.4f total", sessionCostUsd))
     }
     val durationMs = usage.durationMs
     if (durationMs != null && durationMs > 0L) {

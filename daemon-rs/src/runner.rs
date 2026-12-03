@@ -1539,11 +1539,8 @@ impl AgentRunner {
                 u
             }
             None => UsageStats {
-                input_tokens: None,
-                output_tokens: None,
-                thinking_tokens: None,
-                cost_usd: None,
                 duration_ms: Some(duration_ms),
+                ..Default::default()
             },
         };
 
@@ -2412,9 +2409,9 @@ mod tests {
                 Some(UsageStats {
                     input_tokens: Some(10),
                     output_tokens: Some(800),
-                    thinking_tokens: None,
                     cost_usd: Some(0.1),
                     duration_ms: Some(1_200_000),
+                    ..Default::default()
                 }),
                 Vec::new(),
                 Some(GenerationSample {
@@ -2428,6 +2425,170 @@ mod tests {
         let rates = env.store.throughput_rates();
         assert_eq!(rates.len(), 1);
         assert_eq!(rates[0].tokens_per_second, 80.0);
+    }
+
+    #[tokio::test]
+    async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_interrupt() {
+        let env = ScratchRunner::new();
+        let tab = env
+            .store
+            .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+        let harness = harnesses::get("claude").expect("claude harness");
+
+        let make_msg = |id: &str| ChatMessage {
+            id: id.to_string(),
+            tab_id: tab_id.clone(),
+            role: "assistant".to_string(),
+            text: "ok".to_string(),
+            thinking: Some(String::new()),
+            tool_calls: Vec::new(),
+            segments: vec![MessageSegment::text("ok")],
+            denied_actions: Vec::new(),
+            permission_mode: None,
+            status: "streaming".to_string(),
+            error: None,
+            usage: None,
+            created_at: 1,
+            updated_at: 1,
+            attachments: Vec::new(),
+            skills: Vec::new(),
+            artifacts: Vec::new(),
+            exit_code: None,
+            model: Some("sonnet".to_string()),
+            sign_in_command: None,
+        };
+
+        // Turn 1: fresh Claude session, cumulative cost $0.01.
+        let msg1 = make_msg("m1");
+        env.store.add_message(&tab_id, msg1.clone());
+        let msg1_arc = Arc::new(Mutex::new(msg1));
+        let tab1 = env.store.get_tab(&tab_id).unwrap();
+        let mut prepared1 = harness.prepare_turn(TurnRequest {
+            prior_session_usage: tab1.session_usage.clone(),
+            tab: tab1,
+            prompt: "hi".to_string(),
+            cwd: "/work".to_string(),
+            permission_mode: "full-access".to_string(),
+            system_prompt: "SYS".to_string(),
+            system_prompt_dirty: false,
+            attachments_dir: None,
+        });
+        let sink1 = TurnSink::new(env.runner.clone(), tab_id.clone(), msg1_arc.clone());
+        prepared1.parser.handle_line(
+            r#"{"type":"result","session_id":"sess-claude-1","duration_ms":1000,"total_cost_usd":0.01,"usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":10,"output_tokens":20}}"#,
+            &sink1,
+        );
+        let out1 = prepared1.parser.finish();
+        env.runner
+            .finalize_turn(
+                &tab_id,
+                &msg1_arc,
+                false,
+                Some(0),
+                "",
+                1000,
+                out1.session_ref,
+                None,
+                out1.usage,
+                out1.denied,
+                out1.throughput,
+                out1.session_usage,
+            )
+            .await;
+
+        let tab_after_1 = env.store.get_tab(&tab_id).unwrap();
+        assert_eq!(
+            tab_after_1
+                .session_usage
+                .as_ref()
+                .and_then(|s| s.cost_usd_nanos),
+            Some(10_000_000)
+        );
+        assert!(tab_after_1.session_usage.as_ref().is_some_and(|s| s.valid));
+
+        // Turn 2: resumed Claude session, cumulative cost $0.03 -> per-message $0.02.
+        let msg2 = make_msg("m2");
+        env.store.add_message(&tab_id, msg2.clone());
+        let msg2_arc = Arc::new(Mutex::new(msg2));
+        let mut prepared2 = harness.prepare_turn(TurnRequest {
+            prior_session_usage: tab_after_1.session_usage.clone(),
+            tab: tab_after_1,
+            prompt: "next".to_string(),
+            cwd: "/work".to_string(),
+            permission_mode: "full-access".to_string(),
+            system_prompt: "SYS".to_string(),
+            system_prompt_dirty: false,
+            attachments_dir: None,
+        });
+        let sink2 = TurnSink::new(env.runner.clone(), tab_id.clone(), msg2_arc.clone());
+        prepared2.parser.handle_line(
+            r#"{"type":"result","session_id":"sess-claude-1","duration_ms":1500,"total_cost_usd":0.03,"usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":10,"output_tokens":30}}"#,
+            &sink2,
+        );
+        let out2 = prepared2.parser.finish();
+        env.runner
+            .finalize_turn(
+                &tab_id,
+                &msg2_arc,
+                false,
+                Some(0),
+                "",
+                1500,
+                out2.session_ref,
+                None,
+                out2.usage,
+                out2.denied,
+                out2.throughput,
+                out2.session_usage,
+            )
+            .await;
+
+        let messages = env.store.get_messages(&tab_id);
+        let u1 = messages[0].usage.as_ref().expect("msg1 usage");
+        let u2 = messages[1].usage.as_ref().expect("msg2 usage");
+        assert_eq!(u1.cost_usd, Some(0.01));
+        assert_eq!(u1.session_cost_usd, Some(0.01));
+        assert_eq!(u1.cached_input_tokens, Some(110));
+        assert_eq!(u2.cost_usd, Some(0.02));
+        assert_eq!(u2.session_cost_usd, Some(0.03));
+        assert_eq!(u2.cached_input_tokens, Some(110));
+
+        // Turn 3: interrupted mid-turn invalidates the stored baseline.
+        let msg3 = make_msg("m3");
+        env.store.add_message(&tab_id, msg3.clone());
+        let msg3_arc = Arc::new(Mutex::new(msg3));
+        let tab_after_2 = env.store.get_tab(&tab_id).unwrap();
+        let prepared3 = harness.prepare_turn(TurnRequest {
+            prior_session_usage: tab_after_2.session_usage.clone(),
+            tab: tab_after_2,
+            prompt: "abort".to_string(),
+            cwd: "/work".to_string(),
+            permission_mode: "full-access".to_string(),
+            system_prompt: "SYS".to_string(),
+            system_prompt_dirty: false,
+            attachments_dir: None,
+        });
+        let out3 = prepared3.parser.finish();
+        env.runner
+            .finalize_turn(
+                &tab_id,
+                &msg3_arc,
+                true,
+                None,
+                "",
+                400,
+                out3.session_ref,
+                None,
+                out3.usage,
+                out3.denied,
+                out3.throughput,
+                out3.session_usage,
+            )
+            .await;
+        let tab_after_3 = env.store.get_tab(&tab_id).unwrap();
+        assert!(!tab_after_3.session_usage.as_ref().expect("baseline").valid);
     }
 
     #[tokio::test]

@@ -372,6 +372,23 @@ pub(crate) fn json_flag_present(v: Option<&Value>) -> bool {
     }
 }
 
+pub(crate) const COST_NANOS_PER_USD: f64 = 1_000_000_000.0;
+
+pub(crate) fn usd_to_nanos(usd: f64) -> Option<u64> {
+    if !usd.is_finite() || usd < 0.0 {
+        return None;
+    }
+    let scaled = (usd * COST_NANOS_PER_USD).round();
+    if !scaled.is_finite() || scaled < 0.0 || scaled >= u64::MAX as f64 {
+        return None;
+    }
+    Some(scaled as u64)
+}
+
+pub(crate) fn nanos_to_usd(nanos: u64) -> f64 {
+    nanos as f64 / COST_NANOS_PER_USD
+}
+
 pub(crate) fn cumulative_delta(raw: Option<u64>, prev: Option<u64>) -> Option<u64> {
     let r = raw?;
     Some(match prev {
@@ -729,5 +746,18 @@ mod tests {
                 "expected invalid session ID: {invalid:?}"
             );
         }
+    }
+
+    #[test]
+    fn usd_nanos_round_trips_and_rejects_invalid_values() {
+        assert_eq!(usd_to_nanos(0.0), Some(0));
+        assert_eq!(usd_to_nanos(0.01), Some(10_000_000));
+        assert_eq!(usd_to_nanos(0.03), Some(30_000_000));
+        assert_eq!(nanos_to_usd(30_000_000 - 10_000_000), 0.02);
+        assert_eq!(usd_to_nanos(19.9784), Some(19_978_400_000));
+        assert_eq!(usd_to_nanos(-0.01), None);
+        assert_eq!(usd_to_nanos(f64::NAN), None);
+        assert_eq!(usd_to_nanos(f64::INFINITY), None);
+        assert_eq!(usd_to_nanos(1e20), None);
     }
 }

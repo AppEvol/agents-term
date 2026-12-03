@@ -1,0 +1,3 @@
+- **Per-message cost deltas and cached input tokens in chat stats** ([#5](https://github.com/AppEvol/agents-term/issues/5)):
+  - Track cumulative session cost (in integer nanodollars) in persisted `SessionUsageBaseline` so consecutive Claude turns report per-message `costUsd` deltas alongside `sessionCostUsd`, while resumed turns without a valid baseline fall back to a clearly labeled `$X.XXXX total`.
+  - Report `cachedInputTokens` across Claude (`cache_read_input_tokens` + `cache_creation_input_tokens`), Codex (delta of `cached_input_tokens`, split out from `input_tokens`), and Antigravity harnesses, and render them concisely in the chat footer (e.g. `8 in + 412k cached · 2129 out`).
