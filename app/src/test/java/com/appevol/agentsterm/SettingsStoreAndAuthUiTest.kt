@@ -71,7 +71,9 @@ class SettingsStoreAndAuthUiTest {
         assertFalse(backedUpPrefs.contains("vm_token"))
         assertFalse(backedUpPrefs.contains("vm_host"))
         assertFalse(backedUpPrefs.contains("vm_port"))
-        assertEquals("secret_tok_123", localPrefs.getString("vm_token", null))
+        val storedToken = localPrefs.getString("vm_token", null)
+        assertFalse("Token must be encrypted at rest", storedToken == "secret_tok_123")
+        assertEquals(true, storedToken?.startsWith("enc:v1:"))
         assertEquals("100.71.219.26", localPrefs.getString("vm_host", null))
     }
 

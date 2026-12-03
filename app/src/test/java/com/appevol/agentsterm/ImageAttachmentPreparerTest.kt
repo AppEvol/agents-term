@@ -7,12 +7,14 @@ import com.appevol.agentsterm.data.AttachmentImageStore
 import com.appevol.agentsterm.data.ImageAttachmentException
 import com.appevol.agentsterm.data.ImageAttachmentPreparer
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -170,5 +172,92 @@ class ImageAttachmentPreparerTest {
         assertNull(store.thumbnail("tab_1", "att_gone"))
         assertNull(store.fullImage("tab_1", "../../escape"))
         assertTrue(tempFolder.root.walkTopDown().none { it.isFile })
+    }
+
+    @Test
+    fun imageStoreEvictsOldestEntriesWhenDiskCacheExceedsSizeCap() = runBlocking {
+        val png = encoded(64, 64, Bitmap.CompressFormat.PNG)
+        var now = 1_000_000L
+        val store =
+            AttachmentImageStore(
+                cacheDir = tempFolder.root,
+                ioDispatcher = Dispatchers.Unconfined,
+                maxDiskCacheBytes = png.size.toLong() * 2,
+                maxDiskCacheAgeMs = 60_000L,
+                clockMs = { now },
+                download = { _, _ -> Result.success(png) },
+            )
+        val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
+
+        store.fullImage("tab_1", "att_a")
+        now += 1_000L
+        store.fullImage("tab_1", "att_b")
+        // Touch att_a so att_b becomes the least-recently-used entry.
+        now += 1_000L
+        store.fullImage("tab_1", "att_a")
+        now += 1_000L
+        store.fullImage("tab_1", "att_c")
+
+        assertTrue("Recently accessed att_a should stay cached", File(cacheFolder, "att_a").isFile)
+        assertFalse(
+            "Least recently used att_b should be evicted",
+            File(cacheFolder, "att_b").isFile,
+        )
+        assertTrue("Newly cached att_c should stay cached", File(cacheFolder, "att_c").isFile)
+        val totalSize = cacheFolder.listFiles()?.sumOf { it.length() } ?: 0L
+        assertTrue("Disk cache must remain within byte cap", totalSize <= png.size.toLong() * 2)
+    }
+
+    @Test
+    fun imageStoreExpiresAgedEntriesOnReadAndPrune() = runBlocking {
+        val png = encoded(64, 64, Bitmap.CompressFormat.PNG)
+        var now = 10_000_000L
+        var downloads = 0
+        val store =
+            AttachmentImageStore(
+                cacheDir = tempFolder.root,
+                ioDispatcher = Dispatchers.Unconfined,
+                maxDiskCacheBytes = 1024L * 1024L,
+                maxDiskCacheAgeMs = 5_000L,
+                clockMs = { now },
+                download = { _, _ ->
+                    downloads++
+                    Result.success(png)
+                },
+            )
+        val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
+
+        assertNotNull(store.fullImage("tab_1", "att_old"))
+        assertNotNull(store.fullImage("tab_1", "att_prune"))
+        assertEquals(2, downloads)
+
+        // Advance past maxDiskCacheAgeMs: reading att_old must evict and re-download it.
+        now += 10_000L
+        assertNotNull(store.fullImage("tab_1", "att_old"))
+        assertEquals(3, downloads)
+        assertFalse(
+            "Expired sibling file should be pruned on write",
+            File(cacheFolder, "att_prune").isFile,
+        )
+
+        // Advance again and verify explicit pruneDiskCache removes aged files.
+        now += 10_000L
+        store.pruneDiskCache()
+        assertFalse(File(cacheFolder, "att_old").isFile)
+    }
+
+    @Test
+    fun imageStoreSkipsDiskWriteForOversizedSingleImage() = runBlocking {
+        val png = encoded(64, 64, Bitmap.CompressFormat.PNG)
+        val store =
+            AttachmentImageStore(
+                cacheDir = tempFolder.root,
+                ioDispatcher = Dispatchers.Unconfined,
+                maxDiskCacheBytes = (png.size - 1).toLong().coerceAtLeast(1L),
+                download = { _, _ -> Result.success(png) },
+            )
+        assertNotNull(store.fullImage("tab_1", "att_big"))
+        val cacheFolder = File(tempFolder.root, AttachmentImageStore.CACHE_FOLDER)
+        assertTrue(cacheFolder.listFiles().isNullOrEmpty())
     }
 }

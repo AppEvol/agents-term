@@ -1,11 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <!-- Preserve non-secret SSH profile and app settings only; exclude agentsterm_local_prefs.xml. -->
-    <cloud-backup>
+    <!-- Preserve non-secret SSH profile and app settings only.
+         Device-local pairing credentials and debug-sharing/remote toggles
+         (agentsterm_local_prefs.xml) are excluded from both cloud backups and device transfers. -->
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include domain="sharedpref" path="agentsterm_prefs.xml" />
     </cloud-backup>
     <device-transfer>

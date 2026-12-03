@@ -48,6 +48,12 @@ interface ScreenRecorder {
 
     /** The running or last finished recording, if any. */
     fun current(): ScreenRecording?
+
+    /**
+     * Deletes a finished recording's MP4 file and clears it from state. When [recordingId] is
+     * provided, only discards if the current finished recording has that ID.
+     */
+    fun discard(recordingId: String? = null) {}
 }
 
 /**
@@ -119,12 +125,16 @@ class ScreenRecordingCommands(
             input.seek(offset)
             input.readFully(chunk)
         }
+        val eof = offset + chunk.size >= total
+        if (eof) {
+            recorder.discard(recording.id)
+        }
         return mapOf(
             "recordingId" to recording.id,
             "offset" to offset,
             "length" to chunk.size,
             "totalBytes" to total,
-            "eof" to (offset + chunk.size >= total),
+            "eof" to eof,
             "dataBase64" to encodeBase64(chunk),
         )
     }

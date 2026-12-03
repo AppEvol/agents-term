@@ -203,11 +203,15 @@ object ImageAttachmentPreparer {
 
 /**
  * Loads the images of sent messages for the transcript. Attachments never change once stored on the
- * VM, so each is downloaded once and then kept in the app's cache folder.
+ * VM, so each is downloaded once and kept in a bounded size/age disk cache inside the app's cache
+ * folder.
  */
 class AttachmentImageStore(
     private val cacheDir: File?,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val maxDiskCacheBytes: Long = DEFAULT_MAX_DISK_CACHE_BYTES,
+    private val maxDiskCacheAgeMs: Long = DEFAULT_MAX_DISK_CACHE_AGE_MS,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val download: suspend (tabId: String, attachmentId: String) -> Result<ByteArray>,
 ) {
     private val thumbnails = LruCache<String, Bitmap>(THUMBNAIL_CACHE_ENTRIES)
@@ -237,17 +241,37 @@ class AttachmentImageStore(
         return withContext(ioDispatcher) { ImageAttachmentPreparer.decodeSampled(bytes, maxEdge) }
     }
 
+    suspend fun pruneDiskCache() {
+        val dir = cacheDir ?: return
+        val folder = File(dir, CACHE_FOLDER)
+        withContext(ioDispatcher) { pruneDiskCacheFolder(folder, protectedFile = null) }
+    }
+
     private suspend fun bytesFor(tabId: String, attachmentId: String): ByteArray? {
         val cached = cacheFile(attachmentId)
         if (cached != null) {
             val onDisk =
                 withContext(ioDispatcher) {
-                    runCatching { cached.takeIf { it.isFile }?.readBytes() }.getOrNull()
+                    runCatching {
+                        if (!cached.isFile) return@runCatching null
+                        val now = clockMs()
+                        if (isExpired(cached, now)) {
+                            cached.delete()
+                            return@runCatching null
+                        }
+                        cached
+                            .readBytes()
+                            .takeIf { it.isNotEmpty() }
+                            ?.also {
+                                cached.setLastModified(now)
+                            }
+                    }
+                        .getOrNull()
                 }
-            if (onDisk != null && onDisk.isNotEmpty()) return onDisk
+            if (onDisk != null) return onDisk
         }
         val downloaded = download(tabId, attachmentId).getOrNull() ?: return null
-        if (cached != null) {
+        if (cached != null && downloaded.size.toLong() <= maxDiskCacheBytes) {
             withContext(ioDispatcher) {
                 runCatching {
                     val parent = cached.parentFile ?: return@runCatching
@@ -260,13 +284,52 @@ class AttachmentImageStore(
                         if (!renamed) {
                             cached.writeBytes(downloaded)
                         }
+                        cached.setLastModified(clockMs())
                     } finally {
                         if (!renamed) temp.delete()
                     }
+                    pruneDiskCacheFolder(parent, protectedFile = cached)
                 }
             }
         }
         return downloaded
+    }
+
+    private fun isExpired(file: File, nowMs: Long): Boolean {
+        if (maxDiskCacheAgeMs <= 0L) return true
+        val ageMs = nowMs - file.lastModified()
+        return ageMs > maxDiskCacheAgeMs
+    }
+
+    private fun pruneDiskCacheFolder(folder: File, protectedFile: File?) {
+        if (!folder.isDirectory) return
+        val entries = folder.listFiles()?.filter { it.isFile } ?: return
+        val now = clockMs()
+        val surviving = mutableListOf<File>()
+        for (file in entries) {
+            if (file == protectedFile) {
+                surviving += file
+            } else if (file.name.endsWith(".tmp") || isExpired(file, now)) {
+                runCatching { file.delete() }
+            } else {
+                surviving += file
+            }
+        }
+
+        var totalBytes = surviving.sumOf { it.length() }
+        if (totalBytes <= maxDiskCacheBytes) return
+
+        val evictable =
+            surviving
+                .filter { it != protectedFile }
+                .sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
+        for (file in evictable) {
+            if (totalBytes <= maxDiskCacheBytes) break
+            val size = file.length()
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                totalBytes -= size
+            }
+        }
     }
 
     private fun cacheFile(attachmentId: String): File? {
@@ -277,6 +340,8 @@ class AttachmentImageStore(
 
     companion object {
         const val CACHE_FOLDER = "attachment_images"
+        const val DEFAULT_MAX_DISK_CACHE_BYTES = 50L * 1024 * 1024
+        const val DEFAULT_MAX_DISK_CACHE_AGE_MS = 14L * 24 * 60 * 60 * 1000
         private const val THUMBNAIL_CACHE_ENTRIES = 64
         private val SAFE_ID = Regex("^[A-Za-z0-9_-]{1,80}$")
     }

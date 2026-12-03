@@ -223,6 +223,25 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
         .getOrNull()
 }
 
+const val DEBUG_DUMPS_DIR = "debug_dumps"
+
+/**
+ * Deletes all exported debug ZIP archives in internal storage (`filesDir/debug_dumps/`).
+ *
+ * @return the number of deleted files.
+ */
+fun clearExportedDebugBundles(context: Context): Int {
+    val dir = File(context.filesDir, DEBUG_DUMPS_DIR)
+    if (!dir.isDirectory) return 0
+    var deleted = 0
+    dir.listFiles()?.forEach { file ->
+        if (runCatching { file.delete() }.getOrDefault(false)) {
+            deleted++
+        }
+    }
+    return deleted
+}
+
 /**
  * Exports a debug dump into a local ZIP archive inside app-private filesDir/debug_dumps/ so the
  * user can share or save it to Google Drive / Files even when the VM is unreachable.
@@ -232,7 +251,7 @@ suspend fun exportDebugBundleZip(
     request: DebugDumpUploadRequest,
 ): File =
     withContext(Dispatchers.IO) {
-        val dir = File(context.filesDir, "debug_dumps")
+        val dir = File(context.filesDir, DEBUG_DUMPS_DIR)
         if (!dir.exists()) dir.mkdirs()
 
         // Keep only the most recent 10 exported zip archives to avoid filling device storage

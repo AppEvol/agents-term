@@ -55,6 +55,7 @@ import com.appevol.agentsterm.data.buildDeviceInfoSummary
 import com.appevol.agentsterm.data.buildSanitizedWorkspaceJson
 import com.appevol.agentsterm.data.captureWindowScreenshotBase64
 import com.appevol.agentsterm.data.cleanHost
+import com.appevol.agentsterm.data.clearExportedDebugBundles
 import com.appevol.agentsterm.data.collectAppLogcat
 import com.appevol.agentsterm.data.exportDebugBundleZip
 import com.appevol.agentsterm.data.generateDebugDumpId
@@ -276,6 +277,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.initializeAutoConnect()
         ptySessions.observeWorkspace(viewModelScope, repo.chromeState)
         appUpdateController.checkIfDue()
+        viewModelScope.launch(Dispatchers.IO) {
+            ScreenRecordingService.cleanupStaleRecordings(application)
+            attachmentImages.pruneDiskCache()
+        }
     }
 
     fun onForegroundChanged(inForeground: Boolean) {
@@ -291,6 +296,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        ScreenRecordingService.discardFinished(getApplication())
         ptySessions.closeAll()
         repo.disconnect()
         super.onCleared()
@@ -388,7 +394,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             repo.sendAppHello()
         }
-        if (!updated.remoteRecordingActive) ScreenRecordingService.stopRunning("recording_disabled")
+        if (!updated.remoteRecordingActive) {
+            ScreenRecordingService.stopAndDiscard(getApplication(), "recording_disabled")
+        }
     }
 
     /**
@@ -404,6 +412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearDebugLogs() {
         debugRecorder.clear()
         CrashLogStore.clearLastCrash(getApplication())
+        clearExportedDebugBundles(getApplication())
         _hasLastCrash.value = false
     }
 
