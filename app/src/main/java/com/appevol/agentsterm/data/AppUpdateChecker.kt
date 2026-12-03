@@ -112,6 +112,19 @@ fun formatInstalledAppVersionLabel(versionName: String = BuildConfig.VERSION_NAM
     return "v$clean"
 }
 
+private fun effectiveInstalledAppVersion(
+    currentVersionName: String,
+    currentVersionCode: Int,
+): AppVersion? {
+    if (isLocalDevAppVersion(currentVersionName, currentVersionCode)) return null
+    val parsed = parseAppVersion(currentVersionName) ?: return null
+    return if (parsed.hasReleaseBuildNumber) {
+        parsed
+    } else {
+        parsed.copy(patch = currentVersionCode)
+    }
+}
+
 /**
  * Returns true when [latestRelease] is strictly newer than the installed app version. Unversioned
  * local dev builds return false.
@@ -121,15 +134,24 @@ fun isNewerReleaseAvailable(
     currentVersionName: String = BuildConfig.VERSION_NAME,
     currentVersionCode: Int = BuildConfig.VERSION_CODE,
 ): Boolean {
-    if (isLocalDevAppVersion(currentVersionName, currentVersionCode)) return false
-    val parsed = parseAppVersion(currentVersionName) ?: return false
     val effectiveCurrent =
-        if (parsed.hasReleaseBuildNumber) {
-            parsed
-        } else {
-            parsed.copy(patch = currentVersionCode)
-        }
+        effectiveInstalledAppVersion(currentVersionName, currentVersionCode) ?: return false
     return latestRelease.version > effectiveCurrent
+}
+
+/**
+ * Returns true when the installed app version is strictly newer than [latestRelease] (for example,
+ * a dev or preview build ahead of the latest published GitHub release). Unversioned local dev
+ * builds return false.
+ */
+fun isInstalledAheadOfRelease(
+    latestRelease: AppReleaseInfo,
+    currentVersionName: String = BuildConfig.VERSION_NAME,
+    currentVersionCode: Int = BuildConfig.VERSION_CODE,
+): Boolean {
+    val effectiveCurrent =
+        effectiveInstalledAppVersion(currentVersionName, currentVersionCode) ?: return false
+    return effectiveCurrent > latestRelease.version
 }
 
 fun parseReleaseTagFromLocation(location: String): String? {

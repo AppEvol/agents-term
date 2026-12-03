@@ -1027,11 +1027,20 @@ private fun SettingsOutdatedOrMismatchCard(
                 daemonCompat.expectedReleaseTag.ifBlank { daemonCompat.appVersionLabel }
             Text(
                 text =
-                    stringResource(
-                        R.string.settings_daemon_self_update_body,
-                        daemonCompat.daemonVersionLabel,
-                        targetLabel,
-                    ),
+                    if (daemonCompat.isProtocolOutdated) {
+                        stringResource(
+                            R.string.settings_daemon_protocol_outdated_body,
+                            daemonCompat.daemonVersionLabel,
+                            daemonCompat.daemonProtocolVersion ?: 0,
+                            daemonCompat.expectedProtocolVersion,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.settings_daemon_self_update_body,
+                            daemonCompat.daemonVersionLabel,
+                            targetLabel,
+                        )
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

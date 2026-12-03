@@ -199,6 +199,12 @@ internal fun AppUpdateSettingsCard(
                         stringResource(R.string.settings_app_update_latest_dev, latest.tagName) to
                             MaterialTheme.colorScheme.onSurfaceVariant
 
+                    latest != null && updateState.isAheadOfLatestRelease ->
+                        stringResource(
+                            R.string.settings_app_update_ahead_of_latest,
+                            latest.version.shortLabel,
+                        ) to AppTheme.colors.success
+
                     latest != null ->
                         stringResource(R.string.settings_app_update_up_to_date, latest.tagName) to
                             AppTheme.colors.success

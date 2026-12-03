@@ -256,4 +256,46 @@ class AppUpdateUiTest {
         assertEquals(listOf(sampleRelease.apkDownloadUrl, sampleRelease.releasePageUrl), openedUrls)
         assertEquals(1, checkClicks)
     }
+
+    @Test
+    fun settingsScreenDistinguishesAheadOfLatestReleaseFromExactUpToDate() {
+        var updateState by
+            mutableStateOf(
+                AppUpdateUiState(
+                    currentVersionLabel = "v0.4.623-b23c1e6",
+                    isLocalDevBuild = false,
+                    latestRelease = appReleaseInfoFromTag("v0.3.619-4897ed7")!!,
+                    updateAvailable = false,
+                    isAheadOfLatestRelease = true,
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                SettingsScreen(
+                    workspaceState = connectedState,
+                    onBack = {},
+                    onOpenVmConnection = {},
+                    appUpdateState = updateState,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_app_update_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Installed: v0.4.623-b23c1e6").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Up to date · ahead of latest release (v0.3.619)")
+            .assertIsDisplayed()
+
+        updateState =
+            AppUpdateUiState(
+                currentVersionLabel = "v0.3.457-cc4da24",
+                isLocalDevBuild = false,
+                latestRelease = sampleRelease,
+                updateAvailable = false,
+                isAheadOfLatestRelease = false,
+            )
+
+        composeRule.onNodeWithText("Up to date (latest: v0.3.457-cc4da24)").assertIsDisplayed()
+    }
 }

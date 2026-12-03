@@ -1200,6 +1200,7 @@ data class SanitizedWorkspaceSnapshot(
     val bannerMessage: String? = null,
     val serverHostname: String? = null,
     val serverVersion: String? = null,
+    val serverProtocolVersion: Int? = null,
     val selectedTabId: String? = null,
     val loadingTabIds: List<String> = emptyList(),
     val syncedTabIds: List<String> = emptyList(),

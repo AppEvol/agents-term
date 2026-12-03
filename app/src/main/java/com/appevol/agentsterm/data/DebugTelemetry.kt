@@ -261,6 +261,7 @@ fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
             bannerMessage = state.bannerMessage?.let { sanitizeDebugText(it) },
             serverHostname = state.serverInfo?.hostname,
             serverVersion = state.serverInfo?.version,
+            serverProtocolVersion = state.serverInfo?.protocolVersion,
             selectedTabId = state.selectedTabId,
             loadingTabIds = state.loadingTabIds.sorted(),
             syncedTabIds = state.syncedTabIds.sorted(),
