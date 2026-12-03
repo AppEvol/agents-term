@@ -19,6 +19,8 @@ use crate::artifacts::{
     gist_publish_available, ARTIFACT_MIME_TYPE, MAX_ARTIFACTS_PER_TAB, MAX_ARTIFACT_BYTES,
 };
 use crate::attachments::{supported_mime_types, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_BYTES};
+use crate::failpoint;
+use crate::log::{log_error, log_warn};
 use crate::models::get_cached_agent_models;
 use crate::pty::{PTY_BUFFER_BYTES, PTY_MAX_COLS, PTY_MAX_ROWS, PTY_PROTOCOL_VERSION};
 use crate::skills::{MAX_SKILLS_PER_MESSAGE, MAX_SKILL_INSTRUCTION_BYTES};
@@ -229,8 +231,92 @@ pub fn acquire_daemon_lock() -> Result<DaemonLock, String> {
     Ok(DaemonLock { _file: file })
 }
 
+/// Fsyncs a directory so newly created, renamed, or unlinked entries survive power loss.
+/// Ignores `EINVAL` / `EROFS` on filesystems that do not support directory fsync.
+pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    failpoint::check_io("fs.sync_dir", dir)?;
+    let dir_file = match File::open(dir) {
+        Ok(f) => f,
+        Err(err) if err.raw_os_error() == Some(libc::EINVAL) => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    match dir_file.sync_all() {
+        Ok(()) => Ok(()),
+        Err(err)
+            if matches!(
+                err.raw_os_error(),
+                Some(libc::EINVAL | libc::EROFS | libc::EBADF)
+            ) =>
+        {
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Copies a corrupt file to `<filename>.corrupt.<epoch_ms>.<seq>` (mode `0600`) so
+/// forensic/user data is preserved before recovery overwrites or ignores it.
+pub fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
+    let fname = path.file_name().and_then(|n| n.to_str())?;
+    let dest = path.with_file_name(format!(
+        "{fname}.corrupt.{}.{}",
+        crate::util::now_ms(),
+        next_atomic_seq()
+    ));
+    let bytes = fs::read(path).ok()?;
+    write_atomic_file(&dest, &bytes, 0o600).ok()?;
+    Some(dest)
+}
+
+fn parse_tmp_entry_pid(name: &str) -> Option<i32> {
+    if !name.starts_with('.') {
+        return None;
+    }
+    let after_tmp = name.split_once(".tmp.")?.1;
+    let pid_str = after_tmp.split('.').next()?;
+    pid_str.parse::<i32>().ok().filter(|&p| p > 0)
+}
+
+fn is_pid_alive(pid: i32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// Removes stale `.<name>.tmp.<pid>.<seq>` files left behind by a crash.
+/// When `include_self_pid` is true, temp files owned by the current PID are also removed
+/// (safe at startup before background writers start).
+pub fn sweep_stale_tmp_files(dir: &Path, include_self_pid: bool) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let my_pid = std::process::id() as i32;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = parse_tmp_entry_pid(&name) else {
+            continue;
+        };
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            continue;
+        }
+        let stale = if pid == my_pid {
+            include_self_pid
+        } else {
+            !is_pid_alive(pid)
+        };
+        if stale {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 pub fn write_atomic_file(path: &Path, content: &[u8], mode: u32) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
+        failpoint::check_io("atomic_write.create_dir", path)?;
         fs::create_dir_all(parent)?;
     }
     let tmp_name = format!(
@@ -240,23 +326,49 @@ pub fn write_atomic_file(path: &Path, content: &[u8], mode: u32) -> std::io::Res
         next_atomic_seq()
     );
     let tmp_path = path.with_file_name(tmp_name);
+    let mut skip_cleanup = false;
     let write_res = (|| -> std::io::Result<()> {
+        failpoint::check_io("atomic_write.before_open", path)?;
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(mode)
             .open(&tmp_path)?;
+        if let Some((keep_bytes, no_cleanup, err)) =
+            failpoint::check_torn_write("atomic_write.write", path)
+        {
+            let prefix = &content[..keep_bytes.min(content.len())];
+            let _ = f.write_all(prefix);
+            let _ = f.flush();
+            skip_cleanup = no_cleanup;
+            return Err(err);
+        }
         f.write_all(content)?;
+        if let Err((no_cleanup, err)) = failpoint::check_crash("atomic_write.before_sync", path) {
+            skip_cleanup = no_cleanup;
+            return Err(err);
+        }
         f.sync_all()?;
         Ok(())
     })();
     if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp_path);
+        if !skip_cleanup {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        return Err(err);
+    }
+    if let Err((no_cleanup, err)) = failpoint::check_crash("atomic_write.before_rename", path) {
+        if !no_cleanup {
+            let _ = fs::remove_file(&tmp_path);
+        }
         return Err(err);
     }
     if let Err(err) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
+    }
+    if let Some(parent) = path.parent() {
+        sync_dir(parent)?;
     }
     Ok(())
 }
@@ -334,15 +446,40 @@ pub fn is_wildcard_host(host: &str) -> bool {
     matches!(host.trim(), "0.0.0.0" | "::" | "[::]")
 }
 
-pub fn load_config_if_exists() -> Option<DaemonConfig> {
+enum ConfigLoadResult {
+    Found(DaemonConfig),
+    Missing,
+    IoError(std::io::Error),
+    Corrupt(String),
+}
+
+fn load_config_detailed() -> ConfigLoadResult {
     let path = config_path();
-    let raw = fs::read_to_string(&path).ok()?;
-    let Value::Object(obj) = serde_json::from_str::<Value>(&raw).ok()? else {
-        return None;
+    if let Err(err) = failpoint::check_io("config.read", &path) {
+        return ConfigLoadResult::IoError(err);
+    }
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return ConfigLoadResult::Missing;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+            return ConfigLoadResult::Corrupt(format!("non-UTF-8 config.json: {err}"));
+        }
+        Err(err) => return ConfigLoadResult::IoError(err),
     };
-    let token = obj.get("token").and_then(Value::as_str).map(str::trim)?;
+    let parsed = match serde_json::from_str::<Value>(&raw) {
+        Ok(v) => v,
+        Err(err) => return ConfigLoadResult::Corrupt(format!("invalid JSON: {err}")),
+    };
+    let Value::Object(obj) = parsed else {
+        return ConfigLoadResult::Corrupt("config.json root is not a JSON object".to_string());
+    };
+    let Some(token) = obj.get("token").and_then(Value::as_str).map(str::trim) else {
+        return ConfigLoadResult::Corrupt("config.json missing token".to_string());
+    };
     if token.is_empty() {
-        return None;
+        return ConfigLoadResult::Corrupt("config.json has empty token".to_string());
     }
     let host = obj
         .get("host")
@@ -355,25 +492,71 @@ pub fn load_config_if_exists() -> Option<DaemonConfig> {
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
         .filter(|&p| p >= 1);
-    Some(DaemonConfig {
+    ConfigLoadResult::Found(DaemonConfig {
         token: token.to_string(),
         host,
         port,
     })
 }
 
+pub fn load_config_if_exists() -> Option<DaemonConfig> {
+    match load_config_detailed() {
+        ConfigLoadResult::Found(cfg) => Some(cfg),
+        ConfigLoadResult::Missing | ConfigLoadResult::IoError(_) | ConfigLoadResult::Corrupt(_) => {
+            None
+        }
+    }
+}
+
 pub fn load_or_create_config() -> DaemonConfig {
     let _ = ensure_config_dir();
-    if let Some(cfg) = load_config_if_exists() {
-        return cfg;
+    match load_config_detailed() {
+        ConfigLoadResult::Found(cfg) => cfg,
+        ConfigLoadResult::Missing => {
+            let cfg = DaemonConfig {
+                token: generate_token(),
+                host: None,
+                port: None,
+            };
+            let _ = save_config(&cfg);
+            cfg
+        }
+        ConfigLoadResult::IoError(err) => {
+            // Preserve the existing on-disk config.json when reading fails with a transient I/O
+            // error (e.g. EIO/EACCES) so we never clobber a valid paired bearer token.
+            log_error(&format!(
+                "Failed to read {} ({err}); using ephemeral token without overwriting config.json",
+                config_path().display()
+            ));
+            DaemonConfig {
+                token: generate_token(),
+                host: None,
+                port: None,
+            }
+        }
+        ConfigLoadResult::Corrupt(reason) => {
+            let path = config_path();
+            if let Some(backup) = quarantine_corrupt_file(&path) {
+                log_warn(&format!(
+                    "Quarantined corrupt {} to {} ({reason}); generating new config",
+                    path.display(),
+                    backup.display()
+                ));
+            } else {
+                log_warn(&format!(
+                    "Corrupt {} ({reason}); generating new config",
+                    path.display()
+                ));
+            }
+            let cfg = DaemonConfig {
+                token: generate_token(),
+                host: None,
+                port: None,
+            };
+            let _ = save_config(&cfg);
+            cfg
+        }
     }
-    let cfg = DaemonConfig {
-        token: generate_token(),
-        host: None,
-        port: None,
-    };
-    let _ = save_config(&cfg);
-    cfg
 }
 
 pub fn save_config(cfg: &DaemonConfig) -> std::io::Result<()> {
