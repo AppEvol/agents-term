@@ -277,6 +277,9 @@ struct MockArtifact {
     binary_bytes: Vec<u8>,
     sha256_body: String,
     sig_body: Option<String>,
+    /// When set, the server advertises the full `Content-Length` for the binary asset
+    /// but closes the socket after writing only `truncate_binary_at` bytes.
+    truncate_binary_at: Option<usize>,
 }
 
 struct MockReleaseServer {
@@ -296,6 +299,7 @@ impl MockReleaseServer {
             binary_bytes,
             sha256_body,
             sig_body,
+            truncate_binary_at: None,
         }));
         let (listener, port) = bind_unique_listener();
         listener.set_nonblocking(true).unwrap();
@@ -326,33 +330,33 @@ impl MockReleaseServer {
                                     break;
                                 }
                             }
-                            let (status, content_type, body) = {
+                            let (status, content_type, body, advertised_len) = {
                                 let guard = art_bg.lock().unwrap();
                                 if path == bin_path {
-                                    (
-                                        "200 OK",
-                                        "application/octet-stream",
-                                        guard.binary_bytes.clone(),
-                                    )
+                                    let full_len = guard.binary_bytes.len();
+                                    let to_send = match guard.truncate_binary_at {
+                                        Some(n) => guard.binary_bytes[..n.min(full_len)].to_vec(),
+                                        None => guard.binary_bytes.clone(),
+                                    };
+                                    ("200 OK", "application/octet-stream", to_send, full_len)
                                 } else if path == sha_path {
-                                    (
-                                        "200 OK",
-                                        "text/plain",
-                                        guard.sha256_body.as_bytes().to_vec(),
-                                    )
+                                    let b = guard.sha256_body.as_bytes().to_vec();
+                                    let n = b.len();
+                                    ("200 OK", "text/plain", b, n)
                                 } else if path == sig_path {
                                     if let Some(ref sig) = guard.sig_body {
-                                        ("200 OK", "text/plain", sig.as_bytes().to_vec())
+                                        let b = sig.as_bytes().to_vec();
+                                        let n = b.len();
+                                        ("200 OK", "text/plain", b, n)
                                     } else {
-                                        ("404 Not Found", "text/plain", b"not found".to_vec())
+                                        ("404 Not Found", "text/plain", b"not found".to_vec(), 9)
                                     }
                                 } else {
-                                    ("404 Not Found", "text/plain", b"not found".to_vec())
+                                    ("404 Not Found", "text/plain", b"not found".to_vec(), 9)
                                 }
                             };
                             let resp_head = format!(
-                                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                body.len()
+                                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {advertised_len}\r\nConnection: close\r\n\r\n"
                             );
                             let _ = stream.write_all(resp_head.as_bytes());
                             let _ = stream.write_all(&body);
@@ -399,6 +403,10 @@ impl MockReleaseServer {
 
     fn set_sig_raw(&self, sig_body: Option<String>) {
         self.artifact.lock().unwrap().sig_body = sig_body;
+    }
+
+    fn set_truncate_binary_at(&self, limit: Option<usize>) {
+        self.artifact.lock().unwrap().truncate_binary_at = limit;
     }
 }
 
@@ -1337,4 +1345,182 @@ fn self_update_enforces_https_ed25519_signature_and_never_executes_untrusted_bin
     assert!(!missing_sig_out.status.success());
     assert!(!sentinel.exists());
     assert!(!iso.staged_bin().exists());
+}
+
+#[test]
+fn truncated_http_download_disconnect_fails_cleanly_without_touching_installed() {
+    let iso = IsolatedEnv::new("agentsterm-su-trunc-dl");
+    let h1 = "1111111111111111111111111111111111111111";
+    let h2 = "2222222222222222222222222222222222222222";
+    let v1_bytes = make_wrapper_bytes(&real_bin_path(), h1);
+    let v2_bytes = make_wrapper_bytes(&real_bin_path(), h2);
+    write_exec_bytes(&iso.installed_bin(), &v1_bytes);
+
+    let mock = MockReleaseServer::start(v2_bytes.clone());
+    // Advertise full Content-Length + valid signed SHA-256, but drop connection mid-body.
+    mock.set_truncate_binary_at(Some(v2_bytes.len() / 2));
+
+    let mut cmd = Command::new(iso.installed_bin());
+    cmd.args([
+        "update",
+        "v0.3.2-2222222",
+        "--expected-hash",
+        h2,
+        "--stage-only",
+    ])
+    .env("HOME", &iso.root)
+    .env("AGENTSTERM_HOME", &iso.app_home)
+    .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+    .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+    .env(
+        "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+        test_signing_pubkey_spki_b64(),
+    );
+    let out = output_retry_etxtbsy(&mut cmd);
+    assert!(
+        !out.status.success(),
+        "truncated download should have failed"
+    );
+    assert!(!iso.staged_bin().exists(), "no staged binary should remain");
+    assert_eq!(
+        fs::read(iso.installed_bin()).unwrap(),
+        v1_bytes,
+        "installed binary must remain untouched"
+    );
+    // TempDirGuard must clean up its temporary download directory on error.
+    let tmp_entries: Vec<_> = fs::read_dir(iso.app_home.join("tmp"))
+        .map(|rd| rd.flatten().collect())
+        .unwrap_or_default();
+    assert!(
+        tmp_entries.is_empty(),
+        "expected empty tmp/ after failed download, got {tmp_entries:?}"
+    );
+}
+
+#[test]
+fn interrupted_rollback_and_corrupt_pending_json_recover_cleanly_on_boot() {
+    // 1. Pre-stage a crash between `restore_prev_into_installed()` and `clear_pending_update()`,
+    //    plus orphaned temp files & stale `self-update-*` directory.
+    {
+        let mut iso = IsolatedEnv::new("agentsterm-su-post-restore-crash");
+        let port = free_port();
+        let h1 = "1111111111111111111111111111111111111111";
+        let h2 = "2222222222222222222222222222222222222222";
+        write_exec_bytes(&iso.prev_bin(), &make_wrapper_bytes(&real_bin_path(), h1));
+        write_exec_bytes(
+            &iso.installed_bin(),
+            &make_wrapper_bytes(&real_bin_path(), h1),
+        );
+        fs::write(
+            iso.app_home.join("update-pending.json"),
+            json!({ "targetHash": h2, "previousHash": h1, "startedAt": 1, "attempts": 2 })
+                .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            iso.app_home.join("update-last-error.json"),
+            json!({ "error": "previous rollback reason", "targetHash": h2, "recordedAt": 1 })
+                .to_string(),
+        )
+        .unwrap();
+        let stale_tmp = iso.app_home.join("bin/.agentsterm-daemon.tmp.999999.1");
+        let stale_dir = iso.app_home.join("tmp/self-update-999999-2");
+        fs::create_dir_all(&stale_dir).unwrap();
+        fs::write(&stale_tmp, b"partial").unwrap();
+
+        let token = spawn_installed_daemon(&mut iso, port, "http://127.0.0.1:1", &[]);
+        let info = wait_for_info_matching(port, &token, Duration::from_secs(10), |info| {
+            info["commit"].as_str() == Some(h1)
+        });
+        assert_eq!(info["commit"].as_str(), Some(h1));
+        assert_eq!(
+            info["selfUpdate"]["lastError"].as_str(),
+            Some("previous rollback reason")
+        );
+        assert!(
+            !iso.app_home.join("update-pending.json").exists(),
+            "stale update-pending.json must be cleared after interrupted rollback"
+        );
+        assert!(!stale_tmp.exists(), "stale bin tmp file must be swept");
+        assert!(!stale_dir.exists(), "stale self-update dir must be swept");
+    }
+
+    // 2. Corrupt/truncated `update-pending.json` recovers cleanly without crashing daemon startup.
+    {
+        let mut iso = IsolatedEnv::new("agentsterm-su-corrupt-pending");
+        let port = free_port();
+        let h1 = "1111111111111111111111111111111111111111";
+        write_exec_bytes(
+            &iso.installed_bin(),
+            &make_wrapper_bytes(&real_bin_path(), h1),
+        );
+        fs::write(
+            iso.app_home.join("update-pending.json"),
+            b"{\"targetHash\":\"truncated",
+        )
+        .unwrap();
+
+        let token = spawn_installed_daemon(&mut iso, port, "http://127.0.0.1:1", &[]);
+        let info = wait_for_info_matching(port, &token, Duration::from_secs(10), |info| {
+            info["commit"].as_str() == Some(h1)
+        });
+        assert_eq!(info["commit"].as_str(), Some(h1));
+        assert!(
+            !iso.app_home.join("update-pending.json").exists(),
+            "corrupt update-pending.json must be cleaned up on startup"
+        );
+    }
+}
+
+#[test]
+fn cli_update_auto_rolls_back_on_broken_binary_and_clears_pending() {
+    let iso = IsolatedEnv::new("agentsterm-su-cli-rollback");
+    let port = free_port();
+    let h1 = "1111111111111111111111111111111111111111";
+    let h_bad = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    let v1_bytes = make_wrapper_bytes(&real_bin_path(), h1);
+    write_exec_bytes(&iso.installed_bin(), &v1_bytes);
+
+    let mock = MockReleaseServer::start(make_broken_serve_bytes(h_bad));
+    let port_str = port.to_string();
+    let mut cmd = Command::new(iso.installed_bin());
+    cmd.args([
+        "update",
+        "v0.3.3-deadbee",
+        "--expected-hash",
+        h_bad,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port_str,
+    ])
+    .env("HOME", &iso.root)
+    .env("AGENTSTERM_HOME", &iso.app_home)
+    .env("AGENTSTERM_NO_SYSTEMD", "1")
+    .env("AGENTSTERM_NO_CRON", "1")
+    .env("AGENTSTERM_RELEASE_BASE_URL", mock.base_url())
+    .env("AGENTSTERM_ALLOW_INSECURE_HTTP_RELEASE", "1")
+    .env(
+        "AGENTSTERM_TEST_RELEASE_SIGNING_PUBKEY",
+        test_signing_pubkey_spki_b64(),
+    )
+    .env_remove("INVOCATION_ID");
+
+    let out = output_retry_etxtbsy(&mut cmd);
+    assert_eq!(out.status.code(), Some(4));
+    assert!(!iso.app_home.join("update-pending.json").exists());
+    assert_eq!(
+        fs::read(iso.installed_bin()).unwrap(),
+        v1_bytes,
+        "CLI auto-rollback must restore healthy v1 binary"
+    );
+
+    let token = iso.token();
+    let info = wait_for_info_matching(port, &token, Duration::from_secs(10), |info| {
+        info["commit"].as_str() == Some(h1)
+    });
+    assert!(info["selfUpdate"]["lastError"]
+        .as_str()
+        .unwrap_or("")
+        .contains("failed during install"));
 }

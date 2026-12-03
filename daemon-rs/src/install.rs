@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 use crate::config::{
     bin_dir, daemon_commit, daemon_log_path, daemon_pid_path, detect_tailscale_ip,
     ensure_config_dir, ensure_debugging_docs, home_dir, is_wildcard_host, load_or_create_config,
-    next_atomic_seq, pairing_uri, save_config, write_atomic_file, BUILD_HASH, SERVER_VERSION,
+    next_atomic_seq, pairing_uri, save_config, sync_dir, write_atomic_file, BUILD_HASH,
+    SERVER_VERSION,
 };
+use crate::failpoint;
 use crate::http_client::http_request;
 
 pub(crate) const UNIT_NAME: &str = "agentsterm-daemon.service";
@@ -135,7 +137,13 @@ pub(crate) fn ensure_app_cli_symlinks(exe: &Path) {
     ));
     let _ = fs::remove_file(&tmp_link);
     if symlink(&link_target, &tmp_link).is_ok() {
-        let _ = fs::rename(&tmp_link, &link_path);
+        let rename_res = failpoint::check_io("install.symlink_before_rename", &link_path)
+            .and_then(|()| fs::rename(&tmp_link, &link_path));
+        if rename_res.is_ok() {
+            let _ = sync_dir(&target_bin_dir);
+        } else {
+            let _ = fs::remove_file(&tmp_link);
+        }
     }
 }
 

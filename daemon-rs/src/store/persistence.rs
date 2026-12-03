@@ -1,5 +1,6 @@
 use super::{prune_closed_tabs_locked, StoreInner, SAVE_DEBOUNCE, WORKSPACE_SCHEMA_VERSION};
 use crate::config::{ensure_dir_0700, tab_dir_under};
+use crate::failpoint;
 use crate::log::log_error;
 use crate::protocol::PersistedTab;
 use crate::trace;
@@ -141,11 +142,12 @@ impl StoreFiles {
         };
         let mut first_error = None;
         if let Some((revision, samples)) = throughput {
-            let write_res = serde_json::to_vec_pretty(&samples)
-                .map_err(io::Error::from)
+            let throughput_path = self.throughput_path();
+            let write_res = failpoint::check_io("store.save_before_throughput", &throughput_path)
+                .and_then(|()| serde_json::to_vec_pretty(&samples).map_err(io::Error::from))
                 .and_then(|mut bytes| {
                     bytes.push(b'\n');
-                    write_file(&self.throughput_path(), &bytes)
+                    write_file(&throughput_path, &bytes)
                 });
             match write_res {
                 Ok(()) => {
@@ -164,11 +166,14 @@ impl StoreFiles {
                 });
                 continue;
             };
-            let write_res = ensure_dir_0700(&dir).and_then(|()| {
-                let mut bytes = serde_json::to_vec(&history)?;
-                bytes.push(b'\n');
-                write_file(&dir.join("messages.json"), &bytes)
-            });
+            let mpath = dir.join("messages.json");
+            let write_res = failpoint::check_io("store.save_before_messages", &mpath)
+                .and_then(|()| ensure_dir_0700(&dir))
+                .and_then(|()| {
+                    let mut bytes = serde_json::to_vec(&history)?;
+                    bytes.push(b'\n');
+                    write_file(&mpath, &bytes)
+                });
             match write_res {
                 Ok(()) => {
                     let mut inner = lock_or_recover(state);
@@ -183,15 +188,19 @@ impl StoreFiles {
         }
 
         if let Some((revision, active)) = workspace {
-            let write_res = serde_json::to_vec_pretty(&WorkspaceFile {
-                schema_version: WORKSPACE_SCHEMA_VERSION,
-                active_tab_id: active.as_deref(),
-            })
-            .map_err(io::Error::from)
-            .and_then(|mut ws_bytes| {
-                ws_bytes.push(b'\n');
-                write_file(&self.workspace_path(), &ws_bytes)
-            });
+            let ws_path = self.workspace_path();
+            let write_res = failpoint::check_io("store.save_before_workspace", &ws_path)
+                .and_then(|()| {
+                    serde_json::to_vec_pretty(&WorkspaceFile {
+                        schema_version: WORKSPACE_SCHEMA_VERSION,
+                        active_tab_id: active.as_deref(),
+                    })
+                    .map_err(io::Error::from)
+                })
+                .and_then(|mut ws_bytes| {
+                    ws_bytes.push(b'\n');
+                    write_file(&ws_path, &ws_bytes)
+                });
             match write_res {
                 Ok(()) => {
                     let mut inner = lock_or_recover(state);
@@ -206,6 +215,8 @@ impl StoreFiles {
         }
 
         if let Some((revision, tabs, closed)) = index {
+            let index_path = self.index_path();
+            failpoint::check_io("store.save_before_index", &index_path)?;
             let mut lines = Vec::new();
             for mut tab in tabs {
                 tab.closed_at = None;
@@ -228,16 +239,21 @@ impl StoreFiles {
                 )?;
                 lines.push(b'\n');
             }
-            write_file(&self.index_path(), &lines)?;
+            write_file(&index_path, &lines)?;
             let mut inner = lock_or_recover(state);
             if inner.index_revision == Some(revision) {
                 inner.index_revision = None;
             }
         }
         for id in deletions {
-            // Never delete a directory still referenced by the on-disk index.
+            // Never delete a directory still referenced by the on-disk index or recreated concurrently.
+            if !lock_or_recover(state).deleted_tab_dirs.contains(&id) {
+                continue;
+            }
             if let Some(dir) = tab_dir_under(&self.root, &id) {
-                if let Err(err) = fs::remove_dir_all(dir) {
+                if let Err(err) = failpoint::check_io("store.save_remove_tab_dir", &dir)
+                    .and_then(|()| fs::remove_dir_all(&dir))
+                {
                     if err.kind() != io::ErrorKind::NotFound {
                         first_error.get_or_insert(err);
                         continue;

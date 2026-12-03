@@ -3,6 +3,7 @@ mod app_state;
 mod artifacts;
 mod attachments;
 mod config;
+mod failpoint;
 #[doc(hidden)]
 pub mod fuzz_targets;
 mod harnesses;
