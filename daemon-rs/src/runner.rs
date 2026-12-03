@@ -17,7 +17,8 @@ use crate::config::{
     WORK_DONE_SYSTEM_INSTRUCTION,
 };
 use crate::harnesses::turn::{
-    GenerationSample, SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink,
+    validate_model_name, validate_session_id, GenerationSample, SessionUsageBaseline, TurnOutcome,
+    TurnParser, TurnRequest, TurnSink,
 };
 use crate::harnesses::{self, Harness, OutputStream};
 use crate::log::{log_error, log_info, log_warn};
@@ -1163,6 +1164,8 @@ impl AgentRunner {
                 ),
                 "Model reset to CLI default for this tab.".to_string(),
             )
+        } else if let Err(err) = validate_model_name(arg) {
+            (Some(tab.clone()), err)
         } else {
             (
                 self.store.update_tab(
@@ -1213,7 +1216,12 @@ impl AgentRunner {
         kind: &str,
         value: &str,
     ) {
-        if value.is_empty() {
+        if let Err(err) = validate_session_id(value) {
+            if !value.is_empty() {
+                log_warn(&format!(
+                    "Ignoring invalid sessionRef from {kind} on tab={tab_id}: {err}"
+                ));
+            }
             return;
         }
         let already_same = current
@@ -2211,6 +2219,23 @@ impl AgentRunner {
         permission_mode: String,
     ) {
         let tab_id = tab.id.clone();
+        if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
+            if let Err(err) = validate_model_name(model) {
+                self.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                return;
+            }
+        }
+        if let Some(sid) = tab
+            .session_ref
+            .as_ref()
+            .filter(|s| s.kind == harness.kind() && !s.value.is_empty())
+            .map(|s| s.value.as_str())
+        {
+            if let Err(err) = validate_session_id(sid) {
+                self.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                return;
+            }
+        }
         let Some(binary) = resolve_binary(harness.binary()) else {
             self.finish_turn_with_error(
                 &tab_id,
@@ -2523,5 +2548,164 @@ mod tests {
         // Subsequent chunks are ignored and close_fence is a no-op since fence is already closed.
         assert!(tracker.push_chunk("more output").is_none());
         assert!(tracker.close_fence().is_none());
+    }
+
+    #[test]
+    fn model_command_rejects_invalid_model_names_and_accepts_valid_ones() {
+        let env = ScratchRunner::new();
+        let tab = env
+            .store
+            .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+
+        for bad in [
+            "/model --dangerously-skip-permissions",
+            "/model -m",
+            "/model opus --extra",
+            "/model opus\0bad",
+        ] {
+            let current = env.store.get_tab(&tab_id).unwrap();
+            let resp = env.runner.start_turn(&current, bad, None, &[], &[]);
+            match resp {
+                SendMessageResponse::Immediate {
+                    assistant_message, ..
+                } => {
+                    assert!(
+                        assistant_message.text.contains("Invalid model name"),
+                        "expected validation error for {bad:?}, got: {}",
+                        assistant_message.text
+                    );
+                }
+                other => panic!("unexpected response for {bad:?}: {other:?}"),
+            }
+            assert_eq!(
+                env.store.get_tab(&tab_id).unwrap().model.as_deref(),
+                Some("sonnet"),
+                "invalid /model must not modify tab.model"
+            );
+        }
+
+        let current = env.store.get_tab(&tab_id).unwrap();
+        let _ = env
+            .runner
+            .start_turn(&current, "/model claude-opus-5-5[1m]", None, &[], &[]);
+        assert_eq!(
+            env.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("claude-opus-5-5[1m]")
+        );
+    }
+
+    #[test]
+    fn persist_session_ref_rejects_invalid_session_ids() {
+        let env = ScratchRunner::new();
+        let tab = env
+            .store
+            .create_tab("codex", None, None, None, None, None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+        let mut current = None;
+
+        for bad in ["", "--last", "-x", "bad id", "bad\nid", "bad\0id"] {
+            env.runner
+                .persist_session_ref(&tab_id, &mut current, "codex", bad);
+            assert!(
+                current.is_none(),
+                "invalid session ID {bad:?} must not be accepted"
+            );
+            assert!(env.store.get_tab(&tab_id).unwrap().session_ref.is_none());
+        }
+
+        env.runner
+            .persist_session_ref(&tab_id, &mut current, "codex", "thread-1234");
+        assert_eq!(
+            current.as_ref().map(|s| s.value.as_str()),
+            Some("thread-1234")
+        );
+        assert_eq!(
+            env.store
+                .get_tab(&tab_id)
+                .unwrap()
+                .session_ref
+                .as_ref()
+                .map(|s| s.value.as_str()),
+            Some("thread-1234")
+        );
+    }
+
+    #[test]
+    fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
+        let env = ScratchRunner::new();
+        let tab = env
+            .store
+            .create_tab("claude", None, None, None, None, None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+
+        // Simulate a tampered/legacy persisted tab with a dash-prefixed model name.
+        let bad_model_tab = env
+            .store
+            .update_tab(
+                &tab_id,
+                TabPatch {
+                    model: Some(Some("--dangerously-skip-permissions".to_string())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+        env.store.add_message(&tab_id, msg.clone());
+        let msg_arc = Arc::new(Mutex::new(msg));
+        env.runner.run_harness_turn(
+            harnesses::get("claude").unwrap(),
+            bad_model_tab,
+            msg_arc.clone(),
+            "hi".to_string(),
+            env.root.to_string_lossy().into_owned(),
+            "plan".to_string(),
+        );
+        assert_eq!(msg_arc.lock_recovered().status, "error");
+        assert!(msg_arc
+            .lock_recovered()
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Invalid model name"));
+        assert!(!env.runner.is_running(&tab_id));
+
+        // Simulate a tampered/legacy persisted tab with a dash-prefixed session ID.
+        let bad_session_tab = env
+            .store
+            .update_tab(
+                &tab_id,
+                TabPatch {
+                    model: Some(None),
+                    session_ref: Some(Some(AgentSessionRef {
+                        kind: "claude".to_string(),
+                        value: "--resume-inject".to_string(),
+                    })),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let msg2 = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 2);
+        env.store.add_message(&tab_id, msg2.clone());
+        let msg2_arc = Arc::new(Mutex::new(msg2));
+        env.runner.run_harness_turn(
+            harnesses::get("claude").unwrap(),
+            bad_session_tab,
+            msg2_arc.clone(),
+            "hi".to_string(),
+            env.root.to_string_lossy().into_owned(),
+            "plan".to_string(),
+        );
+        assert_eq!(msg2_arc.lock_recovered().status, "error");
+        assert!(msg2_arc
+            .lock_recovered()
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Invalid session ID"));
+        assert!(!env.runner.is_running(&tab_id));
     }
 }

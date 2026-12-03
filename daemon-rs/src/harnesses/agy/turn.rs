@@ -4,9 +4,9 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::harnesses::turn::{
-    denied_from, json_flag_present, tool_output_text, truncate_chars, value_as_u64,
-    GenerationSample, PreparedTurn, TurnOutcome, TurnParser, TurnRequest, TurnSink,
-    MAX_TOOL_OUTPUT,
+    denied_from, json_flag_present, tool_output_text, truncate_chars, validate_model_name,
+    validate_session_id, value_as_u64, GenerationSample, PreparedTurn, TurnOutcome, TurnParser,
+    TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
 use crate::util::{
@@ -45,14 +45,18 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     let session = tab.session_ref.clone();
     let resume_val = session
         .as_ref()
-        .filter(|s| s.kind == "agy" && !s.value.is_empty())
+        .filter(|s| s.kind == "agy" && validate_session_id(&s.value).is_ok())
         .map(|s| s.value.clone());
     let is_resume = resume_val.is_some();
     if let Some(ref conv) = resume_val {
         args.push("--conversation".to_string());
         args.push(conv.clone());
     }
-    if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(model) = tab
+        .model
+        .as_deref()
+        .filter(|s| validate_model_name(s).is_ok())
+    {
         args.push("--model".to_string());
         args.push(model.to_string());
     }
@@ -804,6 +808,36 @@ mod tests {
             .last()
             .unwrap()
             .starts_with("--print=<system_instructions>"));
+    }
+
+    #[test]
+    fn dash_prefixed_prompts_are_bound_via_print_equals() {
+        for prompt in ["- fix bug", "--dangerously-skip-permissions"] {
+            let tab = test_tab(None, Some(("agy", "conv-1")));
+            let mut req = test_request(tab, "plan", false);
+            req.prompt = prompt.to_string();
+            let turn = prepare_turn(req);
+            assert_eq!(turn.args.last().unwrap(), &format!("--print={prompt}"));
+            assert!(!turn
+                .args
+                .iter()
+                .any(|a| a == "--dangerously-skip-permissions"));
+        }
+    }
+
+    #[test]
+    fn invalid_model_and_session_id_are_never_forwarded_to_cli() {
+        let tab = test_tab(
+            Some("--dangerously-skip-permissions"),
+            Some(("agy", "--continue")),
+        );
+        let turn = prepare_turn(test_request(tab, "plan", false));
+        assert!(!turn.args.iter().any(|a| a == "--model"));
+        assert!(!turn.args.iter().any(|a| a == "--conversation"));
+        assert!(!turn
+            .args
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions" || a == "--continue"));
     }
 
     #[test]

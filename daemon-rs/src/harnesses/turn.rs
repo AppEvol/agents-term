@@ -19,6 +19,79 @@ use crate::util::{
 /// Tool output longer than this many characters is truncated in the chat.
 pub(crate) const MAX_TOOL_OUTPUT: usize = 12_000;
 
+/// Maximum byte length allowed for CLI model names and harness session IDs.
+pub(crate) const MAX_CLI_IDENTIFIER_LEN: usize = 256;
+
+fn is_valid_cli_identifier(value: &str, allow_brackets: bool) -> bool {
+    if value.is_empty()
+        || value.len() > MAX_CLI_IDENTIFIER_LEN
+        || value.starts_with('-')
+        || value == "."
+        || value == ".."
+    {
+        return false;
+    }
+    value.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(b, b'.' | b'_' | b':' | b'/' | b'@' | b'+' | b'-')
+            || (allow_brackets && matches!(b, b'[' | b']'))
+    })
+}
+
+/// Validates a model identifier before storing it on a tab or passing it to a harness CLI.
+///
+/// Rejects empty values, leading `-` (CLI flag injection), whitespace, control characters,
+/// non-ASCII/shell metacharacters, and excessively long strings while accepting real model IDs
+/// across Claude (including `[1m]` suffixes), Codex, Antigravity, Bedrock, and Vertex.
+pub(crate) fn validate_model_name(value: &str) -> Result<(), String> {
+    if is_valid_cli_identifier(value, true) {
+        Ok(())
+    } else if value.starts_with('-') {
+        Err("Invalid model name: cannot start with '-'".to_string())
+    } else if value.len() > MAX_CLI_IDENTIFIER_LEN {
+        Err(format!(
+            "Invalid model name: exceeds maximum length of {MAX_CLI_IDENTIFIER_LEN} characters"
+        ))
+    } else {
+        Err(
+            "Invalid model name: must be non-empty ASCII alphanumeric with . _ : / @ + - [ ] only"
+                .to_string(),
+        )
+    }
+}
+
+/// Parses an optional model name from user/API input: blank space-only strings clear the model
+/// (`Ok(None)`), while control characters or invalid model names are rejected (`Err`).
+pub(crate) fn parse_optional_model_name(raw: &str) -> Result<Option<String>, String> {
+    if raw.bytes().any(|b| b.is_ascii_control()) {
+        return Err("Invalid model name: control characters are not allowed".to_string());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    validate_model_name(trimmed)?;
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Validates a harness session / thread / conversation ID before persisting or passing to a CLI.
+pub(crate) fn validate_session_id(value: &str) -> Result<(), String> {
+    if is_valid_cli_identifier(value, false) {
+        Ok(())
+    } else if value.starts_with('-') {
+        Err("Invalid session ID: cannot start with '-'".to_string())
+    } else if value.len() > MAX_CLI_IDENTIFIER_LEN {
+        Err(format!(
+            "Invalid session ID: exceeds maximum length of {MAX_CLI_IDENTIFIER_LEN} characters"
+        ))
+    } else {
+        Err(
+            "Invalid session ID: must be non-empty ASCII alphanumeric with . _ : / @ + - only"
+                .to_string(),
+        )
+    }
+}
+
 /// Pure model-generation measurement for throughput tracking: output tokens generated and
 /// active LLM generation duration in milliseconds (excluding tool execution and waits).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,7 +311,7 @@ impl TurnSink {
                 runner.persist_session_ref(tab_id, current, kind, value);
             }
             TurnSinkBackend::InMemory { .. } => {
-                if value.is_empty() {
+                if validate_session_id(value).is_err() {
                     return;
                 }
                 let already_same = current
@@ -559,5 +632,102 @@ mod tests {
         assert_eq!(cumulative_delta(Some(100), Some(100)), Some(0));
         assert_eq!(cumulative_delta(Some(40), Some(100)), Some(40));
         assert_eq!(cumulative_delta(None, Some(100)), None);
+    }
+
+    #[test]
+    fn validate_model_name_accepts_real_models_and_rejects_injection() {
+        for valid in [
+            "opus",
+            "sonnet",
+            "claude-opus-5-5",
+            "claude-haiku-4-5-20251001",
+            "claude-sonnet-4-6[1m]",
+            "gpt-5.6-terra",
+            "gpt-5.3-codex",
+            "codex-auto-review",
+            "gemini-4-neon-xhigh",
+            "gemini-3.5-flash-lite",
+            "us.anthropic.claude-sonnet-4-6-v1:0",
+            "claude-3-7-sonnet@20250219",
+            "openrouter/anthropic/claude-3.5-sonnet",
+            "model_v2+exp",
+        ] {
+            assert!(
+                validate_model_name(valid).is_ok(),
+                "expected valid model name: {valid:?}"
+            );
+        }
+
+        let too_long = "a".repeat(MAX_CLI_IDENTIFIER_LEN + 1);
+        for invalid in [
+            "",
+            "-",
+            "-m",
+            "--dangerously-skip-permissions",
+            "opus --dangerously-skip-permissions",
+            "opus\n--bad",
+            "opus\r",
+            "opus\0",
+            "opus\t1",
+            "opus;id",
+            ".",
+            "..",
+            too_long.as_str(),
+        ] {
+            assert!(
+                validate_model_name(invalid).is_err(),
+                "expected invalid model name: {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_optional_model_name_handles_blank_and_control_chars() {
+        assert_eq!(parse_optional_model_name(""), Ok(None));
+        assert_eq!(parse_optional_model_name("   "), Ok(None));
+        assert_eq!(
+            parse_optional_model_name("  claude-opus-5-5  "),
+            Ok(Some("claude-opus-5-5".to_string()))
+        );
+        assert!(parse_optional_model_name("\n").is_err());
+        assert!(parse_optional_model_name("opus\n").is_err());
+        assert!(parse_optional_model_name("opus\0").is_err());
+        assert!(parse_optional_model_name(" --bad ").is_err());
+    }
+
+    #[test]
+    fn validate_session_id_accepts_uuids_and_rejects_injection() {
+        for valid in [
+            "57cbe781-50fa-43e6-980c-38d4abce8f56",
+            "01a23c36-401d-7ec2-a8e3-adf1f7247c56",
+            "sess-1",
+            "thread_42",
+            "conv.1:a/b@c+d",
+        ] {
+            assert!(
+                validate_session_id(valid).is_ok(),
+                "expected valid session ID: {valid:?}"
+            );
+        }
+
+        let too_long = "s".repeat(MAX_CLI_IDENTIFIER_LEN + 1);
+        for invalid in [
+            "",
+            "-",
+            "--last",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "sess 1",
+            "sess\n1",
+            "sess\0",
+            "sess[1]",
+            ".",
+            "..",
+            too_long.as_str(),
+        ] {
+            assert!(
+                validate_session_id(invalid).is_err(),
+                "expected invalid session ID: {invalid:?}"
+            );
+        }
     }
 }
