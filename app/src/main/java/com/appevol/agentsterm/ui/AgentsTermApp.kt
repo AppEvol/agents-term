@@ -182,7 +182,10 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         is AppRoute.Settings -> {
             val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
             val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
+            val debugEventRevision by viewModel.debugEventRevision.collectAsStateWithLifecycle()
             val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
+            val cachedSettingsScreenshot by
+                viewModel.cachedSettingsScreenshot.collectAsStateWithLifecycle()
             SettingsScreen(
                 workspaceState = state,
                 sshProfile = sshProfile,
@@ -191,7 +194,9 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                         settings = debugSettings,
                         uploadState = debugUploadState,
                         eventCount = debugEventCount,
+                        eventRevision = debugEventRevision,
                         hasLastCrash = hasLastCrash,
+                        cachedWorkspaceScreenshotBase64 = cachedSettingsScreenshot,
                         recentEventsProvider = { viewModel.recentDebugEvents() },
                     ),
                 debugActions =
@@ -256,6 +261,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 
     var activeModal by remember { mutableStateOf<WorkspaceModal?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    val openingAppSettings = remember { mutableStateOf(false) }
     var taskSummaryTabId by remember { mutableStateOf<String?>(null) }
     var taskSummaryAllowEmpty by remember { mutableStateOf(false) }
     val activeTabDefaultSystemPrompt =
@@ -463,7 +469,27 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onOpenRecentlyClosed = ::openRecentlyClosedSheet,
                 onOpenSettings = { viewModel.openConnectionSettings() },
                 onUpdateDaemon = { viewModel.openDaemonUpdate() },
-                onOpenAppSettings = { viewModel.openAppSettings() },
+                onOpenAppSettings = {
+                    val cfg = viewModel.debugSettings.value
+                    if (cfg.enabled && cfg.includeScreenshot) {
+                        if (!openingAppSettings.value) {
+                            openingAppSettings.value = true
+                            scope.launch {
+                                try {
+                                    val shot =
+                                        captureWindowScreenshotBase64(context.findActivityOrNull())
+                                    viewModel.openAppSettings(
+                                        cachedWorkspaceScreenshotBase64 = shot,
+                                    )
+                                } finally {
+                                    openingAppSettings.value = false
+                                }
+                            }
+                        }
+                    } else {
+                        viewModel.openAppSettings()
+                    }
+                },
                 onReconnect = { viewModel.reconnectNow() },
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
             )

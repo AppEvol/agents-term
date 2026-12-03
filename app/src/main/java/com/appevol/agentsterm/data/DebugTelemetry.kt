@@ -132,13 +132,14 @@ class DebugRecorder(
     private val traffic = ArrayDeque<Sequenced>()
     private val essential = ArrayDeque<Sequenced>()
     private var nextSeq = 0L
+    private var _revision = 0L
 
-    @Volatile private var onCountChanged: ((Int) -> Unit)? = null
+    @Volatile private var onChanged: ((count: Int, revision: Long) -> Unit)? = null
 
     @Volatile private var pendingFlush: (() -> Unit)? = null
 
-    fun setCountListener(listener: ((Int) -> Unit)?) {
-        onCountChanged = listener
+    fun setChangeListener(listener: ((count: Int, revision: Long) -> Unit)?) {
+        onChanged = listener
     }
 
     /**
@@ -153,6 +154,12 @@ class DebugRecorder(
 
     val count: Int
         get() = synchronized(lock) { traffic.size + essential.size }
+
+    /**
+     * Monotonically incremented on every [record] and [clear], even when the ring buffer is full.
+     */
+    val revision: Long
+        get() = synchronized(lock) { _revision }
 
     fun record(
         category: String,
@@ -185,7 +192,7 @@ class DebugRecorder(
                 payload = cleanPayload,
             )
         val isTraffic = category in TRAFFIC_CATEGORIES
-        val newSize =
+        val (newSize, newRevision) =
             synchronized(lock) {
                 val own = if (isTraffic) traffic else essential
                 val other = if (isTraffic) essential else traffic
@@ -197,9 +204,10 @@ class DebugRecorder(
                     else other.removeFirst()
                 }
                 if (maxEvents > 0) own.addLast(Sequenced(nextSeq++, entry))
-                traffic.size + essential.size
+                _revision++
+                (traffic.size + essential.size) to _revision
             }
-        onCountChanged?.invoke(newSize)
+        onChanged?.invoke(newSize, newRevision)
     }
 
     fun snapshot(): List<DebugEvent> =
@@ -227,11 +235,13 @@ class DebugRecorder(
     }
 
     fun clear() {
-        synchronized(lock) {
-            traffic.clear()
-            essential.clear()
-        }
-        onCountChanged?.invoke(0)
+        val newRevision =
+            synchronized(lock) {
+                traffic.clear()
+                essential.clear()
+                ++_revision
+            }
+        onChanged?.invoke(0, newRevision)
     }
 
     private class Sequenced(val seq: Long, val event: DebugEvent)

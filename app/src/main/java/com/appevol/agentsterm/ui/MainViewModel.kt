@@ -157,6 +157,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _debugEventCount = MutableStateFlow(0)
     val debugEventCount: StateFlow<Int> = _debugEventCount.asStateFlow()
 
+    private val _debugEventRevision = MutableStateFlow(0L)
+    val debugEventRevision: StateFlow<Long> = _debugEventRevision.asStateFlow()
+
+    private val _cachedSettingsScreenshot = MutableStateFlow<String?>(null)
+    val cachedSettingsScreenshot: StateFlow<String?> = _cachedSettingsScreenshot.asStateFlow()
+
     private val _hasLastCrash = MutableStateFlow(false)
     val hasLastCrash: StateFlow<Boolean> = _hasLastCrash.asStateFlow()
 
@@ -269,7 +275,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         latestDebugRecorder = debugRecorder
         CrashLogStore.install(application)
         _hasLastCrash.value = CrashLogStore.hasLastCrash(application)
-        debugRecorder.setCountListener { count -> _debugEventCount.value = count }
+        debugRecorder.setChangeListener { count, revision ->
+            _debugEventCount.value = count
+            _debugEventRevision.update { current -> maxOf(current, revision) }
+        }
         debugRecorder.record(
             category = "lifecycle",
             event = "app_init",
@@ -298,6 +307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        _cachedSettingsScreenshot.value = null
         ScreenRecordingService.discardFinished(getApplication())
         ptySessions.closeAll()
         repo.disconnect()
@@ -314,6 +324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "Parsed SSH setup URI for ${sshAutofill.username ?: "(no-user)"}@${sshAutofill.host}",
             )
             _pendingSshAutofill.value = sshAutofill
+            _cachedSettingsScreenshot.value = null
             _route.update { it.openConnect(preferSsh = true) }
             return
         }
@@ -326,6 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Links can come from any web page, QR code or app, so only pre-fill the Connect screen:
         // nothing is saved and no connection is made until the user taps Connect.
         _pendingPairingConfig.value = parsed
+        _cachedSettingsScreenshot.value = null
         _route.update { it.openConnect(preferSsh = false) }
     }
 
@@ -338,6 +350,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConnectionSettings(preferSsh: Boolean = false) {
+        _cachedSettingsScreenshot.value = null
         sshBootstrapController.refreshProfile()
         _route.update { it.openConnect(preferSsh = preferSsh) }
     }
@@ -351,13 +364,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openAppSettings() {
+    fun openAppSettings(cachedWorkspaceScreenshotBase64: String? = null) {
         _hasLastCrash.value = CrashLogStore.hasLastCrash(getApplication())
         _debugEventCount.value = debugRecorder.count
+        _debugEventRevision.value = debugRecorder.revision
+        if (_route.value !is AppRoute.Settings) {
+            _cachedSettingsScreenshot.value = cachedWorkspaceScreenshotBase64
+        }
         _route.update { it.openSettings() }
     }
 
     fun closeAppSettings() {
+        _cachedSettingsScreenshot.value = null
         _route.update { it.closeSettings() }
     }
 
