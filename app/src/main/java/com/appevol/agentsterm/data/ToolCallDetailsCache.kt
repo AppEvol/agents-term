@@ -97,6 +97,7 @@ internal class ToolCallDetailsCache(
                                 "Failed to load tool $toolCallId for tab $tabId: $msg",
                             )
                             entries[key] = ToolCallDetailState.Error(msg)
+                            evictOverflowLocked()
                         }
                     publishLocked()
                 }
@@ -119,6 +120,28 @@ internal class ToolCallDetailsCache(
             val entryIter = entries.entries.iterator()
             while (entryIter.hasNext()) {
                 if (entryIter.next().key.tabId == tabId) {
+                    entryIter.remove()
+                    changed = true
+                }
+            }
+            if (changed) publishLocked()
+        }
+    }
+
+    fun retainTabs(activeTabIds: Set<String>) {
+        synchronized(lock) {
+            var changed = false
+            val jobIter = inFlightJobs.entries.iterator()
+            while (jobIter.hasNext()) {
+                val (key, job) = jobIter.next()
+                if (key.tabId !in activeTabIds) {
+                    jobIter.remove()
+                    job.cancel()
+                }
+            }
+            val entryIter = entries.entries.iterator()
+            while (entryIter.hasNext()) {
+                if (entryIter.next().key.tabId !in activeTabIds) {
                     entryIter.remove()
                     changed = true
                 }

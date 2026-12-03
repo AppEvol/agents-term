@@ -923,7 +923,7 @@ class AgentsTermRepository(
                         selectedAfter = applied.selectedAfter,
                         activeUnsyncedNeedsRecovery = activeUnsyncedNeedsRecovery,
                         onSnapshot = ::sendAppHello,
-                        onTabDeleted = toolCallDetailsCache::clearTab,
+                        toolCallDetailsCache = toolCallDetailsCache,
                     )
                     // The daemon flags a tab unread whenever its turn ends, including the tab on
                     // screen. Clear it here, or it shows up as unread once the user switches away.

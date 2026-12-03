@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 ///
 /// Empty unless `AGENTSTERM_TEST_TRACE_DIR` names a folder, as it does in CI. Each test
 /// gets its own subfolder, named after the test, so a trace is easy to match to its test.
+// Not every integration test binary records traces (for example, resource_leak_soak skips
+// `--trace-dir` so in-memory Perfetto buffers do not skew VmRSS measurements).
+#[allow(dead_code)]
 pub fn trace_args() -> Vec<OsString> {
     let Some(base) = std::env::var_os("AGENTSTERM_TEST_TRACE_DIR").filter(|v| !v.is_empty()) else {
         return Vec::new();
