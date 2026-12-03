@@ -1296,4 +1296,6 @@ pub(crate) fn apply_message_delta(
 }
 
 #[cfg(test)]
+mod pbt_tests;
+#[cfg(test)]
 mod persistence_tests;

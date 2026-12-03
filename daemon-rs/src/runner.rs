@@ -1430,6 +1430,7 @@ impl AgentRunner {
         if let Some(ut) = updated_tab {
             (self.broadcast)(WsServerEvent::TabUpdated { tab: ut });
         }
+        self.notify_if_idle();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1448,7 +1449,17 @@ impl AgentRunner {
         throughput: Option<GenerationSample>,
         session_usage: Option<SessionUsageBaseline>,
     ) {
-        let active_arc = self.active.lock_recovered().remove(tab_id);
+        let msg_id = msg_arc.lock_recovered().id.clone();
+        let (active_arc, newer_turn_running) = {
+            let mut active = self.active.lock_recovered();
+            match active.get(tab_id) {
+                Some(entry) if entry.lock_recovered().assistant_msg_id == msg_id => {
+                    (active.remove(tab_id), false)
+                }
+                Some(_) => (None, true),
+                None => (None, false),
+            }
+        };
         let mut drain_queue_on_exit = false;
         let mut shutdown_reason: Option<String> = None;
         let mut sign_in_required = false;
@@ -1466,7 +1477,6 @@ impl AgentRunner {
             }
         }
 
-        let msg_id = msg_arc.lock_recovered().id.clone();
         let summary_leftover = self
             .summary_filters
             .lock_recovered()
@@ -1488,6 +1498,7 @@ impl AgentRunner {
         };
 
         let Some(tab) = self.store.get_tab(tab_id) else {
+            self.notify_if_idle();
             return;
         };
         if !leftover.is_empty() {
@@ -1655,30 +1666,34 @@ impl AgentRunner {
             }
         }
         self.store.replace_message(tab_id, final_msg.clone());
-        let mut patch = TabPatch {
-            status: Some(tab_status.to_string()),
-            status_detail: Some(status_detail),
-            unread: Some(true),
-            session_ref: session_ref.map(Some),
-            cwd: new_cwd,
-            last_message_preview: (!msg_text.trim().is_empty())
-                .then(|| Some(truncate(&msg_text, 120))),
-            ..Default::default()
-        };
-        if let Some(mut su) = session_usage {
-            if interrupted || failed || final_status != "complete" {
-                su.valid = false;
-            }
-            patch.session_usage = Some(Some(su));
-        } else if (interrupted || failed) && !is_shell {
-            if let Some(mut existing_su) = tab.session_usage.clone() {
-                if existing_su.valid {
-                    existing_su.valid = false;
-                    patch.session_usage = Some(Some(existing_su));
+        let updated_tab = if newer_turn_running {
+            None
+        } else {
+            let mut patch = TabPatch {
+                status: Some(tab_status.to_string()),
+                status_detail: Some(status_detail),
+                unread: Some(true),
+                session_ref: session_ref.map(Some),
+                cwd: new_cwd,
+                last_message_preview: (!msg_text.trim().is_empty())
+                    .then(|| Some(truncate(&msg_text, 120))),
+                ..Default::default()
+            };
+            if let Some(mut su) = session_usage {
+                if interrupted || failed || final_status != "complete" {
+                    su.valid = false;
+                }
+                patch.session_usage = Some(Some(su));
+            } else if (interrupted || failed) && !is_shell {
+                if let Some(mut existing_su) = tab.session_usage.clone() {
+                    if existing_su.valid {
+                        existing_su.valid = false;
+                        patch.session_usage = Some(Some(existing_su));
+                    }
                 }
             }
-        }
-        let updated_tab = self.store.update_tab(tab_id, patch);
+            self.store.update_tab(tab_id, patch)
+        };
         if let Err(err) = self.store.save_now_async().await {
             log_error(&format!("Immediate store flush failed: {err}"));
         }
@@ -1691,13 +1706,15 @@ impl AgentRunner {
             (self.broadcast)(WsServerEvent::TabUpdated { tab: ut.clone() });
         }
 
-        let has_queue = updated_tab
-            .as_ref()
-            .is_some_and(|t| !t.queued_messages.is_empty());
-        let should_drain = (!interrupted && matches!(tab_status, "idle" | "done"))
-            || (interrupted && drain_queue_on_exit);
-        if should_drain && has_queue {
-            self.drain_and_start_queued(tab_id);
+        if !newer_turn_running {
+            let has_queue = updated_tab
+                .as_ref()
+                .is_some_and(|t| !t.queued_messages.is_empty());
+            let should_drain = (!interrupted && matches!(tab_status, "idle" | "done"))
+                || (interrupted && drain_queue_on_exit);
+            if should_drain && has_queue {
+                self.drain_and_start_queued(tab_id);
+            }
         }
         self.notify_if_idle();
     }
@@ -2288,6 +2305,10 @@ impl AgentRunner {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "runner_pbt_tests.rs"]
+mod runner_pbt_tests;
 
 #[cfg(test)]
 mod tests {

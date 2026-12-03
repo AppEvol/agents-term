@@ -28,11 +28,11 @@ internal fun isTabUpToDateOnSnapshot(
     if (localMessages.isEmpty()) {
         return !tab.hasServerHistory
     }
-    val lastLocal = localMessages.last()
-    if (lastLocal.status == "streaming") {
-        // Mutable tail may have progressed or been interrupted while disconnected.
+    if (localMessages.any { it.status == "streaming" }) {
+        // Any in-flight streaming message may have progressed or been finalized while disconnected.
         return false
     }
+    val lastLocal = localMessages.last()
     val serverLastId = tab.lastMessageId ?: return false
     if (serverLastId != lastLocal.id) return false
     if (tab.messageCount > 0 && knownTotalCount != null && knownTotalCount != tab.messageCount) {
@@ -43,13 +43,13 @@ internal fun isTabUpToDateOnSnapshot(
 
 internal fun computeIncrementalAfterId(messages: List<ChatMessage>): String? {
     if (messages.isEmpty()) return null
-    val last = messages.last()
-    return if (last.status == "streaming") {
-        // Messages before the streaming tail are immutable; re-fetch only from the tail onward.
-        if (messages.size >= 2) messages[messages.size - 2].id else null
+    val firstStreamingIdx = messages.indexOfFirst { it.status == "streaming" }
+    return if (firstStreamingIdx >= 0) {
+        // Messages before the earliest streaming message are immutable; re-fetch from there onward.
+        if (firstStreamingIdx >= 1) messages[firstStreamingIdx - 1].id else null
     } else {
         // Tail is finalized and immutable; fetch only messages appended strictly after it.
-        last.id
+        messages.last().id
     }
 }
 
@@ -86,13 +86,46 @@ private fun refreshMessageArtifacts(
     return if (changed) updated else messages
 }
 
+private fun mergeStreamingToolCall(existing: ToolCallItem, incoming: ToolCallItem): ToolCallItem {
+    val existingTerminal = existing.status != "running"
+    val incomingTerminal = incoming.status != "running"
+    return when {
+        incomingTerminal && !existingTerminal -> incoming
+        existingTerminal && !incomingTerminal -> existing
+        else ->
+            incoming.copy(
+                output =
+                    if ((incoming.output?.length ?: 0) >= (existing.output?.length ?: 0)) {
+                        incoming.output
+                    } else {
+                        existing.output
+                    },
+                inputJson = incoming.inputJson ?: existing.inputJson,
+                hasDetails = incoming.hasDetails || existing.hasDetails,
+            )
+    }
+}
+
+private fun mergeStreamingToolCalls(
+    existing: List<ToolCallItem>,
+    incoming: List<ToolCallItem>,
+): List<ToolCallItem> {
+    if (existing.isEmpty()) return incoming
+    if (incoming.isEmpty()) return existing
+    val byId = LinkedHashMap<String, ToolCallItem>(existing.size + incoming.size)
+    for (tc in existing) byId[tc.id] = tc
+    for (tc in incoming) {
+        val prev = byId[tc.id]
+        byId[tc.id] = if (prev == null) tc else mergeStreamingToolCall(prev, tc)
+    }
+    return byId.values.toList()
+}
+
 private fun reconcileStreamingMessage(existing: ChatMessage, incoming: ChatMessage): ChatMessage {
     val existingHasNewerText = existing.text.length > incoming.text.length
     val existingHasNewerThinking =
         (existing.thinking?.length ?: 0) > (incoming.thinking?.length ?: 0)
-    if (!existingHasNewerText && !existingHasNewerThinking) {
-        return reconcileUpdatedMessageSegments(existing, incoming)
-    }
+    val mergedTools = mergeStreamingToolCalls(existing.toolCalls, incoming.toolCalls)
     val base =
         if (existingHasNewerText) {
             existing
@@ -101,9 +134,7 @@ private fun reconcileStreamingMessage(existing: ChatMessage, incoming: ChatMessa
         }
     return base.copy(
         thinking = if (existingHasNewerThinking) existing.thinking else incoming.thinking,
-        toolCalls =
-            if (incoming.toolCalls.size > existing.toolCalls.size) incoming.toolCalls
-            else existing.toolCalls,
+        toolCalls = mergedTools,
         artifacts = if (incoming.artifacts.isNotEmpty()) incoming.artifacts else existing.artifacts,
     )
 }
@@ -165,7 +196,7 @@ private fun mergePageMessages(
         merged.add(reconcileFetchedMessage(existingById[msg.id], msg))
     }
     // Preserve any newer WS messages that arrived after this page snapshot was taken on the VM.
-    val newestIncomingTs = incoming.lastOrNull()?.createdAt ?: return merged
+    val newestIncomingTs = incoming.lastOrNull()?.createdAt ?: 0L
     for (msg in existing) {
         if (msg.id !in incomingIds && msg.createdAt >= newestIncomingTs) {
             merged.add(msg)
@@ -484,7 +515,12 @@ internal class TabMessageSyncTracker(
         refresh(tabId, force = true, retryAttempt = 0)
     }
 
-    fun refresh(tabId: String, force: Boolean = false, retryAttempt: Int = 0) {
+    fun refresh(
+        tabId: String,
+        force: Boolean = false,
+        retryAttempt: Int = 0,
+        forceFullPage: Boolean = false,
+    ) {
         val cfg: ConnectionConfig
         val generation: Long
         val afterId: String?
@@ -501,8 +537,15 @@ internal class TabMessageSyncTracker(
             retryJobs.remove(tabId)?.cancel()
             generation = currentGeneration()
             val localMessages = currentState.messagesByTab[tabId].orEmpty()
+            val tabMeta = currentState.tabs.firstOrNull { it.id == tabId }
+            val hasDetectedGap =
+                currentState.hasMoreBeforeByTab[tabId] != true &&
+                    tabMeta != null &&
+                    tabMeta.messageCount > localMessages.size &&
+                    localMessages.lastOrNull()?.id == tabMeta.lastMessageId
             afterId =
                 when {
+                    forceFullPage || hasDetectedGap -> null
                     tabId !in syncedTabIds -> null
                     tabId in staleTabIds -> staleAnchorIdByTab[tabId]
                     else -> computeIncrementalAfterId(localMessages)
@@ -527,6 +570,12 @@ internal class TabMessageSyncTracker(
         jobRef?.start()
     }
 
+    private enum class RefreshFollowUp {
+        NONE,
+        INCREMENTAL,
+        FULL_PAGE,
+    }
+
     private suspend fun executeRefresh(
         cfg: ConnectionConfig,
         tabId: String,
@@ -536,22 +585,37 @@ internal class TabMessageSyncTracker(
         jobProvider: () -> Job?,
     ) {
         var failed = false
-        var followUpRefresh = false
+        var followUp = RefreshFollowUp.NONE
         try {
             runCatching { api.getTabMessages(cfg, tabId, after = afterId, limit = pageSize) }
                 .onFailure { err -> if (err is CancellationException) throw err }
                 .onSuccess { res ->
-                    followUpRefresh = applyRefreshSuccess(tabId, generation, afterId, res)
+                    followUp = applyRefreshSuccess(tabId, generation, afterId, res, jobProvider())
                 }
                 .onFailure { err ->
                     failed = true
-                    applyRefreshFailure(tabId, generation, afterId, retryAttempt, err)
+                    applyRefreshFailure(
+                        tabId,
+                        generation,
+                        afterId,
+                        retryAttempt,
+                        err,
+                        jobProvider(),
+                    )
                 }
         } finally {
             finishRefreshJob(tabId, generation, retryAttempt, failed, jobProvider())
         }
-        if (followUpRefresh && synchronized(lock) { generation == currentGeneration() }) {
-            refresh(tabId, force = false)
+        if (
+            followUp != RefreshFollowUp.NONE &&
+                synchronized(lock) { generation == currentGeneration() }
+        ) {
+            when (followUp) {
+                RefreshFollowUp.FULL_PAGE ->
+                    refresh(tabId, force = true, retryAttempt = 0, forceFullPage = true)
+                RefreshFollowUp.INCREMENTAL -> refresh(tabId, force = false)
+                RefreshFollowUp.NONE -> Unit
+            }
         }
     }
 
@@ -560,7 +624,8 @@ internal class TabMessageSyncTracker(
         generation: Long,
         afterId: String?,
         res: TabMessagesResponse,
-    ): Boolean {
+        jobRef: Job?,
+    ): RefreshFollowUp {
         debugRecorder?.record(
             "state",
             "refresh_tab_messages_ok",
@@ -569,9 +634,10 @@ internal class TabMessageSyncTracker(
                 "total=${res.totalCount}, hasMore=${res.hasMore})",
         )
         synchronized(lock) {
-            if (generation != currentGeneration()) return false
+            if (generation != currentGeneration()) return RefreshFollowUp.NONE
+            if (refreshJobs[tabId] !== jobRef) return RefreshFollowUp.NONE
             val curBefore = readState()
-            if (curBefore.tabs.none { it.id == tabId }) return false
+            if (curBefore.tabs.none { it.id == tabId }) return RefreshFollowUp.NONE
             val unmatchedDeltaMsgIds = unmatchedDeltaMsgIdsByTab.remove(tabId).orEmpty()
             syncedTabIds.add(tabId)
             staleTabIds.remove(tabId)
@@ -587,16 +653,27 @@ internal class TabMessageSyncTracker(
                     .copy(syncedTabIds = syncedTabIds.toSet())
             }
             pendingDeltas.clear(tabId = tabId)
-            knownTotalCountByTab[tabId] =
-                maxOf(
-                    res.totalCount,
-                    res.tab.messageCount,
-                    updatedState.messagesByTab[tabId]?.size ?: 0,
-                )
-            return unmatchedDeltaMsgIds.isNotEmpty() &&
-                updatedState.messagesByTab[tabId].orEmpty().any {
-                    it.id in unmatchedDeltaMsgIds && it.status == "streaming"
-                }
+            val loadedCount = updatedState.messagesByTab[tabId]?.size ?: 0
+            knownTotalCountByTab[tabId] = maxOf(res.totalCount, res.tab.messageCount, loadedCount)
+            val missedEarlierMessage =
+                afterId != null &&
+                    res.incremental &&
+                    updatedState.hasMoreBeforeByTab[tabId] != true &&
+                    loadedCount < res.totalCount
+            if (missedEarlierMessage) {
+                staleTabIds.add(tabId)
+                return RefreshFollowUp.FULL_PAGE
+            }
+            val needsUnmatchedDeltaCatchUp =
+                unmatchedDeltaMsgIds.isNotEmpty() &&
+                    updatedState.messagesByTab[tabId].orEmpty().any {
+                        it.id in unmatchedDeltaMsgIds && it.status == "streaming"
+                    }
+            return if (needsUnmatchedDeltaCatchUp) {
+                RefreshFollowUp.INCREMENTAL
+            } else {
+                RefreshFollowUp.NONE
+            }
         }
     }
 
@@ -606,6 +683,7 @@ internal class TabMessageSyncTracker(
         afterId: String?,
         retryAttempt: Int,
         err: Throwable,
+        jobRef: Job?,
     ) {
         val detail = err.message ?: err::class.java.simpleName
         debugRecorder?.record(
@@ -615,6 +693,7 @@ internal class TabMessageSyncTracker(
         )
         synchronized(lock) {
             if (generation != currentGeneration()) return
+            if (refreshJobs[tabId] !== jobRef) return
             if (readState().tabs.none { it.id == tabId }) return
             updateState { it.copy(historyErrorByTab = it.historyErrorByTab + (tabId to detail)) }
         }
@@ -689,8 +768,8 @@ internal class TabMessageSyncTracker(
         try {
             runCatching { api.getTabMessages(cfg, tabId, before = oldestId, limit = pageSize) }
                 .onFailure { err -> if (err is CancellationException) throw err }
-                .onSuccess { res -> applyOlderPageSuccess(tabId, generation, res) }
-                .onFailure { err -> applyOlderPageFailure(tabId, generation, err) }
+                .onSuccess { res -> applyOlderPageSuccess(tabId, generation, res, jobProvider()) }
+                .onFailure { err -> applyOlderPageFailure(tabId, generation, err, jobProvider()) }
         } finally {
             synchronized(lock) {
                 if (olderPageJobs[tabId] === jobProvider()) {
@@ -701,7 +780,12 @@ internal class TabMessageSyncTracker(
         }
     }
 
-    private fun applyOlderPageSuccess(tabId: String, generation: Long, res: TabMessagesResponse) {
+    private fun applyOlderPageSuccess(
+        tabId: String,
+        generation: Long,
+        res: TabMessagesResponse,
+        jobRef: Job?,
+    ) {
         debugRecorder?.record(
             "state",
             "load_older_messages_ok",
@@ -710,6 +794,7 @@ internal class TabMessageSyncTracker(
         )
         synchronized(lock) {
             if (generation != currentGeneration()) return
+            if (olderPageJobs[tabId] !== jobRef) return
             if (readState().tabs.none { it.id == tabId }) return
             val updated = updateState { cur -> applyOlderTabMessagesLoaded(cur, tabId, res) }
             knownTotalCountByTab[tabId] =
@@ -721,7 +806,12 @@ internal class TabMessageSyncTracker(
         }
     }
 
-    private fun applyOlderPageFailure(tabId: String, generation: Long, err: Throwable) {
+    private fun applyOlderPageFailure(
+        tabId: String,
+        generation: Long,
+        err: Throwable,
+        jobRef: Job?,
+    ) {
         val detail = err.message ?: err::class.java.simpleName
         debugRecorder?.record(
             "error",
@@ -730,6 +820,7 @@ internal class TabMessageSyncTracker(
         )
         synchronized(lock) {
             if (generation != currentGeneration()) return
+            if (olderPageJobs[tabId] !== jobRef) return
             if (readState().tabs.none { it.id == tabId }) return
             updateState {
                 it.copy(olderPageErrorByTab = it.olderPageErrorByTab + (tabId to detail))

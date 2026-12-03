@@ -114,7 +114,7 @@ object MarkdownParser {
     fun parse(markdown: String): List<MdBlock> {
         if (markdown.isEmpty()) return emptyList()
         return appTrace(AppTrace.MARKDOWN_PARSE_DOCUMENT) {
-            val normalized = normalizeBullets(markdown)
+            val normalized = normalizeDotBullets(markdown)
             val document = plainParser.parse(normalized)
             blocks(document, state = null)
         }
@@ -125,7 +125,7 @@ object MarkdownParser {
             return EMPTY_PARSED_DOCUMENT
         }
         return appTrace(AppTrace.MARKDOWN_PARSE_DOCUMENT) {
-            val normalized = normalizeBullets(markdown)
+            val normalized = normalizeDotBullets(markdown)
             val document = documentParser.parse(normalized)
             var child: Node? = document.firstChild ?: return@appTrace EMPTY_PARSED_DOCUMENT
 
@@ -222,51 +222,6 @@ object MarkdownParser {
         if (idx == 0) return 0
         val prevNewline = source.lastIndexOf('\n', idx - 1)
         return if (prevNewline == -1) 0 else prevNewline + 1
-    }
-
-    /**
-     * Rewrites leading `• ` to `- ` outside fenced code while preserving exact string length and
-     * line endings (`\r\n` vs `\n`) so parser [org.commonmark.node.SourceSpan] input indices match
-     * the original [markdown] string 1:1.
-     */
-    private fun normalizeBullets(markdown: String): String {
-        if ('•' !in markdown) return markdown
-        var out: StringBuilder? = null
-        var inFence = false
-        var pos = 0
-        val len = markdown.length
-        while (pos < len) {
-            val nlIdx = markdown.indexOf('\n', pos)
-            val lineEnd = if (nlIdx == -1) len else nlIdx
-            val contentEnd = trimTrailingCr(markdown, pos, lineEnd)
-            val contentStart = skipLeadingIndent(markdown, pos, contentEnd)
-            if (isFenceToggleLine(markdown, contentStart, contentEnd)) {
-                inFence = !inFence
-            } else if (!inFence && isDotBullet(markdown, contentStart, contentEnd)) {
-                val builder = out ?: StringBuilder(markdown).also { out = it }
-                builder.setCharAt(contentStart, '-')
-            }
-            pos = if (nlIdx == -1) len else nlIdx + 1
-        }
-        return out?.toString() ?: markdown
-    }
-
-    private fun trimTrailingCr(text: String, start: Int, end: Int): Int =
-        if (end > start && text[end - 1] == '\r') end - 1 else end
-
-    private fun skipLeadingIndent(text: String, start: Int, end: Int): Int {
-        var i = start
-        while (i < end && (text[i] == ' ' || text[i] == '\t')) i++
-        return i
-    }
-
-    private fun isDotBullet(text: String, start: Int, end: Int): Boolean =
-        start + 1 < end && text[start] == '•' && text[start + 1] == ' '
-
-    private fun isFenceToggleLine(text: String, start: Int, end: Int): Boolean {
-        if (end - start < MIN_FENCE_LEN) return false
-        val ch = text[start]
-        return (ch == '`' || ch == '~') && text[start + 1] == ch && text[start + 2] == ch
     }
 
     private fun extractLanguage(info: String?): String {

@@ -523,6 +523,10 @@ impl Drop for TestTurnEnv {
 }
 
 #[cfg(test)]
+#[path = "turn_pbt_tests.rs"]
+mod turn_pbt_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
