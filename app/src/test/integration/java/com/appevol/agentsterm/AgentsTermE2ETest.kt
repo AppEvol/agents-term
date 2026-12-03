@@ -341,7 +341,6 @@ class AgentsTermE2ETest {
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("create_tab_button")
         waitForText(expectedTitle)
@@ -614,7 +613,7 @@ class AgentsTermE2ETest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        composeRule.onNodeWithTag("create_tab_button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed().assertIsNotEnabled()
         pressBack()
         composeRule.onNodeWithTag("top_new_tab_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("open_drawer_button").performClick()
@@ -629,7 +628,7 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("drawer_new_tab_button").assertIsEnabled().performClick()
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .assertIsEnabled()
             .performClick()
         waitForTagGone("create_tab_button")

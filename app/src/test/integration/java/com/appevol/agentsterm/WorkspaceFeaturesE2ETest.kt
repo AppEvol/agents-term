@@ -764,7 +764,6 @@ class WorkspaceFeaturesE2ETest {
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("create_tab_button")
 
@@ -781,7 +780,6 @@ class WorkspaceFeaturesE2ETest {
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("create_tab_button")
         waitForTag("quick_tab_tab_1")

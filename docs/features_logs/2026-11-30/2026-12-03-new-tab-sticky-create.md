@@ -1,0 +1,3 @@
+- **Sticky Create Tab footer & IME Done submission** ([#36](https://github.com/AppEvol/agents-term/issues/36)):
+  - Pinned the `NewTabSheet` error banner and `Create Tab` button in a sticky bottom footer above `imePadding()` so the action stays visible when the form has many directory chips or the soft keyboard is open.
+  - Added `ImeAction.Done` submission on the `Tab Name` field sharing the same create handler and enablement guard as the `Create Tab` button.
