@@ -17,6 +17,7 @@ ALL_GREEN_ENV: Dict[str, str] = {
     "SCRIPT_TESTS": "success",
     "DAEMON_CHANGE_CHECK": "success",
     "RUST_DAEMON": "success",
+    "RUST_DAEMON_FUZZ": "success",
     "BUILD_AND_UNIT_TEST": "success",
     "INSTALLER_TESTS": "success",
     "DOCKER_VM_E2E": "success",
@@ -40,6 +41,7 @@ class CiGateTest(unittest.TestCase):
     def test_optional_daemon_jobs_skipped_passes(self) -> None:
         proc = self._run_gate(
             RUST_DAEMON="skipped",
+            RUST_DAEMON_FUZZ="skipped",
             INSTALLER_TESTS="skipped",
             DOCKER_VM_E2E="skipped",
         )
@@ -53,6 +55,7 @@ class CiGateTest(unittest.TestCase):
             ANDROID_MICROBENCHMARK="skipped",
             ANDROID_MACROBENCHMARK="skipped",
             RUST_DAEMON="skipped",
+            RUST_DAEMON_FUZZ="skipped",
             INSTALLER_TESTS="skipped",
             DOCKER_VM_E2E="skipped",
         )
@@ -87,6 +90,7 @@ class CiGateTest(unittest.TestCase):
     def test_failed_optional_jobs_block_gate(self) -> None:
         for var, job in (
             ("RUST_DAEMON", "rust-daemon-build-and-test"),
+            ("RUST_DAEMON_FUZZ", "rust-daemon-fuzz"),
             ("INSTALLER_TESTS", "installer-tests"),
             ("DOCKER_VM_E2E", "docker-vm-e2e"),
         ):

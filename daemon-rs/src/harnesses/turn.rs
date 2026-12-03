@@ -7,11 +7,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(crate) use crate::protocol::SessionUsageBaseline;
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, DeniedAction, TabRecord, ToolCallItem, UsageStats,
+    AgentSessionRef, ChatMessage, DeniedAction, MessageSegment, TabRecord, ToolCallItem, UsageStats,
 };
 use crate::runner::AgentRunner as Runner;
+use crate::store::apply_message_delta;
 use crate::util::{
-    is_finite_number, json_compact, json_pretty, json_scalar_string, summarize_tool_input, MutexExt,
+    is_finite_number, json_compact, json_pretty, json_scalar_string, now_ms, rand_hex,
+    summarize_tool_input, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 
 /// Tool output longer than this many characters is truncated in the chat.
@@ -70,18 +72,40 @@ pub(crate) trait TurnParser: Send {
     fn finish(self: Box<Self>) -> TurnOutcome;
 }
 
+enum TurnSinkBackend {
+    Live {
+        runner: Runner,
+        tab_id: String,
+    },
+    InMemory {
+        summary_filter: Mutex<TaskSummaryStreamFilter>,
+        done_filter: Mutex<WorkDoneStreamFilter>,
+    },
+}
+
 /// The chat message and tab a turn reports to.
 pub(crate) struct TurnSink {
-    runner: Runner,
-    tab_id: String,
+    backend: TurnSinkBackend,
     message: Arc<Mutex<ChatMessage>>,
 }
 
 impl TurnSink {
     pub(crate) fn new(runner: Runner, tab_id: String, message: Arc<Mutex<ChatMessage>>) -> Self {
         Self {
-            runner,
-            tab_id,
+            backend: TurnSinkBackend::Live { runner, tab_id },
+            message,
+        }
+    }
+
+    /// Lightweight, zero-disk-I/O sink for in-memory fuzzing and parser benchmarks.
+    /// Still runs `TaskSummaryStreamFilter`, `WorkDoneStreamFilter`, `apply_message_delta`,
+    /// and tool-call upserts so the full streaming pipeline is exercised.
+    pub(crate) fn in_memory(message: Arc<Mutex<ChatMessage>>) -> Self {
+        Self {
+            backend: TurnSinkBackend::InMemory {
+                summary_filter: Mutex::new(TaskSummaryStreamFilter::new()),
+                done_filter: Mutex::new(WorkDoneStreamFilter::new()),
+            },
             message,
         }
     }
@@ -97,13 +121,62 @@ impl TurnSink {
         thinking: Option<String>,
         bypass_filters: bool,
     ) {
-        self.runner
-            .emit_delta(&self.tab_id, &self.message, text, thinking, bypass_filters);
+        match &self.backend {
+            TurnSinkBackend::Live { runner, tab_id } => {
+                runner.emit_delta(tab_id, &self.message, text, thinking, bypass_filters);
+            }
+            TurnSinkBackend::InMemory {
+                summary_filter,
+                done_filter,
+            } => {
+                let mut final_text = text;
+                if !bypass_filters {
+                    if let Some(raw_td) = final_text.as_deref() {
+                        if !raw_td.is_empty() {
+                            let (vis, _summary) = summary_filter.lock_recovered().feed(raw_td);
+                            final_text = (!vis.is_empty()).then_some(vis);
+                        }
+                    }
+                    if let Some(after_summary) = final_text.as_deref() {
+                        if !after_summary.is_empty() {
+                            let vis = done_filter.lock_recovered().feed(after_summary);
+                            final_text = (!vis.is_empty()).then_some(vis);
+                        }
+                    }
+                }
+                let has_text = final_text.as_deref().is_some_and(|s| !s.is_empty());
+                let has_think = thinking.as_deref().is_some_and(|s| !s.is_empty());
+                if !has_text && !has_think {
+                    return;
+                }
+                let mut m = self.message.lock_recovered();
+                apply_message_delta(&mut m, final_text.as_deref(), thinking.as_deref(), now_ms());
+            }
+        }
     }
 
     pub(crate) fn upsert_tool_call(&self, tool_call: ToolCallItem) {
-        self.runner
-            .upsert_tool_call(&self.tab_id, &self.message, tool_call);
+        match &self.backend {
+            TurnSinkBackend::Live { runner, tab_id } => {
+                runner.upsert_tool_call(tab_id, &self.message, tool_call);
+            }
+            TurnSinkBackend::InMemory { .. } => {
+                let tool_id = tool_call.id.clone();
+                let mut m = self.message.lock_recovered();
+                if let Some(existing) = m.tool_calls.iter_mut().find(|t| t.id == tool_id) {
+                    *existing = tool_call;
+                } else {
+                    m.tool_calls.push(tool_call);
+                }
+                let exists = m.segments.iter().any(|s| {
+                    s.seg_type == "tool" && s.tool_call_id.as_deref() == Some(tool_id.as_str())
+                });
+                if !exists {
+                    m.segments.push(MessageSegment::tool(tool_id));
+                }
+                m.updated_at = now_ms();
+            }
+        }
     }
 
     pub(crate) fn tool_use_started(
@@ -113,14 +186,40 @@ impl TurnSink {
         raw_name: Option<&Value>,
         input: Option<&Value>,
     ) {
-        self.runner.tool_use_started(
-            &self.tab_id,
-            &self.message,
-            tool_starts,
-            raw_id,
-            raw_name,
-            input,
-        );
+        match &self.backend {
+            TurnSinkBackend::Live { runner, tab_id } => {
+                runner.tool_use_started(
+                    tab_id,
+                    &self.message,
+                    tool_starts,
+                    raw_id,
+                    raw_name,
+                    input,
+                );
+            }
+            TurnSinkBackend::InMemory { .. } => {
+                let tool_id = raw_id
+                    .filter(|v| !v.is_null())
+                    .map(json_scalar_string)
+                    .unwrap_or_else(|| format!("tool_{}", rand_hex(4)));
+                let name = raw_name
+                    .filter(|v| !v.is_null())
+                    .map(json_scalar_string)
+                    .unwrap_or_else(|| "Tool".to_string());
+                tool_starts.insert(tool_id.clone(), now_ms());
+                let summary = summarize_tool_input(input);
+                self.upsert_tool_call(ToolCallItem {
+                    id: tool_id,
+                    name,
+                    input_summary: summary,
+                    input_json: input.filter(|v| !v.is_null()).map(json_pretty),
+                    output: None,
+                    status: "running".to_string(),
+                    duration_ms: None,
+                    has_details: false,
+                });
+            }
+        }
     }
 
     pub(crate) fn find_tool(&self, tool_id: &str) -> Option<ToolCallItem> {
@@ -134,16 +233,37 @@ impl TurnSink {
         kind: &str,
         value: &str,
     ) {
-        self.runner
-            .persist_session_ref(&self.tab_id, current, kind, value);
+        match &self.backend {
+            TurnSinkBackend::Live { runner, tab_id } => {
+                runner.persist_session_ref(tab_id, current, kind, value);
+            }
+            TurnSinkBackend::InMemory { .. } => {
+                if value.is_empty() {
+                    return;
+                }
+                let already_same = current
+                    .as_ref()
+                    .is_some_and(|s| s.kind == kind && s.value == value);
+                if !already_same {
+                    *current = Some(AgentSessionRef {
+                        kind: kind.to_string(),
+                        value: value.to_string(),
+                    });
+                }
+            }
+        }
     }
 
     pub(crate) fn set_status_detail(&self, detail: &str) {
-        self.runner.set_status_detail(&self.tab_id, detail);
+        if let TurnSinkBackend::Live { runner, tab_id } = &self.backend {
+            runner.set_status_detail(tab_id, detail);
+        }
     }
 
     pub(crate) fn running_status(&self, name: &str, summary: &str) {
-        self.runner.running_status(&self.tab_id, name, summary);
+        if let TurnSinkBackend::Live { runner, tab_id } = &self.backend {
+            runner.running_status(tab_id, name, summary);
+        }
     }
 }
 
@@ -222,12 +342,12 @@ pub(crate) fn union_interval_ms(
         if s <= cur_e {
             cur_e = cur_e.max(e);
         } else {
-            total = total.saturating_add((cur_e - cur_s) as u64);
+            total = total.saturating_add(cur_e.abs_diff(cur_s));
             cur_s = s;
             cur_e = e;
         }
     }
-    total.saturating_add((cur_e - cur_s) as u64)
+    total.saturating_add(cur_e.abs_diff(cur_s))
 }
 
 pub(crate) fn tool_output_text(raw: Option<&Value>) -> Option<String> {
@@ -414,6 +534,18 @@ mod tests {
         assert_eq!(union_interval_ms(&[], 100, 1000), 0);
         assert_eq!(union_interval_ms(&[(200, 100)], 100, 1000), 0);
         assert_eq!(union_interval_ms(&intervals, 1000, 1000), 0);
+    }
+
+    #[test]
+    fn union_interval_handles_extreme_signed_bounds_without_overflow() {
+        assert_eq!(
+            union_interval_ms(&[(i64::MIN, i64::MAX)], i64::MIN, i64::MAX),
+            u64::MAX
+        );
+        assert_eq!(
+            union_interval_ms(&[(i64::MIN, 0), (10, i64::MAX)], i64::MIN, i64::MAX),
+            u64::MAX - 10
+        );
     }
 
     #[test]

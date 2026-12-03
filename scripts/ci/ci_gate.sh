@@ -37,6 +37,7 @@ else
   require_success "android-macrobenchmark" "${ANDROID_MACROBENCHMARK:-}"
 fi
 require_success_or_skipped "rust-daemon-build-and-test" "${RUST_DAEMON:-}"
+require_success_or_skipped "rust-daemon-fuzz" "${RUST_DAEMON_FUZZ:-}"
 require_success_or_skipped "installer-tests" "${INSTALLER_TESTS:-}"
 require_success_or_skipped "docker-vm-e2e" "${DOCKER_VM_E2E:-}"
 require_success "allure-report" "${ALLURE_REPORT:-}"

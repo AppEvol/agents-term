@@ -327,6 +327,8 @@ pub fn validate_release_base_url(
         return Err("Release base URL is empty".to_string());
     }
     if trimmed.starts_with('-')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
         || trimmed
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
@@ -2839,6 +2841,8 @@ mod tests {
             "ftp://example.com/releases",
             "--output=/tmp/evil",
             "https://example.com/has space",
+            "https://example.com/releases?foo=bar",
+            "https://example.com/releases#frag",
             "",
         ] {
             assert!(

@@ -87,7 +87,7 @@ fn dump_segment_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"[^A-Za-z0-9._-]+").unwrap())
 }
 
-fn sanitize_dump_segment(raw: Option<&str>) -> String {
+pub(crate) fn sanitize_dump_segment(raw: Option<&str>) -> String {
     let s = raw.unwrap_or("").trim();
     let cleaned = dump_segment_re().replace_all(s, "_");
     let trimmed = cleaned.trim_matches('_');

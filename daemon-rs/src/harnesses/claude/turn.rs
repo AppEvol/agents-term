@@ -312,7 +312,10 @@ impl TurnParser for ClaudeTurn {
             output_tokens: self.usage.output_tokens,
             thinking_tokens: self.usage.thinking_tokens,
             cost_usd: self.usage.cost_usd,
-            duration_ms: self.usage.duration_ms.map(|d| d as i64),
+            duration_ms: self
+                .usage
+                .duration_ms
+                .map(|d| i64::try_from(d).unwrap_or(i64::MAX)),
         });
 
         let throughput = self

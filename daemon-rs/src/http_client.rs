@@ -159,8 +159,30 @@ fn read_response_body(
                     ),
                 });
             }
-            // Consume trailing chunk line terminator (`\r\n` or `\n`).
-            let _ = read_line_bounded(reader, MAX_HEADER_LINE_BYTES, "Read chunk delimiter failed");
+            // Consume and validate trailing chunk line terminator (`\r\n` or `\n`).
+            let delim =
+                read_line_bounded(reader, MAX_HEADER_LINE_BYTES, "Read chunk delimiter failed")?;
+            match delim.as_deref() {
+                Some("\r\n" | "\n") => {}
+                None => {
+                    return Err(HttpClientError::Io {
+                        context: "Unexpected EOF reading chunk delimiter",
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "unexpected EOF after chunk payload",
+                        ),
+                    });
+                }
+                Some(_) => {
+                    return Err(HttpClientError::Io {
+                        context: "Malformed chunk delimiter",
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "expected CRLF or LF after chunk payload",
+                        ),
+                    });
+                }
+            }
         }
     } else if let Some(len) = headers
         .get("content-length")
@@ -307,11 +329,15 @@ fn http_request_with_limit(
     let _ = stream.flush();
 
     let mut reader = BufReader::new(stream);
-    let Some(status_line) = read_line_bounded(
-        &mut reader,
-        MAX_HEADER_LINE_BYTES,
-        "Read status line failed",
-    )?
+    parse_http_response(&mut reader, max_body_bytes)
+}
+
+pub(crate) fn parse_http_response(
+    reader: &mut impl BufRead,
+    max_body_bytes: usize,
+) -> Result<HttpResponse, HttpClientError> {
+    let Some(status_line) =
+        read_line_bounded(reader, MAX_HEADER_LINE_BYTES, "Read status line failed")?
     else {
         return Err(HttpClientError::EmptyResponse);
     };
@@ -323,8 +349,7 @@ fn http_request_with_limit(
 
     let mut headers: HashMap<String, String> = HashMap::new();
     let mut header_count = 0usize;
-    while let Some(line) =
-        read_line_bounded(&mut reader, MAX_HEADER_LINE_BYTES, "Read headers failed")?
+    while let Some(line) = read_line_bounded(reader, MAX_HEADER_LINE_BYTES, "Read headers failed")?
     {
         if line == "\r\n" || line == "\n" {
             break;
@@ -340,7 +365,7 @@ fn http_request_with_limit(
         }
     }
 
-    let out = read_response_body(&mut reader, &headers, max_body_bytes)?;
+    let out = read_response_body(reader, &headers, max_body_bytes)?;
     Ok(HttpResponse { status, body: out })
 }
 
@@ -457,6 +482,35 @@ mod tests {
             MAX_RESPONSE_BODY_BYTES,
         )
         .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                HttpClientError::Io { ref source, .. }
+                    if source.kind() == std::io::ErrorKind::UnexpectedEof
+            ),
+            "expected UnexpectedEof, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_or_missing_chunk_delimiter() {
+        let mut bad_delim = std::io::Cursor::new(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloGARBAGE\r\n0\r\n\r\n",
+        );
+        let err = parse_http_response(&mut bad_delim, 1024).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                HttpClientError::Io { ref source, .. }
+                    if source.kind() == std::io::ErrorKind::InvalidData
+            ),
+            "expected InvalidData, got {err:?}"
+        );
+
+        let mut eof_delim = std::io::Cursor::new(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello",
+        );
+        let err = parse_http_response(&mut eof_delim, 1024).unwrap_err();
         assert!(
             matches!(
                 err,

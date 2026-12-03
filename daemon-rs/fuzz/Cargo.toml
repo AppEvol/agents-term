@@ -1,0 +1,73 @@
+[package]
+name = "agentsterm-daemon-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+
+[dependencies.agentsterm-daemon]
+path = ".."
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "harness_codex_turn"
+path = "fuzz_targets/harness_codex_turn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "harness_agy_turn"
+path = "fuzz_targets/harness_agy_turn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "harness_claude_turn"
+path = "fuzz_targets/harness_claude_turn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stream_filters"
+path = "fuzz_targets/stream_filters.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_verify_and_http"
+path = "fuzz_targets/update_verify_and_http.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_wire"
+path = "fuzz_targets/protocol_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pty_ring_and_proc"
+path = "fuzz_targets/pty_ring_and_proc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "artifacts_and_attachments"
+path = "fuzz_targets/artifacts_and_attachments.rs"
+test = false
+doc = false
+bench = false

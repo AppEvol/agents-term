@@ -47,6 +47,10 @@ RUST_VERSION=1.100.0
 RUST_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 RUST_COMPONENTS=(rustfmt clippy)
 RUST_LINKS=(cargo rustc rustup rustfmt cargo-fmt cargo-clippy clippy-driver)
+# Pinned nightly Rust toolchain and cargo-fuzz for daemon-rs/fuzz;
+# keep in step with scripts/ci/setup_rust_fuzz.sh.
+RUST_FUZZ_NIGHTLY=nightly-2026-11-20
+CARGO_FUZZ_VERSION=0.13.2
 DEFAULT_ANDROID_HOME=/opt/android-sdk
 PROFILE_SNIPPET=/etc/profile.d/agentsterm-dev.sh
 
@@ -147,6 +151,15 @@ rust_targets_ok() {
   done
 }
 
+rust_fuzz_nightly_ok() {
+  rustup toolchain list 2>/dev/null | grep -q "^${RUST_FUZZ_NIGHTLY}"
+}
+
+cargo_fuzz_ok() {
+  has cargo-fuzz &&
+    [ "$(cargo-fuzz --version 2>/dev/null | awk '{print $2}')" = "$CARGO_FUZZ_VERSION" ]
+}
+
 gradle_ok() {
   has gradle && gradle --version 2>/dev/null | grep -qx "Gradle $GRADLE_VERSION"
 }
@@ -203,6 +216,14 @@ run_checks() {
   check_that "rustfmt" cargo fmt --version
   check_that "clippy" cargo clippy --version
   check_that "musl targets (${RUST_TARGETS[*]})" rust_targets_ok
+
+  echo "Rust fuzzing (optional: coverage-guided daemon-rs/fuzz via libFuzzer + ASan)"
+  if rust_fuzz_nightly_ok && cargo_fuzz_ok; then
+    ok "Rust $RUST_FUZZ_NIGHTLY + cargo-fuzz $CARGO_FUZZ_VERSION"
+  else
+    printf '  absent   Rust %s + cargo-fuzz %s\n' "$RUST_FUZZ_NIGHTLY" "$CARGO_FUZZ_VERSION"
+    note "Rust fuzzing toolchain is not installed; sudo ./install_deps.sh installs it (stable cargo test still runs deterministic corpus replay)."
+  fi
 
   echo "Android"
   check_that "Gradle $GRADLE_VERSION" gradle_ok
@@ -324,6 +345,19 @@ for tool in "${RUST_LINKS[@]}"; do
     ln -sfn "$target_home/.cargo/bin/$tool" "/usr/local/bin/$tool"
   fi
 done
+
+step "Rust fuzzing ($RUST_FUZZ_NIGHTLY + cargo-fuzz $CARGO_FUZZ_VERSION for $target_user)"
+as_user "$target_home/.cargo/bin/rustup" toolchain install "$RUST_FUZZ_NIGHTLY" --profile minimal --component clippy --no-self-update
+installed_cargo_fuzz=""
+if [ -x "$target_home/.cargo/bin/cargo-fuzz" ]; then
+  installed_cargo_fuzz="$(as_user "$target_home/.cargo/bin/cargo-fuzz" --version 2>/dev/null | awk '{print $2}' || true)"
+fi
+if [ "$installed_cargo_fuzz" != "$CARGO_FUZZ_VERSION" ]; then
+  as_user "$target_home/.cargo/bin/cargo" +"$RUST_FUZZ_NIGHTLY" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked --force
+fi
+if [ -e "$target_home/.cargo/bin/cargo-fuzz" ]; then
+  ln -sfn "$target_home/.cargo/bin/cargo-fuzz" /usr/local/bin/cargo-fuzz
+fi
 
 step "Gradle $GRADLE_VERSION"
 if ! gradle_ok; then

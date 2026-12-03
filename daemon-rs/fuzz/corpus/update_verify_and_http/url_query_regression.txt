@@ -1,0 +1,1 @@
+https://example.com/releases?foo=bar#frag

@@ -161,6 +161,7 @@ jobs:
     outputs:
       binary_changed: ${{ steps.detect.outputs.binary_changed }}
       run_rust_daemon_build: ${{ steps.detect.outputs.run_rust_daemon_build }}
+      run_rust_daemon_fuzz: ${{ steps.detect.outputs.run_rust_daemon_fuzz }}
       run_daemon_vm_e2e: ${{ steps.detect.outputs.run_daemon_vm_e2e }}
       run_installer_tests: ${{ steps.detect.outputs.run_installer_tests }}
       run_android_build: ${{ steps.detect.outputs.run_android_build }}
@@ -260,6 +261,44 @@ jobs:
           name: daemon-binaries
           path: dist-daemon/
           if-no-files-found: error
+
+  rust-daemon-fuzz:
+    name: Rust VM Daemon Fuzzing (libFuzzer + ASan)
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check]
+    if: needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true'
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo registry, cargo-fuzz binary, and fuzz build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-fuzz
+            daemon-rs/fuzz/target
+          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('scripts/ci/setup_rust_fuzz.sh', 'daemon-rs/Cargo.toml', 'daemon-rs/Cargo.lock', 'daemon-rs/fuzz/Cargo.toml', 'daemon-rs/fuzz/Cargo.lock') }}
+          restore-keys: |
+            cargo-fuzz-${{ runner.os }}-
+
+      - name: Install pinned nightly Rust toolchain and cargo-fuzz
+        run: scripts/ci/setup_rust_fuzz.sh
+
+      - name: Run coverage-guided fuzz targets (clippy, ASan build, bounded fuzzing)
+        run: scripts/ci/run_rust_fuzz.sh
+
+      - name: Upload fuzz crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daemon-fuzz-artifacts
+          path: daemon-rs/fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
 
   build-and-unit-test:
     name: Build APK & Unit Tests
@@ -887,6 +926,7 @@ jobs:
       - script-tests
       - daemon-change-check
       - rust-daemon-build-and-test
+      - rust-daemon-fuzz
       - build-and-unit-test
       - installer-tests
       - docker-vm-e2e
@@ -908,6 +948,7 @@ jobs:
           SCRIPT_TESTS: ${{ needs.script-tests.result }}
           DAEMON_CHANGE_CHECK: ${{ needs.daemon-change-check.result }}
           RUST_DAEMON: ${{ needs.rust-daemon-build-and-test.result }}
+          RUST_DAEMON_FUZZ: ${{ needs.rust-daemon-fuzz.result }}
           BUILD_AND_UNIT_TEST: ${{ needs.build-and-unit-test.result }}
           INSTALLER_TESTS: ${{ needs.installer-tests.result }}
           DOCKER_VM_E2E: ${{ needs.docker-vm-e2e.result }}
@@ -971,7 +1012,7 @@ jobs:
   publish-apk:
     name: Publish Verified APK & Static Daemon Release
     runs-on: ubuntu-latest
-    needs: [static-checks, tla-verification, script-tests, daemon-change-check, rust-daemon-build-and-test, build-and-unit-test, build-release-apk, e2e-tests, android-microbenchmark, android-macrobenchmark, installer-tests, docker-vm-e2e, allure-report]
+    needs: [static-checks, tla-verification, script-tests, daemon-change-check, rust-daemon-build-and-test, rust-daemon-fuzz, build-and-unit-test, build-release-apk, e2e-tests, android-microbenchmark, android-macrobenchmark, installer-tests, docker-vm-e2e, allure-report]
     if: >-
       always() &&
       !cancelled() &&
@@ -980,6 +1021,7 @@ jobs:
       needs.script-tests.result == 'success' &&
       needs.daemon-change-check.result == 'success' &&
       needs.rust-daemon-build-and-test.result == 'success' &&
+      needs.rust-daemon-fuzz.result == 'success' &&
       needs.build-and-unit-test.result == 'success' &&
       needs.build-release-apk.result == 'success' &&
       needs.installer-tests.result == 'success' &&
@@ -1040,6 +1082,7 @@ jobs:
       - script-tests
       - daemon-change-check
       - rust-daemon-build-and-test
+      - rust-daemon-fuzz
       - build-and-unit-test
       - installer-tests
       - docker-vm-e2e
