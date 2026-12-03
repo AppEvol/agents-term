@@ -117,7 +117,7 @@ class AndroidScreenRecorder(
 
             // From here on the previous recording is gone.
             state.value = ScreenRecordingState.Starting
-            val dir = File(context.cacheDir, RECORDINGS_DIR).apply { mkdirs() }
+            val dir = ScreenRecordingService.recordingsDir(context).apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val id = UUID.randomUUID().toString().substring(0, 8)
             val intent =
@@ -166,9 +166,11 @@ class AndroidScreenRecorder(
     override fun current(): ScreenRecording? =
         (state.value as? ScreenRecordingState.Active)?.recording
 
-    private companion object {
-        const val RECORDINGS_DIR = "screen-recordings"
+    override fun discard(recordingId: String?) {
+        ScreenRecordingService.discardFinished(context, recordingId)
+    }
 
+    private companion object {
         // Shorter than the CLI's wait for `record start`, so the agent gets this error, not a
         // timeout.
         const val CONSENT_TIMEOUT_MS = 60_000L
@@ -193,7 +195,8 @@ class ScreenRecordingService : Service() {
     private val projectionCallback =
         object : MediaProjection.Callback() {
             // The user ended the capture from the system UI (status bar chip, lock screen…).
-            override fun onStop() = finish("user_stopped")
+            // Delete the MP4 immediately so user-stopped captures cannot be read later.
+            override fun onStop() = finish("user_stopped", discard = true)
         }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -202,7 +205,7 @@ class ScreenRecordingService : Service() {
         when (intent?.action) {
             ACTION_START -> begin(intent)
 
-            ACTION_STOP -> finish("user_stopped")
+            ACTION_STOP -> finish("user_stopped", discard = true)
 
             // Restarted by the system without its intent: nothing to record.
             else -> if (recording == null) stopSelf()
@@ -282,21 +285,28 @@ class ScreenRecordingService : Service() {
         }
     }
 
-    /** Ends the recording and publishes the finished file. Safe to call more than once. */
-    private fun finish(reason: String) {
+    /**
+     * Ends the recording and either publishes the finished file (for agent `record_stop` /
+     * `max_duration`) or deletes it immediately when [discard] is true (user tapped Stop, remote
+     * recording was disabled, or the service was destroyed). Safe to call more than once.
+     */
+    private fun finish(reason: String, discard: Boolean = false) {
         val active = recording ?: return
         recording = null
         val durationMs = SystemClock.elapsedRealtime() - startedAtElapsedMs
         val stopped = runCatching { recorder?.stop() }.isSuccess
         release()
-        if (stopped && active.file.length() > 0) {
+        if (discard) {
+            runCatching { active.file.delete() }
+            state.value = ScreenRecordingState.Idle
+        } else if (stopped && active.file.length() > 0) {
             state.value =
                 ScreenRecordingState.Active(
                     active.copy(durationMs = durationMs, stopReason = reason),
                 )
         } else {
             // MediaRecorder.stop() throws when no frame was ever encoded.
-            active.file.delete()
+            runCatching { active.file.delete() }
             state.value = ScreenRecordingState.Failed("The screen recording captured nothing.")
         }
         shutDown()
@@ -330,7 +340,7 @@ class ScreenRecordingService : Service() {
     }
 
     override fun onDestroy() {
-        finish("service_destroyed")
+        finish("service_destroyed", discard = true)
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -416,6 +426,8 @@ class ScreenRecordingService : Service() {
         const val EXTRA_MAX_DURATION_MS = "maxDurationMs"
         const val EXTRA_FPS = "fps"
 
+        const val RECORDINGS_DIR = "screen-recordings"
+
         private const val CHANNEL_ID = "screen_recording"
         private const val NOTIFICATION_ID = 7501
         private const val MIN_WIDTH = 360
@@ -428,12 +440,78 @@ class ScreenRecordingService : Service() {
 
         @Volatile private var instance: ScreenRecordingService? = null
 
+        fun recordingsDir(context: Context): File = File(context.cacheDir, RECORDINGS_DIR)
+
         /**
          * Ends the running recording, if any, keeping what was recorded. Callable from any thread.
          */
         fun stopRunning(reason: String) {
             val service = instance ?: return
-            service.handler.post { service.finish(reason) }
+            service.handler.post { service.finish(reason, discard = false) }
+        }
+
+        /**
+         * Stops any active recording and deletes both the active and any finished/leftover MP4
+         * files. Used when the user disables remote screen recording.
+         */
+        fun stopAndDiscard(context: Context, reason: String) {
+            val appContext = context.applicationContext
+            val service = instance
+            if (service != null) {
+                service.handler.post {
+                    service.finish(reason, discard = true)
+                    clearRecordingsDir(appContext)
+                }
+                return
+            }
+            discardFinished(appContext, recordingId = null)
+        }
+
+        /**
+         * Deletes a finished recording's MP4 file and resets [state] to
+         * [ScreenRecordingState.Idle]. When [recordingId] is null and no recording is currently
+         * active, sweeps any leftover files in the recordings cache directory.
+         */
+        fun discardFinished(context: Context, recordingId: String? = null) {
+            val current = state.value
+            if (current is ScreenRecordingState.Active && current.recording.isFinished) {
+                if (recordingId == null || current.recording.id == recordingId) {
+                    runCatching { current.recording.file.delete() }
+                    state.compareAndSet(current, ScreenRecordingState.Idle)
+                }
+            }
+            if (recordingId == null && !isActivelyRecording()) {
+                clearRecordingsDir(context.applicationContext)
+            }
+        }
+
+        /**
+         * Removes stale MP4 files left behind by a previous process/session on app startup without
+         * disturbing a recording that is actively running.
+         */
+        fun cleanupStaleRecordings(context: Context) {
+            if (isActivelyRecording()) return
+            val current = state.value
+            if (current is ScreenRecordingState.Active && current.recording.isFinished) {
+                runCatching { current.recording.file.delete() }
+                state.compareAndSet(current, ScreenRecordingState.Idle)
+            } else if (current is ScreenRecordingState.Failed) {
+                state.compareAndSet(current, ScreenRecordingState.Idle)
+            }
+            clearRecordingsDir(context.applicationContext)
+        }
+
+        private fun isActivelyRecording(): Boolean {
+            if (instance != null) return true
+            val current = state.value
+            return current is ScreenRecordingState.Starting ||
+                (current is ScreenRecordingState.Active && !current.recording.isFinished)
+        }
+
+        private fun clearRecordingsDir(context: Context) {
+            val dir = recordingsDir(context)
+            if (!dir.isDirectory) return
+            dir.listFiles()?.forEach { file -> runCatching { file.delete() } }
         }
     }
 }

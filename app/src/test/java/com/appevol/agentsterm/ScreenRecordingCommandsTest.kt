@@ -53,6 +53,14 @@ class ScreenRecordingCommandsTest {
         }
 
         override fun current(): ScreenRecording? = recording
+
+        override fun discard(recordingId: String?) {
+            val cur = recording ?: return
+            if (recordingId == null || cur.id == recordingId) {
+                cur.file.delete()
+                recording = null
+            }
+        }
     }
 
     private var inspection = true
@@ -189,12 +197,18 @@ class ScreenRecordingCommandsTest {
     }
 
     @Test
-    fun readReturnsTheVideoInChunks() = runTest {
+    fun readReturnsTheVideoInChunksAndDeletesFileOnEof() = runTest {
         result("record_start")
         assertEquals("nothing to read while recording", false, call("record_read")["ok"])
 
         fake.video = ByteArray(2_500) { (it % 251).toByte() }
         result("record_stop")
+        val videoFile = requireNotNull(fake.recording).file
+        assertTrue(videoFile.exists())
+
+        val other = call("record_read", mapOf("recordingId" to "older"))
+        assertEquals(false, other["ok"])
+        assertTrue((other["error"] as String).contains("replaced"))
 
         val received = mutableListOf<Byte>()
         var chunks = 0
@@ -213,18 +227,22 @@ class ScreenRecordingCommandsTest {
             received += Base64.getDecoder().decode(chunk["dataBase64"] as String).toList()
             chunks++
             if (chunk["eof"] == true) break
+            assertTrue("File should remain until final EOF chunk", videoFile.exists())
         }
         assertEquals(3, chunks)
         assertArrayEquals(fake.video, received.toByteArray())
+        assertFalse("Finished MP4 must be deleted once download reaches EOF", videoFile.exists())
+        assertEquals("idle", result("record_status")["state"])
+        assertEquals(false, call("record_read")["ok"])
 
-        // Reading at or past the end is an empty last chunk, not an error.
+        // Reading at or past the end is an empty last chunk that also discards the file.
+        result("record_start")
+        result("record_stop")
+        val secondFile = requireNotNull(fake.recording).file
         val past = result("record_read", mapOf("offset" to 9_999.0))
         assertEquals(0.0, past["length"])
         assertEquals(true, past["eof"])
-
-        val other = call("record_read", mapOf("recordingId" to "older"))
-        assertEquals(false, other["ok"])
-        assertTrue((other["error"] as String).contains("replaced"))
+        assertFalse(secondFile.exists())
     }
 
     @Test

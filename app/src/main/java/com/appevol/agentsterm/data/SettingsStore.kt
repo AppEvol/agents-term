@@ -31,26 +31,62 @@ interface AppUpdatePreferences {
     fun saveDismissedAppUpdateTag(tag: String?)
 }
 
-class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences {
+class SettingsStore(
+    context: Context,
+    private val tokenCipher: TokenCipher = AesGcmTokenCipher.default(),
+) : ConnectionSettings, AppUpdatePreferences {
     /** Non-secret preferences eligible for Android Auto Backup across reinstalls. */
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Device-local pairing credentials excluded from Android Auto Backup. */
+    /**
+     * Device-local pairing credentials and debug-sharing permissions excluded from Android Auto
+     * Backup and device transfers.
+     */
     private val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun loadConnection(): ConnectionConfig =
         ConnectionConfig(
             host = localPrefs.getString(KEY_HOST, "").orEmpty(),
             port = localPrefs.getInt(KEY_PORT, DEFAULT_DAEMON_PORT),
-            token = localPrefs.getString(KEY_TOKEN, "").orEmpty(),
+            token = loadDecryptedToken(),
         )
 
     override fun saveConnection(config: ConnectionConfig) {
+        val trimmedToken = config.token.trim()
+        val storedToken = if (trimmedToken.isEmpty()) null else tokenCipher.encrypt(trimmedToken)
         localPrefs.edit {
             putString(KEY_HOST, config.host.trim())
             putInt(KEY_PORT, config.port)
-            putString(KEY_TOKEN, config.token.trim())
+            if (storedToken == null) {
+                remove(KEY_TOKEN)
+            } else {
+                putString(KEY_TOKEN, storedToken)
+            }
         }
+    }
+
+    private fun loadDecryptedToken(): String {
+        val raw = localPrefs.getString(KEY_TOKEN, null) ?: return ""
+        if (raw.isEmpty()) return ""
+        if (tokenCipher.isEncrypted(raw)) {
+            val decrypted = tokenCipher.decrypt(raw)
+            if (decrypted != null) return decrypted
+            // Keystore was invalidated or the ciphertext is corrupted: clear unreadable token so
+            // the app prompts to re-pair instead of crashing.
+            localPrefs.edit { remove(KEY_TOKEN) }
+            return ""
+        }
+        // Legacy plaintext token from an older build: migrate to encrypted storage on load.
+        val plain = raw.trim()
+        if (plain.isEmpty()) {
+            localPrefs.edit { remove(KEY_TOKEN) }
+            return ""
+        }
+        val migrated = tokenCipher.encrypt(plain)
+        if (migrated != null) {
+            localPrefs.edit { putString(KEY_TOKEN, migrated) }
+        }
+        return plain
     }
 
     override fun loadLastTabId(): String? = prefs.getString(KEY_LAST_TAB, null)
@@ -147,19 +183,21 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
         prefs.edit { putString(KEY_APP_THEME, theme.storageKey) }
     }
 
-    fun loadDebugSharingSettings(): DebugSharingSettings =
-        DebugSharingSettings(
-            enabled = prefs.getBoolean(KEY_DEBUG_SHARING_ENABLED, false),
-            includeScreenshot = prefs.getBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, true),
-            includeLogcat = prefs.getBoolean(KEY_DEBUG_INCLUDE_LOGCAT, true),
-            autoUploadOnError = prefs.getBoolean(KEY_DEBUG_AUTO_UPLOAD_ERRORS, false),
-            remoteInspectionEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_INSPECTION, false),
-            remoteControlEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_CONTROL, false),
-            remoteRecordingEnabled = prefs.getBoolean(KEY_DEBUG_REMOTE_RECORDING, false),
+    fun loadDebugSharingSettings(): DebugSharingSettings {
+        migrateLegacyDebugSharingPrefs()
+        return DebugSharingSettings(
+            enabled = localPrefs.getBoolean(KEY_DEBUG_SHARING_ENABLED, false),
+            includeScreenshot = localPrefs.getBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, true),
+            includeLogcat = localPrefs.getBoolean(KEY_DEBUG_INCLUDE_LOGCAT, true),
+            autoUploadOnError = localPrefs.getBoolean(KEY_DEBUG_AUTO_UPLOAD_ERRORS, false),
+            remoteInspectionEnabled = localPrefs.getBoolean(KEY_DEBUG_REMOTE_INSPECTION, false),
+            remoteControlEnabled = localPrefs.getBoolean(KEY_DEBUG_REMOTE_CONTROL, false),
+            remoteRecordingEnabled = localPrefs.getBoolean(KEY_DEBUG_REMOTE_RECORDING, false),
         )
+    }
 
     fun saveDebugSharingSettings(settings: DebugSharingSettings) {
-        prefs.edit {
+        localPrefs.edit {
             putBoolean(KEY_DEBUG_SHARING_ENABLED, settings.enabled)
             putBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, settings.includeScreenshot)
             putBoolean(KEY_DEBUG_INCLUDE_LOGCAT, settings.includeLogcat)
@@ -168,13 +206,15 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
             putBoolean(KEY_DEBUG_REMOTE_CONTROL, settings.remoteControlEnabled)
             putBoolean(KEY_DEBUG_REMOTE_RECORDING, settings.remoteRecordingEnabled)
         }
+        clearLegacyKeysFromBackupPrefs(DEBUG_SHARING_KEYS)
     }
 
     fun loadLastDebugUpload(): DebugDumpUploadState {
-        val remoteDir = prefs.getString(KEY_DEBUG_LAST_REMOTE_DIR, null)
-        val dumpId = prefs.getString(KEY_DEBUG_LAST_DUMP_ID, null)
-        val latestSymlink = prefs.getString(KEY_DEBUG_LAST_SYMLINK, null)
-        val uploadedAt = prefs.getLong(KEY_DEBUG_LAST_UPLOADED_AT, 0L).takeIf { it > 0L }
+        migrateLegacyDebugUploadPrefs()
+        val remoteDir = localPrefs.getString(KEY_DEBUG_LAST_REMOTE_DIR, null)
+        val dumpId = localPrefs.getString(KEY_DEBUG_LAST_DUMP_ID, null)
+        val latestSymlink = localPrefs.getString(KEY_DEBUG_LAST_SYMLINK, null)
+        val uploadedAt = localPrefs.getLong(KEY_DEBUG_LAST_UPLOADED_AT, 0L).takeIf { it > 0L }
         return DebugDumpUploadState(
             lastDumpId = dumpId,
             lastRemoteDir = remoteDir,
@@ -184,11 +224,51 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
     }
 
     fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long) {
-        prefs.edit {
+        localPrefs.edit {
             putString(KEY_DEBUG_LAST_DUMP_ID, response.dumpId)
             putString(KEY_DEBUG_LAST_REMOTE_DIR, response.remoteDir)
             putString(KEY_DEBUG_LAST_SYMLINK, response.latestSymlink)
             putLong(KEY_DEBUG_LAST_UPLOADED_AT, uploadedAt)
+        }
+        clearLegacyKeysFromBackupPrefs(DEBUG_UPLOAD_KEYS)
+    }
+
+    private fun migrateLegacyDebugSharingPrefs() {
+        val legacyPresent = DEBUG_SHARING_KEYS.filter { prefs.contains(it) }
+        if (legacyPresent.isEmpty()) return
+        localPrefs.edit {
+            for (key in legacyPresent) {
+                if (!localPrefs.contains(key)) {
+                    putBoolean(key, prefs.getBoolean(key, false))
+                }
+            }
+        }
+        clearLegacyKeysFromBackupPrefs(legacyPresent)
+    }
+
+    private fun migrateLegacyDebugUploadPrefs() {
+        val legacyPresent = DEBUG_UPLOAD_KEYS.filter { prefs.contains(it) }
+        if (legacyPresent.isEmpty()) return
+        localPrefs.edit {
+            for (key in legacyPresent) {
+                if (!localPrefs.contains(key)) {
+                    if (key == KEY_DEBUG_LAST_UPLOADED_AT) {
+                        putLong(key, prefs.getLong(key, 0L))
+                    } else {
+                        putString(key, prefs.getString(key, null))
+                    }
+                }
+            }
+        }
+        clearLegacyKeysFromBackupPrefs(legacyPresent)
+    }
+
+    private fun clearLegacyKeysFromBackupPrefs(keys: List<String>) {
+        if (keys.none { prefs.contains(it) }) return
+        prefs.edit {
+            for (key in keys) {
+                remove(key)
+            }
         }
     }
 
@@ -258,6 +338,23 @@ class SettingsStore(context: Context) : ConnectionSettings, AppUpdatePreferences
         private const val KEY_DEBUG_LAST_REMOTE_DIR = "debug_last_remote_dir"
         private const val KEY_DEBUG_LAST_SYMLINK = "debug_last_symlink"
         private const val KEY_DEBUG_LAST_UPLOADED_AT = "debug_last_uploaded_at"
+        private val DEBUG_SHARING_KEYS =
+            listOf(
+                KEY_DEBUG_SHARING_ENABLED,
+                KEY_DEBUG_INCLUDE_SCREENSHOT,
+                KEY_DEBUG_INCLUDE_LOGCAT,
+                KEY_DEBUG_AUTO_UPLOAD_ERRORS,
+                KEY_DEBUG_REMOTE_INSPECTION,
+                KEY_DEBUG_REMOTE_CONTROL,
+                KEY_DEBUG_REMOTE_RECORDING,
+            )
+        private val DEBUG_UPLOAD_KEYS =
+            listOf(
+                KEY_DEBUG_LAST_DUMP_ID,
+                KEY_DEBUG_LAST_REMOTE_DIR,
+                KEY_DEBUG_LAST_SYMLINK,
+                KEY_DEBUG_LAST_UPLOADED_AT,
+            )
         private const val KEY_APP_UPDATE_LATEST_TAG = "app_update_latest_tag"
         private const val KEY_APP_UPDATE_LAST_CHECK_MS = "app_update_last_check_ms"
         private const val KEY_APP_UPDATE_DISMISSED_TAG = "app_update_dismissed_tag"

