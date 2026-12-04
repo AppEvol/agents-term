@@ -25,6 +25,7 @@ ALL_TARGETS=(
   protocol_wire
   pty_ring_and_proc
   artifacts_and_attachments
+  security_boundaries
 )
 
 if [ $# -gt 0 ]; then

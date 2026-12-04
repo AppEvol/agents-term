@@ -341,7 +341,13 @@ impl TurnSink {
 }
 
 pub(crate) fn toml_basic_string(value: &str) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+    let encoded = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
+    // TOML 1.0 forbids unescaped U+007F (DEL) inside basic strings, whereas JSON allows it.
+    if encoded.contains('\x7f') {
+        encoded.replace('\x7f', "\\u007f")
+    } else {
+        encoded
+    }
 }
 
 pub(crate) fn value_as_u64(v: Option<&Value>) -> Option<u64> {
@@ -615,6 +621,10 @@ impl Drop for TestTurnEnv {
 #[cfg(test)]
 #[path = "turn_pbt_tests.rs"]
 mod turn_pbt_tests;
+
+#[cfg(test)]
+#[path = "security_pbt_tests.rs"]
+mod security_pbt_tests;
 
 #[cfg(test)]
 mod tests {

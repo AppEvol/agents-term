@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use agentsterm_daemon::fuzz_targets::{
     fuzz_artifacts_and_attachments, fuzz_harness_agy_turn, fuzz_harness_claude_turn,
-    fuzz_harness_codex_turn, fuzz_protocol_wire, fuzz_pty_ring_and_proc, fuzz_stream_filters,
-    fuzz_update_verify_and_http,
+    fuzz_harness_codex_turn, fuzz_protocol_wire, fuzz_pty_ring_and_proc, fuzz_security_boundaries,
+    fuzz_stream_filters, fuzz_update_verify_and_http,
 };
 
 fn replay_corpus(target: &str, f: fn(&[u8])) {
@@ -77,4 +77,9 @@ fn replay_pty_ring_and_proc_corpus() {
 #[test]
 fn replay_artifacts_and_attachments_corpus() {
     replay_corpus("artifacts_and_attachments", fuzz_artifacts_and_attachments);
+}
+
+#[test]
+fn replay_security_boundaries_corpus() {
+    replay_corpus("security_boundaries", fuzz_security_boundaries);
 }

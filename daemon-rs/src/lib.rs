@@ -14,6 +14,8 @@ mod models;
 mod protocol;
 mod pty;
 mod runner;
+#[cfg(test)]
+mod security_pbt_tests;
 mod server;
 mod shell;
 mod skills;

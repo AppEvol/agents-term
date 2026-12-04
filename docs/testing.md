@@ -20,7 +20,7 @@ Our testing strategy is built around three core principles:
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `build-and-unit-test` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`app/src/test/.../pbt/`, `daemon-rs/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon-rs/Cargo.toml pbt_tests` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `build-and-unit-test` |
-| Coverage-guided fuzzing (`daemon-rs`) | 8 `cargo-fuzz`/libFuzzer + ASan targets (`daemon-rs/fuzz/`) + stable corpus replay (`daemon-rs/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon-rs/Cargo.toml --test fuzz_corpus_replay` (stable) / `scripts/ci/run_rust_fuzz.sh` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
+| Coverage-guided fuzzing (`daemon-rs`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon-rs/fuzz/`) + stable corpus replay (`daemon-rs/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon-rs/Cargo.toml --test fuzz_corpus_replay` (stable) / `scripts/ci/run_rust_fuzz.sh` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon-rs`) | `#[cfg(test)]` path-scoped failpoints (`daemon-rs/src/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update_crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon-rs/Cargo.toml crash_tests` & `cargo test --manifest-path daemon-rs/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon-rs/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon-rs/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `build-and-unit-test` |
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon-rs/src/`, `daemon-rs/tests/`) and POSIX `install.sh` tests (`daemon-rs/tests/test_install.py`) | `cargo test --manifest-path daemon-rs/Cargo.toml` & `python3 -m unittest discover -s daemon-rs/tests` | `rust-daemon-build-and-test`, `installer-tests` |
@@ -111,6 +111,7 @@ Uses `proptest` under `[dev-dependencies]` (zero release binary overhead; `failu
 - **`daemon-rs/src/store/pbt_tests.rs`:** `StateStore` CRUD, pagination (`before`/`after` cursors, `has_more`), queued skills cleanup, save+reload round-trips, and throughput metrics.
 - **`daemon-rs/src/runner_pbt_tests.rs`:** `AgentRunner` turn/queue state machine (enqueue, edit/remove, interrupt, `finalize_turn`, idle notifications, stale-turn isolation) plus stream filter/splitter chunk-equivalence (`BoundedLineSplitter`, `ShellOutputTracker`, `TaskSummaryStreamFilter`, `WorkDoneStreamFilter`).
 - **`daemon-rs/src/harnesses/turn_pbt_tests.rs`:** `union_interval_ms`, `cumulative_delta`, `truncate_chars`, `BlockBreaks`, and randomized JSONL turn streams into `ClaudeTurn`, `CodexTurn`, and `AgyTurn`.
+- **`daemon-rs/src/harnesses/security_pbt_tests.rs` & `daemon-rs/src/security_pbt_tests.rs`:** Security invariants for harness CLI flag-injection & sandbox enforcement (`Claude`, `Codex`, `Agy`), model/session validators, TOML string escaping, host/username/tab-ID validation, systemd unit & crontab escaping, curl `-K` config escaping, `http_client` CRLF/NUL prevention, and `0700`/`0600` filesystem permission & symlink guards (paired with the exhaustive router-wide HTTP/WS sweep in `daemon-rs/tests/security_invariants.rs`).
 
 ```bash
 cargo test --manifest-path daemon-rs/Cargo.toml pbt_tests
@@ -138,7 +139,7 @@ gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'
 
 Because a panic in `agentsterm-daemon` terminates every active coding agent session on the VM, parser and untrusted-input boundaries in `daemon-rs/` are protected by a hybrid fuzzing architecture:
 
-- **Zero-overhead library facade:** `daemon-rs/src/lib.rs` exposes a `#[doc(hidden)] pub mod fuzz_targets` facade (stripped by release LTO for 0 bytes release size overhead) with 8 pure, deterministic entrypoints:
+- **Zero-overhead library facade:** `daemon-rs/src/lib.rs` exposes a `#[doc(hidden)] pub mod fuzz_targets` facade (stripped by release LTO for 0 bytes release size overhead) with 9 pure, deterministic entrypoints:
   1. `harness_codex_turn` — Codex JSONL turns, sign-out detection, usage/RPC parsers
   2. `harness_agy_turn` — Antigravity JSONL turns, ANSI model list parser, usage parser
   3. `harness_claude_turn` — Claude JSONL turns, usage parser, interval union math
@@ -147,8 +148,9 @@ Because a panic in `agentsterm-daemon` terminates every active coding agent sess
   6. `protocol_wire` — Untrusted client/persisted JSON wire types and skill validation
   7. `pty_ring_and_proc` — `PtyStreamState` ring-buffer wraparound/replay, `/proc/<pid>/stat` parsing, incremental shell UTF-8 decoding
   8. `artifacts_and_attachments` — HTML title extraction, Gist URL parsing, image magic-byte sniffing, path-traversal guards
+  9. `security_boundaries` — Harness `prepare_turn` flag-injection/sandbox invariants, model/session/host/username/tab-ID validators, HTTP Origin/Auth/Content-Type guards, systemd/crontab/curl `-K` escapers, and HTTP client CRLF/NUL prevention
 - **Stable deterministic corpus replay (`daemon-rs/tests/fuzz_corpus_replay.rs`):** Runs automatically inside standard stable `cargo test` in `<100ms`, replaying every seed and regression input committed under `daemon-rs/fuzz/corpus/<target>/`.
-- **Nightly libFuzzer + ASan CI job (`rust-daemon-fuzz`):** Runs in CI whenever daemon code, daemon tests, or `daemon-rs/fuzz/` change (skipped on Android-only or docs-only PRs). Builds all 8 targets with pinned nightly Rust + `cargo-fuzz` (SanitizerCoverage + ASan + overflow checks), runs time-bounded fuzzing (`FUZZ_SECONDS_PER_TARGET`, default 15s/target), uploads crash artifacts under `daemon-rs/fuzz/artifacts/` on failure, and hard-blocks PR merges via `ci-gate`.
+- **Nightly libFuzzer + ASan CI job (`rust-daemon-fuzz`):** Runs in CI whenever daemon code, daemon tests, or `daemon-rs/fuzz/` change (skipped on Android-only or docs-only PRs). Builds all 9 targets with pinned nightly Rust + `cargo-fuzz` (SanitizerCoverage + ASan + overflow checks), runs time-bounded fuzzing (`FUZZ_SECONDS_PER_TARGET`, default 15s/target), uploads crash artifacts under `daemon-rs/fuzz/artifacts/` on failure, and hard-blocks PR merges via `ci-gate`.
 - **Turning a crash into a permanent regression test:** Copy the minimized crash reproducer file from `daemon-rs/fuzz/artifacts/<target>/` into `daemon-rs/fuzz/corpus/<target>/` with a descriptive filename and commit it alongside the fix. Both `cargo test` and nightly `cargo-fuzz` will replay it forever.
 
 ```bash
@@ -156,7 +158,7 @@ Because a panic in `agentsterm-daemon` terminates every active coding agent sess
 cargo test --manifest-path daemon-rs/Cargo.toml --test fuzz_corpus_replay
 
 # Full coverage-guided fuzzing locally (requires optional nightly + cargo-fuzz from install_deps.sh)
-scripts/ci/run_rust_fuzz.sh                         # all 8 targets
+scripts/ci/run_rust_fuzz.sh                         # all 9 targets
 FUZZ_SECONDS_PER_TARGET=60 scripts/ci/run_rust_fuzz.sh stream_filters
 ```
 

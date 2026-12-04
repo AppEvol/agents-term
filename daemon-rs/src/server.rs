@@ -138,7 +138,10 @@ pub fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadRespo
     save_debug_dump_in(&debug_dumps_root(), payload)
 }
 
-fn save_debug_dump_in(root: &Path, payload: &DebugDumpUploadRequest) -> DebugDumpUploadResponse {
+pub(crate) fn save_debug_dump_in(
+    root: &Path,
+    payload: &DebugDumpUploadRequest,
+) -> DebugDumpUploadResponse {
     use std::os::unix::fs::DirBuilderExt;
 
     let safe_id = sanitize_dump_segment(payload.dump_id.as_deref());
@@ -575,7 +578,7 @@ fn sha256_bytes(input: &[u8]) -> [u8; 32] {
     out
 }
 
-fn token_digest(token: &str) -> Option<[u8; 32]> {
+pub(crate) fn token_digest(token: &str) -> Option<[u8; 32]> {
     if token.is_empty() {
         return None;
     }
@@ -590,7 +593,7 @@ fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
     std::hint::black_box(diff) == 0
 }
 
-fn is_authorized_request(expected_hash: Option<[u8; 32]>, headers: &HeaderMap) -> bool {
+pub(crate) fn is_authorized_request(expected_hash: Option<[u8; 32]>, headers: &HeaderMap) -> bool {
     let Some(expected) = expected_hash else {
         return false;
     };
@@ -696,7 +699,7 @@ fn error_status(status: StatusCode, message: impl Into<String>) -> Response {
     json_status(status, ErrorResponse::new(message))
 }
 
-fn is_json_content_type(headers: &HeaderMap) -> bool {
+pub(crate) fn is_json_content_type(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all(axum::http::header::CONTENT_TYPE).iter();
     let Some(first) = values.next() else {
         return false;
@@ -711,7 +714,10 @@ fn is_json_content_type(headers: &HeaderMap) -> bool {
     media_type.eq_ignore_ascii_case("application/json")
 }
 
-fn reject_non_json_content_type(headers: &HeaderMap, has_body: bool) -> Result<(), Box<Response>> {
+pub(crate) fn reject_non_json_content_type(
+    headers: &HeaderMap,
+    has_body: bool,
+) -> Result<(), Box<Response>> {
     if (has_body || headers.contains_key(axum::http::header::CONTENT_TYPE))
         && !is_json_content_type(headers)
     {
@@ -756,7 +762,7 @@ fn parse_required_json<T: DeserializeOwned>(
     })
 }
 
-fn check_browser_origin_headers(headers: &HeaderMap) -> Option<Response> {
+pub(crate) fn check_browser_origin_headers(headers: &HeaderMap) -> Option<Response> {
     if headers.contains_key(axum::http::header::ORIGIN) {
         return Some(error_status(
             StatusCode::FORBIDDEN,
