@@ -1,3 +1,5 @@
+pub(crate) mod shell;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
 use std::io;
@@ -14,9 +16,9 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::config::{enriched_path, resolve_binary};
-use crate::trace;
-use crate::util::{rand_hex, MutexExt};
+use crate::sys::config::{enriched_path, resolve_binary};
+use crate::sys::trace;
+use crate::sys::util::{rand_hex, MutexExt};
 
 pub const PTY_PROTOCOL_VERSION: u32 = 1;
 pub const PTY_DEFAULT_COLS: u16 = 80;

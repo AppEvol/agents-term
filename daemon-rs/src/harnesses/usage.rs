@@ -11,10 +11,10 @@ use thiserror::Error;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use crate::config::{enriched_path, home_dir, next_atomic_seq, resolve_binary};
 use crate::harnesses;
 use crate::protocol::{AgentUsageItem, AgentUsageResponse};
-use crate::util::now_ms;
+use crate::sys::config::{enriched_path, home_dir, next_atomic_seq, resolve_binary};
+use crate::sys::util::now_ms;
 
 pub(crate) const HTTP_TIMEOUT_SECS: u64 = 12;
 

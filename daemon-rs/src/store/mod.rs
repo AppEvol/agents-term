@@ -10,19 +10,19 @@ mod persistence;
 mod throughput;
 use persistence::{SaveRequest, StoreFiles};
 
-use crate::attachments::normalize_attachments;
-use crate::config::{
-    agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
-    write_atomic_file,
-};
-use crate::failpoint;
-use crate::log::{log_error, log_warn};
+use crate::content::attachments::normalize_attachments;
+use crate::content::skills::{normalize_persisted_skills, skill_summaries};
 use crate::protocol::{
     ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment, MessageSkillInput,
     ModelThroughput, QueuedMessage, TabPatch, TabRecord, TabsResponse, ToolCallItem,
 };
-use crate::skills::{normalize_persisted_skills, skill_summaries};
-use crate::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
+use crate::sys::config::{
+    agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
+    write_atomic_file,
+};
+use crate::sys::failpoint;
+use crate::sys::log::{log_error, log_warn};
+use crate::sys::util::{derive_task_summary_from_messages, lock_or_recover, now_ms, rand_hex};
 
 pub const RESTART_INTERRUPTED_REASON: &str = "Interrupted because the VM daemon restarted";
 const CLOSED_INTERRUPTED_REASON: &str = "Interrupted when tab was closed";
@@ -1383,7 +1383,7 @@ mod persistence_tests;
 #[cfg(test)]
 mod tab_id_security_tests {
     use super::*;
-    use crate::config::next_atomic_seq;
+    use crate::sys::config::next_atomic_seq;
     use serde_json::json;
 
     #[test]

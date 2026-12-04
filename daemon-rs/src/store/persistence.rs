@@ -1,10 +1,10 @@
 use super::{prune_closed_tabs_locked, StoreInner, SAVE_DEBOUNCE, WORKSPACE_SCHEMA_VERSION};
-use crate::config::{ensure_dir_0700, tab_dir_under};
-use crate::failpoint;
-use crate::log::log_error;
 use crate::protocol::PersistedTab;
-use crate::trace;
-use crate::util::{lock_or_recover, now_ms};
+use crate::sys::config::{ensure_dir_0700, tab_dir_under};
+use crate::sys::failpoint;
+use crate::sys::log::log_error;
+use crate::sys::trace;
+use crate::sys::util::{lock_or_recover, now_ms};
 use serde::Serialize;
 use std::fs;
 use std::io;

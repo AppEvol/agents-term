@@ -7,10 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::config::home_dir;
-use crate::models::{nonblank, read_json_safe};
+use crate::harnesses::models::{nonblank, read_json_safe};
 use crate::protocol::AgentModelOption;
-use crate::util::is_number;
+use crate::sys::config::home_dir;
+use crate::sys::util::is_number;
 
 fn codex_model_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();

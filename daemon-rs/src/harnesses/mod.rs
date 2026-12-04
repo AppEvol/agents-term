@@ -11,7 +11,9 @@ use std::path::Path;
 pub(crate) mod agy;
 pub(crate) mod claude;
 pub(crate) mod codex;
+pub(crate) mod models;
 pub(crate) mod turn;
+pub(crate) mod usage;
 
 use crate::protocol::{AgentModelOption, AgentUsageResponse};
 use turn::{PreparedTurn, TurnRequest};

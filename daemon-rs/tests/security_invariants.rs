@@ -401,7 +401,7 @@ const ALL_ROUTES: &[RouteSpec] = &[
 ];
 
 fn extract_router_routes_from_server_source() -> BTreeSet<(String, String)> {
-    let src = include_str!("../src/server.rs");
+    let src = include_str!("../src/server/mod.rs");
     let start = src
         .find("fn build_router(")
         .expect("build_router function not found in server.rs");

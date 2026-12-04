@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::protocol::{DeniedAction, MessageSkillInput};
 use crate::store::MAX_QUEUED_MESSAGES_PER_TAB;
-use crate::util::{
+use crate::sys::util::{
     TaskSummaryStreamFilter, WorkDoneStreamFilter, TASK_SUMMARY_CLOSE_TAG, TASK_SUMMARY_OPEN_TAG,
     WORK_DONE_TOKEN,
 };
@@ -385,7 +385,7 @@ proptest! {
                     override_permission_mode: ov.map(str::to_string),
                     created_at: i as i64 + 1,
                     attachments: Vec::new(),
-                    skills: crate::skills::skill_summaries(&skills),
+                    skills: crate::content::skills::skill_summaries(&skills),
                 };
                 (q, skills)
             })

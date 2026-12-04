@@ -490,7 +490,7 @@ impl ToolCallItem {
             self.input_json
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-                .map(|val| crate::util::summarize_tool_input(Some(&val)))
+                .map(|val| crate::sys::util::summarize_tool_input(Some(&val)))
                 .unwrap_or_default()
         } else {
             self.input_summary.clone()

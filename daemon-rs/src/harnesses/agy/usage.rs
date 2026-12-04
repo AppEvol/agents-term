@@ -6,11 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::models::discover_agy_models;
-use crate::protocol::{AgentUsageItem, AgentUsageResponse};
-use crate::usage::{
+use crate::harnesses::usage::{
     clamp_percent, error_response, https_request, ok_response, parse_rfc3339_ms, read_json_file,
     strip_thinking_suffix,
 };
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 
 fn parse_agy_access_token(parsed: &Value) -> Option<String> {
     parsed

@@ -12,7 +12,7 @@ pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         Ok(guard) => guard,
         Err(poisoned) => {
             let loc = std::panic::Location::caller();
-            crate::log::log_error(&format!(
+            crate::sys::log::log_error(&format!(
                 "Recovered poisoned mutex at {}:{}",
                 loc.file(),
                 loc.line()

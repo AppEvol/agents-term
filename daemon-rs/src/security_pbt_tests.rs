@@ -4,23 +4,23 @@ use std::path::{Component, Path};
 
 use proptest::prelude::*;
 
-use crate::attachments::{find_attachment_in, is_safe_attachment_id};
-use crate::config::{
-    ensure_dir_0700, is_safe_tab_id, is_valid_host, next_atomic_seq, tab_attachments_dir, tab_dir,
-    tabs_root,
-};
+use crate::content::attachments::{find_attachment_in, is_safe_attachment_id};
 use crate::fuzz_targets::{
     assert_cron_entry_invariants, assert_curl_escaped_invariants,
     assert_http_request_head_invariants, assert_systemd_unit_invariants,
 };
-use crate::http_client::{format_http_request_head, validate_request_parts};
-use crate::install::{
+use crate::harnesses::usage::{escape_curl_config_value, validate_https_inputs};
+use crate::protocol::DebugDumpUploadRequest;
+use crate::server::{sanitize_dump_segment, save_debug_dump_in};
+use crate::sys::config::{
+    ensure_dir_0700, is_safe_tab_id, is_valid_host, next_atomic_seq, tab_attachments_dir, tab_dir,
+    tabs_root,
+};
+use crate::sys::http_client::{format_http_request_head, validate_request_parts};
+use crate::sys::install::{
     build_cron_reboot_entry, build_systemd_unit, cron_escape_arg, is_safe_username,
     systemd_escape_env_line, systemd_escape_exec_arg,
 };
-use crate::protocol::DebugDumpUploadRequest;
-use crate::server::{sanitize_dump_segment, save_debug_dump_in};
-use crate::usage::{escape_curl_config_value, validate_https_inputs};
 
 fn pbt_config(cases: u32) -> ProptestConfig {
     ProptestConfig {

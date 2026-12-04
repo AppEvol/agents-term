@@ -101,7 +101,7 @@ if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; t
   if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(e2e/docker-vm/|scripts/daemon-build-hash\.py$)'; then
     DAEMON_E2E_HARNESS_CHANGED="true"
   fi
-  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(daemon-rs/install\.sh$|daemon-rs/tests/.*\.py$)'; then
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^daemon-rs/installer/'; then
     INSTALLER_TESTS_CHANGED="true"
   fi
   # Exercise all native suites when their common CI runner changes.

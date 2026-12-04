@@ -10,7 +10,7 @@ use crate::harnesses::turn::{
     TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
-use crate::util::{block_separator, is_finite_number, now_ms, BlockBreaks};
+use crate::sys::util::{block_separator, is_finite_number, now_ms, BlockBreaks};
 
 /// Builds the CLI arguments for one turn and the parser for its output.
 pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {

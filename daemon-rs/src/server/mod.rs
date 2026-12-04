@@ -1,0 +1,1014 @@
+pub(crate) mod auth;
+pub(crate) mod debug_dumps;
+mod handlers;
+mod ws;
+
+use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
+use axum::http::HeaderMap;
+use axum::middleware::Next;
+use axum::response::Response;
+use axum::routing::{delete, get, patch, post};
+use axum::Router;
+use std::collections::HashMap;
+use std::fs;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, Notify};
+
+use crate::app_state::AppStateBroker;
+use crate::content::artifacts::{list_artifacts, MAX_ARTIFACT_REQUEST_BODY};
+use crate::content::attachments::MAX_ATTACHMENT_BYTES;
+use crate::harnesses::models::warm_agent_models_cache;
+use crate::protocol::{HtmlArtifact, WsServerEvent};
+use crate::pty::PtyManager;
+use crate::runner::{AgentRunner, BroadcastFn};
+use crate::store::StateStore;
+use crate::sys::config::{
+    build_server_info, build_server_info_with_probes, daemon_commit, ensure_debugging_docs,
+    ServerInfoProbeCache, SERVER_VERSION,
+};
+use crate::sys::log::{log_info, log_warn};
+use crate::sys::trace;
+use crate::sys::util::lock_or_recover;
+use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
+
+use auth::reject_browser_origin;
+pub(crate) use auth::{
+    check_browser_origin_headers, is_authorized_request, is_json_content_type,
+    reject_non_json_content_type, token_digest,
+};
+
+pub(crate) use debug_dumps::sanitize_dump_segment;
+#[cfg(test)]
+pub(crate) use debug_dumps::save_debug_dump_in;
+
+use handlers::{
+    delete_daemon_update, delete_debug_trace, delete_tab, delete_tab_queue_item, get_app_status,
+    get_closed_tabs, get_daemon_update, get_dumps, get_fs, get_info, get_models, get_tab_artifact,
+    get_tab_artifact_content, get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call,
+    get_tab_messages, get_tabs, get_usage, not_found, patch_tab, post_app_command,
+    post_daemon_rollback, post_daemon_update, post_debug_trace, post_dumps, post_revive_closed_tab,
+    post_tab_artifact, post_tab_artifact_publish_gist, post_tab_attachment, post_tab_interrupt,
+    post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
+    put_tab_artifact,
+};
+use ws::{pty_ws_handler, ws_handler};
+
+pub(super) const PING_INTERVAL: Duration = Duration::from_secs(25);
+pub const TRACE_ROUTE: &str = "/api/debug/trace";
+/// How often the counters are sampled while a trace is being recorded.
+const TRACE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const WS_CLIENT_QUEUE_CAPACITY: usize = 256;
+/// Max inbound message/frame size on `/ws` (must fit base64 screenshots & 512 KiB video chunks).
+pub(super) const WS_MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Max inbound message/frame size on `/api/tabs/:id/pty` (raw keystrokes, pastes, control JSON).
+pub(super) const PTY_WS_MAX_MESSAGE_BYTES: usize = 256 * 1024;
+pub(super) const PTY_WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_DEBUG_DUMP_BODY: usize = 10 * 1024 * 1024;
+
+#[derive(Default)]
+struct ArtifactCacheInner {
+    generation: u64,
+    by_tab: HashMap<String, Vec<HtmlArtifact>>,
+}
+
+/// Per-daemon cache of tab artifact listings, eliminating repeated directory scans and JSON reads
+/// on `GET /api/tabs/{id}/messages` and `GET /api/tabs/{id}/artifacts`.
+///
+/// Every artifact mutation goes through this daemon's HTTP handlers (single-writer invariant on
+/// `$AGENTSTERM_HOME`), which invalidate the affected tab entry and bump `generation` so an
+/// in-flight disk scan cannot re-insert stale metadata.
+#[derive(Default)]
+struct TabArtifactsCache {
+    inner: Mutex<ArtifactCacheInner>,
+}
+
+impl TabArtifactsCache {
+    fn get(&self, tab_id: &str) -> Option<Vec<HtmlArtifact>> {
+        lock_or_recover(&self.inner).by_tab.get(tab_id).cloned()
+    }
+
+    fn generation(&self) -> u64 {
+        lock_or_recover(&self.inner).generation
+    }
+
+    fn insert_if_current(&self, tab_id: String, expected_gen: u64, items: Vec<HtmlArtifact>) {
+        let mut inner = lock_or_recover(&self.inner);
+        if inner.generation == expected_gen {
+            inner.by_tab.insert(tab_id, items);
+        }
+    }
+
+    fn seed_empty(&self, tab_id: String) {
+        let mut inner = lock_or_recover(&self.inner);
+        inner.generation += 1;
+        inner.by_tab.insert(tab_id, Vec::new());
+    }
+
+    fn invalidate(&self, tab_id: &str) {
+        let mut inner = lock_or_recover(&self.inner);
+        inner.generation += 1;
+        inner.by_tab.remove(tab_id);
+    }
+
+    fn invalidate_many(&self, tab_ids: &[String]) {
+        if tab_ids.is_empty() {
+            return;
+        }
+        let mut inner = lock_or_recover(&self.inner);
+        inner.generation += 1;
+        for id in tab_ids {
+            inner.by_tab.remove(id);
+        }
+    }
+}
+
+pub(super) struct WsClientHandle {
+    pub(super) tx: mpsc::Sender<String>,
+    evicted: Arc<AtomicBool>,
+    disconnect: Arc<Notify>,
+}
+
+pub(super) struct AppState {
+    host: String,
+    pub(super) token_hash: Option<[u8; 32]>,
+    pub(super) store: StateStore,
+    app_state: AppStateBroker,
+    pub(super) runner: AgentRunner,
+    pty: PtyManager,
+    pub(super) update_manager: Arc<UpdateManager>,
+    pub(super) info_probe_cache: Arc<ServerInfoProbeCache>,
+    artifacts_cache: TabArtifactsCache,
+    pub(super) ws_shutdown: tokio::sync::watch::Receiver<bool>,
+    pub(super) ws_clients: Mutex<HashMap<u64, WsClientHandle>>,
+}
+
+impl AppState {
+    pub(super) fn authorized(&self, headers: &HeaderMap) -> bool {
+        is_authorized_request(self.token_hash, headers)
+    }
+
+    fn broadcast_raw(&self, raw: String) {
+        let mut span = trace::span("ws.broadcast");
+        span.arg_int("bytes", raw.len() as i64);
+        let mut dropped = Vec::new();
+        {
+            let mut clients = lock_or_recover(&self.ws_clients);
+            span.arg_int("clients", clients.len() as i64);
+            clients.retain(|id, client| match client.tx.try_send(raw.clone()) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    log_warn(&format!(
+                        "Disconnecting lagging /ws client c{id} (outbound queue full at {WS_CLIENT_QUEUE_CAPACITY})"
+                    ));
+                    client.evicted.store(true, Ordering::Release);
+                    client.disconnect.notify_one();
+                    dropped.push(*id);
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    client.evicted.store(true, Ordering::Release);
+                    client.disconnect.notify_one();
+                    dropped.push(*id);
+                    false
+                }
+            });
+        }
+        for id in dropped {
+            self.app_state.remove_socket(id);
+        }
+    }
+    pub(super) fn broadcast_event(&self, event: &WsServerEvent) {
+        if let Ok(raw) = serde_json::to_string(event) {
+            self.broadcast_raw(raw);
+        }
+    }
+
+    async fn server_info(&self) -> crate::protocol::ServerInfo {
+        if let Some(probes) = self.info_probe_cache.get_fresh() {
+            return build_server_info_with_probes(Some(&self.host), &probes);
+        }
+        let host = self.host.clone();
+        let cache = Arc::clone(&self.info_probe_cache);
+        tokio::task::spawn_blocking(move || {
+            let probes = cache.get_or_probe();
+            build_server_info_with_probes(Some(&host), &probes)
+        })
+        .await
+        .unwrap_or_else(|_| build_server_info(None))
+    }
+
+    async fn list_tab_artifacts(&self, tab_id: &str) -> Vec<HtmlArtifact> {
+        if let Some(cached) = self.artifacts_cache.get(tab_id) {
+            return cached;
+        }
+        let expected_gen = self.artifacts_cache.generation();
+        let tid = tab_id.to_string();
+        let loaded = tokio::task::spawn_blocking(move || {
+            let _span = trace::span("artifacts.list");
+            list_artifacts(&tid)
+        })
+        .await
+        .unwrap_or_default();
+        self.artifacts_cache
+            .insert_if_current(tab_id.to_string(), expected_gen, loaded.clone());
+        loaded
+    }
+}
+
+/// Records the request as a span named after the route template, never the concrete path.
+async fn trace_http_request(req: Request, next: Next) -> Response {
+    if !trace::enabled() {
+        return next.run(req).await;
+    }
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str);
+    if route == TRACE_ROUTE {
+        // Requests that control the recording would only add noise.
+        return next.run(req).await;
+    }
+    let mut span = trace::async_span("http", format!("{} {route}", req.method()));
+    let response = next.run(req).await;
+    span.arg_int("status", i64::from(response.status().as_u16()));
+    response
+}
+
+fn resident_memory_bytes() -> Option<i64> {
+    let statm = fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: i64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    // SAFETY: sysconf has no preconditions.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    Some(pages * page_size)
+}
+
+impl AppState {
+    fn sample_trace_counters(&self) {
+        if let Some(bytes) = resident_memory_bytes() {
+            trace::counter("memory.rss_bytes", bytes);
+        }
+        trace::counter("ws.clients", lock_or_recover(&self.ws_clients).len() as i64);
+        trace::counter("turns.active", self.runner.active_tab_ids().len() as i64);
+        trace::counter("tabs.open", self.store.list_tabs().tabs.len() as i64);
+    }
+}
+
+/// Samples the counters until the recording that was running when it was called ends.
+pub(super) fn spawn_trace_sampler(st: Arc<AppState>) {
+    let Some(recording) = trace::recording_id() else {
+        return;
+    };
+    tokio::spawn(async move {
+        while trace::recording_id() == Some(recording) {
+            st.sample_trace_counters();
+            tokio::time::sleep(TRACE_SAMPLE_INTERVAL).await;
+        }
+    });
+}
+
+fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/ws", get(ws_handler))
+        .route("/api/info", get(get_info))
+        .route(
+            "/api/daemon/update",
+            get(get_daemon_update)
+                .post(post_daemon_update)
+                .delete(delete_daemon_update),
+        )
+        .route("/api/daemon/rollback", post(post_daemon_rollback))
+        .route("/api/agents/{agent}/models", get(get_models))
+        .route("/api/agents/{agent}/usage", get(get_usage))
+        .route("/api/fs", get(get_fs))
+        .route(
+            "/api/debug/dumps",
+            get(get_dumps)
+                .post(post_dumps)
+                .layer(DefaultBodyLimit::max(MAX_DEBUG_DUMP_BODY)),
+        )
+        .route(
+            TRACE_ROUTE,
+            post(post_debug_trace).delete(delete_debug_trace),
+        )
+        .route("/api/app/status", get(get_app_status))
+        .route(
+            "/api/app/command",
+            // `artifact_preview` carries a whole HTML artifact in its arguments.
+            post(post_app_command).layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
+        )
+        .route("/api/tabs", get(get_tabs).post(post_tabs))
+        .route("/api/tabs/closed", get(get_closed_tabs))
+        .route("/api/tabs/closed/{id}/revive", post(post_revive_closed_tab))
+        .route("/api/tabs/{id}", patch(patch_tab).delete(delete_tab))
+        .route(
+            "/api/tabs/{id}/messages",
+            get(get_tab_messages).post(post_tab_messages),
+        )
+        .route(
+            "/api/tabs/{id}/messages/{message}/tools/{tool}",
+            get(get_tab_message_tool_call),
+        )
+        .route(
+            "/api/tabs/{id}/attachments",
+            // The limit sits just above the cap so an oversized image gets the JSON error.
+            post(post_tab_attachment).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES + 1)),
+        )
+        .route(
+            "/api/tabs/{id}/attachments/{attachment}",
+            get(get_tab_attachment),
+        )
+        .route(
+            "/api/tabs/{id}/artifacts",
+            get(get_tab_artifacts)
+                .post(post_tab_artifact)
+                .layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
+        )
+        .route(
+            "/api/tabs/{id}/artifacts/{artifact}",
+            get(get_tab_artifact)
+                .put(put_tab_artifact)
+                .layer(DefaultBodyLimit::max(MAX_ARTIFACT_REQUEST_BODY)),
+        )
+        .route(
+            "/api/tabs/{id}/artifacts/{artifact}/content",
+            get(get_tab_artifact_content),
+        )
+        .route(
+            "/api/tabs/{id}/artifacts/{artifact}/publish-gist",
+            post(post_tab_artifact_publish_gist),
+        )
+        .route("/api/tabs/{id}/queue/{item}", delete(delete_tab_queue_item))
+        .route("/api/tabs/{id}/interrupt", post(post_tab_interrupt))
+        .route("/api/tabs/{id}/sign-in", post(post_tab_sign_in))
+        .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
+        .route("/api/tabs/{id}/pty", get(pty_ws_handler))
+        .route("/api/tabs/{id}/read", post(post_tab_read))
+        .fallback(not_found)
+        .layer(axum::middleware::from_fn(reject_browser_origin))
+        .layer(axum::middleware::from_fn(trace_http_request))
+        .with_state(state)
+}
+
+pub async fn run_daemon(
+    host: String,
+    port: u16,
+    token: String,
+    trace_dir: Option<PathBuf>,
+) -> Result<Option<RestartPlan>, String> {
+    if token.trim().is_empty() {
+        return Err("Bearer token must not be empty".to_string());
+    }
+    // Started first so that the trace covers startup.
+    let trace_path = match trace_dir.as_deref().map(trace::start) {
+        Some(Ok(path)) => Some(path),
+        Some(Err(trace::StartError::Io(message))) => return Err(message),
+        Some(Err(trace::StartError::AlreadyRecording(_))) | None => None,
+    };
+    ensure_debugging_docs();
+    warm_agent_models_cache();
+
+    let store = StateStore::new();
+    let app_state = AppStateBroker::new();
+    let (restart_tx, restart_rx) = tokio::sync::oneshot::channel::<RestartPlan>();
+    let (ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+    let restart_tx_cell = Mutex::new(Some(restart_tx));
+
+    let state = Arc::new_cyclic(|weak: &std::sync::Weak<AppState>| {
+        let weak_b = weak.clone();
+        let broadcast: BroadcastFn = Arc::new(move |ev: WsServerEvent| {
+            if let Some(st) = weak_b.upgrade() {
+                st.broadcast_event(&ev);
+            }
+        });
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&broadcast));
+        let tx = lock_or_recover(&restart_tx_cell)
+            .take()
+            .expect("restart_tx already taken");
+        let update_manager = UpdateManager::new(
+            host.clone(),
+            port,
+            trace_dir.clone(),
+            runner.clone(),
+            broadcast,
+            tx,
+        );
+        AppState {
+            host: host.clone(),
+            token_hash: token_digest(&token),
+            store: store.clone(),
+            app_state: app_state.clone(),
+            runner,
+            pty: PtyManager::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx.clone(),
+            ws_clients: Mutex::new(HashMap::new()),
+        }
+    });
+
+    let update_mgr_idle = Arc::clone(&state.update_manager);
+    state.runner.set_on_idle(Arc::new(move || {
+        update_mgr_idle.on_runner_idle();
+    }));
+
+    spawn_trace_sampler(state.clone());
+    let app = build_router(state.clone());
+
+    let bind_addr = format!("{host}:{port}");
+    let addr: SocketAddr = bind_addr
+        .parse()
+        .map_err(|e| format!("Invalid bind address {bind_addr}: {e}"))?;
+    let listener = TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("Failed to bind {bind_addr}: {e}"))?;
+
+    // Confirm any pending self-update now that StateStore + TcpListener are healthy.
+    confirm_daemon_healthy();
+
+    let commit = daemon_commit();
+    let short_commit: String = commit.chars().take(12).collect();
+    log_info(&format!(
+        "AgentsTerm daemon v{SERVER_VERSION} (rust, commit {short_commit}, pid {}) listening on http://{host}:{port} (auth=bearer)",
+        std::process::id()
+    ));
+    // Tools read the line above as the first line of output, so this one comes after it.
+    if let Some(path) = &trace_path {
+        log_info(&format!("Recording a trace to {}", path.display()));
+    }
+
+    let restart_plan: Arc<Mutex<Option<RestartPlan>>> = Arc::new(Mutex::new(None));
+    let restart_plan_shutdown = Arc::clone(&restart_plan);
+    let state_shutdown = state.clone();
+    let shutdown_signal = async move {
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        let reason = tokio::select! {
+            _ = tokio::signal::ctrl_c() => "SIGINT",
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => "SIGTERM",
+            res = restart_rx => {
+                if let Ok(plan) = res {
+                    *lock_or_recover(&restart_plan_shutdown) = Some(plan);
+                    "daemon update restart"
+                } else {
+                    std::future::pending::<&'static str>().await
+                }
+            }
+        };
+        log_warn(&format!(
+            "Received {reason}; shutting down AgentsTerm daemon"
+        ));
+        let _ = ws_shutdown_tx.send(true);
+        state_shutdown.runner.shutdown_active_turns(reason).await;
+        state_shutdown.pty.shutdown_all();
+        if let Err(err) = state_shutdown.store.save_now_async().await {
+            log_warn(&format!("Shutdown store flush failed: {err}"));
+        }
+    };
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal)
+        .await
+        .map_err(|e| format!("Server error: {e}"))?;
+
+    // Requests already in flight can still mutate the store during graceful shutdown.
+    state
+        .store
+        .save_now_async()
+        .await
+        .map_err(|e| format!("Final store flush failed: {e}"))?;
+    // The trace ends with the process. A restarted daemon given --trace-dir starts a new file.
+    if let Ok(Some(summary)) = tokio::task::spawn_blocking(trace::stop).await {
+        log_info(&format!("Saved a trace to {}", summary.path.display()));
+    }
+    let plan = lock_or_recover(&restart_plan).take();
+    if plan.is_some() {
+        log_info("AgentsTerm daemon stopped for in-place execv restart");
+    } else {
+        log_info("AgentsTerm daemon stopped");
+    }
+    Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auth::*;
+    use super::debug_dumps::prune_old_debug_dumps;
+    use super::*;
+    use crate::protocol::{CreateTabRequest, DebugDumpUploadRequest};
+    use crate::sys::config::next_atomic_seq;
+    use axum::extract::{Path as AxumPath, State};
+    use axum::http::{HeaderValue, StatusCode};
+    use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn empty_token_never_authorizes_requests() {
+        let mut headers = HeaderMap::new();
+        assert!(!is_authorized_request(token_digest(""), &headers));
+
+        headers.insert("authorization", HeaderValue::from_static("Bearer "));
+        assert!(!is_authorized_request(token_digest(""), &headers));
+    }
+
+    #[test]
+    fn bearer_token_constant_time_auth() {
+        let expected = token_digest("secret-tok_123");
+        let mut headers = HeaderMap::new();
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Basic c2VjcmV0LXRva18xMjM="),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("bearer secret-tok_123"),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok_124"),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok_1234"),
+        );
+        assert!(!is_authorized_request(expected, &headers));
+
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok_123"),
+        );
+        assert!(is_authorized_request(expected, &headers));
+
+        // Constant-time digest helper directly checks all 32 bytes.
+        let a = sha256_bytes(b"token-a");
+        let mut b = a;
+        assert!(ct_eq_32(&a, &b));
+        b[31] ^= 0x01;
+        assert!(!ct_eq_32(&a, &b));
+        let mut c = a;
+        c[0] ^= 0x80;
+        assert!(!ct_eq_32(&a, &c));
+    }
+
+    #[test]
+    fn browser_origin_and_cross_site_headers_return_403() {
+        let empty = HeaderMap::new();
+        assert!(check_browser_origin_headers(&empty).is_none());
+
+        for origin in ["https://evil.example", "http://localhost:3000", "null", ""] {
+            let mut h = HeaderMap::new();
+            h.insert("origin", HeaderValue::from_str(origin).unwrap());
+            let resp =
+                check_browser_origin_headers(&h).expect("Origin header must be rejected with 403");
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        for site in ["cross-site", "Cross-Site", "same-site", " same-site "] {
+            let mut h = HeaderMap::new();
+            h.insert("sec-fetch-site", HeaderValue::from_str(site).unwrap());
+            let resp = check_browser_origin_headers(&h)
+                .expect("cross-site / same-site Sec-Fetch-Site must be rejected with 403");
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        for allowed_site in ["none", "same-origin"] {
+            let mut h = HeaderMap::new();
+            h.insert(
+                "sec-fetch-site",
+                HeaderValue::from_str(allowed_site).unwrap(),
+            );
+            assert!(check_browser_origin_headers(&h).is_none());
+        }
+    }
+
+    #[test]
+    fn json_content_type_enforcement_returns_415_on_non_json() {
+        let mut ok_plain = HeaderMap::new();
+        ok_plain.insert("content-type", HeaderValue::from_static("application/json"));
+        assert!(is_json_content_type(&ok_plain));
+
+        let mut ok_charset = HeaderMap::new();
+        ok_charset.insert(
+            "content-type",
+            HeaderValue::from_static("Application/JSON; charset=utf-8"),
+        );
+        assert!(is_json_content_type(&ok_charset));
+
+        for bad in [
+            "text/plain",
+            "text/plain; charset=utf-8",
+            "application/x-www-form-urlencoded",
+            "multipart/form-data; boundary=xyz",
+            "application/json-patch+json",
+            "",
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert("content-type", HeaderValue::from_str(bad).unwrap());
+            assert!(!is_json_content_type(&h), "should reject {bad}");
+            let err = parse_optional_json::<CreateTabRequest>(&h, br#"{"agent":"shell"}"#)
+                .expect_err("non-JSON Content-Type should fail");
+            assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+
+        // Missing Content-Type is rejected for non-empty JSON bodies, allowed for empty bodies.
+        let no_ct = HeaderMap::new();
+        let err = parse_optional_json::<CreateTabRequest>(&no_ct, br#"{"agent":"shell"}"#)
+            .expect_err("missing Content-Type on non-empty body should 415");
+        assert_eq!(err.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(parse_optional_json::<CreateTabRequest>(&no_ct, b"").is_ok());
+        assert!(parse_optional_json::<CreateTabRequest>(&no_ct, b"   \n").is_ok());
+
+        // Valid JSON with charset succeeds.
+        let req = parse_optional_json::<CreateTabRequest>(&ok_charset, br#"{"agent":"shell"}"#)
+            .expect("application/json; charset=utf-8 should succeed");
+        assert_eq!(req.agent.as_deref(), Some("shell"));
+    }
+
+    #[tokio::test]
+    async fn run_daemon_rejects_empty_token() {
+        let err = run_daemon("127.0.0.1".to_string(), 7599, "   ".to_string(), None)
+            .await
+            .expect_err("empty token should be rejected");
+        assert!(err.contains("Bearer token"), "unexpected error: {err}");
+    }
+
+    #[tokio::test]
+    async fn broadcast_raw_evicts_slow_ws_subscriber_cleanly() {
+        let tmp = std::env::temp_dir().join(format!(
+            "agentsterm-ws-bound-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let store = StateStore::open_in(tmp.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            None,
+            runner.clone(),
+            noop_broadcast,
+            restart_tx,
+        );
+        let state = AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("secret"),
+            store,
+            app_state: app_state.clone(),
+            runner,
+            pty: PtyManager::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        };
+
+        // Slow client never reads from `_slow_rx`.
+        let (slow_tx, _slow_rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
+        let slow_evicted = Arc::new(AtomicBool::new(false));
+        let slow_disconnect = Arc::new(Notify::new());
+        let slow_id = app_state.add_socket(slow_tx.clone());
+        lock_or_recover(&state.ws_clients).insert(
+            slow_id,
+            WsClientHandle {
+                tx: slow_tx,
+                evicted: slow_evicted.clone(),
+                disconnect: slow_disconnect.clone(),
+            },
+        );
+
+        // Fast client drains as messages arrive.
+        let (fast_tx, mut fast_rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
+        let fast_evicted = Arc::new(AtomicBool::new(false));
+        let fast_disconnect = Arc::new(Notify::new());
+        let fast_id = app_state.add_socket(fast_tx.clone());
+        lock_or_recover(&state.ws_clients).insert(
+            fast_id,
+            WsClientHandle {
+                tx: fast_tx,
+                evicted: fast_evicted.clone(),
+                disconnect: fast_disconnect,
+            },
+        );
+
+        let drain_task = tokio::spawn(async move {
+            let mut count = 0usize;
+            while fast_rx.recv().await.is_some() {
+                count += 1;
+                if count == WS_CLIENT_QUEUE_CAPACITY + 5 {
+                    break;
+                }
+            }
+            count
+        });
+
+        let notified = slow_disconnect.notified();
+        tokio::pin!(notified);
+        for i in 0..(WS_CLIENT_QUEUE_CAPACITY + 5) {
+            state.broadcast_raw(format!(r#"{{"seq":{i}}}"#));
+            tokio::task::yield_now().await;
+        }
+
+        tokio::time::timeout(Duration::from_secs(2), notified)
+            .await
+            .expect("slow client disconnect notify should fire");
+        assert!(slow_evicted.load(Ordering::Acquire));
+        assert!(!fast_evicted.load(Ordering::Acquire));
+        assert!(!lock_or_recover(&state.ws_clients).contains_key(&slow_id));
+        assert!(lock_or_recover(&state.ws_clients).contains_key(&fast_id));
+        assert_eq!(app_state.status().connected_clients, 1);
+        assert_eq!(drain_task.await.unwrap(), WS_CLIENT_QUEUE_CAPACITY + 5);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn prune_old_debug_dumps_keeps_newest_preserves_target_and_ignores_symlink() {
+        let root = std::env::temp_dir().join(format!(
+            "agentsterm-dump-prune-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let names = [
+            "20260101-000001Z_a",
+            "20260101-000002Z_b",
+            "20260101-000003Z_c",
+            "20260101-000004Z_d",
+            "20260101-000005Z_e",
+        ];
+        for n in names {
+            fs::create_dir_all(root.join(n)).unwrap();
+        }
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        std::os::unix::fs::symlink("20260101-000005Z_e", root.join("latest")).unwrap();
+
+        // Keep 3, preserving an older entry to verify preserve_dir is never removed.
+        prune_old_debug_dumps(&root, 3, Some("20260101-000001Z_a"));
+
+        assert!(root.join("20260101-000001Z_a").is_dir());
+        assert!(!root.join("20260101-000002Z_b").exists());
+        assert!(!root.join("20260101-000003Z_c").exists());
+        assert!(root.join("20260101-000004Z_d").is_dir());
+        assert!(root.join("20260101-000005Z_e").is_dir());
+        assert!(root.join(".hidden").is_dir());
+        assert!(root.join("latest").symlink_metadata().is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tab_artifacts_cache_hits_invalidates_and_rejects_stale_scans() {
+        let cache = TabArtifactsCache::default();
+        let sample = HtmlArtifact {
+            id: "art_0123456789abcdef".to_string(),
+            tab_id: "tab_a".to_string(),
+            message_id: None,
+            title: "Chart".to_string(),
+            mime_type: "text/html".to_string(),
+            bytes: 42,
+            sha256: None,
+            created_at: 1,
+            updated_at: None,
+            gist_id: None,
+            gist_url: None,
+        };
+
+        assert!(cache.get("tab_a").is_none());
+        cache.seed_empty("tab_a".to_string());
+        assert_eq!(cache.get("tab_a"), Some(Vec::new()));
+
+        let gen_before_invalidation = cache.generation();
+        cache.invalidate("tab_a");
+        assert!(cache.get("tab_a").is_none());
+
+        // A stale scan that started before invalidation must not repopulate the cache.
+        cache.insert_if_current("tab_a".to_string(), gen_before_invalidation, Vec::new());
+        assert!(cache.get("tab_a").is_none());
+
+        // A fresh scan at the current generation populates the cache.
+        let current_gen = cache.generation();
+        cache.insert_if_current("tab_a".to_string(), current_gen, vec![sample.clone()]);
+        assert_eq!(cache.get("tab_a"), Some(vec![sample.clone()]));
+
+        cache.seed_empty("tab_b".to_string());
+        cache.invalidate_many(&["tab_a".to_string(), "tab_b".to_string()]);
+        assert!(cache.get("tab_a").is_none());
+        assert!(cache.get("tab_b").is_none());
+    }
+
+    #[tokio::test]
+    async fn tab_create_and_patch_validate_model_names() {
+        let tmp = std::env::temp_dir().join(format!(
+            "agentsterm-model-val-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let store = StateStore::open_in(tmp.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), Arc::clone(&noop_broadcast));
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            None,
+            runner.clone(),
+            noop_broadcast,
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("secret"),
+            store,
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", HeaderValue::from_static("Bearer secret"));
+        headers.insert("content-type", HeaderValue::from_static("application/json"));
+
+        // Invalid model names on POST /api/tabs must return 400 Bad Request.
+        for bad_model in [
+            "--dangerously-skip-permissions",
+            "-m",
+            "opus\n--bad",
+            "opus\0",
+            "opus bad",
+        ] {
+            let body = serde_json::to_vec(&json!({
+                "agent": "claude",
+                "cwd": tmp.to_string_lossy(),
+                "model": bad_model,
+            }))
+            .unwrap();
+            let resp = post_tabs(State(state.clone()), headers.clone(), body.into()).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "POST /api/tabs should reject invalid model {bad_model:?}"
+            );
+        }
+
+        // Valid model name succeeds on POST /api/tabs.
+        let ok_body = serde_json::to_vec(&json!({
+            "agent": "claude",
+            "cwd": tmp.to_string_lossy(),
+            "model": "claude-opus-5-5[1m]",
+        }))
+        .unwrap();
+        let ok_resp = post_tabs(State(state.clone()), headers.clone(), ok_body.into()).await;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        let tab_id = state.store.list_tabs().tabs[0].id.clone();
+        assert_eq!(
+            state.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("claude-opus-5-5[1m]")
+        );
+
+        // Invalid model names on PATCH /api/tabs/{id} must return 400 and leave tab.model intact.
+        for bad_model in ["--bad", "-x", "gpt\n5", "gpt\x005", "gpt 5"] {
+            let body = serde_json::to_vec(&json!({ "model": bad_model })).unwrap();
+            let resp = patch_tab(
+                State(state.clone()),
+                headers.clone(),
+                AxumPath(tab_id.clone()),
+                body.into(),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "PATCH /api/tabs/{{id}} should reject invalid model {bad_model:?}"
+            );
+        }
+        assert_eq!(
+            state.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("claude-opus-5-5[1m]")
+        );
+
+        // Valid update and blank reset succeed on PATCH /api/tabs/{id}.
+        let update_body = serde_json::to_vec(&json!({
+            "model": "us.anthropic.claude-sonnet-4-6-v1:0",
+        }))
+        .unwrap();
+        let update_resp = patch_tab(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(tab_id.clone()),
+            update_body.into(),
+        )
+        .await;
+        assert_eq!(update_resp.status(), StatusCode::OK);
+        assert_eq!(
+            state.store.get_tab(&tab_id).unwrap().model.as_deref(),
+            Some("us.anthropic.claude-sonnet-4-6-v1:0")
+        );
+
+        let clear_body = serde_json::to_vec(&json!({ "model": "   " })).unwrap();
+        let clear_resp = patch_tab(
+            State(state.clone()),
+            headers,
+            AxumPath(tab_id.clone()),
+            clear_body.into(),
+        )
+        .await;
+        assert_eq!(clear_resp.status(), StatusCode::OK);
+        assert_eq!(state.store.get_tab(&tab_id).unwrap().model, None);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn save_debug_dump_adds_collision_free_suffix_and_refuses_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "agentsterm-dump-sec-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let dumps_root = base.join("debug-dumps");
+
+        let payload = DebugDumpUploadRequest {
+            dump_id: Some("same-id".to_string()),
+            created_at: Some(1_700_000_000_000),
+            note: Some("first".to_string()),
+            app_version: Some("1.0".to_string()),
+            device_info: None,
+            connection_summary: None,
+            workspace_state_json: None,
+            events_ndjson: Some("{\"ev\":1}\n".to_string()),
+            logcat: None,
+            last_crash: None,
+            screenshot_png_base64: None,
+        };
+        let first = save_debug_dump_in(&dumps_root, &payload);
+        let second = save_debug_dump_in(&dumps_root, &payload);
+        assert!(first.ok);
+        assert!(second.ok);
+        assert_ne!(
+            first.remote_dir, second.remote_dir,
+            "uploads with identical timestamp and dump_id must not collide"
+        );
+        let dir_mode = fs::symlink_metadata(&first.remote_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        let meta_mode = fs::symlink_metadata(Path::new(&first.remote_dir).join("meta.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(meta_mode, 0o600);
+
+        // Symlinked debug-dumps root is rejected without writing into target.
+        let victim_dir = base.join("victim");
+        fs::create_dir(&victim_dir).unwrap();
+        let sym_root = base.join("sym-dumps");
+        std::os::unix::fs::symlink(&victim_dir, &sym_root).unwrap();
+        let refused = save_debug_dump_in(&sym_root, &payload);
+        assert!(!refused.ok);
+        assert_eq!(fs::read_dir(&victim_dir).unwrap().count(), 0);
+
+        // Dot segments are never returned by sanitize_dump_segment.
+        assert_ne!(sanitize_dump_segment(Some("..")), "..");
+        assert_ne!(sanitize_dump_segment(Some(".")), ".");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

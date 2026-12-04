@@ -6,13 +6,13 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use crate::config::{enriched_path, resolve_binary, SERVER_VERSION};
-use crate::protocol::{AgentUsageItem, AgentUsageResponse};
-use crate::usage::{
+use crate::harnesses::usage::{
     clamp_percent, epoch_secs_to_iso, error_response, format_window_label, https_request,
     ok_response, read_json_file,
 };
-use crate::util::now_ms;
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
+use crate::sys::config::{enriched_path, resolve_binary, SERVER_VERSION};
+use crate::sys::util::now_ms;
 
 fn push_codex_window(
     items: &mut Vec<AgentUsageItem>,

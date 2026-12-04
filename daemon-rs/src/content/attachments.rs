@@ -11,9 +11,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::config::{ensure_dir_0700, tab_attachments_dir};
 use crate::protocol::{ChatMessage, MessageAttachment, TabRecord};
-use crate::util::rand_hex;
+use crate::sys::config::{ensure_dir_0700, tab_attachments_dir};
+use crate::sys::util::rand_hex;
 
 pub const MAX_ATTACHMENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 8;

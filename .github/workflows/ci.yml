@@ -397,7 +397,7 @@ jobs:
           PYTHON_VERSION: ${{ matrix.python }}
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
-          --start-dir daemon-rs/tests
+          --start-dir daemon-rs/installer
           --output allure-results/installer
           --parent-suite "Daemon Installer Tests"
           --suite "Python ${PYTHON_VERSION}"

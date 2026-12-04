@@ -36,15 +36,14 @@ impl Harness for Codex {
     }
 
     fn cached_models(&self) -> ModelList {
-        crate::models::cached_disk_models("codex", models::read_models_from_disk)
+        crate::harnesses::models::cached_disk_models("codex", models::read_models_from_disk)
     }
 
     fn models(&self, _force_refresh: bool) -> BoxFuture<'_, ModelList> {
         // Reading the CLI's local files is cheap, so every request re-reads them.
-        Box::pin(std::future::ready(crate::models::refresh_disk_models(
-            "codex",
-            models::read_models_from_disk,
-        )))
+        Box::pin(std::future::ready(
+            crate::harnesses::models::refresh_disk_models("codex", models::read_models_from_disk),
+        ))
     }
 
     fn prepare_turn(&self, req: TurnRequest) -> PreparedTurn {

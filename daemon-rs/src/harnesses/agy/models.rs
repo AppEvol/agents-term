@@ -8,11 +8,11 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::broadcast;
 
-use crate::config::{enriched_path, home_dir, resolve_binary};
+use crate::harnesses::models::{cached, nonblank, read_json_safe, store, CachedModels};
 use crate::harnesses::ModelList;
-use crate::models::{cached, nonblank, read_json_safe, store, CachedModels};
 use crate::protocol::AgentModelOption;
-use crate::util::{now_ms, MutexExt};
+use crate::sys::config::{enriched_path, home_dir, resolve_binary};
+use crate::sys::util::{now_ms, MutexExt};
 
 const AGY_CACHE_TTL_MS: i64 = 5 * 60_000;
 
@@ -280,7 +280,7 @@ pub(crate) async fn models(force_refresh: bool) -> ModelList {
 mod tests {
     use super::{agy_in_flight, discover_agy_models_with, parse_agy_models_output};
     use crate::protocol::AgentModelOption;
-    use crate::util::MutexExt;
+    use crate::sys::util::MutexExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;

@@ -67,9 +67,9 @@ class DaemonChangeCheckTest(unittest.TestCase):
         self._write_repo_file("docs/live-debugging.md", "# Live\n")
         self._write_repo_file("docs/agents_debugging_tips.md", "# Tips\n")
         self._write_repo_file("app/Main.kt", "fun main() {}\n")
-        self._write_repo_file("daemon-rs/install.sh", "#!/bin/sh\n")
+        self._write_repo_file("daemon-rs/installer/install.sh", "#!/bin/sh\n")
         self._write_repo_file("daemon-rs/tests/integration.rs", "// test\n")
-        self._write_repo_file("daemon-rs/tests/test_install.py", "# test\n")
+        self._write_repo_file("daemon-rs/installer/test_install.py", "# test\n")
         self._write_repo_file("e2e/docker-vm/test_e2e.py", "# test\n")
         self._git("add", ".")
         self._git("commit", "-q", "-m", "initial")
@@ -468,8 +468,8 @@ class DaemonChangeCheckTest(unittest.TestCase):
             ("infra/retry.py", "true", "true", "true"),
             ("infra/ci/cleanup_releases.py", "false", "false", "false"),
             ("scripts/native_test_retries.py", "true", "true", "true"),
-            ("daemon-rs/install.sh", "false", "false", "true"),
-            ("daemon-rs/tests/test_install.py", "false", "false", "true"),
+            ("daemon-rs/installer/install.sh", "false", "false", "true"),
+            ("daemon-rs/installer/test_install.py", "false", "false", "true"),
         ]
         for path, exp_rust, exp_vm, exp_inst in cases:
             with self.subTest(path=path):

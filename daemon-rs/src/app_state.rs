@@ -9,7 +9,7 @@ use crate::protocol::{
     AppClientSummary, AppCommandSuccessResponse, AppHelloReporter, AppStatusResponse,
     WsClientMessage, WsServerEvent,
 };
-use crate::util::{lock_or_recover, now_ms, rand_hex};
+use crate::sys::util::{lock_or_recover, now_ms, rand_hex};
 
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 15_000;
 pub const MAX_COMMAND_TIMEOUT_MS: u64 = 120_000;

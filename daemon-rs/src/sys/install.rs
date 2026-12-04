@@ -16,14 +16,14 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::config::{
+use crate::sys::config::{
     bin_dir, daemon_commit, daemon_log_path, daemon_pid_path, detect_tailscale_ip,
     ensure_config_dir, ensure_debugging_docs, ensure_dir_0700, home_dir, is_valid_host,
     is_wildcard_host, load_or_create_config, next_atomic_seq, pairing_uri, save_config, sync_dir,
     write_atomic_file, BUILD_HASH, SERVER_VERSION,
 };
-use crate::failpoint;
-use crate::http_client::http_request;
+use crate::sys::failpoint;
+use crate::sys::http_client::http_request;
 
 pub(crate) const UNIT_NAME: &str = "agentsterm-daemon.service";
 const CRON_MARKER: &str = "# agentsterm-daemon-reboot";

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INSTALL_SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
+INSTALL_SCRIPT = Path(__file__).resolve().parent / "install.sh"
 SIGNING_SCRIPT = REPO_ROOT / "scripts" / "release_signing.py"
 
 
@@ -47,7 +47,7 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
 class InstallScriptTest(unittest.TestCase):
     def setUp(self) -> None:
         if platform.system() != "Linux":
-            self.skipTest("daemon-rs/install.sh targets Linux")
+            self.skipTest("daemon-rs/installer/install.sh targets Linux")
         self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-install-"))
         self.home = self.tmp / "home"
         self.home.mkdir()
