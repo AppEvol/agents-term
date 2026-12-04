@@ -49,10 +49,12 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,10 +79,13 @@ import com.appevol.agentsterm.terminal.GhosttyKey
 import com.appevol.agentsterm.terminal.GhosttyMods
 import com.appevol.agentsterm.terminal.PtyConnectionState
 import com.appevol.agentsterm.terminal.PtyPasteOutcome
+import com.appevol.agentsterm.terminal.PtyTabChromeState
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.PtyTabUiState
+import com.appevol.agentsterm.terminal.TerminalFrame
 import com.appevol.agentsterm.terminal.TerminalLinkDetector
 import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.terminal.toChromeState
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PtyTheme
@@ -167,7 +172,8 @@ fun PtyTerminalWorkspace(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val uiState by session.uiState.collectAsStateWithLifecycle()
+    val chrome by session.chromeState.collectAsStateWithLifecycle()
+    val frameState = session.frameState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
@@ -187,8 +193,8 @@ fun PtyTerminalWorkspace(
     LaunchedEffect(session) {
         session.ensureConnected()
     }
-    LaunchedEffect(uiState.frame?.selection == null) {
-        if (uiState.frame?.selection == null) {
+    LaunchedEffect(chrome.hasSelection) {
+        if (!chrome.hasSelection) {
             selectionAutoCopied = false
         }
     }
@@ -332,7 +338,7 @@ fun PtyTerminalWorkspace(
                 },
                 onSelectLine = {
                     showContextMenu = false
-                    val sel = session.uiState.value.frame?.selection
+                    val sel = session.frameState.value?.selection
                     val pt = sel?.startHandle ?: sel?.endHandle
                     if (pt != null && session.selectLine(pt.col, pt.row)) {
                         copyActiveSelection(clearAfter = false)
@@ -372,7 +378,8 @@ fun PtyTerminalWorkspace(
         }
 
     PtyTerminalContent(
-        uiState = uiState,
+        chrome = chrome,
+        frameState = frameState,
         display =
             PtyTerminalDisplayState(
                 palette = palette,
@@ -443,22 +450,58 @@ internal fun PtyTerminalContent(
     modifier: Modifier = Modifier,
     actions: PtyTerminalActions = PtyTerminalActions(),
 ) {
+    val frameState = rememberUpdatedState(uiState.frame)
+    val chrome = remember(uiState) { uiState.toChromeState() }
+    PtyTerminalContent(
+        chrome = chrome,
+        frameState = frameState,
+        display = display,
+        modifier = modifier,
+        actions = actions,
+    )
+}
+
+@Composable
+internal fun PtyTerminalContent(
+    chrome: PtyTabChromeState,
+    frameState: State<TerminalFrame?>,
+    display: PtyTerminalDisplayState,
+    modifier: Modifier = Modifier,
+    actions: PtyTerminalActions = PtyTerminalActions(),
+) {
     val bgColor =
-        remember(uiState.frame?.defaultBgArgb, display.palette) {
+        remember(chrome.defaultBgArgb, display.palette) {
             Color(
-                uiState.frame?.defaultBgArgb
-                    ?: (0xFF000000.toInt() or display.palette.backgroundRgb),
+                chrome.defaultBgArgb ?: (0xFF000000.toInt() or display.palette.backgroundRgb),
             )
         }
-    val altScreenScrollKey =
-        actions.onAltScreenScrollKey
-            ?: { isUp ->
-                actions.onToolbarKey(
-                    if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
-                    GhosttyMods.NONE,
-                    0,
-                )
-            }
+    val canvasCallbacks =
+        remember(actions) {
+            val altScreenScrollKey =
+                actions.onAltScreenScrollKey
+                    ?: { isUp ->
+                        actions.onToolbarKey(
+                            if (isUp) GhosttyKey.ARROW_UP else GhosttyKey.ARROW_DOWN,
+                            GhosttyMods.NONE,
+                            0,
+                        )
+                    }
+            TerminalCanvasCallbacks(
+                onResize = actions.onResize,
+                onTapTerminal = actions.onRequestKeyboard,
+                onScrollLines = actions.onScrollLines,
+                onAltScreenScrollKey = altScreenScrollKey,
+                onSelectWord = actions.onSelectWord,
+                onBeginHandleDrag = actions.onBeginHandleDrag,
+                onExtendSelection = actions.onExtendSelection,
+                onSelectionFinished = actions.onSelectionFinished,
+                onClearSelection = actions.onClearSelection,
+                onDismissContextMenu = actions.onDismissContextMenu,
+                onPaste = actions.onPaste,
+                onResolveLinkAt = actions.onResolveLinkAt,
+                onOpenLink = actions.onOpenLink,
+            )
+        }
 
     Column(
         modifier =
@@ -470,7 +513,7 @@ internal fun PtyTerminalContent(
                 .testTag("pty_terminal_workspace"),
     ) {
         PtyStatusBanner(
-            uiState = uiState,
+            chrome = chrome,
             onReconnect = actions.onReconnect,
             onRestart = actions.onRestart,
         )
@@ -489,32 +532,16 @@ internal fun PtyTerminalContent(
             )
 
             TerminalGridCanvas(
-                frame = uiState.frame,
+                frameState = frameState,
                 fallbackBgColor = bgColor,
                 fontSizeSp = display.fontSizeSp,
                 resizeKey = display.sessionKey,
                 hasContextMenu = display.showContextMenu,
-                callbacks =
-                    TerminalCanvasCallbacks(
-                        onResize = actions.onResize,
-                        onTapTerminal = actions.onRequestKeyboard,
-                        onScrollLines = actions.onScrollLines,
-                        onAltScreenScrollKey = altScreenScrollKey,
-                        onSelectWord = actions.onSelectWord,
-                        onBeginHandleDrag = actions.onBeginHandleDrag,
-                        onExtendSelection = actions.onExtendSelection,
-                        onSelectionFinished = actions.onSelectionFinished,
-                        onClearSelection = actions.onClearSelection,
-                        onDismissContextMenu = actions.onDismissContextMenu,
-                        onPaste = actions.onPaste,
-                        onResolveLinkAt = actions.onResolveLinkAt,
-                        onOpenLink = actions.onOpenLink,
-                    ),
+                callbacks = canvasCallbacks,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            val frame = uiState.frame
-            if (frame?.selection != null) {
+            if (chrome.hasSelection) {
                 PtySelectionBar(
                     autoCopied = display.selectionAutoCopied,
                     onSelectLine = actions.onSelectLine,
@@ -537,7 +564,7 @@ internal fun PtyTerminalContent(
                 )
             }
 
-            if (frame != null && !frame.isAlternateScreen && !frame.scrollbar.isAtBottom) {
+            if (chrome.showScrollToBottom) {
                 SmallFloatingActionButton(
                     onClick = actions.onScrollToBottom,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -555,7 +582,7 @@ internal fun PtyTerminalContent(
                 }
             }
 
-            if (frame?.cursor?.passwordInput == true) {
+            if (chrome.isPasswordInput) {
                 Surface(
                     shape = themedCorner(8.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
@@ -588,7 +615,7 @@ internal fun PtyTerminalContent(
         PtyControlToolbar(
             ctrlLatched = display.ctrlLatched,
             altLatched = display.altLatched,
-            hasSelection = uiState.frame?.selection != null,
+            hasSelection = chrome.hasSelection,
             actions = actions,
         )
     }
@@ -786,11 +813,11 @@ private fun PtySelectionChip(
 
 @Composable
 private fun PtyStatusBanner(
-    uiState: PtyTabUiState,
+    chrome: PtyTabChromeState,
     onReconnect: () -> Unit,
     onRestart: () -> Unit,
 ) {
-    when (uiState.connectionState) {
+    when (chrome.connectionState) {
         PtyConnectionState.CONNECTING,
         PtyConnectionState.RECONNECTING -> {
             Surface(
@@ -808,7 +835,7 @@ private fun PtyStatusBanner(
                     )
                     Text(
                         text =
-                            if (uiState.connectionState == PtyConnectionState.RECONNECTING) {
+                            if (chrome.connectionState == PtyConnectionState.RECONNECTING) {
                                 stringResource(R.string.pty_status_reconnecting)
                             } else {
                                 stringResource(R.string.pty_status_connecting)
@@ -837,8 +864,8 @@ private fun PtyStatusBanner(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val codeLabel =
-                        uiState.exitCode?.let { " (exit $it)" }
-                            ?: uiState.exitSignal?.let { " (signal $it)" }
+                        chrome.exitCode?.let { " (exit $it)" }
+                            ?: chrome.exitSignal?.let { " (signal $it)" }
                             ?: ""
                     Text(
                         text = stringResource(R.string.pty_status_exited, codeLabel),
@@ -874,7 +901,7 @@ private fun PtyStatusBanner(
                 ) {
                     Text(
                         text =
-                            uiState.errorMessage
+                            chrome.errorMessage
                                 ?: stringResource(R.string.pty_status_error_default),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,

@@ -32,6 +32,16 @@ class PtyTerminalMacrobenchmark {
                 listOf(
                     FrameTimingMetric(),
                     TraceSectionMetric(
+                        sectionName = "Recomposer:recompose",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "recomposerRecompose",
+                    ),
+                    TraceSectionMetric(
+                        sectionName = "Compose:recompose",
+                        mode = TraceSectionMetric.Mode.Sum,
+                        label = "composeRecompose",
+                    ),
+                    TraceSectionMetric(
                         sectionName = "TerminalCanvas.draw",
                         mode = TraceSectionMetric.Mode.Sum,
                         label = "terminalCanvasDraw",

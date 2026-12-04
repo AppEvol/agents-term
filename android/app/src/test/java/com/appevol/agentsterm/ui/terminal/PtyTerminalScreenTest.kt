@@ -6,22 +6,28 @@ import android.content.Context
 import android.net.Uri
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.terminal.GhosttyCellWide
 import com.appevol.agentsterm.terminal.GhosttyCursorStyle
 import com.appevol.agentsterm.terminal.GhosttyKey
 import com.appevol.agentsterm.terminal.GhosttyMods
 import com.appevol.agentsterm.terminal.PtyConnectionState
+import com.appevol.agentsterm.terminal.PtyTabChromeState
 import com.appevol.agentsterm.terminal.PtyTabUiState
 import com.appevol.agentsterm.terminal.TerminalCell
 import com.appevol.agentsterm.terminal.TerminalCellPoint
@@ -32,6 +38,7 @@ import com.appevol.agentsterm.terminal.TerminalScrollbar
 import com.appevol.agentsterm.terminal.TerminalSelection
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -688,5 +695,93 @@ class PtyTerminalScreenTest {
             ),
         )
         assertEquals("", readClipboardText(context))
+    }
+
+    @Test
+    fun rapidFrameUpdatesDoNotRecomposeChromeAndDebouncedSemanticsPublishesAfterSettle() {
+        val initialFrame = sampleFrame()
+        val chromeFlow =
+            MutableStateFlow(
+                PtyTabChromeState(
+                    connectionState = PtyConnectionState.CONNECTED,
+                    defaultBgArgb = initialFrame.defaultBgArgb,
+                ),
+            )
+        val frameFlow = MutableStateFlow<TerminalFrame?>(initialFrame)
+
+        var parentRecompositions = 0
+        composeRule.setContent {
+            AgentsTermTheme {
+                val chrome by chromeFlow.collectAsStateWithLifecycle()
+                val frameState = frameFlow.collectAsStateWithLifecycle()
+                SideEffect { parentRecompositions++ }
+                PtyTerminalContent(
+                    chrome = chrome,
+                    frameState = frameState,
+                    display = PtyTerminalDisplayState(palette = TerminalThemePalette.Dark),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val baselineRecompositions = parentRecompositions
+
+        // Drive 30 consecutive 16ms (60Hz) frames where chrome fields stay constant.
+        composeRule.mainClock.autoAdvance = false
+        try {
+            repeat(30) { i ->
+                val row0 =
+                    TerminalRow(
+                        "burst line #$i"
+                            .map { ch ->
+                                TerminalCell(
+                                    text = ch.toString(),
+                                    fgArgb = 0xFFE6EDF3.toInt(),
+                                    bgArgb = 0,
+                                    styleFlags = 0,
+                                    wide = GhosttyCellWide.NARROW,
+                                )
+                            },
+                    )
+                frameFlow.value =
+                    initialFrame.copy(
+                        revision = initialFrame.revision + i + 1,
+                        grid = listOf(row0) + List(7) { TerminalRow.EMPTY },
+                        detectedLinks = emptyList(),
+                    )
+                composeRule.mainClock.advanceTimeBy(16L)
+            }
+
+            assertEquals(
+                "60Hz frame updates must not recompose parent/chrome scope",
+                baselineRecompositions,
+                parentRecompositions,
+            )
+
+            // Wait past the debounced semantics window and verify SemanticsProperties.Text updates
+            // so accessibility, E2E tests, and UI driver see the settled terminal output.
+            composeRule.mainClock.advanceTimeBy(SEMANTICS_DEBOUNCE_MS * 2 + 200L)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        val deadline = System.currentTimeMillis() + 3_000L
+        var semanticsText = ""
+        while (System.currentTimeMillis() < deadline) {
+            composeRule.waitForIdle()
+            semanticsText =
+                composeRule
+                    .onAllNodesWithTag("pty_terminal_canvas")
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false)
+                    .firstOrNull()
+                    ?.config
+                    ?.getOrNull(SemanticsProperties.Text)
+                    ?.joinToString("") { it.text }
+                    .orEmpty()
+            if (semanticsText.contains("burst line #29")) break
+            Thread.sleep(30)
+        }
+        assertTrue(
+            "Expected debounced semantics text to include settled output, got: '$semanticsText'",
+            semanticsText.contains("burst line #29"),
+        )
     }
 }

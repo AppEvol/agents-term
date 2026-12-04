@@ -36,6 +36,10 @@ include(":core-markdown")
 
 project(":core-markdown").projectDir = file("android/core/markdown")
 
+include(":core-terminal")
+
+project(":core-terminal").projectDir = file("android/core/terminal")
+
 include(":core-trace")
 
 project(":core-trace").projectDir = file("android/core/trace")

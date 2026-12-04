@@ -1,0 +1,544 @@
+package com.appevol.agentsterm.terminal
+
+import androidx.compose.runtime.Immutable
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
+
+@Immutable
+data class TerminalCell(
+    val text: String,
+    val fgArgb: Int,
+    /** `0` means default terminal background (no explicit cell background fill). */
+    val bgArgb: Int,
+    val styleFlags: Int,
+    val wide: Int,
+    val hasHyperlink: Boolean = false,
+) {
+    val isBold: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.BOLD) != 0
+
+    val isItalic: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.ITALIC) != 0
+
+    val isFaint: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.FAINT) != 0
+
+    val isInvisible: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.INVISIBLE) != 0
+
+    val isStrikethrough: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.STRIKETHROUGH) != 0
+
+    val isOverline: Boolean
+        get() = (styleFlags and GhosttyStyleFlags.OVERLINE) != 0
+
+    val hasUnderline: Boolean
+        get() = GhosttyStyleFlags.underlineStyle(styleFlags) != 0
+}
+
+/**
+ * Structure-of-Arrays representation of one terminal viewport row.
+ *
+ * Keeps pure-ASCII rows down to 5 primitive arrays and zero per-cell heap objects, while still
+ * exposing a lightweight [cells] view and [cellAt] helper for tests and callers.
+ */
+@Immutable
+class TerminalRow(
+    val cellCount: Int,
+    val fgArgb: IntArray,
+    val bgArgb: IntArray,
+    val styleFlags: ShortArray,
+    val wideAndFlags: ByteArray,
+    val asciiChars: CharArray,
+    val complexTexts: Array<String?>?,
+    val isWrapped: Boolean = false,
+    val isWrapContinuation: Boolean = false,
+    val hasColon: Boolean = false,
+    val hasSlash: Boolean = false,
+) {
+    constructor(
+        cells: List<TerminalCell>,
+        isWrapped: Boolean = false,
+        isWrapContinuation: Boolean = false,
+    ) : this(
+        packed = packCells(cells),
+        isWrapped = isWrapped,
+        isWrapContinuation = isWrapContinuation,
+    )
+
+    private constructor(
+        packed: PackedRowArrays,
+        isWrapped: Boolean,
+        isWrapContinuation: Boolean,
+    ) : this(
+        cellCount = packed.cellCount,
+        fgArgb = packed.fgArgb,
+        bgArgb = packed.bgArgb,
+        styleFlags = packed.styleFlags,
+        wideAndFlags = packed.wideAndFlags,
+        asciiChars = packed.asciiChars,
+        complexTexts = packed.complexTexts,
+        isWrapped = isWrapped,
+        isWrapContinuation = isWrapContinuation,
+        hasColon = packed.hasColon,
+        hasSlash = packed.hasSlash,
+    )
+
+    /** Lightweight list view backed directly by the SoA arrays (mainly for tests/diagnostics). */
+    val cells: List<TerminalCell>
+        get() =
+            if (cellCount == 0) {
+                emptyList()
+            } else {
+                object : AbstractList<TerminalCell>() {
+                    override val size: Int
+                        get() = cellCount
+
+                    override fun get(index: Int): TerminalCell {
+                        if (index !in 0 until cellCount) {
+                            throw IndexOutOfBoundsException("Index $index out of bounds $cellCount")
+                        }
+                        return cellAt(index)
+                    }
+                }
+            }
+
+    fun fgAt(col: Int): Int = fgArgb[col]
+
+    fun bgAt(col: Int): Int = bgArgb[col]
+
+    fun styleFlagsAt(col: Int): Int = styleFlags[col].toInt() and 0xFFFF
+
+    fun wideAt(col: Int): Int = wideAndFlags[col].toInt() and WIDE_MASK
+
+    fun hasHyperlinkAt(col: Int): Boolean = (wideAndFlags[col].toInt() and HYPERLINK_BIT) != 0
+
+    fun asciiCharAt(col: Int): Char = asciiChars[col]
+
+    fun complexTextAt(col: Int): String? = complexTexts?.get(col)
+
+    fun textAt(col: Int): String {
+        val ch = asciiChars[col]
+        return when {
+            ch == ASCII_EMPTY -> ""
+            ch == ASCII_COMPLEX -> complexTexts?.get(col).orEmpty()
+            ch.code < ASCII_STRINGS.size -> ASCII_STRINGS[ch.code]
+            else -> ch.toString()
+        }
+    }
+
+    fun cellAt(col: Int): TerminalCell =
+        TerminalCell(
+            text = textAt(col),
+            fgArgb = fgArgb[col],
+            bgArgb = bgArgb[col],
+            styleFlags = styleFlagsAt(col),
+            wide = wideAt(col),
+            hasHyperlink = hasHyperlinkAt(col),
+        )
+
+    /** Returns `true` when [toPlainText] for this row would be empty. */
+    fun isPlainTextBlank(): Boolean {
+        for (c in 0 until cellCount) {
+            val wide = wideAt(c)
+            if (wide == GhosttyCellWide.SPACER_TAIL || wide == GhosttyCellWide.SPACER_HEAD) {
+                continue
+            }
+            val ch = asciiChars[c]
+            if (ch == ASCII_EMPTY) continue
+            if (ch == ASCII_COMPLEX) {
+                val text = complexTexts?.get(c)
+                if (!text.isNullOrBlank()) return false
+            } else if (!ch.isWhitespace()) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Appends this row's plain text (trailing whitespace trimmed) directly into [sb]. */
+    fun appendPlainTextTo(sb: StringBuilder) {
+        if (cellCount == 0) return
+        val ascii = asciiChars
+        val wideFlags = wideAndFlags
+        var lastNonEmpty = cellCount - 1
+        while (lastNonEmpty >= 0) {
+            val ch = ascii[lastNonEmpty]
+            if (ch == ASCII_EMPTY || ch == ' ') {
+                lastNonEmpty--
+            } else {
+                break
+            }
+        }
+        if (lastNonEmpty < 0) return
+        val rowStart = sb.length
+        for (c in 0..lastNonEmpty) {
+            val wide = wideFlags[c].toInt() and WIDE_MASK
+            if (wide == GhosttyCellWide.SPACER_TAIL || wide == GhosttyCellWide.SPACER_HEAD) {
+                continue
+            }
+            val ch = ascii[c]
+            when (ch) {
+                ASCII_EMPTY -> sb.append(' ')
+                ASCII_COMPLEX -> {
+                    val text = complexTexts?.get(c)
+                    if (text.isNullOrEmpty()) sb.append(' ') else sb.append(text)
+                }
+                else -> sb.append(ch)
+            }
+        }
+        var end = sb.length
+        while (end > rowStart && sb[end - 1].isWhitespace()) {
+            end--
+        }
+        sb.setLength(end)
+    }
+
+    /**
+     * Plain-text rendering of this row (trailing spaces trimmed), useful for
+     * copy/accessibility/tests.
+     */
+    fun toPlainText(): String {
+        if (cellCount == 0) return ""
+        val sb = StringBuilder(cellCount)
+        appendPlainTextTo(sb)
+        return sb.toString()
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TerminalRow) return false
+        return cellCount == other.cellCount &&
+            isWrapped == other.isWrapped &&
+            isWrapContinuation == other.isWrapContinuation &&
+            fgArgb.contentEquals(other.fgArgb) &&
+            bgArgb.contentEquals(other.bgArgb) &&
+            styleFlags.contentEquals(other.styleFlags) &&
+            wideAndFlags.contentEquals(other.wideAndFlags) &&
+            asciiChars.contentEquals(other.asciiChars) &&
+            complexTexts.contentEquals(other.complexTexts)
+    }
+
+    override fun hashCode(): Int {
+        var result = cellCount
+        result = 31 * result + isWrapped.hashCode()
+        result = 31 * result + isWrapContinuation.hashCode()
+        result = 31 * result + fgArgb.contentHashCode()
+        result = 31 * result + bgArgb.contentHashCode()
+        result = 31 * result + styleFlags.contentHashCode()
+        result = 31 * result + wideAndFlags.contentHashCode()
+        result = 31 * result + asciiChars.contentHashCode()
+        result = 31 * result + (complexTexts?.contentHashCode() ?: 0)
+        return result
+    }
+
+    companion object {
+        const val ASCII_EMPTY: Char = '\u0000'
+        const val ASCII_COMPLEX: Char = '\uFFFF'
+        const val WIDE_MASK: Int = 0x03
+        const val HYPERLINK_BIT: Int = 0x80
+
+        private val EMPTY_INT_ARRAY = IntArray(0)
+        private val EMPTY_SHORT_ARRAY = ShortArray(0)
+        private val EMPTY_BYTE_ARRAY = ByteArray(0)
+        private val EMPTY_CHAR_ARRAY = CharArray(0)
+
+        /** Interned 1-char ASCII strings so [textAt]/[cellAt] never allocate for ASCII cells. */
+        private val ASCII_STRINGS: Array<String> = Array(128) { i -> i.toChar().toString() }
+
+        val EMPTY =
+            TerminalRow(
+                cellCount = 0,
+                fgArgb = EMPTY_INT_ARRAY,
+                bgArgb = EMPTY_INT_ARRAY,
+                styleFlags = EMPTY_SHORT_ARRAY,
+                wideAndFlags = EMPTY_BYTE_ARRAY,
+                asciiChars = EMPTY_CHAR_ARRAY,
+                complexTexts = null,
+            )
+
+        private class PackedRowArrays(
+            val cellCount: Int,
+            val fgArgb: IntArray,
+            val bgArgb: IntArray,
+            val styleFlags: ShortArray,
+            val wideAndFlags: ByteArray,
+            val asciiChars: CharArray,
+            val complexTexts: Array<String?>?,
+            val hasColon: Boolean,
+            val hasSlash: Boolean,
+        )
+
+        private fun packCells(cells: List<TerminalCell>): PackedRowArrays {
+            val count = cells.size
+            if (count == 0) {
+                return PackedRowArrays(
+                    cellCount = 0,
+                    fgArgb = EMPTY_INT_ARRAY,
+                    bgArgb = EMPTY_INT_ARRAY,
+                    styleFlags = EMPTY_SHORT_ARRAY,
+                    wideAndFlags = EMPTY_BYTE_ARRAY,
+                    asciiChars = EMPTY_CHAR_ARRAY,
+                    complexTexts = null,
+                    hasColon = false,
+                    hasSlash = false,
+                )
+            }
+            val fg = IntArray(count)
+            val bg = IntArray(count)
+            val style = ShortArray(count)
+            val wideFlags = ByteArray(count)
+            val ascii = CharArray(count)
+            var complex: Array<String?>? = null
+            var hasColon = false
+            var hasSlash = false
+            for (i in 0 until count) {
+                val cell = cells[i]
+                fg[i] = cell.fgArgb
+                bg[i] = cell.bgArgb
+                style[i] = cell.styleFlags.toShort()
+                wideFlags[i] =
+                    ((cell.wide and WIDE_MASK) or (if (cell.hasHyperlink) HYPERLINK_BIT else 0))
+                        .toByte()
+                val text = cell.text
+                if (text.isEmpty()) {
+                    ascii[i] = ASCII_EMPTY
+                } else if (text.length == 1 && text[0].code in 1..127) {
+                    val ch = text[0]
+                    ascii[i] = ch
+                    if (ch == ':') hasColon = true else if (ch == '/') hasSlash = true
+                } else {
+                    if (complex == null) complex = arrayOfNulls(count)
+                    complex[i] = text
+                    ascii[i] = ASCII_COMPLEX
+                    if (!hasColon && text.indexOf(':') >= 0) hasColon = true
+                    if (!hasSlash && text.indexOf('/') >= 0) hasSlash = true
+                }
+            }
+            return PackedRowArrays(
+                cellCount = count,
+                fgArgb = fg,
+                bgArgb = bg,
+                styleFlags = style,
+                wideAndFlags = wideFlags,
+                asciiChars = ascii,
+                complexTexts = complex,
+                hasColon = hasColon,
+                hasSlash = hasSlash,
+            )
+        }
+    }
+}
+
+@Immutable
+data class TerminalCursor(
+    val visible: Boolean,
+    val inViewport: Boolean,
+    val x: Int,
+    val y: Int,
+    val style: Int,
+    val blinking: Boolean,
+    val passwordInput: Boolean,
+    val wideTail: Boolean,
+)
+
+@Immutable
+data class TerminalScrollbar(
+    val total: Int,
+    val offset: Int,
+    val len: Int,
+) {
+    val scrollbackRows: Int
+        get() = (total - len).coerceAtLeast(0)
+
+    val isAtBottom: Boolean
+        get() = offset + len >= total
+}
+
+@Immutable
+data class TerminalCellPoint(
+    val col: Int,
+    val row: Int,
+)
+
+@Immutable
+data class TerminalSelection(
+    val startHandle: TerminalCellPoint?,
+    val endHandle: TerminalCellPoint?,
+    val rowBounds: List<IntRange?>,
+) {
+    fun boundsForRow(row: Int): IntRange? = rowBounds.getOrNull(row)
+}
+
+@Immutable
+data class TerminalFrame(
+    val cols: Int,
+    val rows: Int,
+    val defaultFgArgb: Int,
+    val defaultBgArgb: Int,
+    val cursorArgb: Int,
+    val cursor: TerminalCursor,
+    val isAlternateScreen: Boolean,
+    val bellRung: Boolean,
+    val title: String?,
+    val scrollbar: TerminalScrollbar,
+    val grid: List<TerminalRow>,
+    val revision: Long,
+    val selection: TerminalSelection? = null,
+    val detectedLinks: List<TerminalLinkMatch>? = null,
+) {
+    /**
+     * Plain text of the visible viewport rows joined by newlines (trailing blank lines trimmed).
+     */
+    fun toPlainText(): String =
+        appTrace(AppTrace.TERMINAL_PLAIN_TEXT) {
+            var lastNonBlank = grid.lastIndex
+            while (lastNonBlank >= 0 && grid[lastNonBlank].isPlainTextBlank()) {
+                lastNonBlank--
+            }
+            if (lastNonBlank < 0) return@appTrace ""
+            val sb = StringBuilder((lastNonBlank + 1) * (cols.coerceAtLeast(1) + 1))
+            for (r in 0..lastNonBlank) {
+                if (r > 0) sb.append('\n')
+                grid[r].appendPlainTextTo(sb)
+            }
+            sb.toString()
+        }
+}
+
+/** Terminal color palette passed to Ghostty so the PTY canvas harmonizes with AgentsTerm themes. */
+@Immutable
+data class TerminalThemePalette(
+    val foregroundRgb: Int,
+    val backgroundRgb: Int,
+    val cursorRgb: Int,
+    val ansi16Rgb: IntArray,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TerminalThemePalette) return false
+        return foregroundRgb == other.foregroundRgb &&
+            backgroundRgb == other.backgroundRgb &&
+            cursorRgb == other.cursorRgb &&
+            ansi16Rgb.contentEquals(other.ansi16Rgb)
+    }
+
+    override fun hashCode(): Int {
+        var result = foregroundRgb
+        result = 31 * result + backgroundRgb
+        result = 31 * result + cursorRgb
+        result = 31 * result + ansi16Rgb.contentHashCode()
+        return result
+    }
+
+    companion object {
+        val Dark =
+            TerminalThemePalette(
+                foregroundRgb = 0xE6EDF3,
+                backgroundRgb = 0x0D1117,
+                cursorRgb = 0x58A6FF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x484F58,
+                        0xFF7B72,
+                        0x3FB950,
+                        0xD29922,
+                        0x58A6FF,
+                        0xBC8CFF,
+                        0x39C5CF,
+                        0xB1BAC4,
+                        0x6E7681,
+                        0xFFA198,
+                        0x56D364,
+                        0xE3B341,
+                        0x79C0FF,
+                        0xD2A8FF,
+                        0x56D4DD,
+                        0xF0F6FC,
+                    ),
+            )
+
+        val Light =
+            TerminalThemePalette(
+                foregroundRgb = 0x1F2328,
+                backgroundRgb = 0xFFFFFF,
+                cursorRgb = 0x0969DA,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x24292F,
+                        0xCF222E,
+                        0x116329,
+                        0x9A6700,
+                        0x0969DA,
+                        0x8250DF,
+                        0x1B7C83,
+                        0x6E7781,
+                        0x57606A,
+                        0xA40E26,
+                        0x1A7F37,
+                        0xBF8700,
+                        0x218BFF,
+                        0xA475F9,
+                        0x3192AA,
+                        0x8C959F,
+                    ),
+            )
+
+        /**
+         * Green phosphor for the 90s Hacking app theme. The ANSI colors lean green but keep their
+         * hues, so diffs, errors and prompts that rely on color still read.
+         */
+        val Hacking90s =
+            TerminalThemePalette(
+                foregroundRgb = 0x3FE06C,
+                backgroundRgb = 0x050B07,
+                cursorRgb = 0xEAFFEF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x1C3A26,
+                        0xFF4D4D,
+                        0x2FC95C,
+                        0xE6C229,
+                        0x4AA3F0,
+                        0xC792EA,
+                        0x2EE6C8,
+                        0xB5E8C1,
+                        0x5C7A66,
+                        0xFF8080,
+                        0x3FE06C,
+                        0xFFE566,
+                        0x7CC4FF,
+                        0xE0B8FF,
+                        0x7DFFE6,
+                        0xEAFFEF,
+                    ),
+            )
+
+        /** The Night Glass app theme's night sky, with the stock dark colors leaning violet. */
+        val NightGlass =
+            TerminalThemePalette(
+                foregroundRgb = 0xE9E6FF,
+                backgroundRgb = 0x0B0A1C,
+                cursorRgb = 0xB7A6FF,
+                ansi16Rgb =
+                    intArrayOf(
+                        0x4A4770,
+                        0xFF6B81,
+                        0x4ADE80,
+                        0xFBBF24,
+                        0x7AA2FF,
+                        0xC4A1FF,
+                        0x5EDCE6,
+                        0xC2BDE6,
+                        0x7672A0,
+                        0xFF9CAB,
+                        0x7CF0A4,
+                        0xFFD866,
+                        0xA5C0FF,
+                        0xE0A8FF,
+                        0x8EEBF2,
+                        0xF1EEFF,
+                    ),
+            )
+    }
+}
