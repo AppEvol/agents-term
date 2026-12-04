@@ -9,10 +9,11 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Sequence
 from unittest import mock
 
 from infra import REPO_ROOT
-from infra.ci import benchmarks
+from infra.ci import baseline_profile, benchmarks
 from infra.reporters import benchmarks_page
 from infra.runners import (
     android_benchmark_outputs,
@@ -756,11 +757,44 @@ class MacrobenchmarkParsingTests(unittest.TestCase):
 
 
 class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
+    @staticmethod
+    def _sample_unobfuscated_profile(count: int = 120) -> str:
+        lines = [
+            "Lcom/appevol/agentsterm/MainActivity;",
+            "HSPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V",
+            "SPLcom/appevol/agentsterm/MainActivity;->onResume()V",
+            "PLcom/appevol/agentsterm/benchmark/BenchmarkActivity;->onCreate(Landroid/os/Bundle;)V",
+        ]
+        for idx in range(count):
+            lines.append(f"HSPLcom/appevol/agentsterm/ui/chat/SampleRow{idx};->render()V")
+        return "\n".join(lines) + "\n"
+
+    def test_build_baseline_profile_gradle_command_flags(self) -> None:
+        cmd = android_macrobenchmark.build_baseline_profile_gradle_command(
+            extra_gradle_args=(
+                "-Pandroid.testInstrumentationRunnerArguments.class=com.example.Other",
+                "--info",
+            ),
+        )
+        self.assertIn(":macrobenchmark:connectedBenchmarkProfileAndroidTest", cmd)
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.class=com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator",
+            cmd,
+        )
+        self.assertNotIn("-Pandroid.testInstrumentationRunnerArguments.class=com.example.Other", cmd)
+        self.assertFalse(any("fullTracing" in arg for arg in cmd))
+        self.assertEqual(cmd[-1], "--info")
+
     def test_build_gradle_command_flags(self) -> None:
-        default_cmd = android_macrobenchmark.build_gradle_command()
+        default_cmd = android_macrobenchmark.build_gradle_command(baseline_profile_dir=Path("/tmp/bp"))
         self.assertIn(":macrobenchmark:connectedBenchmarkAndroidTest", default_cmd)
         self.assertIn("-Pagentsterm.disableUtpAdditionalTestOutput=true", default_cmd)
         self.assertIn("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true", default_cmd)
+        self.assertIn("-Pagentsterm.baselineProfileDir=/tmp/bp", default_cmd)
+        self.assertIn(
+            "-Pandroid.testInstrumentationRunnerArguments.notClass=com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator",
+            default_cmd,
+        )
         self.assertIn(
             "-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR,LOW-BATTERY",
             default_cmd,
@@ -774,13 +808,154 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             suppress_errors="",
             enable_full_tracing=False,
             disable_utp_additional_test_output=False,
-            extra_gradle_args=("--info",),
+            extra_gradle_args=(
+                "-Pandroid.testInstrumentationRunnerArguments.class=com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark",
+                "--info",
+            ),
         )
         self.assertNotIn("-Pagentsterm.disableUtpAdditionalTestOutput=true", device_cmd)
         self.assertNotIn("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true", device_cmd)
+        self.assertFalse(any("baselineProfileDir" in arg for arg in device_cmd))
+        self.assertFalse(any("notClass=" in arg for arg in device_cmd))
         self.assertFalse(any("suppressErrors" in arg for arg in device_cmd))
         self.assertFalse(any("fullTracing" in arg for arg in device_cmd))
         self.assertEqual(device_cmd[-1], "--info")
+
+    def test_two_phase_generates_profile_stages_and_feeds_benchmark_phase(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commands: list[list[str]] = []
+
+            def fake_stream(cmd: Sequence[str], *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cwd
+                cmd_list = list(cmd)
+                commands.append(cmd_list)
+                log_path.write_text("ok\n", encoding="utf-8")
+                if android_macrobenchmark.BASELINE_PROFILE_TASK in cmd_list:
+                    junit_dir = root / android_macrobenchmark.MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile"
+                    junit_dir.mkdir(parents=True, exist_ok=True)
+                    (junit_dir / "TEST-BaselineProfileGenerator.xml").write_text(
+                        SAMPLE_MACRO_JUNIT_XML.replace("ChatScrollMacrobenchmark", "BaselineProfileGenerator"),
+                        encoding="utf-8",
+                    )
+                else:
+                    junit_dir = root / android_macrobenchmark.MACROBENCHMARK_JUNIT_DIR / "benchmark"
+                    junit_dir.mkdir(parents=True, exist_ok=True)
+                    (junit_dir / "TEST-ChatScrollMacrobenchmark.xml").write_text(
+                        SAMPLE_MACRO_JUNIT_XML,
+                        encoding="utf-8",
+                    )
+                return 0, "ok\n"
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                suffixes: object = None,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                if suffixes == android_benchmark_outputs.BENCHMARK_PROFILE_SUFFIXES:
+                    bp = destination_dir / "BaselineProfileGenerator_generateJourneyBaselineProfile-baseline-prof.txt"
+                    bp.write_text(self._sample_unobfuscated_profile(120), encoding="utf-8")
+                    sp = destination_dir / "BaselineProfileGenerator_generateStartupProfile-startup-prof.txt"
+                    sp.write_text(self._sample_unobfuscated_profile(15), encoding="utf-8")
+                    return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(bp, sp), failed=())
+                json_path = destination_dir / "macrobenchmark-benchmarkData.json"
+                json_path.write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
+                trace_path = destination_dir / "ChatScrollMacrobenchmark_heavyChatScroll_iter000.perfetto-trace"
+                trace_path.write_bytes(b"trace")
+                return android_benchmark_outputs.BenchmarkOutputPullResult(
+                    pulled=(json_path, trace_path),
+                    failed=(),
+                )
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+                )
+                diag_mock = stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
+                )
+                uninstall_mock = stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "_uninstall_target_package")
+                )
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+                )
+                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+
+            self.assertEqual(rc, 0)
+            diag_mock.assert_not_called()
+            uninstall_mock.assert_called_once()
+            self.assertEqual(len(commands), 2)
+            self.assertIn(android_macrobenchmark.BASELINE_PROFILE_TASK, commands[0])
+            self.assertIn(android_macrobenchmark.MACROBENCHMARK_TASK, commands[1])
+            staged_dir = (root / android_macrobenchmark.STAGED_BASELINE_PROFILE_DIR).resolve()
+            self.assertIn(f"-Pagentsterm.baselineProfileDir={staged_dir}", commands[1])
+            staged_text = (staged_dir / "baseline-prof.txt").read_text(encoding="utf-8")
+            self.assertIn("Lcom/appevol/agentsterm/MainActivity;", staged_text)
+            self.assertNotIn("Lcom/appevol/agentsterm/benchmark/", staged_text)
+            self.assertTrue((staged_dir / "startup-prof.txt").is_file())
+            allure_files = list((root / android_macrobenchmark.MACROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
+            self.assertEqual(len(allure_files), 2)
+
+    def test_two_phase_fails_fast_when_generated_profile_is_obfuscated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            commands: list[list[str]] = []
+
+            def fake_stream(cmd: Sequence[str], *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cwd
+                commands.append(list(cmd))
+                log_path.write_text("ok\n", encoding="utf-8")
+                return 0, "ok\n"
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                suffixes: object = None,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, suffixes, wait_fn
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                bp = destination_dir / "BaselineProfileGenerator_generateStartupProfile-baseline-prof.txt"
+                bp.write_text(
+                    "La0;\nSPLa0;->a()V\n" + self._sample_unobfuscated_profile(120),
+                    encoding="utf-8",
+                )
+                sp = destination_dir / "BaselineProfileGenerator_generateStartupProfile-startup-prof.txt"
+                sp.write_text(self._sample_unobfuscated_profile(15), encoding="utf-8")
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(bp, sp), failed=())
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+                )
+                diag_mock = stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics")
+                )
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+                )
+                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(len(commands), 1)
+            diag_mock.assert_called_once()
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "invalid-baseline-profile")
 
     def test_retries_once_on_transient_adb_sync_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -799,9 +974,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 device_dirs: object,
                 destination_dir: Path,
                 *,
+                suffixes: object = None,
                 wait_fn: object = None,
             ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
-                del device_dirs, wait_fn
+                del device_dirs, suffixes, wait_fn
                 destination_dir.mkdir(parents=True, exist_ok=True)
                 json_path = destination_dir / "macrobenchmark-benchmarkData.json"
                 json_path.write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
@@ -829,7 +1005,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 wait_mock = stack.enter_context(patch_wait)
                 stack.enter_context(patch_stream)
                 pull_mock = stack.enter_context(patch_pull)
-                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+                rc = android_macrobenchmark.run_android_macrobenchmark(
+                    generate_baseline_profile=False,
+                    repo_root=root,
+                )
 
             self.assertEqual(rc, 0)
             self.assertEqual(calls["count"], 2)
@@ -837,7 +1016,7 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             pull_mock.assert_called_once()
             wait_mock.assert_called_once()
             diag_mock.assert_called_once()
-            self.assertEqual(diag_mock.call_args.kwargs["label"], "attempt-1-transient-adb-drop")
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "macrobenchmark-attempt-1-transient-adb-drop")
 
     def test_run_android_macrobenchmark_publishes_allure_and_checks_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -855,9 +1034,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 device_dirs: object,
                 destination_dir: Path,
                 *,
+                suffixes: object = None,
                 wait_fn: object = None,
             ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
-                del device_dirs, wait_fn
+                del device_dirs, suffixes, wait_fn
                 destination_dir.mkdir(parents=True, exist_ok=True)
                 json_path = destination_dir / "macrobenchmark-benchmarkData.json"
                 json_path.write_text(json.dumps(SAMPLE_MACRO_JSON), encoding="utf-8")
@@ -875,7 +1055,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
             patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
             with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
-                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+                rc = android_macrobenchmark.run_android_macrobenchmark(
+                    generate_baseline_profile=False,
+                    repo_root=root,
+                )
 
             self.assertEqual(rc, 0)
             diag_mock.assert_not_called()
@@ -898,11 +1081,14 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", return_value=(0, "ok\n"))
             patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", return_value=failed_result)
             with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
-                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+                rc = android_macrobenchmark.run_android_macrobenchmark(
+                    generate_baseline_profile=False,
+                    repo_root=root,
+                )
 
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
-            self.assertEqual(diag_mock.call_args.kwargs["label"], "adb-pull-failure")
+            self.assertEqual(diag_mock.call_args.kwargs["label"], "macrobenchmark-adb-pull-failure")
 
     def test_run_android_macrobenchmark_fails_if_no_json_produced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -915,7 +1101,10 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             patch_stream = mock.patch.object(android_macrobenchmark, "stream_command", return_value=(0, "ok\n"))
             patch_pull = mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", return_value=empty_result)
             with patch_prep, patch_clean, patch_base, patch_diag as diag_mock, patch_stream, patch_pull:
-                rc = android_macrobenchmark.run_android_macrobenchmark(repo_root=root)
+                rc = android_macrobenchmark.run_android_macrobenchmark(
+                    generate_baseline_profile=False,
+                    repo_root=root,
+                )
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
             self.assertEqual(diag_mock.call_args.kwargs["label"], "missing-json")
@@ -948,6 +1137,116 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
             self.assertTrue(
                 (out_dir / "baseline-profile" / "BaselineProfileGenerator_generate-baseline-prof.txt").is_file()
             )
+
+    def test_copy_baseline_profiles_prefers_staged_merged_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            in_dir = root / "in"
+            staged_dir = root / "staged"
+            out_dir = root / "out"
+            in_dir.mkdir()
+            staged_dir.mkdir()
+            (in_dir / "raw-baseline-prof.txt").write_text("raw\n", encoding="utf-8")
+            (staged_dir / "baseline-prof.txt").write_text("merged-baseline\n", encoding="utf-8")
+            (staged_dir / "startup-prof.txt").write_text("merged-startup\n", encoding="utf-8")
+            (staged_dir / "extra.txt").write_text("ignore\n", encoding="utf-8")
+
+            copied = benchmarks.copy_baseline_profiles(in_dir, out_dir, staged_dir=staged_dir)
+            self.assertEqual(sorted(p.name for p in copied), ["baseline-prof.txt", "startup-prof.txt"])
+            self.assertEqual(
+                (out_dir / "baseline-profile" / "baseline-prof.txt").read_text(encoding="utf-8"),
+                "merged-baseline\n",
+            )
+
+
+class BaselineProfileStagingTests(unittest.TestCase):
+    def test_merge_combines_flags_and_strips_benchmark_harness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f1 = root / "a-baseline-prof.txt"
+            f2 = root / "b-baseline-prof.txt"
+            f1.write_text(
+                "\n".join(
+                    [
+                        "# comment",
+                        "PLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V",
+                        "Lcom/appevol/agentsterm/MainActivity;",
+                        "PLcom/appevol/agentsterm/benchmark/BenchmarkActivity;",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            f2.write_text(
+                "\n".join(
+                    [
+                        "HSPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V",
+                        "SPLcom/appevol/agentsterm/MainActivity;->onResume()V",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            merged = baseline_profile.merge_hrf_rules([f1, f2])
+            self.assertEqual(
+                merged,
+                [
+                    "Lcom/appevol/agentsterm/MainActivity;",
+                    "HSPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V",
+                    "SPLcom/appevol/agentsterm/MainActivity;->onResume()V",
+                ],
+            )
+
+    def test_stage_rejects_obfuscated_or_incomplete_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            in_dir = root / "in"
+            out_dir = root / "out"
+            in_dir.mkdir()
+            (in_dir / "gen-baseline-prof.txt").write_text(
+                "La0;\nSPLa0;->a()V\nLcom/appevol/agentsterm/MainActivity;\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "R8-obfuscated"):
+                baseline_profile.stage_baseline_profiles(
+                    in_dir,
+                    out_dir,
+                    require_startup=False,
+                    min_baseline_rules=1,
+                )
+
+    def test_stage_writes_only_clean_merged_profile_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            in_dir = root / "in"
+            out_dir = root / "out"
+            in_dir.mkdir()
+            out_dir.mkdir()
+            (out_dir / "stale.txt").write_text("stale", encoding="utf-8")
+            (in_dir / "BaselineProfileGenerator_generateJourneyBaselineProfile-baseline-prof.txt").write_text(
+                "HSPLcom/appevol/agentsterm/ui/chat/ChatMessageListKt;->ChatMessageList()V\n",
+                encoding="utf-8",
+            )
+            (in_dir / "BaselineProfileGenerator_generateStartupProfile-startup-prof.txt").write_text(
+                "Lcom/appevol/agentsterm/MainActivity;\n"
+                "SPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V\n",
+                encoding="utf-8",
+            )
+            staged = baseline_profile.stage_baseline_profiles(
+                in_dir,
+                out_dir,
+                require_startup=True,
+                min_baseline_rules=3,
+                min_startup_rules=2,
+            )
+            self.assertEqual(staged.baseline_rule_count, 3)
+            self.assertEqual(staged.startup_rule_count, 2)
+            self.assertEqual(sorted(p.name for p in out_dir.iterdir()), ["baseline-prof.txt", "startup-prof.txt"])
+            baseline_text = (out_dir / "baseline-prof.txt").read_text(encoding="utf-8")
+            startup_text = (out_dir / "startup-prof.txt").read_text(encoding="utf-8")
+            self.assertIn("Lcom/appevol/agentsterm/MainActivity;", baseline_text)
+            self.assertIn("ChatMessageListKt", baseline_text)
+            self.assertNotIn("ChatMessageListKt", startup_text)
 
 
 class AndroidBenchmarkOutputsTests(unittest.TestCase):

@@ -588,15 +588,31 @@ def _copy_raw_files(raw_files: Sequence[Path], output_dir: Path) -> None:
         shutil.copy2(src, dst)
 
 
-def copy_baseline_profiles(search_dir: Path, output_dir: Path) -> List[Path]:
-    """Copy generated ``*-baseline-prof.txt`` / ``*-startup-prof.txt`` files into ``baseline-profile/``."""
-    if not search_dir.is_dir():
-        return []
-    profiles = sorted(
-        p
-        for p in search_dir.rglob("*.txt")
-        if p.is_file() and p.stat().st_size > 0 and p.name.endswith(("-baseline-prof.txt", "-startup-prof.txt"))
-    )
+def copy_baseline_profiles(
+    search_dir: Path,
+    output_dir: Path,
+    *,
+    staged_dir: Optional[Path] = None,
+) -> List[Path]:
+    """Copy generated or staged ``baseline-prof.txt`` / ``startup-prof.txt`` files into ``baseline-profile/``."""
+    profiles: List[Path] = []
+    if staged_dir is not None and staged_dir.is_dir():
+        profiles = sorted(
+            p
+            for p in staged_dir.iterdir()
+            if p.is_file() and p.stat().st_size > 0 and p.name in ("baseline-prof.txt", "startup-prof.txt")
+        )
+    if not profiles and search_dir.is_dir():
+        profiles = sorted(
+            p
+            for p in search_dir.rglob("*.txt")
+            if p.is_file()
+            and p.stat().st_size > 0
+            and (
+                p.name in ("baseline-prof.txt", "startup-prof.txt")
+                or p.name.endswith(("-baseline-prof.txt", "-startup-prof.txt"))
+            )
+        )
     if not profiles:
         return []
     dest_dir = output_dir / "baseline-profile"
@@ -776,7 +792,11 @@ def process_ci_benchmarks(
             append_history=True,
             max_history_entries=max_history,
         )
-        copy_baseline_profiles(input_dir, output_dir)
+        staged_profile_dir = _resolve_path(
+            cfg.get("BASELINE_PROFILE_DIR") or "android/app/build/generated/ci-baseline-profile",
+            repo_root,
+        )
+        copy_baseline_profiles(input_dir, output_dir, staged_dir=staged_profile_dir)
         dashboard_url = f"{pages_url.rstrip('/')}/macrobenchmarks.html" if pages_url else ""
         markdown = build_macrobenchmark_markdown(report, baseline=baseline, dashboard_url=dashboard_url)
     else:

@@ -141,6 +141,23 @@ val daemonReleaseSigningPubkeySpkiB64 =
 
 // "record" rewrites the golden images of the screenshot tests; anything else verifies them.
 val goldensMode = providers.gradleProperty("goldens").orNull
+// Optional directory containing CI-generated unobfuscated `baseline-prof.txt` (and optional
+// `startup-prof.txt`) to merge into `release` and `benchmark` APKs at build time.
+val baselineProfileDirPath =
+    providers.gradleProperty("agentsterm.baselineProfileDir").orNull?.trim()?.takeIf {
+        it.isNotEmpty()
+    }
+        ?: providers.environmentVariable("AGENTSTERM_BASELINE_PROFILE_DIR").orNull?.trim()?.takeIf {
+            it.isNotEmpty()
+        }
+val resolvedBaselineProfileDir = baselineProfileDirPath?.let { raw ->
+    val candidate = File(raw)
+    val resolved = if (candidate.isAbsolute) candidate else rootProject.file(raw)
+    require(resolved.isDirectory) {
+        "Configured agentsterm.baselineProfileDir does not exist or is not a directory: ${resolved.path}"
+    }
+    resolved.canonicalFile
+}
 
 // Robolectric needs Java 21 to run its Android SDK 36 sandbox, so unit tests always run on a
 // Java 21 toolchain, whichever JDK runs Gradle. Gradle uses an installed JDK 21 if it finds one
@@ -270,6 +287,14 @@ android {
             buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "true")
             buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "false")
         }
+        // Unminified, non-debuggable variant used exclusively by `BaselineProfileGenerator` so
+        // ART records unobfuscated class/method signatures that R8 can rewrite for `release` and
+        // `benchmark` builds.
+        create("benchmarkProfile") {
+            initWith(buildTypes.getByName("benchmark"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -284,6 +309,19 @@ android {
             jniLibs.directories.add(
                 layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path,
             )
+        }
+        getByName("benchmarkProfile") {
+            java.directories.add("src/benchmark/java")
+            kotlin.directories.add("src/benchmark/java")
+            manifest.srcFile("src/benchmark/AndroidManifest.xml")
+        }
+        if (resolvedBaselineProfileDir != null) {
+            getByName("release") {
+                baselineProfiles.directories.add(resolvedBaselineProfileDir.path)
+            }
+            getByName("benchmark") {
+                baselineProfiles.directories.add(resolvedBaselineProfileDir.path)
+            }
         }
     }
     testOptions {

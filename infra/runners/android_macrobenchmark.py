@@ -1,17 +1,24 @@
-"""Run Jetpack Macrobenchmark instrumentation tests and emit Allure, JSON, and Perfetto trace outputs."""
+"""Run Jetpack Macrobenchmark instrumentation tests and emit Allure, JSON, baseline profiles, and Perfetto traces."""
 
 from __future__ import annotations
 
 import argparse
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+from infra.ci.baseline_profile import (
+    StagedBaselineProfiles,
+    stage_baseline_profiles,
+)
 from infra.ci.benchmarks import find_benchmark_json_files
 from infra.process import acquire_file_lock, stream_command
 from infra.reporters.junit_converter import convert_junit_xml
 from infra.runners.android_benchmark_outputs import (
+    BENCHMARK_OUTPUT_SUFFIXES,
+    BENCHMARK_PROFILE_SUFFIXES,
     clean_device_benchmark_outputs,
     pull_benchmark_outputs,
 )
@@ -30,27 +37,39 @@ from infra.runners.emulator_diagnostics import (
     safe_capture_baseline,
 )
 
+BASELINE_PROFILE_TASK = ":macrobenchmark:connectedBenchmarkProfileAndroidTest"
+BASELINE_PROFILE_TEST_CLASS = "com.appevol.agentsterm.macrobenchmark.BaselineProfileGenerator"
 MACROBENCHMARK_TASK = ":macrobenchmark:connectedBenchmarkAndroidTest"
+TARGET_APP_PACKAGE = "com.appevol.agentsterm"
+
 MACROBENCHMARK_BUILD = Path("android/benchmarks/macro/build")
 MACROBENCHMARK_JUNIT_DIR = MACROBENCHMARK_BUILD / "outputs/androidTest-results/connected"
 MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR = MACROBENCHMARK_BUILD / "outputs/connected_android_test_additional_output"
 MACROBENCHMARK_ALLURE_DIR = Path("allure-results/android-macrobenchmark")
 MACROBENCHMARK_DIAGNOSTICS_SUITE = "android-macrobenchmark"
 MACROBENCHMARK_DEVICE_MEDIA_DIRS: Tuple[str, ...] = ("/sdcard/Android/media/com.appevol.agentsterm.macrobenchmark",)
+STAGED_BASELINE_PROFILE_DIR = Path("android/app/build/generated/ci-baseline-profile")
 APP_TRACE_DIR_ENV = "APP_TRACE_DIR"
 DEFAULT_APP_TRACE_DIR = Path("app-traces/macrobenchmark")
 DEFAULT_SUPPRESSED_ERRORS = "EMULATOR,LOW-BATTERY"
 
+_RUNNER_CLASS_ARG_PREFIX = "-Pandroid.testInstrumentationRunnerArguments.class="
 
-def _clean_previous_outputs(repo_root: Path) -> None:
+
+def _remove_dir_if_exists(path: Path) -> None:
+    if path.is_dir():
+        shutil.rmtree(path)
+
+
+def _clean_all_outputs(repo_root: Path, *, staged_profile_dir: Optional[Path]) -> None:
     for rel in (
         MACROBENCHMARK_JUNIT_DIR,
         MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
         MACROBENCHMARK_ALLURE_DIR,
     ):
-        target = repo_root / rel
-        if target.is_dir():
-            shutil.rmtree(target)
+        _remove_dir_if_exists(repo_root / rel)
+    if staged_profile_dir is not None:
+        _remove_dir_if_exists(staged_profile_dir)
 
 
 def _publish_allure_results(junit_dir: Path, allure_dir: Path) -> int:
@@ -72,11 +91,45 @@ def _publish_allure_results(junit_dir: Path, allure_dir: Path) -> int:
     return count
 
 
+def _uninstall_target_package(package_name: str = TARGET_APP_PACKAGE) -> None:
+    """Best-effort uninstall between unminified profile-gen and minified benchmark APKs."""
+    try:
+        subprocess.run(
+            ["adb", "uninstall", package_name],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def build_baseline_profile_gradle_command(
+    *,
+    suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
+    disable_utp_additional_test_output: bool = True,
+    extra_gradle_args: Sequence[str] = (),
+) -> List[str]:
+    """Build the Gradle command for generating unobfuscated profiles against `:app:benchmarkProfile`."""
+    cmd: List[str] = ["gradle", "--console=plain", "--stacktrace", BASELINE_PROFILE_TASK, "--rerun"]
+    if disable_utp_additional_test_output:
+        cmd.append("-Pagentsterm.disableUtpAdditionalTestOutput=true")
+        cmd.append("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true")
+    if suppress_errors:
+        cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
+    cmd.append(f"{_RUNNER_CLASS_ARG_PREFIX}{BASELINE_PROFILE_TEST_CLASS}")
+    cmd.extend(arg for arg in extra_gradle_args if not arg.startswith(_RUNNER_CLASS_ARG_PREFIX))
+    return cmd
+
+
 def build_gradle_command(
     *,
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
     enable_full_tracing: bool = True,
     disable_utp_additional_test_output: bool = True,
+    baseline_profile_dir: Optional[Path] = None,
+    exclude_baseline_profile_generator: bool = True,
     extra_gradle_args: Sequence[str] = (),
 ) -> List[str]:
     """Build the Gradle command for running `:macrobenchmark:connectedBenchmarkAndroidTest`."""
@@ -86,12 +139,110 @@ def build_gradle_command(
         # Keep the test APK installed after UTP finishes so Android does not wipe
         # `/sdcard/Android/media/<test-package>` before post-run `adb pull` runs.
         cmd.append("-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true")
+    if baseline_profile_dir is not None:
+        cmd.append(f"-Pagentsterm.baselineProfileDir={baseline_profile_dir}")
     if suppress_errors:
         cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors={suppress_errors}")
     if enable_full_tracing:
         cmd.append("-Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.fullTracing.enable=true")
+    has_explicit_class_filter = any(arg.startswith(_RUNNER_CLASS_ARG_PREFIX) for arg in extra_gradle_args)
+    if exclude_baseline_profile_generator and not has_explicit_class_filter:
+        cmd.append(f"-Pandroid.testInstrumentationRunnerArguments.notClass={BASELINE_PROFILE_TEST_CLASS}")
     cmd.extend(extra_gradle_args)
     return cmd
+
+
+def _run_gradle_phase(
+    *,
+    phase_name: str,
+    task_name: str,
+    cmd: Sequence[str],
+    log_path: Path,
+    junit_subdir: Path,
+    additional_output_subdir: Path,
+    diagnostics_dir: Path,
+    disable_utp_additional_test_output: bool,
+    pull_suffixes: Sequence[str],
+    repo_root: Path,
+) -> Tuple[int, Optional[EmulatorBaseline]]:
+    baseline: Optional[EmulatorBaseline] = None
+    code = 1
+    for attempt in (1, 2):
+        prepare_device()
+        if disable_utp_additional_test_output:
+            clean_device_benchmark_outputs(MACROBENCHMARK_DEVICE_MEDIA_DIRS)
+        baseline = safe_capture_baseline()
+        _remove_dir_if_exists(junit_subdir)
+        _remove_dir_if_exists(additional_output_subdir)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        code, log_text = stream_command(cmd, log_path=log_path, cwd=repo_root)
+        if code == 0:
+            break
+        if attempt == 1 and is_transient_adb_sync_error(log_text):
+            print(
+                f"Transient ADB sync/offline error during {phase_name}; "
+                "capturing emulator diagnostics, waiting for device, and retrying once.",
+                file=sys.stderr,
+            )
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                label=f"{phase_name}-attempt-{attempt}-transient-adb-drop",
+                reason=f"Transient ADB sync/offline error during {phase_name} on attempt {attempt} (exit {code})",
+                baseline=baseline,
+                wait_fn=wait_for_device,
+                device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=additional_output_subdir,
+                gradle_log=log_path,
+                junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+            )
+            continue
+        capture_failure_diagnostics(
+            diagnostics_dir=diagnostics_dir,
+            suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+            label=f"{phase_name}-attempt-{attempt}-failure",
+            reason=f"{task_name} failed on attempt {attempt} (exit {code})",
+            baseline=baseline,
+            wait_timeout_seconds=15,
+            device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_dir=additional_output_subdir,
+            gradle_log=log_path,
+            junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+        )
+        break
+
+    if code == 0 and disable_utp_additional_test_output:
+        pull_result = pull_benchmark_outputs(
+            MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+            additional_output_subdir,
+            suffixes=pull_suffixes,
+            wait_fn=wait_for_device,
+        )
+        if pull_result.pulled:
+            print(
+                f"Pulled {len(pull_result.pulled)} {phase_name} output file(s) via adb pull.",
+            )
+        if pull_result.failed:
+            for remote_path, detail in pull_result.failed:
+                print(
+                    f"ERROR: Failed to pull {phase_name} output {remote_path}: {detail}",
+                    file=sys.stderr,
+                )
+            capture_failure_diagnostics(
+                diagnostics_dir=diagnostics_dir,
+                suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                label=f"{phase_name}-adb-pull-failure",
+                reason=f"Failed to pull {len(pull_result.failed)} {phase_name} output file(s) via adb pull",
+                baseline=baseline,
+                wait_timeout_seconds=15,
+                device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                additional_output_dir=additional_output_subdir,
+                gradle_log=log_path,
+                junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+            )
+            return 1, baseline
+
+    return code, baseline
 
 
 def run_android_macrobenchmark(
@@ -100,93 +251,112 @@ def run_android_macrobenchmark(
     suppress_errors: str = DEFAULT_SUPPRESSED_ERRORS,
     enable_full_tracing: bool = True,
     disable_utp_additional_test_output: bool = True,
+    generate_baseline_profile: bool = True,
+    baseline_profile_dir: Optional[Path] = None,
+    staged_profile_dir: Optional[Path] = None,
     trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
 ) -> int:
-    """Acquire the VM-wide emulator lock, run macrobenchmarks, collect Perfetto traces, and verify JSON output."""
+    """Acquire the VM-wide emulator lock, generate unobfuscated baseline profiles, and run macrobenchmarks."""
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
-        cmd = build_gradle_command(
-            suppress_errors=suppress_errors,
-            enable_full_tracing=enable_full_tracing,
-            disable_utp_additional_test_output=disable_utp_additional_test_output,
-            extra_gradle_args=extra_gradle_args,
-        )
-        log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/gradle.log"
         diagnostics_dir = diagnostics_dir_for(repo_root, MACROBENCHMARK_DIAGNOSTICS_SUITE)
         clean_diagnostics_dir(diagnostics_dir)
+
+        should_generate_profile = generate_baseline_profile and baseline_profile_dir is None
+        resolved_staged_dir = (
+            staged_profile_dir if staged_profile_dir is not None else (repo_root / STAGED_BASELINE_PROFILE_DIR)
+        )
+        _clean_all_outputs(
+            repo_root,
+            staged_profile_dir=resolved_staged_dir if should_generate_profile else None,
+        )
+
+        active_profile_dir: Optional[Path] = baseline_profile_dir
+        profile_log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/baseline-profile-gradle.log"
+        benchmark_log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/gradle.log"
+
         baseline: Optional[EmulatorBaseline] = None
-        code = 1
-        for attempt in (1, 2):
-            prepare_device()
-            if disable_utp_additional_test_output:
-                clean_device_benchmark_outputs(MACROBENCHMARK_DEVICE_MEDIA_DIRS)
-            baseline = safe_capture_baseline()
-            _clean_previous_outputs(repo_root)
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            code, log_text = stream_command(cmd, log_path=log_path, cwd=repo_root)
-            if code == 0:
-                break
-            if attempt == 1 and is_transient_adb_sync_error(log_text):
-                print(
-                    "Transient ADB sync/offline error during macrobenchmark output pull; "
-                    "capturing emulator diagnostics, waiting for device, and retrying once.",
-                    file=sys.stderr,
-                )
-                capture_failure_diagnostics(
-                    diagnostics_dir=diagnostics_dir,
-                    suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
-                    label=f"attempt-{attempt}-transient-adb-drop",
-                    reason=f"Transient ADB sync/offline error on attempt {attempt} (exit {code})",
-                    baseline=baseline,
-                    wait_fn=wait_for_device,
-                    device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
-                    additional_output_dir=repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                    gradle_log=log_path,
-                    junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
-                )
-                continue
-            capture_failure_diagnostics(
+        if should_generate_profile:
+            profile_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "baseline-profile-gen"
+            profile_cmd = build_baseline_profile_gradle_command(
+                suppress_errors=suppress_errors,
+                disable_utp_additional_test_output=disable_utp_additional_test_output,
+                extra_gradle_args=extra_gradle_args,
+            )
+            code, baseline = _run_gradle_phase(
+                phase_name="baseline-profile-gen",
+                task_name=BASELINE_PROFILE_TASK,
+                cmd=profile_cmd,
+                log_path=profile_log_path,
+                junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile",
+                additional_output_subdir=profile_output_dir,
                 diagnostics_dir=diagnostics_dir,
-                suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
-                label=f"attempt-{attempt}-failure",
-                reason=f"{MACROBENCHMARK_TASK} failed on attempt {attempt} (exit {code})",
-                baseline=baseline,
-                wait_timeout_seconds=15,
-                device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
-                additional_output_dir=repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                gradle_log=log_path,
-                junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+                disable_utp_additional_test_output=disable_utp_additional_test_output,
+                pull_suffixes=BENCHMARK_PROFILE_SUFFIXES,
+                repo_root=repo_root,
             )
-            break
-        if code == 0 and disable_utp_additional_test_output:
-            pull_result = pull_benchmark_outputs(
-                MACROBENCHMARK_DEVICE_MEDIA_DIRS,
-                repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                wait_fn=wait_for_device,
-            )
-            if pull_result.pulled:
-                print(
-                    f"Pulled {len(pull_result.pulled)} Jetpack Macrobenchmark output file(s) via adb pull.",
+            if code != 0:
+                _publish_allure_results(
+                    repo_root / MACROBENCHMARK_JUNIT_DIR,
+                    repo_root / MACROBENCHMARK_ALLURE_DIR,
                 )
-            if pull_result.failed:
-                for remote_path, detail in pull_result.failed:
-                    print(
-                        f"ERROR: Failed to pull macrobenchmark output {remote_path}: {detail}",
-                        file=sys.stderr,
-                    )
+                return code
+
+            try:
+                staged: StagedBaselineProfiles = stage_baseline_profiles(
+                    profile_output_dir,
+                    resolved_staged_dir,
+                    require_startup=True,
+                )
+            except ValueError as exc:
+                print(f"ERROR: Invalid generated Baseline Profile: {exc}", file=sys.stderr)
                 capture_failure_diagnostics(
                     diagnostics_dir=diagnostics_dir,
                     suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
-                    label="adb-pull-failure",
-                    reason=f"Failed to pull {len(pull_result.failed)} macrobenchmark output file(s) via adb pull",
+                    label="invalid-baseline-profile",
+                    reason=f"Baseline Profile validation failed: {exc}",
                     baseline=baseline,
                     wait_timeout_seconds=15,
                     device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
-                    additional_output_dir=repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                    gradle_log=log_path,
+                    additional_output_dir=profile_output_dir,
+                    gradle_log=profile_log_path,
                     junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
                 )
-                code = 1
+                _publish_allure_results(
+                    repo_root / MACROBENCHMARK_JUNIT_DIR,
+                    repo_root / MACROBENCHMARK_ALLURE_DIR,
+                )
+                return 1
+
+            print(
+                f"Staged unobfuscated Baseline Profile ({staged.baseline_rule_count} baseline rules, "
+                f"{staged.startup_rule_count} startup rules) -> {staged.output_dir}",
+            )
+            active_profile_dir = staged.output_dir.resolve()
+            _uninstall_target_package()
+
+        benchmark_output_dir = repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "benchmark"
+        benchmark_cmd = build_gradle_command(
+            suppress_errors=suppress_errors,
+            enable_full_tracing=enable_full_tracing,
+            disable_utp_additional_test_output=disable_utp_additional_test_output,
+            baseline_profile_dir=active_profile_dir,
+            exclude_baseline_profile_generator=True,
+            extra_gradle_args=extra_gradle_args,
+        )
+        code, baseline = _run_gradle_phase(
+            phase_name="macrobenchmark",
+            task_name=MACROBENCHMARK_TASK,
+            cmd=benchmark_cmd,
+            log_path=benchmark_log_path,
+            junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmark",
+            additional_output_subdir=benchmark_output_dir,
+            diagnostics_dir=diagnostics_dir,
+            disable_utp_additional_test_output=disable_utp_additional_test_output,
+            pull_suffixes=BENCHMARK_OUTPUT_SUFFIXES,
+            repo_root=repo_root,
+        )
+
         _publish_allure_results(
             repo_root / MACROBENCHMARK_JUNIT_DIR,
             repo_root / MACROBENCHMARK_ALLURE_DIR,
@@ -214,7 +384,7 @@ def run_android_macrobenchmark(
                 baseline=baseline,
                 device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
                 additional_output_dir=repo_root / MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                gradle_log=log_path,
+                gradle_log=benchmark_log_path,
                 junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
             )
             print(
@@ -250,6 +420,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Let UTP pull additional test outputs via ddmlib instead of post-run native adb pull.",
     )
     parser.add_argument(
+        "--skip-profile-gen",
+        action="store_true",
+        help="Skip Phase 1 unobfuscated Baseline Profile generation against :app:benchmarkProfile.",
+    )
+    parser.add_argument(
+        "--baseline-profile-dir",
+        type=Path,
+        default=None,
+        help="Existing directory containing baseline-prof.txt (skips Phase 1 generation).",
+    )
+    parser.add_argument(
+        "--staged-profile-dir",
+        type=Path,
+        default=None,
+        help="Destination directory for merged Phase 1 baseline-prof.txt and startup-prof.txt.",
+    )
+    parser.add_argument(
         "--trace-dir",
         type=Path,
         default=None,
@@ -262,5 +449,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         suppress_errors=suppress_errors,
         enable_full_tracing=not args.no_full_tracing,
         disable_utp_additional_test_output=not args.use_utp_output_pull,
+        generate_baseline_profile=not args.skip_profile_gen,
+        baseline_profile_dir=args.baseline_profile_dir,
+        staged_profile_dir=args.staged_profile_dir,
         trace_dir=args.trace_dir,
     )
