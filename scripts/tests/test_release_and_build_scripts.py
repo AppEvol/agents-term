@@ -563,7 +563,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
                 import json, os, sys
                 from pathlib import Path
                 if ":app:testDebugUnitTest" in sys.argv:
-                    reports = Path("app/build/test-results/testDebugUnitTest")
+                    reports = Path("android/app/build/test-results/testDebugUnitTest")
                     reports.mkdir(parents=True)
                     (reports / "TEST-Smoke.xml").write_text(
                         '<testsuite tests="1"><testcase classname="Smoke" name="run"/></testsuite>'
@@ -645,7 +645,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-        staged = self.work / "daemon-rs/target/x86_64-unknown-linux-musl/release/agentsterm-daemon"
+        staged = self.work / "daemon/target/x86_64-unknown-linux-musl/release/agentsterm-daemon"
         self.assertEqual(staged.read_bytes(), b"binary")
         self.assertTrue(os.access(staged, os.X_OK))
 

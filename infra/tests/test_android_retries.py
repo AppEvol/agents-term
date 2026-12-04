@@ -32,9 +32,9 @@ def _wait_for_path(path: Path, timeout: float = 10.0) -> None:
 
 def _write_sync_gradle(root: Path, suite: str) -> None:
     results_dir = (
-        "app/build/test-results/testDebugUnitTest"
+        "android/app/build/test-results/testDebugUnitTest"
         if suite == "android-unit"
-        else "app/build/outputs/androidTest-results/connected"
+        else "android/app/build/outputs/androidTest-results/connected"
     )
     extra_output = (
         'print("Starting 1 tests on emulator")\nprint("Finished 1 tests on emulator")\n'
@@ -99,7 +99,7 @@ from pathlib import Path
 scenario = os.environ["SCENARIO"]
 retry = any("RunnerArguments.class=" in arg for arg in sys.argv)
 name = "other" if retry and scenario == "wrong-case" else "flaky"
-path = Path("app/build/outputs/androidTest-results/connected")
+path = Path("android/app/build/outputs/androidTest-results/connected")
 path.mkdir(parents=True)
 failure = "" if retry else "<failure>original</failure>"
 (path / "TEST-device.xml").write_text(
@@ -146,7 +146,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
                 lock_dir = base / "locks"
                 proc = self.run_fixture(root, lock_dir, scenario)
                 self.assertEqual(proc.returncode, exit_code, proc.stdout + proc.stderr)
-                raw = root / "app/build/ci-test-attempts/android-e2e"
+                raw = root / "android/app/build/ci-test-attempts/android-e2e"
                 self.assertEqual(len(list(raw.glob("failure-*/attempt-*/results/TEST-device.xml"))), attempts)
                 reports = [json.loads(p.read_text()) for p in root.glob("allure-results/android-e2e/*-result.json")]
                 self.assertEqual(len(reports), count)
@@ -322,7 +322,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             root = base / "checkout"
             sync_dir = base / "sync"
             lock_dir = base / "locks"
-            build_dir = root / "app/build/ci-test-attempts"
+            build_dir = root / "android/app/build/ci-test-attempts"
             for directory in (root, sync_dir, build_dir):
                 directory.mkdir(parents=True)
             _write_sync_gradle(root, "android-unit")
@@ -337,12 +337,12 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
                 else:
                     os.environ["AGENTSTERM_LOCK_DIR"] = prev_lock_dir
 
-            self.assertNotIn((root / "app/build").resolve(), lock_path.resolve().parents)
+            self.assertNotIn((root / "android/app/build").resolve(), lock_path.resolve().parents)
 
             with lock_path.open("a+", encoding="utf-8") as held:
                 fcntl.flock(held, fcntl.LOCK_EX)
                 # Simulating `gradle clean` while a lock is held must not break serialization.
-                shutil.rmtree(root / "app/build")
+                shutil.rmtree(root / "android/app/build")
                 with subprocess.Popen(
                     [sys.executable, str(RUNNER), "android-unit"],
                     cwd=root,
@@ -391,7 +391,7 @@ import json, sys
 from pathlib import Path
 with open({str(gradle_log)!r}, "w", encoding="utf-8") as fh:
     json.dump(sys.argv[1:], fh)
-path = Path("app/build/outputs/androidTest-results/connected")
+path = Path("android/app/build/outputs/androidTest-results/connected")
 path.mkdir(parents=True, exist_ok=True)
 (path / "TEST-E2e.xml").write_text(
     '<testsuite tests="1"><testcase classname="E2e" name="ok"/></testsuite>',

@@ -31,7 +31,7 @@ from infra.runners.emulator_diagnostics import (
 )
 
 MACROBENCHMARK_TASK = ":macrobenchmark:connectedBenchmarkAndroidTest"
-MACROBENCHMARK_BUILD = Path("macrobenchmark/build")
+MACROBENCHMARK_BUILD = Path("android/benchmarks/macro/build")
 MACROBENCHMARK_JUNIT_DIR = MACROBENCHMARK_BUILD / "outputs/androidTest-results/connected"
 MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR = MACROBENCHMARK_BUILD / "outputs/connected_android_test_additional_output"
 MACROBENCHMARK_ALLURE_DIR = Path("allure-results/android-macrobenchmark")

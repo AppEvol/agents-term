@@ -1,6 +1,6 @@
 # Development & Releases
 
-Guide for setting up local toolchains, running the emulator, live tracing, building APKs, and publishing verified releases for the AgentsTerm Android client (Kotlin + Jetpack Compose + Material 3) and VM daemon (`daemon-rs/`). For the full testing landscape, static checks, test commands, and CI gating, see the [Testing Guide](testing.md).
+Guide for setting up local toolchains, running the emulator, live tracing, building APKs, and publishing verified releases for the AgentsTerm Android client (Kotlin + Jetpack Compose + Material 3) and VM daemon (`daemon/`). For the full testing landscape, static checks, test commands, and CI gating, see the [Testing Guide](testing.md).
 
 ## Prerequisites
 
@@ -17,14 +17,14 @@ It also sets up the Android emulator when the machine can run it (x86_64 with KV
 
 Manual requirements:
 
-- **JDK 17 or newer** to run Gradle 9.3.1 (the Java compilation target is configured in `app/build.gradle.kts`).
-- **JDK 21** to run the unit tests: Robolectric needs Java 21 for its Android SDK 36 sandbox. It does not have to be the default JDK. `app/build.gradle.kts` requests a Java 21 toolchain for the test tasks, so Gradle uses an installed JDK 21 (for example `openjdk-21-jdk-headless` in `/usr/lib/jvm`) and otherwise downloads one into `~/.gradle/jdks` on the first test run.
+- **JDK 17 or newer** to run Gradle 9.3.1 (the Java compilation target is configured in `android/app/build.gradle.kts`).
+- **JDK 21** to run the unit tests: Robolectric needs Java 21 for its Android SDK 36 sandbox. It does not have to be the default JDK. `android/app/build.gradle.kts` requests a Java 21 toolchain for the test tasks, so Gradle uses an installed JDK 21 (for example `openjdk-21-jdk-headless` in `/usr/lib/jvm`) and otherwise downloads one into `~/.gradle/jdks` on the first test run.
 - **Android SDK** with `ANDROID_SDK_ROOT` (or `ANDROID_HOME`) exported:
   - `platforms;android-36.1` (SDK 36, minor API level 1 / Android 16)
   - `build-tools;36.0.0` (or latest 36.x)
   - `platform-tools` (for `adb`)
 - **Gradle 9.3.1+** on `PATH` (this repository pins `9.3.1` in `gradle/wrapper/gradle-wrapper.properties` without committing `gradlew` or `gradle-wrapper.jar`).
-- **Rust toolchain** (`rustup`, `cargo`, `rustfmt`, `clippy`, and musl targets `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`) for building and testing `daemon-rs/`.
+- **Rust toolchain** (`rustup`, `cargo`, `rustfmt`, `clippy`, and musl targets `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`) for building and testing `daemon/`.
 
 > **Important:** Do **not** commit `local.properties` or any `*.keystore` files. Set `ANDROID_SDK_ROOT` or `ANDROID_HOME` via the environment instead.
 
@@ -39,14 +39,14 @@ emulator -avd agentsterm-api35 -no-snapshot-save -no-window -gpu swiftshader_ind
 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
 ```
 
-- Install a debug build with `adb install -r app/build/outputs/apk/debug/*.apk`, and look at the screen with `adb exec-out screencap -p > /tmp/screen.png`.
+- Install a debug build with `adb install -r android/app/build/outputs/apk/debug/*.apk`, and look at the screen with `adb exec-out screencap -p > /tmp/screen.png`.
 - Inside the emulator, the VM's own `127.0.0.1` is `10.0.2.2`; alternatively `adb reverse tcp:7599 tcp:7599` makes a daemon on that port reachable as `127.0.0.1:7599`.
 - Stop it with `adb emu kill`. Only one agent at a time can use the virtual device: check `adb devices` before starting it.
 - With software graphics (`-gpu swiftshader_indirect`), the whole emulator can freeze when pixels are read back (`adb exec-out screencap`, `UiAutomation.takeScreenshot()`, `PixelCopy`, `agents_term_app_cli screenshot`, `agentsterm-daemon artifact preview`) while a WebView is drawing a very heavy page, such as a full-screen 60 fps canvas combined with CSS 3D transforms. `adb` then loses the device, and the app's data is gone after the restart. This is the emulator, not the code under test: try such pages on a phone, or take the screenshot while a simpler page is showing.
 
 ## Debug Signing Keystore
 
-`app/build.gradle.kts` signs debug builds using the first available keystore:
+`android/app/build.gradle.kts` signs debug builds using the first available keystore:
 
 1. `${rootDir}/debug.keystore` (used by CI when decoding `DEBUG_KEYSTORE_BASE64`, or if you place a keystore in your checkout).
 2. The main checkout's `debug.keystore` when building from a linked `git worktree`.
@@ -95,13 +95,13 @@ Limits:
 
 Timestamps use `CLOCK_BOOTTIME`, Perfetto's default clock, so a system trace recorded on the same VM at the same time (for example with Perfetto's `tracebox`) lines up with the daemon trace when both are opened together.
 
-To trace more code, add a probe from `daemon-rs/src/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
+To trace more code, add a probe from `daemon/src/trace.rs`: `trace::span("name")` for work that stays on one thread with no `.await` inside, `trace::async_span("category", "name")` for work that crosses `.await` points, and `trace::counter("name", value)` for a number. A probe costs one atomic load while no trace is being recorded. Never put user content in a name or an argument.
 
 For CI-recorded daemon and Android Perfetto trace artifacts and one-click viewing at <https://appevol.github.io/agents-term/traces/>, see [Perfetto Traces from CI Tests](testing.md#perfetto-traces-from-ci-tests).
 
 ## Tracing the Android App (Perfetto)
 
-The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`core-markdown/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing` + `androidx.tracing:tracing-perfetto-binary`) and `ReportDrawnWhen` for time-to-full-display.
+The Android app is `<profileable android:shell="true">` and emits custom Perfetto / Systrace sections via `appTrace(...)` (`android/core/markdown/src/main/java/com/appevol/agentsterm/trace/AppTrace.kt`), plus Jetpack Compose composable tracing (`androidx.compose.runtime:runtime-tracing` + `androidx.tracing:tracing-perfetto-binary`) and `ReportDrawnWhen` for time-to-full-display.
 
 Instrumented hot paths (static names only, no user content):
 
@@ -115,7 +115,7 @@ For CI-captured Android Perfetto trace artifacts (`app-traces-android-e2e`, `app
 ### Real-Device JankStats & Baseline Profiles
 
 - **JankStats (`androidx.metrics:metrics-performance`)**: `MainActivity` tracks UI frame jank tagged with the active screen (`connect`, `settings`, `workspace:chat`, `workspace:terminal`, `workspace:empty`). Aggregated counters, per-screen breakdown, and recent jank samples are surfaced via `agents_term_app_cli state` (`ui.jankStats`), severe jank frames (>= 50 ms, rate-limited) are logged to `DebugRecorder`, and debug dumps record a `jank_summary` event.
-- **Baseline Profiles (`androidx.profileinstaller:profileinstaller`)**: `app/src/main/baseline-prof.txt` ships a checked-in ART Baseline Profile compiled into `assets/dexopt/baseline.prof`. `BaselineProfileGenerator` in `:macrobenchmark` runs in CI and exports fresh `*-baseline-prof.txt` profiles into the `macrobenchmark-results/baseline-profile/` artifact for refreshing it. Both `StartupMacrobenchmark` and `ChatScrollMacrobenchmark` measure `CompilationMode.None()` alongside `CompilationMode.Partial(BaselineProfileMode.Require)` to verify the packaged Baseline Profile in CI.
+- **Baseline Profiles (`androidx.profileinstaller:profileinstaller`)**: `android/app/src/main/baseline-prof.txt` ships a checked-in ART Baseline Profile compiled into `assets/dexopt/baseline.prof`. `BaselineProfileGenerator` in `:macrobenchmark` runs in CI and exports fresh `*-baseline-prof.txt` profiles into the `macrobenchmark-results/baseline-profile/` artifact for refreshing it. Both `StartupMacrobenchmark` and `ChatScrollMacrobenchmark` measure `CompilationMode.None()` alongside `CompilationMode.Partial(BaselineProfileMode.Require)` to verify the packaged Baseline Profile in CI.
 
 ## Building & Installing the Android APK
 
@@ -128,28 +128,28 @@ gradle :app:assembleDebug
 The compiled debug APK is written to:
 
 ```text
-app/build/outputs/apk/debug/app-debug.apk
+android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Install onto a connected Android device:
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 > **Testing unmerged daemon changes:** Unreleased local/PR APK builds default `BuildConfig.DAEMON_RELEASE_BASE_URL` to `releases/latest/download`. Override it with `-PdaemonReleaseBaseUrl=...` or `AGENTSTERM_DAEMON_RELEASE_BASE_URL` when testing an unmerged daemon binary.
 
 ### Signed Release APK / AAB (Optional)
 
-Release builds read signing credentials from environment variables (`app/build.gradle.kts`):
+Release builds read signing credentials from environment variables (`android/app/build.gradle.kts`):
 
 ```bash
 export KEYSTORE_PATH="/path/to/my-upload-key.jks"
 export STORE_PASSWORD="<store-password>"
 export KEY_PASSWORD="<key-password>"
 
-gradle :app:assembleRelease   # -> app/build/outputs/apk/release/app-release.apk
-gradle :app:bundleRelease     # -> app/build/outputs/bundle/release/app-release.aab
+gradle :app:assembleRelease   # -> android/app/build/outputs/apk/release/app-release.apk
+gradle :app:bundleRelease     # -> android/app/build/outputs/bundle/release/app-release.aab
 ```
 
 ## Automatic Verified Releases (GitHub Actions)
@@ -173,7 +173,7 @@ While the two are equal, every green `main` build also attaches `AgentsTerm-rele
 - **Newest official APK:** `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk`
 - The debug app has the application ID suffix `.debug`, so it installs next to the official app. The two are signed with different keys and do not share data.
 - The official app only offers updates to official builds. It reads the tag of the newest one from `official-release-tag.txt` on the `official` release. The debug app keeps following GitHub's Latest release.
-- Official release builds (and `benchmark` builds, which inherit from `release`) run with R8 minification and resource shrinking enabled (`app/proguard-rules.pro`, [#291](https://github.com/AppEvol/agents-term/issues/291)).
+- Official release builds (and `benchmark` builds, which inherit from `release`) run with R8 minification and resource shrinking enabled (`android/app/proguard-rules.pro`, [#291](https://github.com/AppEvol/agents-term/issues/291)).
 
 The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and needs these environment secrets when the series is official:
 
@@ -196,14 +196,14 @@ Keep a backup of the keystore and its passwords outside GitHub. Android only ins
 
 ### Release Signing Key (`release-signing` Environment)
 
-The `publish-apk` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `scripts/ci/publish_versioned_releases.sh` verifies that the private key derives the exact public key committed in `daemon-rs/src/release_signing.pub` (and mirrored in `daemon-rs/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
+The `publish-apk` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `scripts/ci/publish_versioned_releases.sh` verifies that the private key derives the exact public key committed in `daemon/src/release_signing.pub` (and mirrored in `daemon/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
 
 To generate or rotate the signing keypair:
 
 ```bash
-python3 scripts/release_signing.py keygen --out /tmp/agentsterm-release-signing.pem --pub-out daemon-rs/src/release_signing.pub
+python3 scripts/release_signing.py keygen --out /tmp/agentsterm-release-signing.pem --pub-out daemon/src/release_signing.pub
 # Store /tmp/agentsterm-release-signing.pem in the main-only `release-signing` GitHub Environment secret `DAEMON_RELEASE_SIGNING_KEY`,
-# update DEFAULT_RELEASE_SIGNING_PUBKEY in daemon-rs/installer/install.sh to match, then securely delete /tmp/agentsterm-release-signing.pem.
+# update DEFAULT_RELEASE_SIGNING_PUBKEY in daemon/installer/install.sh to match, then securely delete /tmp/agentsterm-release-signing.pem.
 ```
 
 Each official release pins `BuildConfig.DAEMON_RELEASE_BASE_URL` to its own GitHub Release tag so every released APK bootstraps the exact daemon binary built from the same commit.

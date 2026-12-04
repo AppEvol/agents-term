@@ -13,8 +13,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SIGNING_SCRIPT = REPO_ROOT / "scripts" / "release_signing.py"
-PUBKEY_FILE = REPO_ROOT / "daemon-rs" / "src" / "release_signing.pub"
-INSTALL_SCRIPT = REPO_ROOT / "daemon-rs" / "installer" / "install.sh"
+PUBKEY_FILE = REPO_ROOT / "daemon" / "src" / "release_signing.pub"
+INSTALL_SCRIPT = REPO_ROOT / "daemon" / "installer" / "install.sh"
 
 
 class ReleaseSigningTest(unittest.TestCase):
@@ -144,13 +144,13 @@ class ReleaseSigningTest(unittest.TestCase):
         match = re.search(r'^DEFAULT_RELEASE_SIGNING_PUBKEY="([^"]+)"$', install_src, re.MULTILINE)
         self.assertIsNotNone(
             match,
-            "DEFAULT_RELEASE_SIGNING_PUBKEY not found in daemon-rs/installer/install.sh",
+            "DEFAULT_RELEASE_SIGNING_PUBKEY not found in daemon/installer/install.sh",
         )
         assert match is not None
         self.assertEqual(
             match.group(1),
             expected,
-            "daemon-rs/installer/install.sh public key must stay identical to daemon-rs/src/release_signing.pub",
+            "daemon/installer/install.sh public key must stay identical to daemon/src/release_signing.pub",
         )
 
 

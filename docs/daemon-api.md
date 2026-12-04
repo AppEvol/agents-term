@@ -9,7 +9,7 @@ Bearer authentication is always enabled:
 - REST and WebSocket endpoints (`/ws` and `/api/tabs/:id/pty`) require `Authorization: Bearer <token>` (query-string `?token=` is not accepted).
 - Requests carrying a browser `Origin` header or cross-site/same-site `Sec-Fetch-Site` header are rejected with HTTP `403`, and non-empty JSON `POST`/`PATCH`/`PUT` requests require `Content-Type: application/json` (`415` otherwise).
 
-The app and the daemon always run matching versions (each APK pins the daemon release built from the same commit, and the daemon self-updates to it), so a payload change can update both sides together without supporting older builds. Typed Rust wire models live in `daemon-rs/src/protocol.rs`, and bidirectional Rust ↔ Kotlin contract fixtures live in `contracts/wire-v1/`.
+The app and the daemon always run matching versions (each APK pins the daemon release built from the same commit, and the daemon self-updates to it), so a payload change can update both sides together without supporting older builds. Typed Rust wire models live in `daemon/src/protocol.rs`, and bidirectional Rust ↔ Kotlin contract fixtures live in `contracts/wire-v1/`.
 
 ## Endpoints
 

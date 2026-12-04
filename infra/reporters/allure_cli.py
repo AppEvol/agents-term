@@ -88,9 +88,9 @@ def _collect_local_results(repo_root: Path, staging_root: Path) -> Path:
     staged.mkdir(parents=True, exist_ok=True)
     inputs: List[Path] = []
 
-    android_unit_dir = repo_root / "app/build/test-results/testDebugUnitTest"
+    android_unit_dir = repo_root / "android/app/build/test-results/testDebugUnitTest"
     if android_unit_dir.is_dir():
-        roborazzi_dir = repo_root / "app/build/outputs/roborazzi"
+        roborazzi_dir = repo_root / "android/app/build/outputs/roborazzi"
         unit_out = staged / "android-unit"
         convert_junit_xml(
             input_path=android_unit_dir,
@@ -103,7 +103,7 @@ def _collect_local_results(repo_root: Path, staging_root: Path) -> Path:
         )
         inputs.append(unit_out)
 
-    android_e2e_dir = repo_root / "app/build/outputs/androidTest-results/connected"
+    android_e2e_dir = repo_root / "android/app/build/outputs/androidTest-results/connected"
     if android_e2e_dir.is_dir():
         e2e_out = staged / "android-e2e"
         convert_junit_xml(

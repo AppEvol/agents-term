@@ -20,7 +20,7 @@ from infra.reporters.junit_converter import convert_junit_xml
 from infra.retry import record_attempt, retry_case
 
 Case = Tuple[str, str]
-BUILD = Path("app/build")
+BUILD = Path("android/app/build")
 
 
 @dataclass(frozen=True)
@@ -169,7 +169,7 @@ def lock_path_for(tag: str, cwd: Optional[Path] = None) -> Path:
 @contextmanager
 def acquire_suite_lock(tag: str) -> Generator[None, None, None]:
     # Gradle's own lock ends before we archive results or launch an isolated retry.
-    # Keeping the lock file outside app/build ensures `gradle clean` cannot unlink a held lock.
+    # Keeping the lock file outside android/app/build ensures `gradle clean` cannot unlink a held lock.
     with acquire_file_lock(tag, vm_wide=SUITES[tag].vm_wide_lock):
         yield
 

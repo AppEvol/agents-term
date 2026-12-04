@@ -45,7 +45,7 @@ python-version = "3.8"
 
 # Dead code detection.
 [tool.vulture]
-paths = ["daemon-rs/installer", "infra"]
+paths = ["daemon/installer", "infra"]
 min_confidence = 60
 ignore_names = [
   # http.server hooks called by the standard library

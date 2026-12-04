@@ -183,7 +183,7 @@ class StagePagesSiteTest(unittest.TestCase):
 
     def test_ci_workflow_wires_viewer_tests_and_pages_staging(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("--start-dir viewer/tests", workflow)
+        self.assertIn("--start-dir artifact-viewer/tests", workflow)
         self.assertIn("name: allure-results-viewer", workflow)
         self.assertIn("scripts/ci/stage_pages_site.sh", workflow)
         self.assertIn("path: pages-site", workflow)
