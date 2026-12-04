@@ -86,6 +86,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
@@ -202,6 +203,18 @@ private enum class ConnectMode {
     DIRECT_URI,
 }
 
+/**
+ * Parses the Direct Connect port field: blank uses the default daemon port (7501); any non-blank
+ * input must be a valid TCP port in `1..65535` (returns null otherwise so the form shows an error
+ * instead of silently falling back).
+ */
+internal fun parseDirectConnectPort(portText: String): Int? =
+    if (portText.isBlank()) {
+        7501
+    } else {
+        portText.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+    }
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectScreen(
@@ -272,6 +285,7 @@ fun ConnectScreen(
     var showSshPassword by remember { mutableStateOf(false) }
     var sshPrivateKey by remember { mutableStateOf("") }
     var sshPassphrase by remember { mutableStateOf("") }
+    var showSshPassphrase by remember { mutableStateOf(false) }
     var sshAutofillFeedback by remember { mutableStateOf<String?>(null) }
 
     fun clearSshSecrets() {
@@ -279,6 +293,7 @@ fun ConnectScreen(
         showSshPassword = false
         sshPrivateKey = ""
         sshPassphrase = ""
+        showSshPassphrase = false
     }
 
     LaunchedEffect(bootstrapState.phase) {
@@ -807,7 +822,11 @@ fun ConnectScreen(
                                 MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = MonoFontFamily,
                                 ),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Next,
+                                ),
                             modifier = Modifier.weight(1f).testTag("ssh_port_input"),
                             shape = themedCorner(14.dp),
                         )
@@ -824,7 +843,16 @@ fun ConnectScreen(
                                 MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = MonoFontFamily,
                                 ),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction =
+                                        if (sshAuthMethod == SshAuthMethod.TAILSCALE_SSH) {
+                                            ImeAction.Done
+                                        } else {
+                                            ImeAction.Next
+                                        },
+                                ),
                             modifier = Modifier.weight(1f).testTag("ssh_daemon_port_input"),
                             shape = themedCorner(14.dp),
                         )
@@ -882,6 +910,7 @@ fun ConnectScreen(
                                         sshAuthMethod = SshAuthMethod.PASSWORD
                                         sshPrivateKey = ""
                                         sshPassphrase = ""
+                                        showSshPassphrase = false
                                     }
                                 },
                                 label = { Text(stringResource(R.string.ssh_auth_password)) },
@@ -958,7 +987,26 @@ fun ConnectScreen(
                                     autoCorrectEnabled = false,
                                     imeAction = ImeAction.Done,
                                 ),
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation =
+                                if (showSshPassphrase) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showSshPassphrase = !showSshPassphrase },
+                                    modifier = Modifier.testTag("toggle_ssh_passphrase_visibility"),
+                                ) {
+                                    Icon(
+                                        imageVector =
+                                            if (showSshPassphrase) Icons.Rounded.VisibilityOff
+                                            else Icons.Rounded.Visibility,
+                                        contentDescription =
+                                            stringResource(R.string.action_toggle_passphrase),
+                                    )
+                                }
+                            },
                             modifier =
                                 Modifier.fillMaxWidth()
                                     .semantics {
@@ -1137,15 +1185,34 @@ fun ConnectScreen(
                         shape = themedCorner(14.dp),
                     )
 
+                    val parsedDirectPort = parseDirectConnectPort(portText)
+                    val isDirectPortError = portText.isNotBlank() && parsedDirectPort == null
+
                     ThemedTextField(
                         value = portText,
                         onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5) },
                         label = { Text(stringResource(R.string.connect_port_label)) },
                         placeholder = { Text("7501") },
                         singleLine = true,
+                        isError = isDirectPortError,
+                        supportingText =
+                            if (isDirectPortError) {
+                                {
+                                    Text(
+                                        text = stringResource(R.string.connect_port_error),
+                                        modifier = Modifier.testTag("port_input_error"),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         textStyle =
                             MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next,
+                            ),
                         modifier = Modifier.fillMaxWidth().testTag("port_input"),
                         shape = themedCorner(14.dp),
                     )
@@ -1212,8 +1279,8 @@ fun ConnectScreen(
 
                     ThemedButton(
                         onClick = {
+                            val port = parsedDirectPort ?: return@ThemedButton
                             autofillManager?.commit()
-                            val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: 7501
                             actions.onConnect(
                                 ConnectionConfig(
                                     host = host.trim(),
@@ -1222,7 +1289,11 @@ fun ConnectScreen(
                                 ),
                             )
                         },
-                        enabled = host.isNotBlank() && !isTesting,
+                        enabled =
+                            host.isNotBlank() &&
+                                parsedDirectPort != null &&
+                                token.isNotBlank() &&
+                                !isTesting,
                         modifier = Modifier.fillMaxWidth().height(54.dp).testTag("connect_button"),
                         shape = themedCorner(14.dp),
                     ) {
@@ -1317,6 +1388,7 @@ private fun ModeTabButton(
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

@@ -1,0 +1,5 @@
+- **Settings & Connect screen UX fixes** ([#45](https://github.com/AppEvol/agents-term/issues/45)):
+  - Added `.imePadding()` on `SettingsScreen` so the debug note field and upload action remain reachable above the soft keyboard.
+  - Added a monotonic `revision` counter to `DebugRecorder` and keyed the Settings Recent Events viewer on `eventRevision` so it keeps updating while open even when the 600-event ring buffer is full.
+  - Cached the workspace screenshot on entry to Settings (when debug sharing and screenshots are enabled) and preferred it during dump upload/export, with an inline hint clarifying which screenshot will be attached.
+  - Added a passphrase visibility toggle to `ConnectScreen`, inline port range validation (`1..65535`, blank defaults to `7501`) with Connect disabled on invalid port or blank token, `ImeAction.Next` keyboard flow on port fields, and ellipsis overflow on mode tab labels.

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -114,7 +115,9 @@ data class SettingsDebugState(
     val settings: DebugSharingSettings = DebugSharingSettings(),
     val uploadState: DebugDumpUploadState = DebugDumpUploadState(),
     val eventCount: Int = 0,
+    val eventRevision: Long = eventCount.toLong(),
     val hasLastCrash: Boolean = false,
+    val cachedWorkspaceScreenshotBase64: String? = null,
     val recentEventsProvider: () -> List<DebugEvent> = { emptyList() },
 )
 
@@ -156,7 +159,9 @@ fun SettingsScreen(
     val debugSettings = debugState.settings
     val uploadState = debugState.uploadState
     val eventCount = debugState.eventCount
+    val eventRevision = debugState.eventRevision
     val hasLastCrash = debugState.hasLastCrash
+    val cachedWorkspaceScreenshot = debugState.cachedWorkspaceScreenshotBase64
     val recentEventsProvider = debugState.recentEventsProvider
     val onUpdateDebugSettings = debugActions.onUpdateSettings
     val onUploadDumpToVm = debugActions.onUploadDumpToVm
@@ -223,7 +228,8 @@ fun SettingsScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding(),
+            modifier =
+                Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding().imePadding(),
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(
@@ -620,14 +626,37 @@ fun SettingsScreen(
                             )
                         }
 
+                        if (debugSettings.includeScreenshot) {
+                            val hasCachedWorkspaceShot = !cachedWorkspaceScreenshot.isNullOrBlank()
+                            Text(
+                                text =
+                                    stringResource(
+                                        if (hasCachedWorkspaceShot) {
+                                            R.string.settings_debug_screenshot_hint_workspace
+                                        } else {
+                                            R.string.settings_debug_screenshot_hint_settings
+                                        },
+                                    ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color =
+                                    if (hasCachedWorkspaceShot) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        AppTheme.colors.warning
+                                    },
+                                modifier = Modifier.testTag("debug_screenshot_hint"),
+                            )
+                        }
+
                         ThemedButton(
                             onClick = {
                                 scope.launch {
                                     val shot =
                                         if (debugSettings.includeScreenshot) {
-                                            captureWindowScreenshotBase64(
-                                                context.findActivityOrNull(),
-                                            )
+                                            cachedWorkspaceScreenshot?.takeIf { it.isNotBlank() }
+                                                ?: captureWindowScreenshotBase64(
+                                                    context.findActivityOrNull(),
+                                                )
                                         } else {
                                             null
                                         }
@@ -670,9 +699,10 @@ fun SettingsScreen(
                                     isExportingZip = true
                                     val shot =
                                         if (debugSettings.includeScreenshot) {
-                                            captureWindowScreenshotBase64(
-                                                context.findActivityOrNull(),
-                                            )
+                                            cachedWorkspaceScreenshot?.takeIf { it.isNotBlank() }
+                                                ?: captureWindowScreenshotBase64(
+                                                    context.findActivityOrNull(),
+                                                )
                                         } else {
                                             null
                                         }
@@ -850,7 +880,8 @@ fun SettingsScreen(
                                 Modifier.fillMaxWidth()
                                     .clip(themedCorner(10.dp))
                                     .clickable { showRecentEvents = !showRecentEvents }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = 6.dp)
+                                    .testTag("recent_events_toggle"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -870,13 +901,14 @@ fun SettingsScreen(
 
                         AnimatedVisibility(visible = showRecentEvents) {
                             val events =
-                                remember(eventCount, showRecentEvents) {
+                                remember(eventRevision, showRecentEvents) {
                                     if (showRecentEvents) recentEventsProvider() else emptyList()
                                 }
                             Column(
                                 modifier =
                                     Modifier.fillMaxWidth()
                                         .heightIn(max = 260.dp)
+                                        .testTag("recent_events_list")
                                         .verticalScroll(rememberScrollState())
                                         .background(
                                             color =

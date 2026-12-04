@@ -13,6 +13,7 @@
     <string name="connect_host_label">Tailscale IP or MagicDNS Host</string>
     <string name="connect_host_placeholder">100.71.219.26 or dev-vm</string>
     <string name="connect_port_label">Port</string>
+    <string name="connect_port_error">Port must be between 1 and 65535</string>
     <string name="connect_token_label">Bearer Token</string>
     <string name="connect_button">Connect to VM</string>
     <string name="connect_button_testing">Connecting…</string>
@@ -64,6 +65,7 @@
     <string name="action_copy_tab_id">Copy tab ID</string>
     <string name="tab_id_copied">Copied tab ID</string>
     <string name="action_toggle_token">Toggle token visibility</string>
+    <string name="action_toggle_passphrase">Toggle passphrase visibility</string>
     <string name="action_parent_folder">Parent folder</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
@@ -195,6 +197,8 @@
     <string name="settings_debug_enable_subtitle">Record WebSocket, HTTP, UI, and crash diagnostics so you can upload dumps straight to your connected VM for agents to inspect.</string>
     <string name="settings_debug_screenshot_title">Include screenshot</string>
     <string name="settings_debug_screenshot_subtitle">Capture the current app screen so agents can visually inspect UI glitches.</string>
+    <string name="settings_debug_screenshot_hint_workspace">Will attach the workspace screenshot captured when opening Settings.</string>
+    <string name="settings_debug_screenshot_hint_settings">No workspace screenshot cached — dumps from here will capture this Settings screen instead.</string>
     <string name="settings_debug_logcat_title">Include Android logcat</string>
     <string name="settings_debug_logcat_subtitle">Attach recent process logs from Android logcat.</string>
     <string name="settings_debug_autoupload_title">Auto-upload on errors</string>
