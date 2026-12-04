@@ -1,4 +1,6 @@
 mod app_state;
+#[doc(hidden)]
+pub mod bench_runtime_blocking;
 mod cli;
 mod content;
 #[doc(hidden)]

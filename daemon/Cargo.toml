@@ -38,6 +38,10 @@ sha2 = "0.10"
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 
+[[bench]]
+name = "runtime_blocking"
+harness = false
+
 [profile.release]
 opt-level = "s"
 lto = true

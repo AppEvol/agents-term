@@ -105,6 +105,7 @@ pub struct PersistentShell {
     ctrl_write: tokio::fs::File,
     status_read: BufReader<tokio::fs::File>,
     session_dir: PathBuf,
+    dir_cleaned: bool,
     seq: u64,
     exited: bool,
 }
@@ -217,10 +218,14 @@ async fn finish_fifo_reader(
             let _ = task.await;
             return;
         }
-        let _ = OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-            .open(path);
+        let nudge_path = path.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+                .open(&nudge_path);
+        })
+        .await;
         if tokio::time::timeout(Duration::from_millis(25), &mut task)
             .await
             .is_ok()
@@ -232,6 +237,14 @@ async fn finish_fifo_reader(
 }
 
 impl PersistentShell {
+    /// Spawns a persistent bash session on Tokio's blocking pool so directory creation,
+    /// PATH resolution, and process spawning never block Tokio worker threads.
+    pub async fn spawn_async(tab_id: String, cwd: String) -> Result<Self, String> {
+        tokio::task::spawn_blocking(move || Self::spawn(&tab_id, &cwd))
+            .await
+            .map_err(|e| format!("Failed to spawn persistent shell task: {e}"))?
+    }
+
     pub fn spawn(tab_id: &str, cwd: &str) -> Result<Self, String> {
         if !is_safe_tab_id(tab_id) {
             return Err("Refusing to spawn shell for unsafe tab ID".to_string());
@@ -314,6 +327,7 @@ impl PersistentShell {
             ctrl_write,
             status_read,
             session_dir,
+            dir_cleaned: false,
             seq: 0,
             exited: false,
         })
@@ -359,38 +373,48 @@ impl PersistentShell {
         let err_path = self.session_dir.join(format!("{seq}.err"));
 
         let script_bytes = format!("{command}\n");
-        {
-            use std::io::Write;
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&cmd_path)
-                .map_err(|e| format!("Failed to write command script: {e}"))?;
-            f.write_all(script_bytes.as_bytes())
-                .map_err(|e| format!("Failed to write command script: {e}"))?;
-        }
+        let in_std = {
+            let cmd_p = cmd_path.clone();
+            let in_p = in_path.clone();
+            let out_p = out_path.clone();
+            let err_p = err_path.clone();
+            tokio::task::spawn_blocking(move || -> Result<std::fs::File, String> {
+                use std::io::Write;
+                {
+                    let mut f = OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .mode(0o600)
+                        .open(&cmd_p)
+                        .map_err(|e| format!("Failed to write command script: {e}"))?;
+                    f.write_all(script_bytes.as_bytes())
+                        .map_err(|e| format!("Failed to write command script: {e}"))?;
+                }
 
-        if let Err(e) = create_fifo_0600(&in_path)
-            .and_then(|_| create_fifo_0600(&out_path))
-            .and_then(|_| create_fifo_0600(&err_path))
-        {
-            cleanup_turn_files(&cmd_path, &in_path, &out_path, &err_path);
-            return Err(format!("Failed to create shell FIFOs: {e}"));
-        }
+                if let Err(e) = create_fifo_0600(&in_p)
+                    .and_then(|_| create_fifo_0600(&out_p))
+                    .and_then(|_| create_fifo_0600(&err_p))
+                {
+                    cleanup_turn_files(&cmd_p, &in_p, &out_p, &err_p);
+                    return Err(format!("Failed to create shell FIFOs: {e}"));
+                }
 
-        let in_std = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_CLOEXEC)
-            .open(&in_path)
-        {
-            Ok(f) => f,
-            Err(e) => {
-                cleanup_turn_files(&cmd_path, &in_path, &out_path, &err_path);
-                return Err(format!("Failed to open stdin FIFO: {e}"));
-            }
+                match OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .custom_flags(libc::O_CLOEXEC)
+                    .open(&in_p)
+                {
+                    Ok(f) => Ok(f),
+                    Err(e) => {
+                        cleanup_turn_files(&cmd_p, &in_p, &out_p, &err_p);
+                        Err(format!("Failed to open stdin FIFO: {e}"))
+                    }
+                }
+            })
+            .await
+            .map_err(|e| format!("Failed to prepare shell turn files: {e}"))??
         };
         let stdin_handle = ShellStdin::new(tokio::fs::File::from_std(in_std));
         on_stdin_ready(stdin_handle.clone());
@@ -421,7 +445,7 @@ impl PersistentShell {
             self.exited = true;
             finish_fifo_reader(&out_path, &out_opened, out_task, true).await;
             finish_fifo_reader(&err_path, &err_opened, err_task, true).await;
-            cleanup_turn_files(&cmd_path, &in_path, &out_path, &err_path);
+            cleanup_turn_files_async(cmd_path, in_path, out_path, err_path).await;
             return Ok(CommandOutcome {
                 exit_code: status.and_then(|s| s.code()),
                 new_cwd: None,
@@ -440,16 +464,20 @@ impl PersistentShell {
                 let line = String::from_utf8_lossy(&status_buf);
                 let (rc_part, pwd_part) = line.split_once('\t').unwrap_or((line.as_ref(), ""));
                 let exit_code = rc_part.trim().parse::<i32>().ok();
-                let new_cwd = {
-                    let trimmed = pwd_part.trim();
-                    if !trimmed.is_empty() && Path::new(trimmed).is_dir() {
-                        Some(resolve_abs_path(trimmed))
+                let pwd_candidate = pwd_part.trim().to_string();
+                finish_fifo_reader(&out_path, &out_opened, out_task, false).await;
+                finish_fifo_reader(&err_path, &err_opened, err_task, false).await;
+                let new_cwd = tokio::task::spawn_blocking(move || {
+                    cleanup_turn_files(&cmd_path, &in_path, &out_path, &err_path);
+                    if !pwd_candidate.is_empty() && Path::new(&pwd_candidate).is_dir() {
+                        Some(resolve_abs_path(&pwd_candidate))
                     } else {
                         None
                     }
-                };
-                finish_fifo_reader(&out_path, &out_opened, out_task, false).await;
-                finish_fifo_reader(&err_path, &err_opened, err_task, false).await;
+                })
+                .await
+                .ok()
+                .flatten();
                 CommandOutcome {
                     exit_code,
                     new_cwd,
@@ -461,6 +489,7 @@ impl PersistentShell {
                 self.exited = true;
                 finish_fifo_reader(&out_path, &out_opened, out_task, true).await;
                 finish_fifo_reader(&err_path, &err_opened, err_task, true).await;
+                cleanup_turn_files_async(cmd_path, in_path, out_path, err_path).await;
                 CommandOutcome {
                     exit_code: status.and_then(|s| s.code()),
                     new_cwd: None,
@@ -469,11 +498,10 @@ impl PersistentShell {
             }
         };
 
-        cleanup_turn_files(&cmd_path, &in_path, &out_path, &err_path);
         Ok(outcome)
     }
 
-    pub fn kill_and_cleanup(&mut self) {
+    fn kill_process_and_take_dir(&mut self) -> Option<PathBuf> {
         if !self.exited {
             signal_process_group(self.pid, libc::SIGKILL);
             let _ = self.child.start_kill();
@@ -481,14 +509,54 @@ impl PersistentShell {
                 self.exited = true;
             }
         }
-        let _ = fs::remove_dir_all(&self.session_dir);
+        if self.dir_cleaned {
+            None
+        } else {
+            self.dir_cleaned = true;
+            Some(self.session_dir.clone())
+        }
+    }
+
+    pub fn kill_and_cleanup(&mut self) {
+        if let Some(dir) = self.kill_process_and_take_dir() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    pub async fn kill_and_cleanup_async(&mut self) {
+        if let Some(dir) = self.kill_process_and_take_dir() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = fs::remove_dir_all(&dir);
+            })
+            .await;
+        }
     }
 }
 
 impl Drop for PersistentShell {
     fn drop(&mut self) {
-        self.kill_and_cleanup();
+        if let Some(dir) = self.kill_process_and_take_dir() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || {
+                    let _ = fs::remove_dir_all(&dir);
+                });
+            } else {
+                let _ = fs::remove_dir_all(&dir);
+            }
+        }
     }
+}
+
+async fn cleanup_turn_files_async(
+    cmd_path: PathBuf,
+    in_path: PathBuf,
+    out_path: PathBuf,
+    err_path: PathBuf,
+) {
+    let _ = tokio::task::spawn_blocking(move || {
+        cleanup_turn_files(&cmd_path, &in_path, &out_path, &err_path);
+    })
+    .await;
 }
 
 fn cleanup_turn_files(cmd_path: &Path, in_path: &Path, out_path: &Path, err_path: &Path) {

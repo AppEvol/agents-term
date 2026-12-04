@@ -763,3 +763,46 @@ fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_s
     let reopened = StateStore::open(home.files(), write_atomic_file);
     assert_eq!(reopened.get_messages(&tab_id)[0].text, "seed mid-write");
 }
+
+#[tokio::test]
+async fn open_tab_count_and_validate_working_dir_async_match_contracts() {
+    let home = TestHome::new();
+    fs::create_dir_all(&home.0).unwrap();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    assert_eq!(store.open_tab_count(), 0);
+
+    let dir_str = home.0.to_string_lossy().into_owned();
+    let t1 = store
+        .create_tab_async("claude", None, Some(&dir_str), None, None, None, None)
+        .await
+        .expect("create_tab_async with valid dir");
+    let t2 = store
+        .create_tab_async("shell", None, Some(&dir_str), None, None, None, Some("pty"))
+        .await
+        .expect("create_tab_async pty");
+    assert_eq!(store.open_tab_count(), 2);
+    assert_eq!(store.open_tab_count(), store.list_tabs().tabs.len());
+
+    // Closing a tab reduces open_tab_count while moving it to closed_tabs.
+    let _ = store.delete_tab(&t1.id);
+    assert_eq!(store.open_tab_count(), 1);
+    assert_eq!(store.list_closed_tabs().len(), 1);
+
+    // Reviving restores open_tab_count.
+    let _ = store.revive_tab(&t1.id).expect("revive tab");
+    assert_eq!(store.open_tab_count(), 2);
+    let _ = store.delete_tab(&t2.id);
+    assert_eq!(store.open_tab_count(), 1);
+
+    // validate_working_dir_async accepts dirs and rejects missing paths and regular files.
+    assert!(validate_working_dir_async(dir_str).await.is_ok());
+    let missing = home.0.join("does-not-exist").to_string_lossy().into_owned();
+    assert!(validate_working_dir_async(missing).await.is_err());
+    let file = home.0.join("regular-file");
+    fs::write(&file, b"x").unwrap();
+    assert!(
+        validate_working_dir_async(file.to_string_lossy().into_owned())
+            .await
+            .is_err()
+    );
+}

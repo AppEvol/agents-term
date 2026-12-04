@@ -440,6 +440,21 @@ fn append_pty_chunk(state: &Mutex<PtyStreamState>, chunk: Vec<u8>) {
 }
 
 impl PtySession {
+    /// Async wrapper that offloads PTY creation, PATH binary resolution, and shell spawn onto
+    /// Tokio's blocking pool so Tokio worker threads never stall on sync I/O.
+    pub async fn spawn_async(
+        cwd: String,
+        cols: u16,
+        rows: u16,
+        startup_command: Option<String>,
+    ) -> Result<Arc<Self>, String> {
+        tokio::task::spawn_blocking(move || {
+            Self::spawn(&cwd, cols, rows, startup_command.as_deref())
+        })
+        .await
+        .map_err(|e| format!("Failed to spawn interactive shell task: {e}"))?
+    }
+
     /// Starts an interactive shell. With `startup_command`, the shell runs that command first
     /// and then replaces itself with a plain interactive shell when the command exits.
     pub fn spawn(
@@ -890,56 +905,20 @@ impl PtySession {
         }
         self.input_tx.lock_recovered().take();
 
-        let daemon_pid = std::process::id() as libc::pid_t;
         let daemon_pgid = unsafe { libc::getpgrp() };
-        let shell_pid = self.pid as libc::pid_t;
-
         let mut master_guard = self.master_ctrl.lock_recovered();
         let fg_pgrp = master_guard.as_ref().and_then(|m| {
             let p = unsafe { libc::tcgetpgrp(m.as_raw_fd()) };
             (p > 1 && p != daemon_pgid).then_some(p)
         });
 
-        let (is_reaped, tracked_pids) = {
-            let reaped_guard = self.reaped.lock_recovered();
-            let is_reaped = *reaped_guard;
-            let required_tty = is_reaped.then_some(self.slave_tty_nr);
-            let session_procs = find_session_procs(shell_pid, required_tty);
-
-            let mut pgrps = HashSet::new();
-            if let Some(fg) = fg_pgrp {
-                pgrps.insert(fg);
-            }
-            if !is_reaped {
-                pgrps.insert(shell_pid);
-            }
-            let mut pids = Vec::with_capacity(session_procs.len());
-            for proc_stat in &session_procs {
-                if proc_stat.pgrp > 1 && proc_stat.pgrp != daemon_pgid {
-                    pgrps.insert(proc_stat.pgrp);
-                }
-                pids.push(proc_stat.pid);
-            }
-
-            for sig in [libc::SIGHUP, libc::SIGCONT] {
-                for &pgrp in &pgrps {
-                    safe_kill_pgrp(pgrp, sig, daemon_pgid);
-                }
-                for &p in &pids {
-                    if p != shell_pid {
-                        safe_kill_pid(p, sig, daemon_pid);
-                    }
-                }
-                if !is_reaped {
-                    if let Some(ref pidfd) = self.pidfd {
-                        pidfd_send_signal(pidfd, sig);
-                    } else {
-                        safe_kill_pid(shell_pid, sig, daemon_pid);
-                    }
-                }
-            }
-            (is_reaped, pids)
-        };
+        let pending = signal_session_hup(
+            self.pid,
+            self.slave_tty_nr,
+            self.pidfd.as_ref(),
+            &self.reaped,
+            fg_pgrp,
+        );
 
         // Cancel reader & writer tasks and drop the master fd so the kernel closes the PTY.
         let _ = self.shutdown_tx.send(true);
@@ -957,110 +936,260 @@ impl PtySession {
         st.subscribers.clear();
         drop(st);
 
-        if is_reaped && tracked_pids.is_empty() && fg_pgrp.is_none() {
-            None
-        } else {
-            Some(TerminatePending {
-                is_reaped,
-                tracked_pids,
-            })
-        }
+        pending
     }
 
     fn has_living_session_procs(&self, pending: &TerminatePending) -> bool {
-        let shell_pid = self.pid as libc::pid_t;
-        let required_tty = pending.is_reaped.then_some(self.slave_tty_nr);
-
-        if !pending.is_reaped {
-            if let Some(stat) = read_proc_stat(shell_pid) {
-                if !stat.is_zombie && stat.sid == shell_pid {
-                    return true;
-                }
-            }
-        }
-        for &p in &pending.tracked_pids {
-            if let Some(stat) = read_proc_stat(p) {
-                if !stat.is_zombie
-                    && stat.sid == shell_pid
-                    && required_tty.is_none_or(|t| stat.tty_nr == t)
-                {
-                    return true;
-                }
-            }
-        }
-        !find_session_procs(shell_pid, required_tty).is_empty()
+        has_living_session_procs_for(self.pid, self.slave_tty_nr, pending)
     }
 
     fn escalate_sigkill(&self, pending: &TerminatePending) {
-        let daemon_pid = std::process::id() as libc::pid_t;
-        let daemon_pgid = unsafe { libc::getpgrp() };
-        let shell_pid = self.pid as libc::pid_t;
-        let required_tty = pending.is_reaped.then_some(self.slave_tty_nr);
-
-        let survivors = find_session_procs(shell_pid, required_tty);
-        let mut pgrps = HashSet::new();
-        let mut pids = HashSet::new();
-        for proc_stat in survivors {
-            if proc_stat.pgrp > 1 && proc_stat.pgrp != daemon_pgid {
-                pgrps.insert(proc_stat.pgrp);
-            }
-            pids.insert(proc_stat.pid);
-        }
-        for &p in &pending.tracked_pids {
-            if let Some(stat) = read_proc_stat(p) {
-                if !stat.is_zombie
-                    && stat.sid == shell_pid
-                    && required_tty.is_none_or(|t| stat.tty_nr == t)
-                {
-                    if stat.pgrp > 1 && stat.pgrp != daemon_pgid {
-                        pgrps.insert(stat.pgrp);
-                    }
-                    pids.insert(stat.pid);
-                }
-            }
-        }
-
-        for pgrp in pgrps {
-            safe_kill_pgrp(pgrp, libc::SIGKILL, daemon_pgid);
-        }
-        for p in pids {
-            if p != shell_pid {
-                safe_kill_pid(p, libc::SIGKILL, daemon_pid);
-            }
-        }
-
-        // For the shell leader itself, use pidfd when available (immune to PID reuse);
-        // otherwise gate on `!reaped` under the reaped lock.
-        if let Some(ref pidfd) = self.pidfd {
-            pidfd_send_signal(pidfd, libc::SIGKILL);
-        } else {
-            let reaped_guard = self.reaped.lock_recovered();
-            if !*reaped_guard {
-                safe_kill_pgrp(shell_pid, libc::SIGKILL, daemon_pgid);
-                safe_kill_pid(shell_pid, libc::SIGKILL, daemon_pid);
-            }
-        }
+        escalate_sigkill_for(
+            self.pid,
+            self.slave_tty_nr,
+            self.pidfd.as_ref(),
+            &self.reaped,
+            pending,
+        );
     }
 
     pub fn terminate(&self) {
         let Some(pending) = self.begin_terminate() else {
             return;
         };
-        let deadline = Instant::now() + PTY_TERMINATE_GRACE;
-        while Instant::now() < deadline {
-            if !self.has_living_session_procs(&pending) {
-                return;
+        wait_and_escalate_blocking(
+            self.pid,
+            self.slave_tty_nr,
+            self.pidfd.as_ref(),
+            &self.reaped,
+            &pending,
+        );
+    }
+
+    /// Terminates this PTY session on Tokio's blocking pool so async worker threads never
+    /// block on `/proc` scans or the `PTY_TERMINATE_GRACE` sleep loop.
+    pub async fn terminate_async(self: &Arc<Self>) {
+        if self.terminated.load(Ordering::Acquire) {
+            return;
+        }
+        let session = Arc::clone(self);
+        let _ = tokio::task::spawn_blocking(move || session.terminate()).await;
+    }
+}
+
+fn signal_session_hup(
+    pid: u32,
+    slave_tty_nr: i32,
+    pidfd: Option<&OwnedFd>,
+    reaped: &Mutex<bool>,
+    fg_pgrp: Option<libc::pid_t>,
+) -> Option<TerminatePending> {
+    let daemon_pid = std::process::id() as libc::pid_t;
+    let daemon_pgid = unsafe { libc::getpgrp() };
+    let shell_pid = pid as libc::pid_t;
+
+    let (is_reaped, tracked_pids) = {
+        let reaped_guard = reaped.lock_recovered();
+        let is_reaped = *reaped_guard;
+        let required_tty = is_reaped.then_some(slave_tty_nr);
+        let session_procs = find_session_procs(shell_pid, required_tty);
+
+        let mut pgrps = HashSet::new();
+        if let Some(fg) = fg_pgrp {
+            pgrps.insert(fg);
+        }
+        if !is_reaped {
+            pgrps.insert(shell_pid);
+        }
+        let mut pids = Vec::with_capacity(session_procs.len());
+        for proc_stat in &session_procs {
+            if proc_stat.pgrp > 1 && proc_stat.pgrp != daemon_pgid {
+                pgrps.insert(proc_stat.pgrp);
             }
-            std::thread::sleep(PTY_TERMINATE_POLL);
+            pids.push(proc_stat.pid);
         }
-        if self.has_living_session_procs(&pending) {
-            self.escalate_sigkill(&pending);
+
+        for sig in [libc::SIGHUP, libc::SIGCONT] {
+            for &pgrp in &pgrps {
+                safe_kill_pgrp(pgrp, sig, daemon_pgid);
+            }
+            for &p in &pids {
+                if p != shell_pid {
+                    safe_kill_pid(p, sig, daemon_pid);
+                }
+            }
+            if !is_reaped {
+                if let Some(pidfd) = pidfd {
+                    pidfd_send_signal(pidfd, sig);
+                } else {
+                    safe_kill_pid(shell_pid, sig, daemon_pid);
+                }
+            }
         }
+        (is_reaped, pids)
+    };
+
+    if is_reaped && tracked_pids.is_empty() && fg_pgrp.is_none() {
+        None
+    } else {
+        Some(TerminatePending {
+            is_reaped,
+            tracked_pids,
+        })
+    }
+}
+
+fn has_living_session_procs_for(pid: u32, slave_tty_nr: i32, pending: &TerminatePending) -> bool {
+    let shell_pid = pid as libc::pid_t;
+    let required_tty = pending.is_reaped.then_some(slave_tty_nr);
+
+    if !pending.is_reaped {
+        if let Some(stat) = read_proc_stat(shell_pid) {
+            if !stat.is_zombie && stat.sid == shell_pid {
+                return true;
+            }
+        }
+    }
+    for &p in &pending.tracked_pids {
+        if let Some(stat) = read_proc_stat(p) {
+            if !stat.is_zombie
+                && stat.sid == shell_pid
+                && required_tty.is_none_or(|t| stat.tty_nr == t)
+            {
+                return true;
+            }
+        }
+    }
+    !find_session_procs(shell_pid, required_tty).is_empty()
+}
+
+fn escalate_sigkill_for(
+    pid: u32,
+    slave_tty_nr: i32,
+    pidfd: Option<&OwnedFd>,
+    reaped: &Mutex<bool>,
+    pending: &TerminatePending,
+) {
+    let daemon_pid = std::process::id() as libc::pid_t;
+    let daemon_pgid = unsafe { libc::getpgrp() };
+    let shell_pid = pid as libc::pid_t;
+    let required_tty = pending.is_reaped.then_some(slave_tty_nr);
+
+    let survivors = find_session_procs(shell_pid, required_tty);
+    let mut pgrps = HashSet::new();
+    let mut pids = HashSet::new();
+    for proc_stat in survivors {
+        if proc_stat.pgrp > 1 && proc_stat.pgrp != daemon_pgid {
+            pgrps.insert(proc_stat.pgrp);
+        }
+        pids.insert(proc_stat.pid);
+    }
+    for &p in &pending.tracked_pids {
+        if let Some(stat) = read_proc_stat(p) {
+            if !stat.is_zombie
+                && stat.sid == shell_pid
+                && required_tty.is_none_or(|t| stat.tty_nr == t)
+            {
+                if stat.pgrp > 1 && stat.pgrp != daemon_pgid {
+                    pgrps.insert(stat.pgrp);
+                }
+                pids.insert(stat.pid);
+            }
+        }
+    }
+
+    for pgrp in pgrps {
+        safe_kill_pgrp(pgrp, libc::SIGKILL, daemon_pgid);
+    }
+    for p in pids {
+        if p != shell_pid {
+            safe_kill_pid(p, libc::SIGKILL, daemon_pid);
+        }
+    }
+
+    // For the shell leader itself, use pidfd when available (immune to PID reuse);
+    // otherwise gate on `!reaped` under the reaped lock.
+    if let Some(pidfd) = pidfd {
+        pidfd_send_signal(pidfd, libc::SIGKILL);
+    } else {
+        let reaped_guard = reaped.lock_recovered();
+        if !*reaped_guard {
+            safe_kill_pgrp(shell_pid, libc::SIGKILL, daemon_pgid);
+            safe_kill_pid(shell_pid, libc::SIGKILL, daemon_pid);
+        }
+    }
+}
+
+fn wait_and_escalate_blocking(
+    pid: u32,
+    slave_tty_nr: i32,
+    pidfd: Option<&OwnedFd>,
+    reaped: &Mutex<bool>,
+    pending: &TerminatePending,
+) {
+    let deadline = Instant::now() + PTY_TERMINATE_GRACE;
+    while Instant::now() < deadline {
+        if !has_living_session_procs_for(pid, slave_tty_nr, pending) {
+            return;
+        }
+        std::thread::sleep(PTY_TERMINATE_POLL);
+    }
+    if has_living_session_procs_for(pid, slave_tty_nr, pending) {
+        escalate_sigkill_for(pid, slave_tty_nr, pidfd, reaped, pending);
+    }
+}
+
+fn terminate_detached_blocking(
+    pid: u32,
+    slave_tty_nr: i32,
+    pidfd: Option<&OwnedFd>,
+    reaped: &Mutex<bool>,
+    master: Option<Arc<AsyncFd<OwnedFd>>>,
+) {
+    let daemon_pgid = unsafe { libc::getpgrp() };
+    let fg_pgrp = master.as_ref().and_then(|m| {
+        let p = unsafe { libc::tcgetpgrp(m.as_raw_fd()) };
+        (p > 1 && p != daemon_pgid).then_some(p)
+    });
+    let pending = signal_session_hup(pid, slave_tty_nr, pidfd, reaped, fg_pgrp);
+    drop(master);
+    if let Some(pending) = pending {
+        wait_and_escalate_blocking(pid, slave_tty_nr, pidfd, reaped, &pending);
     }
 }
 
 impl Drop for PtySession {
     fn drop(&mut self) {
+        if self.terminated.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            if self.terminated.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            self.input_tx.lock_recovered().take();
+            let _ = self.shutdown_tx.send(true);
+            if let Some(h) = self.reader_handle.lock_recovered().take() {
+                h.abort();
+            }
+            if let Some(h) = self.writer_handle.lock_recovered().take() {
+                h.abort();
+            }
+            {
+                let mut st = self.state.lock_recovered();
+                st.running = false;
+                st.subscribers.clear();
+            }
+            let pid = self.pid;
+            let slave_tty_nr = self.slave_tty_nr;
+            let pidfd = self.pidfd.take();
+            let reaped = Arc::clone(&self.reaped);
+            let master = self.master_ctrl.lock_recovered().take();
+            handle.spawn_blocking(move || {
+                terminate_detached_blocking(pid, slave_tty_nr, pidfd.as_ref(), &reaped, master);
+            });
+            return;
+        }
         self.terminate();
     }
 }
@@ -1090,7 +1219,7 @@ impl PtyManager {
         self.startup_commands.lock_recovered().remove(tab_id)
     }
 
-    pub fn get_or_spawn(
+    pub async fn get_or_spawn(
         &self,
         tab_id: &str,
         cwd: &str,
@@ -1107,28 +1236,41 @@ impl PtyManager {
             }
         }
         let startup = self.take_startup_command(tab_id);
-        let spawned = PtySession::spawn(cwd, cols, rows, startup.as_deref())?;
-        let displaced = {
+        let spawned = PtySession::spawn_async(cwd.to_string(), cols, rows, startup).await?;
+        enum InsertOutcome {
+            Inserted(Option<Arc<PtySession>>),
+            Existing(Arc<PtySession>),
+            ShuttingDown,
+        }
+        let outcome = {
             let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
-                drop(map);
-                spawned.terminate();
-                return Err("Daemon is shutting down".to_string());
+                InsertOutcome::ShuttingDown
+            } else if let Some(existing) = map.get(tab_id).cloned() {
+                InsertOutcome::Existing(existing)
+            } else {
+                InsertOutcome::Inserted(map.insert(tab_id.to_string(), spawned.clone()))
             }
-            if let Some(existing) = map.get(tab_id).cloned() {
-                drop(map);
-                spawned.terminate();
-                return Ok(existing);
-            }
-            map.insert(tab_id.to_string(), spawned.clone())
         };
-        if let Some(prev) = displaced {
-            prev.terminate();
+        match outcome {
+            InsertOutcome::ShuttingDown => {
+                spawned.terminate_async().await;
+                Err("Daemon is shutting down".to_string())
+            }
+            InsertOutcome::Existing(existing) => {
+                spawned.terminate_async().await;
+                Ok(existing)
+            }
+            InsertOutcome::Inserted(displaced) => {
+                if let Some(prev) = displaced {
+                    prev.terminate_async().await;
+                }
+                Ok(spawned)
+            }
         }
-        Ok(spawned)
     }
 
-    pub fn restart(
+    pub async fn restart(
         &self,
         tab_id: &str,
         cwd: &str,
@@ -1143,60 +1285,78 @@ impl PtyManager {
             map.remove(tab_id)
         };
         if let Some(prev) = old {
-            prev.terminate();
+            prev.terminate_async().await;
         }
         let startup = self.take_startup_command(tab_id);
-        let spawned = PtySession::spawn(cwd, cols, rows, startup.as_deref())?;
-        let displaced = {
+        let spawned = PtySession::spawn_async(cwd.to_string(), cols, rows, startup).await?;
+        enum InsertOutcome {
+            Inserted(Option<Arc<PtySession>>),
+            ShuttingDown,
+        }
+        let outcome = {
             let mut map = self.sessions.lock_recovered();
             if self.shutting_down.load(Ordering::Acquire) {
-                drop(map);
-                spawned.terminate();
-                return Err("Daemon is shutting down".to_string());
+                InsertOutcome::ShuttingDown
+            } else {
+                InsertOutcome::Inserted(map.insert(tab_id.to_string(), spawned.clone()))
             }
-            map.insert(tab_id.to_string(), spawned.clone())
         };
-        if let Some(prev) = displaced {
-            prev.terminate();
+        match outcome {
+            InsertOutcome::ShuttingDown => {
+                spawned.terminate_async().await;
+                Err("Daemon is shutting down".to_string())
+            }
+            InsertOutcome::Inserted(displaced) => {
+                if let Some(prev) = displaced {
+                    prev.terminate_async().await;
+                }
+                Ok(spawned)
+            }
         }
-        Ok(spawned)
     }
 
-    pub fn kill_and_remove(&self, tab_id: &str) {
+    pub async fn kill_and_remove(&self, tab_id: &str) {
         self.startup_commands.lock_recovered().remove(tab_id);
-        if let Some(session) = self.sessions.lock_recovered().remove(tab_id) {
-            session.terminate();
+        let session = self.sessions.lock_recovered().remove(tab_id);
+        if let Some(session) = session {
+            session.terminate_async().await;
         }
     }
 
-    pub fn shutdown_all(&self) {
+    pub async fn shutdown_all(&self) {
         let all: Vec<Arc<PtySession>> = {
             let mut map = self.sessions.lock_recovered();
             self.shutting_down.store(true, Ordering::Release);
             map.drain().map(|(_, s)| s).collect()
         };
-        let mut pending: Vec<(Arc<PtySession>, TerminatePending)> = Vec::new();
-        for session in all {
-            if let Some(p) = session.begin_terminate() {
-                pending.push((session, p));
-            }
-        }
-        if pending.is_empty() {
+        if all.is_empty() {
             return;
         }
-        let deadline = Instant::now() + PTY_TERMINATE_GRACE;
-        while Instant::now() < deadline {
-            pending.retain(|(sess, p)| sess.has_living_session_procs(p));
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut pending: Vec<(Arc<PtySession>, TerminatePending)> = Vec::new();
+            for session in all {
+                if let Some(p) = session.begin_terminate() {
+                    pending.push((session, p));
+                }
+            }
             if pending.is_empty() {
                 return;
             }
-            std::thread::sleep(PTY_TERMINATE_POLL);
-        }
-        for (sess, p) in pending {
-            if sess.has_living_session_procs(&p) {
-                sess.escalate_sigkill(&p);
+            let deadline = Instant::now() + PTY_TERMINATE_GRACE;
+            while Instant::now() < deadline {
+                pending.retain(|(sess, p)| sess.has_living_session_procs(p));
+                if pending.is_empty() {
+                    return;
+                }
+                std::thread::sleep(PTY_TERMINATE_POLL);
             }
-        }
+            for (sess, p) in pending {
+                if sess.has_living_session_procs(&p) {
+                    sess.escalate_sigkill(&p);
+                }
+            }
+        })
+        .await;
     }
 }
 
@@ -1229,7 +1389,10 @@ mod tests {
         let cwd = std::env::temp_dir().to_string_lossy().to_string();
         let manager = PtyManager::new();
         manager.set_startup_command("t1", "echo STARTUP_$((40 + 2))");
-        let session = manager.get_or_spawn("t1", &cwd, 80, 24).expect("spawn PTY");
+        let session = manager
+            .get_or_spawn("t1", &cwd, 80, 24)
+            .await
+            .expect("spawn PTY");
         let mut snap = session.attach(None, 0);
         let mut collected = Vec::new();
         for (_, chunk) in std::mem::take(&mut snap.replay_chunks) {
@@ -1250,7 +1413,7 @@ mod tests {
 
         // A restarted terminal is a plain shell: the command was used up.
         assert!(manager.take_startup_command("t1").is_none());
-        manager.shutdown_all();
+        manager.shutdown_all().await;
     }
 
     #[tokio::test]
@@ -1447,10 +1610,11 @@ mod tests {
         let cwd = std::env::temp_dir().to_string_lossy().to_string();
         let _sess = mgr
             .get_or_spawn("tab-shut", &cwd, 80, 24)
+            .await
             .expect("initial spawn");
-        mgr.shutdown_all();
-        assert!(mgr.get_or_spawn("tab-shut", &cwd, 80, 24).is_err());
-        assert!(mgr.restart("tab-shut", &cwd, 80, 24).is_err());
+        mgr.shutdown_all().await;
+        assert!(mgr.get_or_spawn("tab-shut", &cwd, 80, 24).await.is_err());
+        assert!(mgr.restart("tab-shut", &cwd, 80, 24).await.is_err());
     }
 
     #[tokio::test]
@@ -1521,5 +1685,163 @@ mod tests {
         drop(chunk_b);
         drop(chunk_c);
         assert_eq!(pending.load(Ordering::Acquire), 0);
+    }
+
+    async fn arm_sighup_ignoring_child(session: &Arc<PtySession>) -> libc::pid_t {
+        let mut snap = session.attach(None, 0);
+        session.write_input(
+            b"(trap '' HUP; sleep 60) & BGPID=$!; echo BG_PID=$BGPID; echo READY_$((40 + 2))\n"
+                .to_vec(),
+        );
+        let mut collected = Vec::new();
+        for (_, chunk) in std::mem::take(&mut snap.replay_chunks) {
+            collected.extend_from_slice(&chunk);
+        }
+        read_until(&mut snap, &mut collected, "READY_42").await;
+        let out = String::from_utf8_lossy(&collected);
+        let bg_pid = out
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("BG_PID="))
+            .filter_map(|rest| rest.trim().parse::<libc::pid_t>().ok())
+            .next_back()
+            .unwrap_or_else(|| panic!("BG_PID missing from PTY output: {out:?}"));
+        session.detach(snap.subscriber_id);
+        // Allow the subshell to install the HUP trap and start sleep 60.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        bg_pid
+    }
+
+    /// Runs `op` as a spawned task on a 1-worker Tokio runtime alongside a 5ms ticker on the
+    /// same worker thread, returning how many ticks completed *during* `op`.
+    async fn run_op_counting_worker_ticks<F, Fut>(op: F) -> usize
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let stop = Arc::new(AtomicBool::new(false));
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let stop_t = Arc::clone(&stop);
+        let ticks_t = Arc::clone(&ticks);
+        let ticker = tokio::spawn(async move {
+            while !stop_t.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                ticks_t.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        ticks.store(0, Ordering::Relaxed);
+
+        tokio::spawn(op()).await.expect("op task panicked");
+        let during = ticks.load(Ordering::Relaxed);
+        stop.store(true, Ordering::Relaxed);
+        let _ = ticker.await;
+        during
+    }
+
+    #[test]
+    fn pty_terminate_restart_and_shutdown_do_not_block_single_tokio_worker() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("build 1-worker tokio runtime");
+
+        rt.block_on(async {
+            let cwd = std::env::temp_dir().to_string_lossy().to_string();
+            let mgr = PtyManager::new();
+
+            // 1. kill_and_remove with a SIGHUP-ignoring child (full 100ms grace window).
+            let s1 = mgr.get_or_spawn("t1", &cwd, 80, 24).await.unwrap();
+            let _bg1 = arm_sighup_ignoring_child(&s1).await;
+            drop(s1);
+            let mgr_kill = mgr.clone();
+            let kill_ticks = run_op_counting_worker_ticks(move || async move {
+                mgr_kill.kill_and_remove("t1").await;
+            })
+            .await;
+            assert!(
+                kill_ticks >= 5,
+                "kill_and_remove blocked the sole Tokio worker (ticks={kill_ticks}, expected >= 5)"
+            );
+
+            // 2. restart with a SIGHUP-ignoring child.
+            let s2 = mgr.get_or_spawn("t2", &cwd, 80, 24).await.unwrap();
+            let _bg2 = arm_sighup_ignoring_child(&s2).await;
+            drop(s2);
+            let mgr_restart = mgr.clone();
+            let cwd_restart = cwd.clone();
+            let restart_ticks = run_op_counting_worker_ticks(move || async move {
+                let _ = mgr_restart
+                    .restart("t2", &cwd_restart, 80, 24)
+                    .await
+                    .unwrap();
+            })
+            .await;
+            assert!(
+                restart_ticks >= 5,
+                "restart blocked the sole Tokio worker (ticks={restart_ticks}, expected >= 5)"
+            );
+
+            // 3. shutdown_all with a SIGHUP-ignoring child.
+            let s3 = mgr.get_or_spawn("t2", &cwd, 80, 24).await.unwrap();
+            let _bg3 = arm_sighup_ignoring_child(&s3).await;
+            drop(s3);
+            let mgr_shut = mgr.clone();
+            let shut_ticks = run_op_counting_worker_ticks(move || async move {
+                mgr_shut.shutdown_all().await;
+            })
+            .await;
+            assert!(
+                shut_ticks >= 5,
+                "shutdown_all blocked the sole Tokio worker (ticks={shut_ticks}, expected >= 5)"
+            );
+        });
+    }
+
+    #[test]
+    fn pty_drop_offloads_unterminated_session_without_blocking_worker_and_kills_children() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("build 1-worker tokio runtime");
+
+        rt.block_on(async {
+            let cwd = std::env::temp_dir().to_string_lossy().to_string();
+            let session = PtySession::spawn_async(cwd, 80, 24, None)
+                .await
+                .expect("spawn PTY");
+            let sid = session.pid() as libc::pid_t;
+            let bg_pid = arm_sighup_ignoring_child(&session).await;
+
+            // Drop directly on the sole Tokio worker without calling terminate_async() first.
+            let drop_elapsed = tokio::spawn(async move {
+                let start = Instant::now();
+                drop(session);
+                start.elapsed()
+            })
+            .await
+            .expect("drop task");
+            assert!(
+                drop_elapsed < PTY_TERMINATE_GRACE / 2,
+                "Drop blocked Tokio worker for {drop_elapsed:?} (grace={PTY_TERMINATE_GRACE:?})"
+            );
+
+            // Offloaded cleanup must still escalate to SIGKILL and eliminate the HUP-ignoring job.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            loop {
+                let bg_alive = read_proc_stat(bg_pid)
+                    .is_some_and(|st| !st.is_zombie && st.sid == sid);
+                let remaining = find_session_procs(sid, None);
+                if !bg_alive && remaining.is_empty() {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "Orphaned PTY jobs survived offloaded Drop: bg_alive={bg_alive} remaining={remaining:?}"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
     }
 }

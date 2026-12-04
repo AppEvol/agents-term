@@ -243,9 +243,11 @@ async fn handle_pty_ws(
     };
 
     let spawn_result = if restart_on_connect {
-        st.pty.restart(&tab_id, &effective_cwd, cols, rows)
+        st.pty.restart(&tab_id, &effective_cwd, cols, rows).await
     } else {
-        st.pty.get_or_spawn(&tab_id, &effective_cwd, cols, rows)
+        st.pty
+            .get_or_spawn(&tab_id, &effective_cwd, cols, rows)
+            .await
     };
     let mut session = match spawn_result {
         Ok(s) => s,
@@ -263,7 +265,7 @@ async fn handle_pty_ws(
         .filter(TabRecord::is_pty_shell)
         .is_none()
     {
-        st.pty.kill_and_remove(&tab_id);
+        st.pty.kill_and_remove(&tab_id).await;
         let _ = socket.close().await;
         return;
     }
@@ -356,10 +358,14 @@ async fn handle_pty_ws(
                                 } else {
                                     tab.cwd
                                 };
-                                match st.pty.restart(&tab_id, &restart_cwd, new_cols, new_rows) {
+                                match st
+                                    .pty
+                                    .restart(&tab_id, &restart_cwd, new_cols, new_rows)
+                                    .await
+                                {
                                     Ok(new_sess) => {
                                         if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
-                                            st.pty.kill_and_remove(&tab_id);
+                                            st.pty.kill_and_remove(&tab_id).await;
                                             break;
                                         }
                                         session = new_sess;

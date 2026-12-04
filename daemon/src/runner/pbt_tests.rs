@@ -467,7 +467,7 @@ proptest! {
                     RunnerAction::RemoveQueued(idx) => {
                         if let Some(tab) = store.get_tab(&tab_id) {
                             if let Some(q) = tab.queued_messages.get(idx % tab.queued_messages.len().max(1)) {
-                                runner.remove_queued_message(&tab_id, &q.id);
+                                runner.remove_queued_message(&tab_id, &q.id).await;
                             }
                         }
                     }
@@ -555,7 +555,7 @@ proptest! {
                     RunnerAction::KillIfRunning => {
                         let had_active = runner.is_running(&tab_id);
                         let before_idle = idle_calls.load(Ordering::SeqCst);
-                        runner.kill_if_running(&tab_id);
+                        runner.kill_if_running(&tab_id).await;
                         if had_active {
                             assert!(!runner.is_running(&tab_id));
                             if runner.active_tab_ids().is_empty() {
@@ -579,7 +579,7 @@ proptest! {
 
             // Stale finalize_turn regression check: killing turn 1 and starting turn 2, then
             // letting turn 1's finalize_turn run must NOT remove turn 2 from runner.active!
-            runner.kill_if_running(&tab_id);
+            runner.kill_if_running(&tab_id).await;
             let m1 = AgentRunner::new_message(&tab_id, "assistant", "old", "streaming", now_ms());
             let m2 = AgentRunner::new_message(&tab_id, "assistant", "new", "streaming", now_ms() + 1);
             store.add_message(&tab_id, m1.clone());

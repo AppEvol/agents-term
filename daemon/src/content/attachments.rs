@@ -171,6 +171,20 @@ pub fn resolve_attachments(
     Ok(resolved)
 }
 
+/// Async version of `resolve_attachments` that skips blocking dispatch when `items` is empty
+/// and otherwise runs filesystem checks on Tokio's blocking pool.
+pub async fn resolve_attachments_async(
+    tab_id: String,
+    items: Vec<String>,
+) -> Result<Vec<MessageAttachment>, String> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    tokio::task::spawn_blocking(move || resolve_attachments(&tab_id, &items))
+        .await
+        .map_err(|e| format!("Failed to resolve attachments: {e}"))?
+}
+
 /// Keeps only well-formed attachment descriptions from persisted state.
 pub fn normalize_attachments(items: Vec<MessageAttachment>) -> Vec<MessageAttachment> {
     items
@@ -206,6 +220,15 @@ pub fn remove_attachment_files(tab_id: &str, attachments: &[MessageAttachment]) 
             let _ = fs::remove_file(dir.join(format!("{id}.{ext}")));
         }
     }
+}
+
+/// Async version of `remove_attachment_files` that runs file deletions on Tokio's blocking pool.
+pub async fn remove_attachment_files_async(tab_id: String, attachments: Vec<MessageAttachment>) {
+    if attachments.is_empty() {
+        return;
+    }
+    let _ =
+        tokio::task::spawn_blocking(move || remove_attachment_files(&tab_id, &attachments)).await;
 }
 
 /// Removes uploads older than a day that no message or queued message refers to: images
