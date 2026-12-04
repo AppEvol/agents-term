@@ -66,6 +66,11 @@ enum StoreAction {
         text: Option<String>,
         thinking: Option<String>,
     },
+    UpsertToolCall {
+        tab_idx: usize,
+        tool_num: u8,
+        done: bool,
+    },
     ReplaceLast {
         tab_idx: usize,
         finalize: bool,
@@ -164,6 +169,13 @@ fn arb_store_action() -> impl Strategy<Value = StoreAction> {
                 text,
                 thinking,
             }),
+        3 => (0usize..12, 0u8..4, any::<bool>()).prop_map(|(tab_idx, tool_num, done)| {
+            StoreAction::UpsertToolCall {
+                tab_idx,
+                tool_num,
+                done,
+            }
+        }),
         2 => (0usize..12, any::<bool>()).prop_map(|(tab_idx, finalize)| StoreAction::ReplaceLast {
             tab_idx,
             finalize,
@@ -500,6 +512,30 @@ fn run_store_actions(actions: &[StoreAction]) {
                         );
                         assert!(ok);
                         apply_message_delta(last, text.as_deref(), thinking.as_deref(), next_ts);
+                    }
+                }
+            }
+            StoreAction::UpsertToolCall {
+                tab_idx,
+                tool_num,
+                done,
+            } => {
+                if let Some(tab) = open_tabs.get(tab_idx % open_tabs.len().max(1)) {
+                    if let Some(last) = model_msgs.get_mut(&tab.id).and_then(|v| v.last_mut()) {
+                        next_ts += 1;
+                        let tc = ToolCallItem {
+                            id: format!("pbt_tc_{tool_num}"),
+                            name: "Bash".to_string(),
+                            input_summary: format!("cmd {tool_num}"),
+                            input_json: Some(format!(r#"{{"cmd":{tool_num}}}"#)),
+                            output: done.then(|| format!("out_{tool_num}")),
+                            status: if *done { "done" } else { "running" }.to_string(),
+                            duration_ms: done.then_some(42),
+                            has_details: false,
+                        };
+                        let ok = store.upsert_tool_call(&tab.id, &last.id, tc.clone(), next_ts);
+                        assert!(ok);
+                        apply_tool_call_upsert(last, tc, next_ts);
                     }
                 }
             }

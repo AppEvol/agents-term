@@ -558,3 +558,208 @@ fn get_tool_call_returns_full_details_while_wire_summary_strips_them() {
     assert_eq!(full.output.as_deref(), Some("test result: ok. 120 passed"));
     assert!(store.get_tool_call(&tab_id, "m1", "tc_missing").is_none());
 }
+
+#[test]
+fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on_demand() {
+    let home = TestHome::new();
+    let written = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let written_cb = Arc::clone(&written);
+    let store = StateStore::open(home.files(), move |path, bytes, mode| {
+        write_atomic_file(path, bytes, mode)?;
+        written_cb.lock().unwrap().push(path.to_owned());
+        Ok(())
+    });
+
+    let tab_a = create_tab(&store);
+    let tab_b = create_tab(&store);
+    let mut streaming_msg = sample_msg("m_stream", "");
+    streaming_msg.status = "streaming".to_string();
+    store.add_message(&tab_a, streaming_msg);
+    store.save_now().unwrap();
+    written.lock().unwrap().clear();
+
+    let tab_a_msgs_path = home.files().messages_path(&tab_a).unwrap();
+    let tab_b_msgs_path = home.files().messages_path(&tab_b).unwrap();
+    let index_path = home.files().index_path();
+
+    // Streaming deltas and in-place tool upserts on Tab A use STREAMING_SAVE_DEBOUNCE (3s),
+    // while structural writes on Tab B and status updates on Tab A still flush at SAVE_DEBOUNCE (250ms).
+    assert!(store.append_message_delta(&tab_a, "m_stream", Some("hello "), Some("think "), 10));
+    assert!(store.upsert_tool_call(
+        &tab_a,
+        "m_stream",
+        ToolCallItem {
+            id: "tc_1".to_string(),
+            name: "Bash".to_string(),
+            input_summary: "ls".to_string(),
+            input_json: Some(r#"{"command":"ls"}"#.to_string()),
+            output: None,
+            status: "running".to_string(),
+            duration_ms: None,
+            has_details: false,
+        },
+        11,
+    ));
+    let _ = store.update_tab(
+        &tab_a,
+        TabPatch {
+            status_detail: Some(Some("Running Bash".to_string())),
+            ..Default::default()
+        },
+    );
+    store.add_message(&tab_b, sample_msg("mb1", "structural message"));
+
+    // Wait past SAVE_DEBOUNCE (250ms) so structural writes flush, while staying well under 3s.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let log = written.lock().unwrap();
+        if log.contains(&tab_b_msgs_path) && log.contains(&index_path) {
+            break;
+        }
+        drop(log);
+        assert!(
+            Instant::now() < deadline,
+            "structural writes did not flush within timeout"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+
+    {
+        let log = written.lock().unwrap();
+        assert!(
+            !log.contains(&tab_a_msgs_path),
+            "streaming tab's messages.json must not be flushed early by 250ms structural saves: {log:?}"
+        );
+    }
+
+    // Immediate turn-end flush persists Tab A's streamed text, thinking, and tool call atomically.
+    assert!(store.append_message_delta(&tab_a, "m_stream", Some("world"), Some("more"), 12));
+    store.save_now().unwrap();
+    assert!(written.lock().unwrap().contains(&tab_a_msgs_path));
+
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reloaded = reopened.get_messages(&tab_a);
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].text, "hello world");
+    assert_eq!(reloaded[0].thinking.as_deref(), Some("think more"));
+    assert_eq!(reloaded[0].tool_calls.len(), 1);
+    assert_eq!(reloaded[0].tool_calls[0].id, "tc_1");
+    assert_eq!(
+        reloaded[0].segments,
+        vec![
+            MessageSegment::text("hello "),
+            MessageSegment::tool("tc_1"),
+            MessageSegment::text("world"),
+        ]
+    );
+}
+
+#[test]
+fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    let mut msg = sample_msg("m1", "initial text");
+    msg.thinking = Some("initial thought".to_string());
+    msg.segments = vec![MessageSegment::text("initial text")];
+    store.add_message(&tab_id, msg);
+
+    let running = ToolCallItem {
+        id: "tc_a".to_string(),
+        name: "Read".to_string(),
+        input_summary: "Cargo.toml".to_string(),
+        input_json: Some(r#"{"path":"Cargo.toml"}"#.to_string()),
+        output: None,
+        status: "running".to_string(),
+        duration_ms: None,
+        has_details: false,
+    };
+    assert!(!store.upsert_tool_call("missing_tab", "m1", running.clone(), 10));
+    assert!(!store.upsert_tool_call(&tab_id, "missing_msg", running.clone(), 10));
+    assert!(store.upsert_tool_call(&tab_id, "m1", running, 10));
+
+    let done = ToolCallItem {
+        id: "tc_a".to_string(),
+        name: "Read".to_string(),
+        input_summary: "Cargo.toml".to_string(),
+        input_json: Some(r#"{"path":"Cargo.toml"}"#.to_string()),
+        output: Some("[package]\nname = \"agentsterm-daemon\"".to_string()),
+        status: "done".to_string(),
+        duration_ms: Some(15),
+        has_details: false,
+    };
+    assert!(store.upsert_tool_call(&tab_id, "m1", done, 25));
+
+    let current = store.get_messages(&tab_id);
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].text, "initial text");
+    assert_eq!(current[0].thinking.as_deref(), Some("initial thought"));
+    assert_eq!(current[0].updated_at, 25);
+    assert_eq!(current[0].tool_calls.len(), 1);
+    assert_eq!(current[0].tool_calls[0].status, "done");
+    assert_eq!(
+        current[0].tool_calls[0].output.as_deref(),
+        Some("[package]\nname = \"agentsterm-daemon\"")
+    );
+    assert_eq!(
+        current[0].segments,
+        vec![
+            MessageSegment::text("initial text"),
+            MessageSegment::tool("tc_a"),
+        ]
+    );
+
+    store.save_now().unwrap();
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    assert_eq!(reopened.get_messages(&tab_id), current);
+}
+
+#[test]
+fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_spinning() {
+    let home = TestHome::new();
+    let pause = Arc::new(AtomicBool::new(false));
+    let pause_writer = pause.clone();
+    let msg_writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let msg_writes_cb = msg_writes.clone();
+    let (started, writing) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let store = StateStore::open(home.files(), move |path, bytes, mode| {
+        if path.ends_with("messages.json") {
+            msg_writes_cb.fetch_add(1, Ordering::SeqCst);
+            if pause_writer.swap(false, Ordering::SeqCst) {
+                started.send(()).unwrap();
+                resume.recv_timeout(TIMEOUT).unwrap();
+            }
+        }
+        write_atomic_file(path, bytes, mode)
+    });
+
+    let tab_id = create_tab(&store);
+    let mut msg = sample_msg("m1", "seed ");
+    msg.status = "streaming".to_string();
+    store.add_message(&tab_id, msg);
+    store.save_now().unwrap();
+    msg_writes.store(0, Ordering::SeqCst);
+
+    // Pause an in-flight structural save, then apply a streaming delta while it is writing.
+    pause.store(true, Ordering::SeqCst);
+    store.add_message(&tab_id, sample_msg("m2", "trigger"));
+    writing.recv_timeout(TIMEOUT).unwrap();
+    assert!(store.append_message_delta(&tab_id, "m1", Some("mid-write"), None, 99));
+    release.send(()).unwrap();
+
+    // Wait past SAVE_DEBOUNCE (250ms); the streaming delta must defer to STREAMING_SAVE_DEBOUNCE
+    // rather than immediately spinning a second write right after the first completes.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        msg_writes.load(Ordering::SeqCst),
+        1,
+        "streaming delta arriving during an in-flight write should defer to the next streaming checkpoint"
+    );
+
+    // Explicit flush still persists the mid-write delta cleanly.
+    store.save_now().unwrap();
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    assert_eq!(reopened.get_messages(&tab_id)[0].text, "seed mid-write");
+}

@@ -4,9 +4,9 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::harnesses::turn::{
-    denied_from, json_flag_present, tool_output_text, truncate_chars, validate_model_name,
-    validate_session_id, value_as_u64, GenerationSample, PreparedTurn, TurnOutcome, TurnParser,
-    TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    denied_from, json_flag_present, prepend_separator, tool_output_text, truncate_chars,
+    validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
+    TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
 use crate::sys::util::{
@@ -246,15 +246,14 @@ impl TurnParser for AgyTurn {
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.think_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
-                                let existing = sink.message().thinking.clone();
-                                block_separator(existing.as_deref())
+                                sink.thinking_block_separator()
                             } else {
                                 ""
                             }
                         } else {
                             ""
                         };
-                        sink.emit_delta(None, Some(format!("{sep}{td}")), false);
+                        sink.emit_delta(None, Some(prepend_separator(sep, td)), false);
                     }
                     let maybe_text = step
                         .get("text_delta")
@@ -274,15 +273,14 @@ impl TurnParser for AgyTurn {
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.text_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
-                                let existing = sink.message().text.clone();
-                                block_separator(Some(existing.as_str()))
+                                sink.text_block_separator()
                             } else {
                                 ""
                             }
                         } else {
                             ""
                         };
-                        sink.emit_delta(Some(format!("{sep}{td}")), None, false);
+                        sink.emit_delta(Some(prepend_separator(sep, td)), None, false);
                     }
                     if let Some(u) = parse_agy_usage(
                         step.get("usage"),
@@ -315,15 +313,14 @@ impl TurnParser for AgyTurn {
                         let sep = if let Some(ref idx) = step_idx {
                             let prev = self.think_step.replace(idx.clone());
                             if prev.as_ref().map(|p| p != idx).unwrap_or(false) {
-                                let existing = sink.message().thinking.clone();
-                                block_separator(existing.as_deref())
+                                sink.thinking_block_separator()
                             } else {
                                 ""
                             }
                         } else {
                             ""
                         };
-                        sink.emit_delta(None, Some(format!("{sep}{th}")), false);
+                        sink.emit_delta(None, Some(prepend_separator(sep, th)), false);
                     }
                     return;
                 }
@@ -550,9 +547,9 @@ impl TurnParser for AgyTurn {
                             if let Some(t) = d.get("text").and_then(Value::as_str) {
                                 self.saw_text = true;
                                 if !t.is_empty() {
-                                    let existing = sink.message().text.clone();
-                                    let sep = self.breaks.take_text(Some(existing.as_str()));
-                                    sink.emit_delta(Some(format!("{sep}{t}")), None, false);
+                                    let sep =
+                                        self.breaks.take_text_with(|| sink.text_block_separator());
+                                    sink.emit_delta(Some(prepend_separator(sep, t)), None, false);
                                 }
                             }
                         } else if dtype == "thinking_delta" {
@@ -561,9 +558,10 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink.message().thinking.clone();
-                                let sep = self.breaks.take_thinking(existing.as_deref());
-                                sink.emit_delta(None, Some(format!("{sep}{t}")), false);
+                                let sep = self
+                                    .breaks
+                                    .take_thinking_with(|| sink.thinking_block_separator());
+                                sink.emit_delta(None, Some(prepend_separator(sep, t)), false);
                             }
                         }
                     }
@@ -588,10 +586,17 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink.message().thinking.clone();
-                                if !existing.as_deref().map(|e| e.contains(th)).unwrap_or(false) {
-                                    let sep = block_separator(existing.as_deref());
-                                    sink.emit_delta(None, Some(format!("{sep}{th}")), false);
+                                let maybe_sep = {
+                                    let msg = sink.message();
+                                    let existing = msg.thinking.as_deref();
+                                    if !existing.is_some_and(|e| e.contains(th)) {
+                                        Some(block_separator(existing))
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some(sep) = maybe_sep {
+                                    sink.emit_delta(None, Some(prepend_separator(sep, th)), false);
                                 }
                             }
                         }
@@ -601,9 +606,8 @@ impl TurnParser for AgyTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink.message().text.clone();
-                                let sep = block_separator(Some(existing.as_str()));
-                                sink.emit_delta(Some(format!("{sep}{t}")), None, false);
+                                let sep = sink.text_block_separator();
+                                sink.emit_delta(Some(prepend_separator(sep, t)), None, false);
                             }
                         }
                         Some("tool_use") => {
@@ -920,5 +924,27 @@ mod tests {
         assert_eq!(usage.input_tokens, Some(150));
         assert_eq!(usage.cached_input_tokens, Some(750));
         assert_eq!(usage.output_tokens, Some(35));
+    }
+
+    #[test]
+    fn multi_block_stream_events_insert_exact_separators() {
+        let env = TestTurnEnv::new("agy");
+        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let lines = [
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"thought 1"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"thought 2"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"first\n"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"second"}}}"#,
+        ];
+        for line in lines {
+            turn.parser.handle_line(line, &env.sink);
+        }
+        let msg = env.sink.message();
+        assert_eq!(msg.thinking.as_deref(), Some("thought 1\n\nthought 2"));
+        assert_eq!(msg.text, "first\n\nsecond");
     }
 }

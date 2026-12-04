@@ -7,13 +7,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(crate) use crate::protocol::SessionUsageBaseline;
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, DeniedAction, MessageSegment, TabRecord, ToolCallItem, UsageStats,
+    AgentSessionRef, ChatMessage, DeniedAction, TabRecord, ToolCallItem, UsageStats,
 };
 use crate::runner::AgentRunner as Runner;
-use crate::store::apply_message_delta;
+use crate::store::{apply_message_delta, apply_tool_call_upsert};
 use crate::sys::util::{
-    is_finite_number, json_compact, json_pretty, json_scalar_string, now_ms, rand_hex,
-    summarize_tool_input, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
+    block_separator, is_finite_number, json_compact, json_pretty, json_scalar_string, now_ms,
+    rand_hex, summarize_tool_input, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 
 /// Tool output longer than this many characters is truncated in the chat.
@@ -188,6 +188,20 @@ impl TurnSink {
         self.message.lock_recovered()
     }
 
+    /// Computes the block separator for `message.text` without cloning the accumulated text,
+    /// releasing the message mutex immediately before returning.
+    pub(crate) fn text_block_separator(&self) -> &'static str {
+        let msg = self.message.lock_recovered();
+        block_separator(Some(msg.text.as_str()))
+    }
+
+    /// Computes the block separator for `message.thinking` without cloning the accumulated text,
+    /// releasing the message mutex immediately before returning.
+    pub(crate) fn thinking_block_separator(&self) -> &'static str {
+        let msg = self.message.lock_recovered();
+        block_separator(msg.thinking.as_deref())
+    }
+
     pub(crate) fn emit_delta(
         &self,
         text: Option<String>,
@@ -234,20 +248,8 @@ impl TurnSink {
                 runner.upsert_tool_call(tab_id, &self.message, tool_call);
             }
             TurnSinkBackend::InMemory { .. } => {
-                let tool_id = tool_call.id.clone();
                 let mut m = self.message.lock_recovered();
-                if let Some(existing) = m.tool_calls.iter_mut().find(|t| t.id == tool_id) {
-                    *existing = tool_call;
-                } else {
-                    m.tool_calls.push(tool_call);
-                }
-                let exists = m.segments.iter().any(|s| {
-                    s.seg_type == "tool" && s.tool_call_id.as_deref() == Some(tool_id.as_str())
-                });
-                if !exists {
-                    m.segments.push(MessageSegment::tool(tool_id));
-                }
-                m.updated_at = now_ms();
+                apply_tool_call_upsert(&mut m, tool_call, now_ms());
             }
         }
     }
@@ -337,6 +339,17 @@ impl TurnSink {
         if let TurnSinkBackend::Live { runner, tab_id } = &self.backend {
             runner.running_status(tab_id, name, summary);
         }
+    }
+}
+
+pub(crate) fn prepend_separator(sep: &str, chunk: &str) -> String {
+    if sep.is_empty() {
+        chunk.to_string()
+    } else {
+        let mut out = String::with_capacity(sep.len() + chunk.len());
+        out.push_str(sep);
+        out.push_str(chunk);
+        out
     }
 }
 

@@ -4,13 +4,13 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::harnesses::turn::{
-    denied_from, json_flag_present, nanos_to_usd, session_ref_value, tool_output_text,
-    truncate_chars, union_interval_ms, usd_to_nanos, validate_model_name, validate_session_id,
-    value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline, TurnOutcome, TurnParser,
-    TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
+    denied_from, json_flag_present, nanos_to_usd, prepend_separator, session_ref_value,
+    tool_output_text, truncate_chars, union_interval_ms, usd_to_nanos, validate_model_name,
+    validate_session_id, value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline,
+    TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
-use crate::sys::util::{block_separator, is_finite_number, now_ms, BlockBreaks};
+use crate::sys::util::{is_finite_number, now_ms, BlockBreaks};
 
 /// Builds the CLI arguments for one turn and the parser for its output.
 pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
@@ -172,9 +172,9 @@ impl TurnParser for ClaudeTurn {
                             if let Some(t) = d.get("text").and_then(Value::as_str) {
                                 self.saw_partial = true;
                                 if !t.is_empty() {
-                                    let existing = sink.message().text.clone();
-                                    let sep = self.breaks.take_text(Some(existing.as_str()));
-                                    sink.emit_delta(Some(format!("{sep}{t}")), None, false);
+                                    let sep =
+                                        self.breaks.take_text_with(|| sink.text_block_separator());
+                                    sink.emit_delta(Some(prepend_separator(sep, t)), None, false);
                                 }
                             }
                         } else if dtype == "thinking_delta" {
@@ -183,9 +183,10 @@ impl TurnParser for ClaudeTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink.message().thinking.clone();
-                                let sep = self.breaks.take_thinking(existing.as_deref());
-                                sink.emit_delta(None, Some(format!("{sep}{t}")), false);
+                                let sep = self
+                                    .breaks
+                                    .take_thinking_with(|| sink.thinking_block_separator());
+                                sink.emit_delta(None, Some(prepend_separator(sep, t)), false);
                             }
                         }
                     }
@@ -215,9 +216,8 @@ impl TurnParser for ClaudeTurn {
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                             {
-                                let existing = sink.message().text.clone();
-                                let sep = block_separator(Some(existing.as_str()));
-                                sink.emit_delta(Some(format!("{sep}{t}")), None, false);
+                                let sep = sink.text_block_separator();
+                                sink.emit_delta(Some(prepend_separator(sep, t)), None, false);
                             }
                         }
                         _ => {}
@@ -718,5 +718,31 @@ mod tests {
         assert_eq!(usage.cached_input_tokens, Some(2700));
         assert_eq!(usage.cost_usd, Some(0.12));
         assert_eq!(usage.session_cost_usd, Some(0.22));
+    }
+
+    #[test]
+    fn multi_block_stream_events_insert_exact_separators() {
+        let env = TestTurnEnv::new("claude");
+        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let lines = [
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"step 1"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"\n"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"step 2"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"para 1"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" cont"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"para 2\n\n"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"para 3"}}}"#,
+        ];
+        for line in lines {
+            turn.parser.handle_line(line, &env.sink);
+        }
+        let msg = env.sink.message();
+        assert_eq!(msg.thinking.as_deref(), Some("step 1\n\nstep 2"));
+        assert_eq!(msg.text, "para 1 cont\n\npara 2\n\npara 3");
     }
 }

@@ -11,6 +11,8 @@ mod runner;
 mod security_pbt_tests;
 mod server;
 mod store;
+#[doc(hidden)]
+pub mod streaming_bench_support;
 mod sys;
 mod update;
 

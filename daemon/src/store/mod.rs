@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{fs, io};
 
 mod persistence;
@@ -34,6 +34,7 @@ pub const CLOSED_TAB_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 pub const DEFAULT_MESSAGES_PAGE_LIMIT: usize = 20;
 pub const MAX_MESSAGES_PAGE_LIMIT: usize = 200;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(250);
+const STREAMING_SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
 
 /// Result of a paginated or incremental query against a tab's append-only message list.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,7 +45,7 @@ pub struct MessagesPage {
     pub incremental: bool,
 }
 
-fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[ChatMessage]) {
+fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[Arc<ChatMessage>]) {
     if let Some(tab) = tabs.iter_mut().find(|t| t.id == tab_id) {
         tab.message_count = msgs.len();
         tab.last_message_id = msgs.last().map(|m| m.id.clone());
@@ -158,33 +159,72 @@ pub fn validate_working_dir(raw: &str) -> Result<String, String> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct DirtyState {
+    pub(super) revision: u64,
+    pub(super) due_at: Instant,
+    /// Earliest `due_at` requested by mutations arriving while a save snapshot is in flight.
+    pub(super) post_snapshot_due_at: Option<Instant>,
+}
+
 #[derive(Default)]
 struct StoreInner {
     throughput: throughput::Throughput,
     tabs: Vec<TabRecord>,
     closed_tabs: Vec<TabRecord>,
     active_tab_id: Option<String>,
-    messages_by_tab: HashMap<String, Vec<ChatMessage>>,
+    messages_by_tab: HashMap<String, Vec<Arc<ChatMessage>>>,
     /// In-memory full skill instructions for currently queued messages, keyed by `QueuedMessage.id`.
     /// Persisted `QueuedMessage` records keep only lightweight `{id, name}` badges.
     queued_skill_instructions: HashMap<String, Vec<MessageSkillInput>>,
     revision: u64,
-    workspace_revision: Option<u64>,
-    index_revision: Option<u64>,
-    throughput_revision: Option<u64>,
-    dirty_message_tabs: HashMap<String, u64>,
+    workspace_dirty: Option<DirtyState>,
+    index_dirty: Option<DirtyState>,
+    throughput_dirty: Option<DirtyState>,
+    dirty_message_tabs: HashMap<String, DirtyState>,
     deleted_tab_dirs: HashSet<String>,
+    deletions_due_at: Option<Instant>,
 }
 
 impl StoreInner {
-    fn mark_throughput_dirty(&mut self) {
+    fn next_revision(&mut self) -> u64 {
         self.revision += 1;
-        self.throughput_revision = Some(self.revision);
+        self.revision
     }
 
-    fn mark_workspace_dirty(&mut self) {
-        self.revision += 1;
-        self.workspace_revision = Some(self.revision);
+    fn touch_dirty(slot: &mut Option<DirtyState>, revision: u64, delay: Duration) -> bool {
+        let target = Instant::now() + delay;
+        match slot {
+            Some(state) => {
+                let tightened = target < state.due_at;
+                state.revision = revision;
+                state.due_at = state.due_at.min(target);
+                state.post_snapshot_due_at = Some(
+                    state
+                        .post_snapshot_due_at
+                        .map_or(target, |prev| prev.min(target)),
+                );
+                tightened
+            }
+            None => {
+                *slot = Some(DirtyState {
+                    revision,
+                    due_at: target,
+                    post_snapshot_due_at: None,
+                });
+                true
+            }
+        }
+    }
+
+    fn mark_throughput_dirty(&mut self) -> bool {
+        let rev = self.next_revision();
+        Self::touch_dirty(&mut self.throughput_dirty, rev, SAVE_DEBOUNCE)
+    }
+
+    fn mark_workspace_dirty(&mut self) -> bool {
+        let rev = self.next_revision();
+        Self::touch_dirty(&mut self.workspace_dirty, rev, SAVE_DEBOUNCE)
     }
 
     fn set_active_tab_id(&mut self, next: Option<String>) {
@@ -194,15 +234,74 @@ impl StoreInner {
         }
     }
 
-    fn mark_index_dirty(&mut self) {
-        self.revision += 1;
-        self.index_revision = Some(self.revision);
+    fn mark_index_dirty(&mut self) -> bool {
+        let rev = self.next_revision();
+        Self::touch_dirty(&mut self.index_dirty, rev, SAVE_DEBOUNCE)
     }
 
-    fn mark_messages_dirty(&mut self, tab_id: &str) {
-        self.revision += 1;
-        self.dirty_message_tabs
-            .insert(tab_id.to_owned(), self.revision);
+    fn mark_messages_dirty_with_delay(&mut self, tab_id: &str, delay: Duration) -> bool {
+        let rev = self.next_revision();
+        let target = Instant::now() + delay;
+        if let Some(state) = self.dirty_message_tabs.get_mut(tab_id) {
+            let tightened = target < state.due_at;
+            state.revision = rev;
+            state.due_at = state.due_at.min(target);
+            state.post_snapshot_due_at = Some(
+                state
+                    .post_snapshot_due_at
+                    .map_or(target, |prev| prev.min(target)),
+            );
+            tightened
+        } else {
+            self.dirty_message_tabs.insert(
+                tab_id.to_owned(),
+                DirtyState {
+                    revision: rev,
+                    due_at: target,
+                    post_snapshot_due_at: None,
+                },
+            );
+            true
+        }
+    }
+
+    fn mark_messages_dirty(&mut self, tab_id: &str) -> bool {
+        self.mark_messages_dirty_with_delay(tab_id, SAVE_DEBOUNCE)
+    }
+
+    fn mark_messages_dirty_streaming(&mut self, tab_id: &str) -> bool {
+        self.mark_messages_dirty_with_delay(tab_id, STREAMING_SAVE_DEBOUNCE)
+    }
+
+    fn queue_tab_dir_deletion(&mut self, tab_id: String) {
+        self.deleted_tab_dirs.insert(tab_id);
+        let target = Instant::now() + SAVE_DEBOUNCE;
+        self.deletions_due_at = Some(self.deletions_due_at.map_or(target, |d| d.min(target)));
+    }
+
+    pub(super) fn next_due_at(&self) -> Option<Instant> {
+        let mut earliest: Option<Instant> = None;
+        let mut consider = |t: Instant| {
+            earliest = Some(earliest.map_or(t, |cur| cur.min(t)));
+        };
+        if let Some(s) = self.workspace_dirty {
+            consider(s.due_at);
+        }
+        if let Some(s) = self.index_dirty {
+            consider(s.due_at);
+        }
+        if let Some(s) = self.throughput_dirty {
+            consider(s.due_at);
+        }
+        for s in self.dirty_message_tabs.values() {
+            consider(s.due_at);
+        }
+        if !self.deleted_tab_dirs.is_empty() {
+            if let Some(at) = self.deletions_due_at {
+                consider(at);
+            }
+        }
+        earliest
     }
 }
 
@@ -246,7 +345,7 @@ fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> PruneResult {
     for id in &discarded_ids {
         inner.messages_by_tab.remove(id);
         inner.dirty_message_tabs.remove(id);
-        inner.deleted_tab_dirs.insert(id.clone());
+        inner.queue_tab_dir_deletion(id.clone());
     }
     if changed {
         inner.mark_index_dirty();
@@ -273,6 +372,13 @@ impl StateStore {
         Self::open(StoreFiles::new(root), write_atomic_file)
     }
 
+    pub(crate) fn open_with_writer(
+        root: std::path::PathBuf,
+        write: impl Fn(&Path, &[u8], u32) -> io::Result<()> + Send + 'static,
+    ) -> Self {
+        Self::open(StoreFiles::new(root), write)
+    }
+
     fn open(
         files: StoreFiles,
         write: impl Fn(&Path, &[u8], u32) -> io::Result<()> + Send + 'static,
@@ -286,7 +392,13 @@ impl StateStore {
         let inner = store.inner.clone();
         std::thread::Builder::new()
             .name("store-writer".to_string())
-            .spawn(move || persistence::run_writer(requests, || files.save(&inner, &write)))
+            .spawn(move || {
+                persistence::run_writer(
+                    requests,
+                    || lock_or_recover(&inner).next_due_at(),
+                    |flush_all| files.save(&inner, &write, flush_all),
+                )
+            })
             .expect("failed to spawn the store writer thread");
         if recovered {
             if let Err(err) = store.save_now() {
@@ -609,7 +721,10 @@ impl StateStore {
         inner.tabs = tabs;
         inner.closed_tabs = closed_tabs;
         inner.active_tab_id = active_tab_id;
-        inner.messages_by_tab = messages_by_tab;
+        inner.messages_by_tab = messages_by_tab
+            .into_iter()
+            .map(|(id, msgs)| (id, msgs.into_iter().map(Arc::new).collect()))
+            .collect();
         if workspace_dirty {
             inner.mark_workspace_dirty();
         }
@@ -619,7 +734,9 @@ impl StateStore {
         for id in dirty_message_tabs {
             inner.mark_messages_dirty(&id);
         }
-        inner.deleted_tab_dirs = deleted_tab_dirs;
+        for dir_name in deleted_tab_dirs {
+            inner.queue_tab_dir_deletion(dir_name);
+        }
         if prune_closed_tabs_locked(&mut inner, now).changed {
             recovered_any = true;
         }
@@ -627,10 +744,8 @@ impl StateStore {
     }
 
     fn schedule_save(&self) {
-        // A queued request already covers all mutations made before this call.
-        if let Err(mpsc::TrySendError::Disconnected(_)) =
-            self.writer.try_send(SaveRequest::Scheduled)
-        {
+        // A queued wake already prompts the writer to re-check StoreInner deadlines.
+        if let Err(mpsc::TrySendError::Disconnected(_)) = self.writer.try_send(SaveRequest::Wake) {
             log_error("Store writer stopped");
         }
     }
@@ -1008,8 +1123,9 @@ impl StateStore {
             let now = now_ms();
             let mut interrupted_any = false;
             if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                for msg in msgs.iter_mut() {
-                    if msg.status == "streaming" {
+                for msg_arc in msgs.iter_mut() {
+                    if msg_arc.status == "streaming" {
+                        let msg = Arc::make_mut(msg_arc);
                         let has_err = msg
                             .error
                             .as_deref()
@@ -1097,7 +1213,7 @@ impl StateStore {
         inner
             .messages_by_tab
             .get(tab_id)
-            .cloned()
+            .map(|msgs| msgs.iter().map(|m| (**m).clone()).collect())
             .unwrap_or_default()
     }
 
@@ -1119,13 +1235,16 @@ impl StateStore {
                 incremental: false,
             };
         };
+        let clone_slice = |slice: &[Arc<ChatMessage>]| -> Vec<ChatMessage> {
+            slice.iter().map(|m| (**m).clone()).collect()
+        };
         let total_count = all.len();
         let clamped_limit = limit.map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT));
 
         if let Some(after_id) = after.map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(pos) = all.iter().position(|m| m.id == after_id) {
                 return MessagesPage {
-                    messages: all[pos + 1..].to_vec(),
+                    messages: clone_slice(&all[pos + 1..]),
                     has_more: false,
                     total_count,
                     incremental: true,
@@ -1135,7 +1254,7 @@ impl StateStore {
             let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
             let start = total_count.saturating_sub(page_size);
             return MessagesPage {
-                messages: all[start..].to_vec(),
+                messages: clone_slice(&all[start..]),
                 has_more: start > 0,
                 total_count,
                 incremental: false,
@@ -1154,7 +1273,7 @@ impl StateStore {
             let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
             let start = pos.saturating_sub(page_size);
             return MessagesPage {
-                messages: all[start..pos].to_vec(),
+                messages: clone_slice(&all[start..pos]),
                 has_more: start > 0,
                 total_count,
                 incremental: false,
@@ -1165,14 +1284,14 @@ impl StateStore {
             Some(page_size) => {
                 let start = total_count.saturating_sub(page_size);
                 MessagesPage {
-                    messages: all[start..].to_vec(),
+                    messages: clone_slice(&all[start..]),
                     has_more: start > 0,
                     total_count,
                     incremental: false,
                 }
             }
             None => MessagesPage {
-                messages: all.clone(),
+                messages: clone_slice(all),
                 has_more: false,
                 total_count,
                 incremental: false,
@@ -1194,7 +1313,7 @@ impl StateStore {
     }
 
     pub fn add_message(&self, tab_id: &str, msg: ChatMessage) {
-        let saved = {
+        let should_wake = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
@@ -1205,13 +1324,12 @@ impl StateStore {
                     ..
                 } = &mut *inner;
                 let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
-                msgs.push(msg);
+                msgs.push(Arc::new(msg));
                 sync_tab_message_meta(tabs, tab_id, msgs);
-                inner.mark_messages_dirty(tab_id);
-                true
+                inner.mark_messages_dirty(tab_id)
             }
         };
-        if saved {
+        if should_wake {
             self.schedule_save();
         }
     }
@@ -1224,30 +1342,64 @@ impl StateStore {
         thinking_delta: Option<&str>,
         updated_at: i64,
     ) -> bool {
-        let saved = {
+        let (saved, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
-                false
+                (false, false)
             } else if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
                 if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == msg_id) {
-                    apply_message_delta(existing, text_delta, thinking_delta, updated_at);
-                    inner.mark_messages_dirty(tab_id);
-                    true
+                    apply_message_delta(
+                        Arc::make_mut(existing),
+                        text_delta,
+                        thinking_delta,
+                        updated_at,
+                    );
+                    let wake = inner.mark_messages_dirty_streaming(tab_id);
+                    (true, wake)
                 } else {
-                    false
+                    (false, false)
                 }
             } else {
-                false
+                (false, false)
             }
         };
-        if saved {
+        if should_wake {
+            self.schedule_save();
+        }
+        saved
+    }
+
+    pub fn upsert_tool_call(
+        &self,
+        tab_id: &str,
+        msg_id: &str,
+        tool_call: ToolCallItem,
+        updated_at: i64,
+    ) -> bool {
+        let (saved, should_wake) = {
+            let mut inner = lock_or_recover(&self.inner);
+            if !inner.tabs.iter().any(|t| t.id == tab_id) {
+                (false, false)
+            } else if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
+                if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == msg_id) {
+                    apply_tool_call_upsert(Arc::make_mut(existing), tool_call, updated_at);
+                    let wake = inner.mark_messages_dirty_streaming(tab_id);
+                    (true, wake)
+                } else {
+                    (false, false)
+                }
+            } else {
+                (false, false)
+            }
+        };
+        if should_wake {
             self.schedule_save();
         }
         saved
     }
 
     pub fn replace_message(&self, tab_id: &str, updated: ChatMessage) {
-        let saved = {
+        let should_wake = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 false
@@ -1258,17 +1410,17 @@ impl StateStore {
                     ..
                 } = &mut *inner;
                 let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
+                let updated = Arc::new(updated);
                 if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == updated.id) {
                     *existing = updated;
                 } else {
                     msgs.push(updated);
                 }
                 sync_tab_message_meta(tabs, tab_id, msgs);
-                inner.mark_messages_dirty(tab_id);
-                true
+                inner.mark_messages_dirty(tab_id)
             }
         };
-        if saved {
+        if should_wake {
             self.schedule_save();
         }
     }
@@ -1281,13 +1433,14 @@ impl StateStore {
         message_id: &str,
         artifact: crate::protocol::HtmlArtifact,
     ) -> Option<ChatMessage> {
-        let updated = {
+        let (updated, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 return None;
             }
             let msgs = inner.messages_by_tab.get_mut(tab_id)?;
-            let msg = msgs.iter_mut().find(|m| m.id == message_id)?;
+            let msg_arc = msgs.iter_mut().find(|m| m.id == message_id)?;
+            let msg = Arc::make_mut(msg_arc);
             if let Some(existing) = msg.artifacts.iter_mut().find(|a| a.id == artifact.id) {
                 *existing = artifact;
             } else {
@@ -1295,10 +1448,12 @@ impl StateStore {
             }
             msg.updated_at = now_ms();
             let cloned = msg.clone();
-            inner.mark_messages_dirty(tab_id);
-            cloned
+            let wake = inner.mark_messages_dirty(tab_id);
+            (cloned, wake)
         };
-        self.schedule_save();
+        if should_wake {
+            self.schedule_save();
+        }
         Some(updated)
     }
 
@@ -1309,36 +1464,63 @@ impl StateStore {
         tab_id: &str,
         artifact: &crate::protocol::HtmlArtifact,
     ) -> Vec<ChatMessage> {
-        let changed = {
+        let (changed, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
             let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) else {
                 return Vec::new();
             };
             let now = now_ms();
             let mut changed = Vec::new();
-            for msg in msgs.iter_mut() {
-                let mut touched = false;
+            for msg_arc in msgs.iter_mut() {
+                if !msg_arc
+                    .artifacts
+                    .iter()
+                    .any(|a| a.id == artifact.id && a != artifact)
+                {
+                    continue;
+                }
+                let msg = Arc::make_mut(msg_arc);
                 for existing in msg.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
                     if existing != artifact {
                         *existing = artifact.clone();
-                        touched = true;
                     }
                 }
-                if touched {
-                    msg.updated_at = now;
-                    changed.push(msg.clone());
-                }
+                msg.updated_at = now;
+                changed.push(msg.clone());
             }
-            if !changed.is_empty() {
-                inner.mark_messages_dirty(tab_id);
-            }
-            changed
+            let wake = if !changed.is_empty() {
+                inner.mark_messages_dirty(tab_id)
+            } else {
+                false
+            };
+            (changed, wake)
         };
-        if !changed.is_empty() {
+        if should_wake {
             self.schedule_save();
         }
         changed
     }
+}
+
+pub(crate) fn apply_tool_call_upsert(
+    msg: &mut ChatMessage,
+    tool_call: ToolCallItem,
+    updated_at: i64,
+) {
+    let tool_id = tool_call.id.clone();
+    if let Some(existing) = msg.tool_calls.iter_mut().find(|t| t.id == tool_id) {
+        *existing = tool_call;
+    } else {
+        msg.tool_calls.push(tool_call);
+    }
+    let exists = msg
+        .segments
+        .iter()
+        .any(|s| s.seg_type == "tool" && s.tool_call_id.as_deref() == Some(tool_id.as_str()));
+    if !exists {
+        msg.segments.push(MessageSegment::tool(tool_id));
+    }
+    msg.updated_at = updated_at;
 }
 
 pub(crate) fn apply_message_delta(

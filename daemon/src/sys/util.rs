@@ -318,19 +318,27 @@ impl BlockBreaks {
         }
     }
 
+    #[cfg(test)]
     pub fn take_text(&mut self, existing: Option<&str>) -> &'static str {
-        let pending = std::mem::replace(&mut self.text, false);
-        if pending {
-            block_separator(existing)
+        self.take_text_with(|| block_separator(existing))
+    }
+
+    pub fn take_text_with(&mut self, sep: impl FnOnce() -> &'static str) -> &'static str {
+        if std::mem::replace(&mut self.text, false) {
+            sep()
         } else {
             ""
         }
     }
 
+    #[cfg(test)]
     pub fn take_thinking(&mut self, existing: Option<&str>) -> &'static str {
-        let pending = std::mem::replace(&mut self.thinking, false);
-        if pending {
-            block_separator(existing)
+        self.take_thinking_with(|| block_separator(existing))
+    }
+
+    pub fn take_thinking_with(&mut self, sep: impl FnOnce() -> &'static str) -> &'static str {
+        if std::mem::replace(&mut self.thinking, false) {
+            sep()
         } else {
             ""
         }
