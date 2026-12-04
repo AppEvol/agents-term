@@ -492,6 +492,12 @@ class ModelsAndStateTest {
                         port = 7501,
                         token = "my_private_bearer_token",
                     ),
+                serverInfo =
+                    ServerInfo(
+                        version = "0.4.0",
+                        protocolVersion = 1,
+                        hostname = "dev-vm",
+                    ),
                 tabs =
                     listOf(
                         TabRecord(
@@ -507,6 +513,7 @@ class ModelsAndStateTest {
         val stateJson = buildSanitizedWorkspaceJson(state)
         assertFalse(stateJson.contains("my_private_bearer_token"))
         assertTrue(stateJson.contains("100.71.219.26"))
+        assertTrue(stateJson.contains(""""serverProtocolVersion":1"""))
 
         val req =
             DebugDumpUploadRequest(

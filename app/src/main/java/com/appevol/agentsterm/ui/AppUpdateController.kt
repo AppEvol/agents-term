@@ -7,6 +7,7 @@ import com.appevol.agentsterm.data.AppReleaseInfo
 import com.appevol.agentsterm.data.AppUpdatePreferences
 import com.appevol.agentsterm.data.appReleaseInfoFromTag
 import com.appevol.agentsterm.data.formatInstalledAppVersionLabel
+import com.appevol.agentsterm.data.isInstalledAheadOfRelease
 import com.appevol.agentsterm.data.isLocalDevAppVersion
 import com.appevol.agentsterm.data.isNewerReleaseAvailable
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +26,7 @@ data class AppUpdateUiState(
     val isLocalDevBuild: Boolean = isLocalDevAppVersion(),
     val latestRelease: AppReleaseInfo? = null,
     val updateAvailable: Boolean = false,
+    val isAheadOfLatestRelease: Boolean = false,
     val badgeDismissed: Boolean = false,
     val isChecking: Boolean = false,
     val lastCheckedAtMs: Long? = null,
@@ -70,6 +72,9 @@ class AppUpdateController(
         val available =
             cachedRelease != null &&
                 isNewerReleaseAvailable(cachedRelease, currentVersionName, currentVersionCode)
+        val aheadOfLatest =
+            cachedRelease != null &&
+                isInstalledAheadOfRelease(cachedRelease, currentVersionName, currentVersionCode)
         val badgeDismissed = available && dismissedTag == cachedRelease.tagName
         _uiState =
             MutableStateFlow(
@@ -78,6 +83,7 @@ class AppUpdateController(
                     isLocalDevBuild = isLocalDev,
                     latestRelease = cachedRelease,
                     updateAvailable = available,
+                    isAheadOfLatestRelease = aheadOfLatest,
                     badgeDismissed = badgeDismissed,
                     lastCheckedAtMs = cached.lastSuccessCheckMs.takeIf { it > 0L },
                 ),
@@ -146,11 +152,14 @@ class AppUpdateController(
                     prefs.saveLastAppUpdateCheck(release.tagName, checkedAt)
                     val available =
                         isNewerReleaseAvailable(release, currentVersionName, currentVersionCode)
+                    val aheadOfLatest =
+                        isInstalledAheadOfRelease(release, currentVersionName, currentVersionCode)
                     val dismissed = available && dismissedTag == release.tagName
                     _uiState.update { cur ->
                         cur.copy(
                             latestRelease = release,
                             updateAvailable = available,
+                            isAheadOfLatestRelease = aheadOfLatest,
                             badgeDismissed = dismissed,
                             isChecking = false,
                             lastCheckedAtMs = checkedAt,

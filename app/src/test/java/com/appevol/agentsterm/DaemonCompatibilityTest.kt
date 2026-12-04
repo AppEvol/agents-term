@@ -73,7 +73,7 @@ class DaemonCompatibilityTest {
         assertEquals("ed7da85123456", current.commit)
         assertEquals("abcdef0123456", current.buildHash)
         assertEquals("rust", current.runtime)
-        assertEquals("v0.3.0 (ed7da85) · proto 1", current.displayVersionLabel())
+        assertEquals("v0.3.0 (ed7da85)", current.displayVersionLabel())
 
         val legacy =
             decodeAgentsTermJson<ServerInfo>(
@@ -302,6 +302,9 @@ class DaemonCompatibilityTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule
+            .onNodeWithText("uses protocol 0 (app requires protocol 1)", substring = true)
+            .assertIsDisplayed()
+        composeRule
             .onNodeWithTag("settings_update_daemon_button")
             .performScrollTo()
             .assertIsDisplayed()
@@ -319,6 +322,8 @@ class DaemonCompatibilityTest {
                     ),
             )
         composeRule.onNodeWithTag("settings_version_summary").assertIsDisplayed()
+        composeRule.onNodeWithText("Daemon v0.3.0 (new9876)", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("proto 1", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("settings_outdated_daemon_card").assertDoesNotExist()
     }
 

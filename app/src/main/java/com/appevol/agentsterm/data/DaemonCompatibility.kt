@@ -71,14 +71,12 @@ fun ServerInfo.shortCommitOrHash(): String? {
 fun ServerInfo.displayVersionLabel(): String {
     val cleanVersion = version.trim().removePrefix("v")
     val shortCommit = shortCommitOrHash()
-    val base =
-        when {
-            cleanVersion.isNotEmpty() && shortCommit != null -> "v$cleanVersion ($shortCommit)"
-            cleanVersion.isNotEmpty() -> "v$cleanVersion"
-            shortCommit != null -> shortCommit
-            else -> "unknown"
-        }
-    return if (protocolVersion != null) "$base · proto $protocolVersion" else base
+    return when {
+        cleanVersion.isNotEmpty() && shortCommit != null -> "v$cleanVersion ($shortCommit)"
+        cleanVersion.isNotEmpty() -> "v$cleanVersion"
+        shortCommit != null -> shortCommit
+        else -> "unknown"
+    }
 }
 
 /**

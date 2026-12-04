@@ -377,6 +377,7 @@
     <string name="action_confirm_revert">Revert</string>
     <string name="settings_daemon_self_update_title">VM daemon update available</string>
     <string name="settings_daemon_self_update_body">Connected daemon %1$s differs from expected release %2$s. Tap below to download, verify, and restart in place.</string>
+    <string name="settings_daemon_protocol_outdated_body">Connected daemon %1$s uses protocol %2$d (app requires protocol %3$d). Tap below to download, verify, and restart in place.</string>
     <string name="settings_daemon_self_update_button">Update VM Daemon</string>
     <string name="settings_daemon_manual_update_button">Check / Update VM Daemon</string>
     <string name="settings_daemon_auto_rollback_title">Previous update rolled back</string>
@@ -405,6 +406,7 @@
     <string name="settings_app_update_checking">Checking GitHub releases…</string>
     <string name="settings_app_update_available">New release available: %1$s</string>
     <string name="settings_app_update_up_to_date">Up to date (latest: %1$s)</string>
+    <string name="settings_app_update_ahead_of_latest">Up to date · ahead of latest release (%1$s)</string>
     <string name="settings_app_update_latest_dev">Latest GitHub release: %1$s</string>
     <string name="settings_app_update_not_checked">Checks GitHub releases automatically at most once every 2 hours.</string>
     <string name="action_check_for_updates">Check for updates</string>

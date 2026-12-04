@@ -7,6 +7,7 @@ import com.appevol.agentsterm.data.AppUpdatePreferences
 import com.appevol.agentsterm.data.CachedAppUpdateState
 import com.appevol.agentsterm.data.GitHubAppReleaseFetcher
 import com.appevol.agentsterm.data.appReleaseInfoFromTag
+import com.appevol.agentsterm.data.isInstalledAheadOfRelease
 import com.appevol.agentsterm.data.isLocalDevAppVersion
 import com.appevol.agentsterm.data.isNewerReleaseAvailable
 import com.appevol.agentsterm.data.parseAppVersion
@@ -94,20 +95,28 @@ class AppUpdateCheckerTest {
         // Older official build -> update available
         assertTrue(isNewerReleaseAvailable(latest, "0.3.456-99e7ef3", 456))
         assertTrue(isNewerReleaseAvailable(latest, "0.2.999-1111111", 999))
+        assertFalse(isInstalledAheadOfRelease(latest, "0.3.456-99e7ef3", 456))
 
-        // Same version -> up to date
+        // Same version -> up to date, not ahead
         assertFalse(isNewerReleaseAvailable(latest, "0.3.457-cc4da24", 457))
+        assertFalse(isInstalledAheadOfRelease(latest, "0.3.457-cc4da24", 457))
 
-        // Newer official or preview build -> no update
+        // Newer official or preview build -> no update, ahead of latest release
         assertFalse(isNewerReleaseAvailable(latest, "0.3.458-1234567", 458))
         assertFalse(isNewerReleaseAvailable(latest, "0.3.460-abcdef0-preview", 460))
+        assertTrue(isInstalledAheadOfRelease(latest, "0.3.458-1234567", 458))
+        assertTrue(isInstalledAheadOfRelease(latest, "0.4.623-b23c1e6", 623))
+        assertTrue(isInstalledAheadOfRelease(latest, "0.3.460-abcdef0-preview", 460))
+        assertTrue(isInstalledAheadOfRelease(latest, "0.3", 500))
 
         // Same numeric tuple preview -> stable supersedes preview
         assertTrue(isNewerReleaseAvailable(latest, "0.3.457-cc4da24-preview", 457))
+        assertFalse(isInstalledAheadOfRelease(latest, "0.3.457-cc4da24-preview", 457))
 
-        // Unversioned local dev build -> never auto-flagged
+        // Unversioned local dev build -> never auto-flagged or ahead
         assertTrue(isLocalDevAppVersion("0.3", 1))
         assertFalse(isNewerReleaseAvailable(latest, "0.3", 1))
+        assertFalse(isInstalledAheadOfRelease(latest, "0.3", 1))
     }
 
     @Test
@@ -395,6 +404,39 @@ class AppUpdateCheckerTest {
         assertEquals(1, fetcher.callCount)
         assertEquals("v0.3.457-cc4da24", controller.uiState.value.latestRelease?.tagName)
         assertFalse(controller.uiState.value.updateAvailable)
+        assertFalse(controller.uiState.value.isAheadOfLatestRelease)
         assertFalse(controller.uiState.value.showOverflowBadge)
+    }
+
+    @Test
+    fun controllerTracksAheadOfLatestReleaseAcrossCacheAndFetch() = runTest {
+        val olderRelease = appReleaseInfoFromTag("v0.3.619-4897ed7")!!
+        val matchingRelease = appReleaseInfoFromTag("v0.4.623-b23c1e6")!!
+        val prefs =
+            FakeAppUpdatePreferences(
+                CachedAppUpdateState(
+                    latestTag = olderRelease.tagName,
+                    lastSuccessCheckMs = 1_000L,
+                ),
+            )
+        val fetcher = FakeReleaseFetcher(mutableListOf(Result.success(matchingRelease)))
+        val controller =
+            AppUpdateController(
+                fetcher = fetcher,
+                prefs = prefs,
+                scope = this,
+                currentVersionName = "0.4.623-b23c1e6",
+                currentVersionCode = 623,
+            )
+
+        // Cached release v0.3.619 is behind installed v0.4.623 -> ahead of latest release.
+        assertFalse(controller.uiState.value.updateAvailable)
+        assertTrue(controller.uiState.value.isAheadOfLatestRelease)
+
+        // Once v0.4.623 is published, ahead flag clears back to exact match.
+        controller.checkNow()
+        advanceUntilIdle()
+        assertFalse(controller.uiState.value.updateAvailable)
+        assertFalse(controller.uiState.value.isAheadOfLatestRelease)
     }
 }

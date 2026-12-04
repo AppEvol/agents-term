@@ -1,0 +1,3 @@
+- **Clarify Settings status copy for ahead-of-release builds and daemon version** ([#283](https://github.com/AppEvol/agents-term/issues/283)):
+  - Added `isInstalledAheadOfRelease` in `AppUpdateChecker` and exposed `isAheadOfLatestRelease` on `AppUpdateUiState` so **Settings > App Updates** shows `Up to date · ahead of latest release (vX.Y.Z)` when the installed build is newer than the latest published GitHub release.
+  - Removed the trailing `· proto N` suffix from `ServerInfo.displayVersionLabel()` so the **VM Connection** version line no longer wraps an orphan protocol tag onto a second line; preserved `protocolVersion` in debug workspace snapshots (`serverProtocolVersion`) and surfaced protocol version mismatch details in the protocol-outdated warning card.
