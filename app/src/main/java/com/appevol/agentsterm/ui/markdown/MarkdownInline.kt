@@ -264,9 +264,8 @@ private val ENV_ASSIGNMENT_PREFIX = Regex("^[A-Za-z_][A-Za-z0-9_]*=")
 private val BARE_FILENAME =
     Regex("^(?:\\.[A-Za-z0-9][A-Za-z0-9._-]*|[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+)$")
 
-private fun isWebUrl(url: String): Boolean = webSchemes.any {
-    url.startsWith(it, ignoreCase = true)
-}
+private fun isWebUrl(url: String): Boolean =
+    !hasForbiddenControlChar(url) && webSchemes.any { url.startsWith(it, ignoreCase = true) }
 
 /**
  * Extracts a safe VM file path from a non-web Markdown link target, or returns `null` if [url] is
@@ -341,7 +340,7 @@ private fun parseBareVmPath(trimmed: String): String? {
 }
 
 private fun hasForbiddenControlChar(text: String): Boolean = text.any { ch ->
-    ch.code < 0x20 || ch.code == 0x7F || ch == '\u0085' || ch == '\u2028' || ch == '\u2029'
+    ch.isISOControl() || ch == '\u2028' || ch == '\u2029'
 }
 
 private fun hasShellMetachar(text: String): Boolean = text.any { it in SHELL_METACHARS }

@@ -68,7 +68,10 @@ class SettingsStore(
 
     private fun loadDecryptedToken(): String {
         val raw = localPrefs.getString(KEY_TOKEN, null) ?: return ""
-        if (raw.isEmpty()) return ""
+        if (raw.isEmpty()) {
+            localPrefs.edit { remove(KEY_TOKEN) }
+            return ""
+        }
         if (tokenCipher.isEncrypted(raw)) {
             val decrypted = tokenCipher.decrypt(raw)
             if (decrypted != null) return decrypted
