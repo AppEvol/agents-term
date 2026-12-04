@@ -71,7 +71,7 @@ pub(crate) fn validate_request_parts(
             reason: "must be a valid HTTP method token",
         });
     }
-    if !crate::config::is_valid_host(host) {
+    if !crate::sys::config::is_valid_host(host) {
         return Err(HttpClientError::InvalidRequest {
             field: "host",
             reason: "must be a valid IP address or RFC-1123 hostname without control characters",

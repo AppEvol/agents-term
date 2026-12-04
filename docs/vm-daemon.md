@@ -22,7 +22,7 @@ From a checkout on the VM, run the installer over SSH.
 > **Warning:** Restarting the daemon terminates active agent turns, including an AgentsTerm tab running the installer. Run manual updates from a regular SSH session, not from inside an agent tab.
 
 ```sh
-sh daemon-rs/install.sh --port 7501
+sh daemon-rs/installer/install.sh --port 7501
 ```
 
 Useful environment overrides:

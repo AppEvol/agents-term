@@ -18,13 +18,13 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
-use crate::config::{
+use crate::protocol::HtmlArtifact;
+use crate::sys::config::{
     config_path, enriched_path, ensure_dir_0700, home_dir, resolve_binary, tab_artifacts_dir,
     write_atomic_file,
 };
-use crate::http_client::http_request;
-use crate::protocol::HtmlArtifact;
-use crate::util::{now_ms, rand_hex};
+use crate::sys::http_client::http_request;
+use crate::sys::util::{now_ms, rand_hex};
 
 /// Maximum raw UTF-8 HTML payload size (2 MiB).
 pub const MAX_ARTIFACT_BYTES: usize = 2 * 1024 * 1024;
@@ -905,7 +905,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
         // Previews are rendered by the phone app, so they go through the app command channel.
         let mut forwarded = vec!["artifact-preview".to_string()];
         forwarded.extend_from_slice(&args[1..]);
-        return crate::app_cli::run_app_cli(prog, &forwarded);
+        return crate::cli::app::run_app_cli(prog, &forwarded);
     }
     let mut host: Option<String> = None;
     let mut port: Option<u16> = None;

@@ -11,7 +11,7 @@ use crate::protocol::{
 };
 use crate::runner::AgentRunner as Runner;
 use crate::store::apply_message_delta;
-use crate::util::{
+use crate::sys::util::{
     is_finite_number, json_compact, json_pretty, json_scalar_string, now_ms, rand_hex,
     summarize_tool_input, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
@@ -574,7 +574,7 @@ pub(crate) struct TestTurnEnv {
 impl TestTurnEnv {
     pub(crate) fn new(agent: &str) -> Self {
         use crate::store::StateStore;
-        use crate::util::rand_hex;
+        use crate::sys::util::rand_hex;
 
         let root = std::env::temp_dir().join(format!("agentsterm-turn-test-{}", rand_hex(12)));
         let store = StateStore::open_in(root.clone());

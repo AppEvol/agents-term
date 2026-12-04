@@ -32,11 +32,11 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::config::{is_wildcard_host, load_config_if_exists};
-use crate::http_client::http_request;
-use crate::log::log_warn;
 use crate::server::TRACE_ROUTE;
-use crate::util::lock_or_recover;
+use crate::sys::config::{is_wildcard_host, load_config_if_exists};
+use crate::sys::http_client::http_request;
+use crate::sys::log::log_warn;
+use crate::sys::util::lock_or_recover;
 
 /// Events held in memory between two writes. Further events are counted as dropped.
 const MAX_PENDING_EVENTS: usize = 250_000;
@@ -1025,7 +1025,7 @@ mod tests {
         std::env::temp_dir().join(format!(
             "agentsterm-trace-{name}-{}-{}",
             std::process::id(),
-            crate::util::rand_hex(6)
+            crate::sys::util::rand_hex(6)
         ))
     }
 

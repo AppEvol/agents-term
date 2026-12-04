@@ -4,7 +4,7 @@ use proptest::prelude::*;
 use serde_json::json;
 
 use super::*;
-use crate::util::BlockBreaks;
+use crate::sys::util::BlockBreaks;
 
 fn pbt_config(cases: u32) -> ProptestConfig {
     ProptestConfig {

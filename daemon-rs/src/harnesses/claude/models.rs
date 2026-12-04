@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::config::home_dir;
-use crate::models::{nonblank, read_json_safe};
+use crate::harnesses::models::{nonblank, read_json_safe};
 use crate::protocol::AgentModelOption;
+use crate::sys::config::home_dir;
 
 pub(crate) fn read_models_from_disk(
     home: Option<&Path>,

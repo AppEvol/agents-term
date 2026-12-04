@@ -9,7 +9,7 @@ use crate::harnesses::turn::{
     TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
 use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
-use crate::util::{
+use crate::sys::util::{
     block_separator, is_finite_number, json_pretty, json_scalar_string, now_ms, rand_hex,
     summarize_tool_input, BlockBreaks,
 };

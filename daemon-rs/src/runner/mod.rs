@@ -1,4 +1,5 @@
-use regex::Regex;
+mod stream;
+
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -6,35 +7,34 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
-use crate::attachments::{attachments_label, prompt_with_attachments, remove_attachment_files};
-use crate::config::{
-    agents_debugging_tips_path, enriched_path, home_dir, resolve_binary, tab_attachments_dir,
-    WORK_DONE_SYSTEM_INSTRUCTION,
+use crate::content::attachments::{
+    attachments_label, prompt_with_attachments, remove_attachment_files,
 };
+use crate::content::skills::{merge_queued_skills, prompt_with_skills, skill_summaries};
 use crate::harnesses::turn::{
     validate_model_name, validate_session_id, GenerationSample, SessionUsageBaseline, TurnOutcome,
     TurnParser, TurnRequest, TurnSink,
 };
 use crate::harnesses::{self, Harness, OutputStream};
-use crate::log::{log_error, log_info, log_warn};
 use crate::protocol::{
     AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageSegment,
     MessageSkillInput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord, ToolCallItem,
     UsageStats, WsServerEvent,
 };
-use crate::shell::{signal_process_group, PersistentShell, StdinState};
-use crate::skills::{merge_queued_skills, prompt_with_skills, skill_summaries};
+use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{
     apply_message_delta, validate_working_dir, EnqueueMessageError, StateStore,
     RESTART_INTERRUPTED_REASON,
 };
-use crate::trace;
-use crate::util::{
+use crate::sys::config::{enriched_path, home_dir, resolve_binary};
+use crate::sys::log::{log_error, log_info, log_warn};
+use crate::sys::trace;
+use crate::sys::util::{
     is_task_finished_response, json_pretty, json_scalar_string, lock_or_recover, now_ms,
     pad_first_prompt_for_task_summary, rand_hex, summarize_task_prompt, summarize_tool_input,
     truncate, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
@@ -42,230 +42,11 @@ use crate::util::{
 
 pub type BroadcastFn = Arc<dyn Fn(WsServerEvent) + Send + Sync>;
 
-/// Maximum stdout/stderr bytes kept in a single command-mode shell chat message.
-pub(crate) const MAX_SHELL_OUTPUT_BYTES: usize = 512 * 1024;
-/// Maximum trailing stderr bytes retained for error summaries on turn exit.
-pub(crate) const MAX_STDERR_SUMMARY_BYTES: usize = 64 * 1024;
-/// Maximum bytes buffered for a single unterminated JSONL stdout line from a harness CLI.
-pub(crate) const MAX_HARNESS_STDOUT_LINE_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum bytes buffered for a single unterminated stderr line from a harness CLI.
-pub(crate) const MAX_HARNESS_STDERR_LINE_BYTES: usize = 64 * 1024;
-
-/// Appends `chunk` to `buf` while retaining at most the trailing `max_bytes` (aligned to UTF-8).
-pub(crate) fn push_capped_tail(buf: &mut String, chunk: &str, max_bytes: usize) {
-    if chunk.is_empty() || max_bytes == 0 {
-        return;
-    }
-    if chunk.len() >= max_bytes {
-        buf.clear();
-        let mut start = chunk.len() - max_bytes;
-        while start < chunk.len() && !chunk.is_char_boundary(start) {
-            start += 1;
-        }
-        buf.push_str(&chunk[start..]);
-        return;
-    }
-    buf.push_str(chunk);
-    if buf.len() > max_bytes {
-        let mut drop_len = buf.len() - max_bytes;
-        while drop_len < buf.len() && !buf.is_char_boundary(drop_len) {
-            drop_len += 1;
-        }
-        buf.drain(..drop_len);
-    }
-}
-
-/// Splits a stream of UTF-8 chunks into `\n`-delimited lines while enforcing a hard per-line byte
-/// cap. Lines exceeding `max_bytes` are discarded up to the next newline instead of growing RAM.
-pub(crate) struct BoundedLineSplitter {
-    buf: String,
-    max_bytes: usize,
-    discarding: bool,
-    dropped_lines: usize,
-}
-
-impl BoundedLineSplitter {
-    pub(crate) fn new(max_bytes: usize) -> Self {
-        Self {
-            buf: String::new(),
-            max_bytes,
-            discarding: false,
-            dropped_lines: 0,
-        }
-    }
-
-    pub(crate) fn push_chunk(&mut self, chunk: &str, mut on_line: impl FnMut(&str)) {
-        let mut rest = chunk;
-        while let Some(idx) = rest.find('\n') {
-            let segment = &rest[..idx];
-            rest = &rest[idx + 1..];
-            if self.discarding {
-                self.discarding = false;
-                self.buf.clear();
-                continue;
-            }
-            if self.buf.len().saturating_add(segment.len()) > self.max_bytes {
-                self.buf.clear();
-                self.dropped_lines += 1;
-                continue;
-            }
-            self.buf.push_str(segment);
-            if self.buf.ends_with('\r') {
-                self.buf.pop();
-            }
-            let line = std::mem::take(&mut self.buf);
-            on_line(&line);
-        }
-        if rest.is_empty() || self.discarding {
-            return;
-        }
-        if self.buf.len().saturating_add(rest.len()) > self.max_bytes {
-            self.buf.clear();
-            self.discarding = true;
-            self.dropped_lines += 1;
-        } else {
-            self.buf.push_str(rest);
-        }
-    }
-
-    pub(crate) fn finish(&mut self, mut on_line: impl FnMut(&str)) {
-        if self.discarding {
-            self.discarding = false;
-            self.buf.clear();
-            return;
-        }
-        let tail = std::mem::take(&mut self.buf);
-        if !tail.trim().is_empty() {
-            on_line(tail.trim_end_matches('\r'));
-        }
-    }
-
-    pub(crate) fn dropped_lines(&self) -> usize {
-        self.dropped_lines
-    }
-}
-
-fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
-    idx = idx.min(s.len());
-    while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    idx
-}
-
-/// Bounds streamed command-mode shell output so runaway commands cannot OOM the daemon.
-pub(crate) struct ShellOutputTracker {
-    max_bytes: usize,
-    emitted_bytes: usize,
-    fence_open: bool,
-    truncated: bool,
-    last_ended_with_newline: bool,
-}
-
-impl ShellOutputTracker {
-    pub(crate) fn new(max_bytes: usize) -> Self {
-        Self {
-            max_bytes,
-            emitted_bytes: 0,
-            fence_open: false,
-            truncated: false,
-            last_ended_with_newline: false,
-        }
-    }
-
-    /// Consumes a stdout/stderr chunk and returns the Markdown delta to emit (if any).
-    pub(crate) fn push_chunk(&mut self, chunk: &str) -> Option<String> {
-        if chunk.is_empty() || self.truncated {
-            return None;
-        }
-        let remaining = self.max_bytes.saturating_sub(self.emitted_bytes);
-        let mut out = String::new();
-        if chunk.len() <= remaining {
-            if !self.fence_open {
-                self.fence_open = true;
-                out.push_str("```text\n");
-            }
-            out.push_str(chunk);
-            self.emitted_bytes += chunk.len();
-            self.last_ended_with_newline = chunk.ends_with('\n');
-            return Some(out);
-        }
-
-        let cut = floor_char_boundary(chunk, remaining);
-        let prefix = &chunk[..cut];
-        if !prefix.is_empty() {
-            if !self.fence_open {
-                self.fence_open = true;
-                out.push_str("```text\n");
-            }
-            out.push_str(prefix);
-            self.emitted_bytes += prefix.len();
-            self.last_ended_with_newline = prefix.ends_with('\n');
-        }
-        if self.fence_open {
-            if !self.last_ended_with_newline {
-                out.push('\n');
-            }
-            out.push_str("```\n\n");
-            self.fence_open = false;
-        }
-        self.truncated = true;
-        let limit_kib = self.max_bytes / 1024;
-        out.push_str(&format!(
-            "*Output truncated at {limit_kib} KiB. Use an interactive terminal tab for high-volume output.*"
-        ));
-        Some(out)
-    }
-
-    pub(crate) fn close_fence(&mut self) -> Option<&'static str> {
-        if !self.fence_open {
-            return None;
-        }
-        self.fence_open = false;
-        Some(if self.last_ended_with_newline {
-            "```"
-        } else {
-            "\n```"
-        })
-    }
-}
-
-fn model_cmd_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^/model(?:\s+(.*))?$").unwrap())
-}
-
-fn model_reset_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^(?:default|reset|auto)$").unwrap())
-}
-
-/// The tab's image attachment folder, once the app has uploaded something into it.
-fn existing_attachments_dir(tab_id: &str) -> Option<String> {
-    tab_attachments_dir(tab_id)
-        .filter(|dir| dir.is_dir())
-        .map(|dir| dir.to_string_lossy().into_owned())
-}
-
-fn tab_system_prompt(tab: &TabRecord) -> Option<String> {
-    tab.system_prompt
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn effective_system_prompt(tab: &TabRecord) -> String {
-    let prompt = match tab_system_prompt(tab) {
-        Some(sp) if sp.contains(WORK_DONE_SYSTEM_INSTRUCTION) => sp,
-        Some(sp) => format!("{sp}\n\n{WORK_DONE_SYSTEM_INSTRUCTION}"),
-        None => WORK_DONE_SYSTEM_INSTRUCTION.to_string(),
-    };
-    format!(
-        "{prompt}\n\nFor help debugging a tab from its on-screen ID, read `{}`.",
-        agents_debugging_tips_path().display()
-    )
-}
+use stream::{effective_system_prompt, existing_attachments_dir, model_cmd_re, model_reset_re};
+pub(crate) use stream::{
+    push_capped_tail, BoundedLineSplitter, ShellOutputTracker, MAX_HARNESS_STDERR_LINE_BYTES,
+    MAX_HARNESS_STDOUT_LINE_BYTES, MAX_SHELL_OUTPUT_BYTES, MAX_STDERR_SUMMARY_BYTES,
+};
 
 struct ActiveTurn {
     assistant_msg_id: String,
@@ -996,10 +777,9 @@ impl AgentRunner {
         let mut assistant_message =
             Self::new_message(&tab_id, "assistant", "", "streaming", now + 1);
         if agent != "shell" {
-            assistant_message.model = tab
-                .model
-                .clone()
-                .or_else(|| crate::models::get_cached_agent_models(&agent).default_model);
+            assistant_message.model = tab.model.clone().or_else(|| {
+                crate::harnesses::models::get_cached_agent_models(&agent).default_model
+            });
             assistant_message.permission_mode = Some(effective_mode.clone());
         }
         self.store.add_message(&tab_id, user_message.clone());
@@ -2329,8 +2109,7 @@ impl AgentRunner {
 }
 
 #[cfg(test)]
-#[path = "runner_pbt_tests.rs"]
-mod runner_pbt_tests;
+mod pbt_tests;
 
 #[cfg(test)]
 mod tests {

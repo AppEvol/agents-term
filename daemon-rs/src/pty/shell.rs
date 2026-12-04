@@ -12,9 +12,9 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::config::{enriched_path, ensure_dir_0700, is_safe_tab_id, resolve_binary, tmp_dir};
 use crate::store::resolve_abs_path;
-use crate::util::rand_hex;
+use crate::sys::config::{enriched_path, ensure_dir_0700, is_safe_tab_id, resolve_binary, tmp_dir};
+use crate::sys::util::rand_hex;
 
 const SHELL_DRIVER_SCRIPT: &str = r#"__at_dir="$__AGENTSTERM_SHELL_DIR"
 unset __AGENTSTERM_SHELL_DIR

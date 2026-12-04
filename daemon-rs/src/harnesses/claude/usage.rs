@@ -4,10 +4,10 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::protocol::{AgentUsageItem, AgentUsageResponse};
-use crate::usage::{
+use crate::harnesses::usage::{
     clamp_percent, error_response, https_request, ok_response, parse_rfc3339_ms, read_json_file,
 };
+use crate::protocol::{AgentUsageItem, AgentUsageResponse};
 
 pub fn parse_claude_usage(data: &Value) -> Vec<AgentUsageItem> {
     let mut items: Vec<AgentUsageItem> = Vec::new();

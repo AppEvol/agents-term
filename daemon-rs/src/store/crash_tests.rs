@@ -1,6 +1,6 @@
 use super::*;
-use crate::config::tab_dir_under;
-use crate::failpoint::{self, FailAction};
+use crate::sys::config::tab_dir_under;
+use crate::sys::failpoint::{self, FailAction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;

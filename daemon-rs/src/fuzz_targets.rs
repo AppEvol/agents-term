@@ -10,22 +10,23 @@ use serde_json::Value;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::artifacts::{
+use crate::content::artifacts::{
     artifact_filename, extract_html_title, is_safe_artifact_id, is_valid_gist_id, parse_gist_url,
     resolve_artifact_title,
 };
-use crate::attachments::{is_safe_attachment_id, sniff_image};
-use crate::config::{is_safe_tab_id, is_valid_host};
+use crate::content::attachments::{is_safe_attachment_id, sniff_image};
+use crate::content::skills::{
+    is_valid_skill_id, normalize_persisted_skills, prompt_with_skills, skill_summaries,
+    validate_skills, MAX_SKILLS_PER_MESSAGE,
+};
 use crate::harnesses::turn::{
     parse_optional_model_name, toml_basic_string, union_interval_ms, validate_model_name,
     validate_session_id, TurnRequest, TurnSink, MAX_CLI_IDENTIFIER_LEN,
 };
-use crate::harnesses::{self, agy, claude, codex, OutputStream};
-use crate::http_client::{format_http_request_head, parse_http_response, validate_request_parts};
-use crate::install::{
-    build_cron_reboot_entry, build_systemd_unit, cron_escape_arg, is_safe_username,
-    systemd_escape_env_line, systemd_escape_exec_arg,
+use crate::harnesses::usage::{
+    escape_curl_config_value, parse_http_status_from_stderr, validate_https_inputs,
 };
+use crate::harnesses::{self, agy, claude, codex, OutputStream};
 use crate::protocol::{
     AgentSessionRef, AgentUsageItem, AppCommandRequest, ChatMessage, CreateArtifactRequest,
     CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest, DebugDumpUploadRequest,
@@ -33,6 +34,7 @@ use crate::protocol::{
     SendMessageRequest, SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord,
     UpdateArtifactRequest, UpdateTabRequest, WsClientMessage,
 };
+use crate::pty::shell::drain_utf8_pending;
 use crate::pty::{
     clamp_cols, clamp_rows, encode_output_frame, parse_proc_stat, PtyRingBuffer, PTY_MAX_COLS,
     PTY_MAX_ROWS, PTY_MIN_COLS, PTY_MIN_ROWS,
@@ -42,22 +44,22 @@ use crate::server::{
     check_browser_origin_headers, is_authorized_request, is_json_content_type,
     reject_non_json_content_type, sanitize_dump_segment, token_digest,
 };
-use crate::shell::drain_utf8_pending;
-use crate::skills::{
-    is_valid_skill_id, normalize_persisted_skills, prompt_with_skills, skill_summaries,
-    validate_skills, MAX_SKILLS_PER_MESSAGE,
+use crate::sys::config::{is_safe_tab_id, is_valid_host};
+use crate::sys::http_client::{
+    format_http_request_head, parse_http_response, validate_request_parts,
+};
+use crate::sys::install::{
+    build_cron_reboot_entry, build_systemd_unit, cron_escape_arg, is_safe_username,
+    systemd_escape_env_line, systemd_escape_exec_arg,
+};
+use crate::sys::util::{
+    is_task_finished_response, summarize_command, summarize_task_prompt, truncate,
+    TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 use crate::update::{
     extract_embedded_build_hash_from_bytes, parse_ed25519_public_key, parse_sha256_file_for_asset,
     validate_build_hash, validate_release_base_url, validate_version_tag, verify_sha256_signature,
     WhenBusy,
-};
-use crate::usage::{
-    escape_curl_config_value, parse_http_status_from_stderr, validate_https_inputs,
-};
-use crate::util::{
-    is_task_finished_response, summarize_command, summarize_task_prompt, truncate,
-    TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
 
 fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {

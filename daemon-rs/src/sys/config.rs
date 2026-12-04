@@ -15,15 +15,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::artifacts::{
+use crate::content::artifacts::{
     gist_publish_available, ARTIFACT_MIME_TYPE, MAX_ARTIFACTS_PER_TAB, MAX_ARTIFACT_BYTES,
 };
-use crate::attachments::{supported_mime_types, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_BYTES};
-use crate::failpoint;
-use crate::log::{log_error, log_warn};
-use crate::models::get_cached_agent_models;
+use crate::content::attachments::{
+    supported_mime_types, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_BYTES,
+};
+use crate::content::skills::{MAX_SKILLS_PER_MESSAGE, MAX_SKILL_INSTRUCTION_BYTES};
+use crate::harnesses::models::get_cached_agent_models;
 use crate::pty::{PTY_BUFFER_BYTES, PTY_MAX_COLS, PTY_MAX_ROWS, PTY_PROTOCOL_VERSION};
-use crate::skills::{MAX_SKILLS_PER_MESSAGE, MAX_SKILL_INSTRUCTION_BYTES};
+use crate::sys::failpoint;
+use crate::sys::log::{log_error, log_warn};
 
 pub const SERVER_VERSION: &str = env!("AGENTSTERM_VERSION");
 /// Monotonically increasing API protocol version advertised in `/api/info` and WS `snapshot`.
@@ -40,7 +42,7 @@ pub const EMBEDDED_BUILD_HASH_MARKER: &str = concat!(
 );
 #[used]
 static EMBEDDED_BUILD_HASH_MARKER_ANCHOR: &[u8] = EMBEDDED_BUILD_HASH_MARKER.as_bytes();
-pub const EMBEDDED_LIVE_DEBUGGING_MD: &str = include_str!("../../docs/live-debugging.md");
+pub const EMBEDDED_LIVE_DEBUGGING_MD: &str = include_str!("../../../docs/live-debugging.md");
 
 const TAILSCALE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SERVER_INFO_CACHE_TTL: Duration = Duration::from_secs(15);
@@ -421,7 +423,7 @@ pub fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
     let fname = path.file_name().and_then(|n| n.to_str())?;
     let dest = path.with_file_name(format!(
         "{fname}.corrupt.{}.{}",
-        crate::util::now_ms(),
+        crate::sys::util::now_ms(),
         next_atomic_seq()
     ));
     let bytes = fs::read(path).ok()?;
@@ -551,7 +553,7 @@ pub fn ensure_debugging_docs() {
     );
     let _ = write_atomic_file(
         &agents_debugging_tips_path(),
-        include_bytes!("../../docs/agents_debugging_tips.md"),
+        include_bytes!("../../../docs/agents_debugging_tips.md"),
         0o644,
     );
 }
@@ -1016,7 +1018,7 @@ impl ServerInfoProbeCache {
     }
 
     fn get_fresh_for(&self, env_key: &ProbeEnvKey) -> Option<CachedServerProbes> {
-        let guard = crate::util::lock_or_recover(&self.inner);
+        let guard = crate::sys::util::lock_or_recover(&self.inner);
         guard.entry.as_ref().and_then(|cached| {
             if cached.fetched_at.elapsed() < self.ttl && cached.env_key == *env_key {
                 Some(cached.probes.clone())
@@ -1029,7 +1031,7 @@ impl ServerInfoProbeCache {
     /// Clears any cached probes and bumps the generation so an in-flight probe cannot overwrite
     /// the invalidation with stale results.
     pub fn invalidate(&self) {
-        let mut guard = crate::util::lock_or_recover(&self.inner);
+        let mut guard = crate::sys::util::lock_or_recover(&self.inner);
         guard.generation += 1;
         guard.entry = None;
     }
@@ -1037,7 +1039,7 @@ impl ServerInfoProbeCache {
     /// Returns fresh cached probes, or probes the host once (coalescing concurrent callers).
     pub fn get_or_probe(&self) -> CachedServerProbes {
         self.get_or_probe_with(|| {
-            let _span = crate::trace::span("server_info.probe");
+            let _span = crate::sys::trace::span("server_info.probe");
             CachedServerProbes {
                 tailscale_ip: detect_tailscale_ip(false),
                 agent_binaries: probe_agent_binaries(),
@@ -1061,13 +1063,13 @@ impl ServerInfoProbeCache {
         if let Some(cached) = self.get_fresh_for(&env_key) {
             return cached;
         }
-        let _probe_guard = crate::util::lock_or_recover(&self.probe_lock);
+        let _probe_guard = crate::sys::util::lock_or_recover(&self.probe_lock);
         if let Some(cached) = self.get_fresh_for(&env_key) {
             return cached;
         }
-        let generation = crate::util::lock_or_recover(&self.inner).generation;
+        let generation = crate::sys::util::lock_or_recover(&self.inner).generation;
         let probes = probe();
-        let mut guard = crate::util::lock_or_recover(&self.inner);
+        let mut guard = crate::sys::util::lock_or_recover(&self.inner);
         if guard.generation == generation {
             guard.entry = Some(CachedProbesEntry {
                 fetched_at: Instant::now(),

@@ -21,9 +21,9 @@ Our testing strategy is built around three core principles:
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`app/src/test/.../pbt/`, `daemon-rs/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon-rs/Cargo.toml pbt_tests` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `build-and-unit-test` |
 | Coverage-guided fuzzing (`daemon-rs`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon-rs/fuzz/`) + stable corpus replay (`daemon-rs/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon-rs/Cargo.toml --test fuzz_corpus_replay` (stable) / `scripts/ci/run_rust_fuzz.sh` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
-| Crash-consistency & fault injection (`daemon-rs`) | `#[cfg(test)]` path-scoped failpoints (`daemon-rs/src/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update_crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon-rs/Cargo.toml crash_tests` & `cargo test --manifest-path daemon-rs/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
+| Crash-consistency & fault injection (`daemon-rs`) | `#[cfg(test)]` path-scoped failpoints (`daemon-rs/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon-rs/Cargo.toml crash_tests` & `cargo test --manifest-path daemon-rs/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon-rs/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon-rs/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `build-and-unit-test` |
-| Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon-rs/src/`, `daemon-rs/tests/`) and POSIX `install.sh` tests (`daemon-rs/tests/test_install.py`) | `cargo test --manifest-path daemon-rs/Cargo.toml` & `python3 -m unittest discover -s daemon-rs/tests` | `rust-daemon-build-and-test`, `installer-tests` |
+| Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon-rs/src/`, `daemon-rs/tests/`) and POSIX `install.sh` tests (`daemon-rs/installer/test_install.py`) | `cargo test --manifest-path daemon-rs/Cargo.toml` & `python3 -m unittest discover -s daemon-rs/installer` | `rust-daemon-build-and-test`, `installer-tests` |
 | Multi-distro Docker VM E2E | Headless daemon install/runtime matrix across 7 Linux distros (`e2e/docker-vm/`) | `python3 -W error::ResourceWarning -m unittest discover -s e2e/docker-vm -v` | `docker-vm-e2e` |
 | Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`app/src/test/integration/`) | Rely on CI; target single tests locally only when debugging | `e2e-tests` |
 | Jetpack Microbenchmarks & Macrobenchmarks | `core-markdown`/`core-data` latency & allocations (`app/src/test/microbenchmark/`), cold startup/scrolling/PTY/Baseline Profile (`app/src/test/macrobenchmark/`) | Rely on CI (emulator/device benchmark jobs) | `android-microbenchmark`, `android-macrobenchmark` |
@@ -109,7 +109,7 @@ gradle :app:testDebugUnitTest --tests 'com.appevol.agentsterm.pbt.*' -Dpbt.seed=
 Uses `proptest` under `[dev-dependencies]` (zero release binary overhead; `failure_persistence: None` so CI never mutates the working tree):
 
 - **`daemon-rs/src/store/pbt_tests.rs`:** `StateStore` CRUD, pagination (`before`/`after` cursors, `has_more`), queued skills cleanup, save+reload round-trips, and throughput metrics.
-- **`daemon-rs/src/runner_pbt_tests.rs`:** `AgentRunner` turn/queue state machine (enqueue, edit/remove, interrupt, `finalize_turn`, idle notifications, stale-turn isolation) plus stream filter/splitter chunk-equivalence (`BoundedLineSplitter`, `ShellOutputTracker`, `TaskSummaryStreamFilter`, `WorkDoneStreamFilter`).
+- **`daemon-rs/src/runner/pbt_tests.rs`:** `AgentRunner` turn/queue state machine (enqueue, edit/remove, interrupt, `finalize_turn`, idle notifications, stale-turn isolation) plus stream filter/splitter chunk-equivalence (`BoundedLineSplitter`, `ShellOutputTracker`, `TaskSummaryStreamFilter`, `WorkDoneStreamFilter`).
 - **`daemon-rs/src/harnesses/turn_pbt_tests.rs`:** `union_interval_ms`, `cumulative_delta`, `truncate_chars`, `BlockBreaks`, and randomized JSONL turn streams into `ClaudeTurn`, `CodexTurn`, and `AgyTurn`.
 - **`daemon-rs/src/harnesses/security_pbt_tests.rs` & `daemon-rs/src/security_pbt_tests.rs`:** Security invariants for harness CLI flag-injection & sandbox enforcement (`Claude`, `Codex`, `Agy`), model/session validators, TOML string escaping, host/username/tab-ID validation, systemd unit & crontab escaping, curl `-K` config escaping, `http_client` CRLF/NUL prevention, and `0700`/`0600` filesystem permission & symlink guards (paired with the exhaustive router-wide HTTP/WS sweep in `daemon-rs/tests/security_invariants.rs`).
 
@@ -166,11 +166,11 @@ FUZZ_SECONDS_PER_TARGET=60 scripts/ci/run_rust_fuzz.sh stream_filters
 
 ## Crash-Consistency & Fault-Injection Testing (`daemon-rs`)
 
-Per-tab state persistence (`daemon-rs/src/store/persistence.rs`, `store.rs`, `config.rs`) and live self-updates (`daemon-rs/src/update.rs`, `install.rs`) are tested against mid-operation I/O failures, torn writes, and abrupt crashes:
+Per-tab state persistence (`daemon-rs/src/store/persistence.rs`, `store/mod.rs`, `sys/config.rs`) and live self-updates (`daemon-rs/src/update/`, `sys/install.rs`) are tested against mid-operation I/O failures, torn writes, and abrupt crashes:
 
-- **Internal path-scoped failpoints (`daemon-rs/src/failpoint.rs`):** Compiled only under `#[cfg(test)]` (macro invocations compile to empty no-ops in release builds — zero binary overhead and zero extra dependencies). Failpoint rules are scoped by test root path prefix so tests run safely in parallel under standard `cargo test`. Supported faults include `ENOSPC`, `EIO`, `EACCES`, torn writes (`TornWrite`), and crash-without-cleanup (`CrashNoCleanup`).
+- **Internal path-scoped failpoints (`daemon-rs/src/sys/failpoint.rs`):** Compiled only under `#[cfg(test)]` (macro invocations compile to empty no-ops in release builds — zero binary overhead and zero extra dependencies). Failpoint rules are scoped by test root path prefix so tests run safely in parallel under standard `cargo test`. Supported faults include `ENOSPC`, `EIO`, `EACCES`, torn writes (`TornWrite`), and crash-without-cleanup (`CrashNoCleanup`).
 - **Persistence crash suite (`daemon-rs/src/store/crash_tests.rs`):** Injects faults at every write/sync/rename boundary for `workspace.json`, `tabs.jsonl`, `messages.json`, `model-throughput.json`, and `config.json`. Verifies atomic old-or-new state on reload, no silent deletion of tab directories when `tabs.jsonl` is corrupt or unreadable (corrupt files are quarantined), dirty-revision preservation for retries, streaming/working status recovery, and orphan `.tmp.*` sweeping.
-- **Self-update & rollback crash suite (`daemon-rs/src/update_crash_tests.rs` & `daemon-rs/tests/self_update.rs`):** Verifies that `bin/agentsterm-daemon` is always an intact executable `v_old` or `v_new`, `update-pending.json` is persisted before swapping binaries and cleared only after `.prev` restore succeeds, `.prev` is never clobbered while an update is unconfirmed, and mid-stream download disconnects or interrupted rollbacks converge cleanly across real daemon restarts.
+- **Self-update & rollback crash suite (`daemon-rs/src/update/crash_tests.rs` & `daemon-rs/tests/self_update.rs`):** Verifies that `bin/agentsterm-daemon` is always an intact executable `v_old` or `v_new`, `update-pending.json` is persisted before swapping binaries and cleared only after `.prev` restore succeeds, `.prev` is never clobbered while an update is unconfirmed, and mid-stream download disconnects or interrupted rollbacks converge cleanly across real daemon restarts.
 
 ```bash
 cargo test --manifest-path daemon-rs/Cargo.toml crash_tests
@@ -199,11 +199,11 @@ gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'
 # All Rust unit, PBT, crash-consistency, fuzz corpus replay, soak, and integration tests
 cargo test --manifest-path daemon-rs/Cargo.toml
 
-# POSIX installer (daemon-rs/install.sh) unit tests
-python3 -m unittest discover -s daemon-rs/tests
+# POSIX installer (daemon-rs/installer/install.sh) unit tests
+python3 -m unittest discover -s daemon-rs/installer
 ```
 
-> **Safety rule for agents running inside AgentsTerm:** Agent sessions are child processes of the live `agentsterm-daemon`. Never restart `agentsterm-daemon` or `agentsterm-daemon.service`, never run `agentsterm-daemon install` or `daemon-rs/install.sh` against your real `$HOME`, and treat `$HOME/.agents-term/` as read-only. For manual daemon testing, always isolate with `AGENTSTERM_HOME=$(mktemp -d)` on a scratch port (e.g., `--port 7599`).
+> **Safety rule for agents running inside AgentsTerm:** Agent sessions are child processes of the live `agentsterm-daemon`. Never restart `agentsterm-daemon` or `agentsterm-daemon.service`, never run `agentsterm-daemon install` or `daemon-rs/installer/install.sh` against your real `$HOME`, and treat `$HOME/.agents-term/` as read-only. For manual daemon testing, always isolate with `AGENTSTERM_HOME=$(mktemp -d)` on a scratch port (e.g., `--port 7599`).
 
 ---
 
