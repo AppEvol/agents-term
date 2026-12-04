@@ -119,4 +119,58 @@ class TerminalLinkDetectorTest {
             ),
         )
     }
+
+    @Test
+    fun detectsSchemeSplitAcrossSoftWrapAndRejectsColonSlashPaths() {
+        val frame =
+            frameOf(
+                rowFromText("12:34:56 Compiling src/worker.rs:17:9 ok"),
+                rowFromText("Link A https:", isWrapped = true),
+                rowFromText("//example.com/alpha", isWrapContinuation = true),
+                rowFromText("Link B https:/", isWrapped = true),
+                rowFromText("/example.com/beta and http://a.test/1", isWrapContinuation = true),
+            )
+
+        val links = TerminalLinkDetector.detectLinks(frame)
+        assertEquals(
+            listOf(
+                "https://example.com/alpha",
+                "https://example.com/beta",
+                "http://a.test/1",
+            ),
+            links.map { it.url },
+        )
+        assertEquals(
+            "https://example.com/alpha",
+            TerminalLinkDetector.findLinkAt(links, col = 12, row = 1)?.url,
+        )
+        assertEquals(
+            "https://example.com/alpha",
+            TerminalLinkDetector.findLinkAt(links, col = 2, row = 2)?.url,
+        )
+        assertEquals(
+            "https://example.com/beta",
+            TerminalLinkDetector.findLinkAt(links, col = 13, row = 3)?.url,
+        )
+        assertEquals(
+            "https://example.com/beta",
+            TerminalLinkDetector.findLinkAt(links, col = 1, row = 4)?.url,
+        )
+        assertNull(TerminalLinkDetector.findLinkAt(links, col = 20, row = 0))
+    }
+
+    @Test
+    fun logicalLineWrapsOffscreenIdentifiesTopAndBottomBoundaryWraps() {
+        val topContinuation =
+            frameOf(
+                rowFromText("continuation-top", isWrapped = true, isWrapContinuation = true),
+                rowFromText("end-of-top-line", isWrapContinuation = true),
+                rowFromText("normal-interior-line"),
+                rowFromText("starts-bottom-wrap", isWrapped = true),
+            )
+        assertTrue(TerminalLinkDetector.logicalLineWrapsOffscreen(topContinuation.grid, row = 0))
+        assertTrue(TerminalLinkDetector.logicalLineWrapsOffscreen(topContinuation.grid, row = 1))
+        assertFalse(TerminalLinkDetector.logicalLineWrapsOffscreen(topContinuation.grid, row = 2))
+        assertTrue(TerminalLinkDetector.logicalLineWrapsOffscreen(topContinuation.grid, row = 3))
+    }
 }

@@ -377,6 +377,7 @@ dependencies {
     implementation(libs.androidx.tracing.perfetto.binary)
     implementation(project(":core-data"))
     implementation(project(":core-markdown"))
+    implementation(project(":core-terminal"))
     implementation(project(":core-trace"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)

@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,43 @@ data class PtyTabUiState(
     val appliedSeq: Long = 0L,
     val sessionId: String? = null,
 )
+
+/**
+ * Low-frequency UI chrome snapshot for a PTY tab, separated from high-frequency [TerminalFrame]
+ * ticks so 60Hz terminal output only invalidates `Canvas` draw without recomposing banners,
+ * overlays, or the extra-keys toolbar.
+ */
+@Immutable
+data class PtyTabChromeState(
+    val connectionState: PtyConnectionState = PtyConnectionState.IDLE,
+    val title: String? = null,
+    val exitCode: Int? = null,
+    val exitSignal: Int? = null,
+    val errorMessage: String? = null,
+    val isReplaying: Boolean = false,
+    val sessionId: String? = null,
+    val defaultBgArgb: Int? = null,
+    val hasSelection: Boolean = false,
+    val showScrollToBottom: Boolean = false,
+    val isPasswordInput: Boolean = false,
+)
+
+fun PtyTabUiState.toChromeState(): PtyTabChromeState {
+    val f = frame
+    return PtyTabChromeState(
+        connectionState = connectionState,
+        title = title,
+        exitCode = exitCode,
+        exitSignal = exitSignal,
+        errorMessage = errorMessage,
+        isReplaying = isReplaying,
+        sessionId = sessionId,
+        defaultBgArgb = f?.defaultBgArgb,
+        hasSelection = f?.selection != null,
+        showScrollToBottom = f != null && !f.isAlternateScreen && !f.scrollbar.isAtBottom,
+        isPasswordInput = f?.cursor?.passwordInput == true,
+    )
+}
 
 @JsonClass(generateAdapter = true)
 internal data class PtyServerControlMessage(
@@ -161,11 +199,15 @@ class PtyTabSession(
     private val reconnectMaxDelayMs: Long = DEFAULT_RECONNECT_MAX_MS,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val commandScope = CoroutineScope(SupervisorJob() + ioDispatcher.limitedParallelism(1))
     private val stateLock = Any()
+    private val vtWriteLock = Any()
 
     private var config: ConnectionConfig = initialConfig
     private var palette: TerminalThemePalette = initialPalette
-    private var engine: GhosttyTerminalEngine? = null
+    @Volatile private var activeEngine: GhosttyTerminalEngine? = null
+    @Volatile private var activeWebSocket: WebSocket? = null
+    @Volatile private var isClosed = false
 
     private var desiredCols = DEFAULT_COLS
     private var desiredRows = DEFAULT_ROWS
@@ -176,14 +218,12 @@ class PtyTabSession(
     private var engineCols = DEFAULT_COLS
     private var engineRows = DEFAULT_ROWS
 
-    private var webSocket: WebSocket? = null
     private var socketGeneration = 0L
     private var reconnectJob: Job? = null
     private var flushJob: Job? = null
     private var reconnectAttempt = 0
     private var shouldStayConnected = false
     private var isInForeground = true
-    private var closed = false
     private var pendingRestart = false
     private var serverErrorReceived = false
 
@@ -191,11 +231,34 @@ class PtyTabSession(
     private var appliedSeq = 0L
     private var isReplaying = false
 
-    private val _uiState = MutableStateFlow(PtyTabUiState())
-    val uiState: StateFlow<PtyTabUiState> = _uiState.asStateFlow()
+    private val statePublisher = PtyStatePublisher()
+    val uiState: StateFlow<PtyTabUiState> = statePublisher.uiState
+    val frameState: StateFlow<TerminalFrame?> = statePublisher.frameState
+    val chromeState: StateFlow<PtyTabChromeState> = statePublisher.chromeState
+
+    private val inputHandler =
+        PtyUserInputHandler(
+            commandScope = commandScope,
+            isClosed = { isClosed },
+            webSocketProvider = { activeWebSocket },
+            engineProvider = { activeEngine },
+            ensureEngine = {
+                synchronized(stateLock) { if (isClosed) null else ensureEngineLocked() }
+            },
+            statePublisher = statePublisher,
+            onScrollToBottom = ::scrollToBottom,
+        )
+
+    private val scrollRunner =
+        CoalescedScrollRunner(
+            scope = commandScope,
+            isClosed = { isClosed },
+            engineProvider = { activeEngine },
+            onCaptured = { eng -> captureAndPublishFrame(eng, forceFull = false) },
+        )
 
     private fun ensureEngineLocked(): GhosttyTerminalEngine {
-        engine?.let {
+        activeEngine?.let {
             return it
         }
         val created =
@@ -204,7 +267,7 @@ class PtyTabSession(
                 initialRows = desiredRows,
             )
         created.setThemeColors(palette)
-        engine = created
+        activeEngine = created
         engineCols = desiredCols
         engineRows = desiredRows
         return created
@@ -213,7 +276,7 @@ class PtyTabSession(
     fun updateConfig(newConfig: ConnectionConfig) {
         val shouldReconnect =
             synchronized(stateLock) {
-                if (closed || config == newConfig) {
+                if (isClosed || config == newConfig) {
                     false
                 } else {
                     config = newConfig
@@ -226,25 +289,26 @@ class PtyTabSession(
     }
 
     fun updatePalette(newPalette: TerminalThemePalette) {
-        val frame =
+        val eng =
             synchronized(stateLock) {
-                if (closed || palette == newPalette) return
+                if (isClosed || palette == newPalette) return
                 palette = newPalette
-                val eng = engine ?: return
-                eng.setThemeColors(newPalette)
-                eng.captureFrame(forceFull = true)
+                activeEngine ?: return
             }
-        if (frame != null) {
-            publishFrame(frame)
+        commandScope.launch {
+            if (isClosed) return@launch
+            eng.setThemeColors(newPalette)
+            captureAndPublishFrame(eng, forceFull = true)
         }
     }
 
     fun ensureConnected() {
         val shouldOpen =
             synchronized(stateLock) {
-                if (closed || !config.isValid) return
+                if (isClosed || !config.isValid) return
                 shouldStayConnected = true
-                webSocket == null && _uiState.value.connectionState != PtyConnectionState.CONNECTING
+                activeWebSocket == null &&
+                    uiState.value.connectionState != PtyConnectionState.CONNECTING
             }
         if (shouldOpen) {
             connect()
@@ -281,11 +345,11 @@ class PtyTabSession(
 
         val superseded =
             synchronized(stateLock) {
-                if (closed || params.generation != socketGeneration || !shouldStayConnected) {
+                if (isClosed || params.generation != socketGeneration || !shouldStayConnected) {
                     true
                 } else {
                     if (!socketClosed.get()) {
-                        webSocket = opened
+                        activeWebSocket = opened
                     }
                     false
                 }
@@ -297,17 +361,17 @@ class PtyTabSession(
 
     private fun prepareConnectParams(): PtyConnectParams? =
         synchronized(stateLock) {
-            if (closed || !config.isValid) return null
+            if (isClosed || !config.isValid) return null
             shouldStayConnected = true
             isReplaying = false
             serverErrorReceived = false
             ensureEngineLocked()
             reconnectJob?.cancel()
             reconnectJob = null
-            val previous = webSocket
-            webSocket = null
+            val previous = activeWebSocket
+            activeWebSocket = null
             val nextGen = ++socketGeneration
-            _uiState.update { cur ->
+            statePublisher.update { cur ->
                 cur.copy(
                     connectionState =
                         if (cur.sessionId != null) {
@@ -331,92 +395,61 @@ class PtyTabSession(
         }
 
     private fun buildSocketListener(gen: Long, socketClosed: AtomicBoolean): WebSocketListener =
-        object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                val restartPayload =
-                    synchronized(stateLock) {
-                        if (closed || gen != socketGeneration || !shouldStayConnected) return
-                        this@PtyTabSession.webSocket = webSocket
-                        reconnectAttempt = 0
-                        if (pendingRestart) {
-                            pendingRestart = false
-                            PtyRestartPayload(cols = desiredCols, rows = desiredRows)
-                        } else {
-                            null
-                        }
-                    }
-                if (restartPayload != null) {
-                    webSocket.send(encodeAgentsTermJson(restartPayload))
+        createPtySocketListener(
+            socketClosed = socketClosed,
+            onOpen = { ws -> handleSocketOpen(gen, ws) },
+            onText = { ws, text -> handleTextFrame(gen, ws, text) },
+            onBinary = { ws, bytes -> handleBinaryFrame(gen, ws, bytes) },
+            onClosed = { reason, code -> handleSocketClosed(gen, reason, code) },
+        )
+
+    private fun handleSocketOpen(gen: Long, webSocket: WebSocket) {
+        val restartPayload =
+            synchronized(stateLock) {
+                if (isClosed || gen != socketGeneration || !shouldStayConnected) return
+                activeWebSocket = webSocket
+                reconnectAttempt = 0
+                if (pendingRestart) {
+                    pendingRestart = false
+                    PtyRestartPayload(cols = desiredCols, rows = desiredRows)
+                } else {
+                    null
                 }
             }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                handleTextFrame(gen, webSocket, text)
-            }
-
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                handleBinaryFrame(gen, webSocket, bytes)
-            }
-
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                webSocket.close(1000, null)
-                if (socketClosed.compareAndSet(false, true)) {
-                    handleSocketClosed(gen, reason.ifBlank { null }, null)
-                }
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (socketClosed.compareAndSet(false, true)) {
-                    handleSocketClosed(gen, reason.ifBlank { null }, null)
-                }
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (socketClosed.compareAndSet(false, true)) {
-                    val reason =
-                        response?.let { "HTTP ${it.code}: ${it.message}" }
-                            ?: t.message
-                            ?: "Terminal connection lost"
-                    handleSocketClosed(gen, reason, response?.code)
-                }
-            }
+        if (restartPayload != null) {
+            webSocket.send(encodeAgentsTermJson(restartPayload))
         }
+    }
 
     private fun handleTextFrame(generation: Long, socket: WebSocket, raw: String) {
         val msg =
             runCatching { decodeAgentsTermJson<PtyServerControlMessage>(raw) }.getOrNull() ?: return
-        val resizeAfterReplay =
-            synchronized(stateLock) {
-                if (closed || generation != socketGeneration) return
-                if (webSocket == null) webSocket = socket
-                val eng = ensureEngineLocked()
-                when (msg.type) {
-                    "ready" -> {
-                        handleReadyLocked(eng, msg)
-                        null
-                    }
-
-                    "replay_end" -> handleReplayEndLocked(eng, msg)
-
-                    "exit" -> {
-                        handleExitLocked(eng, msg)
-                        null
-                    }
-
-                    "error" -> {
-                        handleErrorLocked(msg)
-                        null
-                    }
-
-                    else -> null
-                }
-            }
-        resizeAfterReplay?.let { (c, r) ->
-            socket.send(encodeAgentsTermJson(PtyResizePayload(cols = c, rows = r)))
+        when (msg.type) {
+            "ready" -> handleReady(generation, socket, msg)
+            "replay_end" -> handleReplayEnd(generation, socket, msg)
+            "exit" -> handleExit(generation, socket, msg)
+            "error" -> handleError(generation, socket, msg)
         }
     }
 
-    private fun handleReadyLocked(eng: GhosttyTerminalEngine, msg: PtyServerControlMessage) {
+    private fun handleReady(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+        synchronized(vtWriteLock) {
+            val action =
+                synchronized(stateLock) {
+                    prepareReadyActionLocked(generation, socket, msg) ?: return
+                }
+            completeReadyAction(tabId, action, msg, debugRecorder, statePublisher)
+        }
+    }
+
+    private fun prepareReadyActionLocked(
+        generation: Long,
+        socket: WebSocket,
+        msg: PtyServerControlMessage,
+    ): ReadyEngineAction? {
+        if (isClosed || generation != socketGeneration) return null
+        if (activeWebSocket == null) activeWebSocket = socket
+        val eng = ensureEngineLocked()
         val serverCols = (msg.cols ?: desiredCols).coerceIn(MIN_COLS, MAX_COLS)
         val serverRows = (msg.rows ?: desiredRows).coerceIn(MIN_ROWS, MAX_ROWS)
         val replayFrom = msg.replayFrom ?: 0L
@@ -426,99 +459,77 @@ class PtyTabSession(
         daemonCols = serverCols
         daemonRows = serverRows
         isReplaying = true
-        if (isColdReset) {
-            eng.reset()
-            eng.setThemeColors(palette)
-            eng.resize(serverCols, serverRows, desiredCellWidthPx, desiredCellHeightPx)
-            engineCols = serverCols
-            engineRows = serverRows
-            appliedSeq = replayFrom
-        } else if (engineCols != serverCols || engineRows != serverRows) {
-            eng.resize(serverCols, serverRows, desiredCellWidthPx, desiredCellHeightPx)
+        val needsResize = isColdReset || engineCols != serverCols || engineRows != serverRows
+        if (isColdReset) appliedSeq = replayFrom
+        if (needsResize) {
             engineCols = serverCols
             engineRows = serverRows
         }
-        debugRecorder?.record(
-            category = "pty",
-            event = "pty_ready",
-            detail =
-                "tab=$tabId cols=$serverCols rows=$serverRows replayFrom=$replayFrom " +
-                    "truncated=${msg.truncated} running=${msg.running}",
+        return ReadyEngineAction(
+            engine = eng,
+            isColdReset = isColdReset,
+            needsResize = needsResize,
+            palette = palette,
+            geometry =
+                TerminalGridGeometry(
+                    cols = serverCols,
+                    rows = serverRows,
+                    cellW = desiredCellWidthPx,
+                    cellH = desiredCellHeightPx,
+                ),
+            replayFrom = replayFrom,
+            seqSnapshot = appliedSeq,
+            sessionId = currentSessionId,
         )
-        val nextConnState =
-            if (msg.running) PtyConnectionState.CONNECTED else PtyConnectionState.EXITED
-        _uiState.update {
-            it.copy(
-                connectionState = nextConnState,
-                isReplaying = true,
-                exitCode = if (msg.running) null else msg.exitCode,
-                exitSignal = if (msg.running) null else msg.signal,
-                errorMessage = null,
-                appliedSeq = appliedSeq,
-                sessionId = currentSessionId,
-            )
-        }
     }
 
-    private fun handleReplayEndLocked(
-        eng: GhosttyTerminalEngine,
-        msg: PtyServerControlMessage,
-    ): Pair<Int, Int>? {
-        isReplaying = false
-        msg.seq?.let { if (it > appliedSeq) appliedSeq = it }
-        val resizeTarget =
-            if (desiredCols != daemonCols || desiredRows != daemonRows) {
-                eng.resize(desiredCols, desiredRows, desiredCellWidthPx, desiredCellHeightPx)
-                engineCols = desiredCols
-                engineRows = desiredRows
-                daemonCols = desiredCols
-                daemonRows = desiredRows
-                desiredCols to desiredRows
-            } else {
-                null
+    private fun handleReplayEnd(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+        val action =
+            synchronized(stateLock) {
+                if (isClosed || generation != socketGeneration) return
+                if (activeWebSocket == null) activeWebSocket = socket
+                val eng = ensureEngineLocked()
+                isReplaying = false
+                msg.seq?.let { if (it > appliedSeq) appliedSeq = it }
+                val resizeTarget =
+                    if (desiredCols != daemonCols || desiredRows != daemonRows) {
+                        engineCols = desiredCols
+                        engineRows = desiredRows
+                        daemonCols = desiredCols
+                        daemonRows = desiredRows
+                        desiredCols to desiredRows
+                    } else {
+                        null
+                    }
+                ReplayEndAction(
+                    engine = eng,
+                    resizeTarget = resizeTarget,
+                    cellW = desiredCellWidthPx,
+                    cellH = desiredCellHeightPx,
+                    seqSnapshot = appliedSeq,
+                )
             }
-        val fullFrame = eng.captureFrame(forceFull = true)
-        _uiState.update { cur ->
-            cur.withFrameIfNewer(fullFrame)
-                .copy(
-                    isReplaying = false,
-                    appliedSeq = appliedSeq,
-                )
-        }
-        return resizeTarget
+
+        completeReplayEndAction(action, socket, statePublisher)
     }
 
-    private fun handleExitLocked(eng: GhosttyTerminalEngine, msg: PtyServerControlMessage) {
-        val frame = eng.captureFrame(forceFull = false)
-        debugRecorder?.record(
-            category = "pty",
-            event = "pty_exit",
-            detail = "tab=$tabId exitCode=${msg.exitCode} signal=${msg.signal}",
-        )
-        _uiState.update { cur ->
-            cur.withFrameIfNewer(frame)
-                .copy(
-                    connectionState = PtyConnectionState.EXITED,
-                    exitCode = msg.exitCode,
-                    exitSignal = msg.signal,
-                )
-        }
+    private fun handleExit(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+        val eng =
+            synchronized(stateLock) {
+                if (isClosed || generation != socketGeneration) return
+                if (activeWebSocket == null) activeWebSocket = socket
+                ensureEngineLocked()
+            }
+        completeExitAction(tabId, eng, msg, debugRecorder, statePublisher)
     }
 
-    private fun handleErrorLocked(msg: PtyServerControlMessage) {
-        serverErrorReceived = true
-        val errText = msg.error ?: "PTY error"
-        debugRecorder?.record(
-            category = "error",
-            event = "pty_error",
-            detail = "tab=$tabId $errText",
-        )
-        _uiState.update {
-            it.copy(
-                connectionState = PtyConnectionState.ERROR,
-                errorMessage = errText,
-            )
+    private fun handleError(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+        synchronized(stateLock) {
+            if (isClosed || generation != socketGeneration) return
+            if (activeWebSocket == null) activeWebSocket = socket
+            serverErrorReceived = true
         }
+        completeErrorAction(tabId, msg, debugRecorder, statePublisher)
     }
 
     private fun handleBinaryFrame(generation: Long, socket: WebSocket, bytes: ByteString) {
@@ -528,59 +539,92 @@ class PtyTabSession(
         val payloadLen = raw.size - SEQ_HEADER_BYTES
         val endSeq = startSeq + payloadLen
 
-        var repliesToSend: ByteArray? = null
+        var repliesToSend: List<ByteArray>? = null
         var scheduleFlush = false
-        synchronized(stateLock) {
-            if (closed || generation != socketGeneration) return
-            if (webSocket == null) webSocket = socket
-            if (endSeq <= appliedSeq) return
-            val skip = if (startSeq < appliedSeq) (appliedSeq - startSeq).toInt() else 0
-            val offset = SEQ_HEADER_BYTES + skip
-            val count = payloadLen - skip
-            if (count <= 0) return
-
-            val eng = ensureEngineLocked()
+        synchronized(vtWriteLock) {
+            val writePlan =
+                synchronized(stateLock) {
+                    prepareBinaryWriteLocked(generation, socket, startSeq, payloadLen, endSeq)
+                        ?: return
+                }
             val replies =
-                eng.writeVt(
+                writeVtChunked(
+                    engine = writePlan.engine,
                     data = raw,
-                    offset = offset,
-                    length = count,
-                    suppressReplies = isReplaying,
+                    offset = writePlan.offset,
+                    length = writePlan.count,
+                    suppressReplies = writePlan.replaying,
                 )
-            appliedSeq = endSeq
-            if (!isReplaying && replies != null && replies.isNotEmpty()) {
-                repliesToSend = replies
-            }
-            if (!isReplaying) {
-                scheduleFlush = true
+            synchronized(stateLock) {
+                if (isClosed || generation != socketGeneration) return
+                if (endSeq > appliedSeq) appliedSeq = endSeq
+                if (!writePlan.replaying) {
+                    repliesToSend = replies
+                    scheduleFlush = true
+                }
             }
         }
 
-        repliesToSend?.let { socket.send(it.toByteString()) }
+        repliesToSend?.forEach { reply -> socket.send(reply.toByteString()) }
         if (scheduleFlush) {
             scheduleFrameFlush()
         }
     }
 
+    private fun prepareBinaryWriteLocked(
+        generation: Long,
+        socket: WebSocket,
+        startSeq: Long,
+        payloadLen: Int,
+        endSeq: Long,
+    ): BinaryWritePlan? {
+        if (isClosed || generation != socketGeneration || endSeq <= appliedSeq) return null
+        if (activeWebSocket == null) activeWebSocket = socket
+        val skip = if (startSeq < appliedSeq) (appliedSeq - startSeq).toInt() else 0
+        val count = payloadLen - skip
+        if (count <= 0) return null
+        return BinaryWritePlan(
+            engine = ensureEngineLocked(),
+            offset = SEQ_HEADER_BYTES + skip,
+            count = count,
+            replaying = isReplaying,
+        )
+    }
+
     /** Feeds synthetic VT output directly into Ghostty for the offline `benchmark` harness. */
     internal fun injectOfflineVtOutput(bytes: ByteArray, flushImmediately: Boolean = false) {
         if (bytes.isEmpty()) return
-        val immediate =
+        val eng =
             synchronized(stateLock) {
-                if (closed) return
-                val eng = ensureEngineLocked()
-                eng.writeVt(bytes, 0, bytes.size, suppressReplies = true)
-                appliedSeq += bytes.size
-                _uiState.update { it.asOfflineConnected() }
-                if (flushImmediately) eng.captureFrame(forceFull = true) to appliedSeq else null
+                if (isClosed) return
+                ensureEngineLocked()
             }
-        if (immediate != null) immediate.first?.let { publishFrame(it, immediate.second) }
-        else scheduleFrameFlush()
+        val seqSnapshot =
+            synchronized(vtWriteLock) {
+                if (isClosed) return
+                writeVtChunked(
+                    engine = eng,
+                    data = bytes,
+                    offset = 0,
+                    length = bytes.size,
+                    suppressReplies = true,
+                )
+                synchronized(stateLock) {
+                    appliedSeq += bytes.size
+                    appliedSeq
+                }
+            }
+        statePublisher.update { it.asOfflineConnected() }
+        if (flushImmediately) {
+            captureAndPublishFrame(eng, forceFull = true, seqSnapshot = seqSnapshot)
+        } else {
+            scheduleFrameFlush()
+        }
     }
 
     private fun scheduleFrameFlush() {
         synchronized(stateLock) {
-            if (closed || flushJob?.isActive == true) return
+            if (isClosed || flushJob?.isActive == true) return
             flushJob = scope.launch {
                 if (frameFlushIntervalMs > 0L) {
                     delay(frameFlushIntervalMs)
@@ -590,62 +634,57 @@ class PtyTabSession(
         }
     }
 
-    private fun publishFrame(frame: TerminalFrame, seqSnapshot: Long? = null) {
-        _uiState.update { cur -> cur.withFrameIfNewer(frame, seqSnapshot) }
+    private fun captureAndPublishFrame(
+        eng: GhosttyTerminalEngine,
+        forceFull: Boolean,
+        seqSnapshot: Long? = null,
+    ) {
+        val frame = captureWithLinks(eng, forceFull = forceFull) ?: return
+        statePublisher.publishFrame(frame, seqSnapshot = seqSnapshot)
     }
 
     private fun flushFrameNow() {
-        val snapshot =
+        val (eng, seqSnapshot) =
             synchronized(stateLock) {
-                if (closed) return
+                if (isClosed) return
                 flushJob = null
-                val frame = engine?.captureFrame(forceFull = false) ?: return
-                frame to appliedSeq
+                val currentEngine = activeEngine ?: return
+                currentEngine to appliedSeq
             }
-        publishFrame(snapshot.first, seqSnapshot = snapshot.second)
+        captureAndPublishFrame(eng, forceFull = false, seqSnapshot = seqSnapshot)
     }
 
     private fun handleSocketClosed(generation: Long, reason: String?, httpStatusCode: Int?) {
         val shouldRetry =
             synchronized(stateLock) {
-                if (closed || generation != socketGeneration) return
-                webSocket = null
+                if (isClosed || generation != socketGeneration) return
+                activeWebSocket = null
                 isReplaying = false
-                val curState = _uiState.value
-                val outcome =
-                    resolveSocketCloseOutcome(
-                        PtySocketCloseInput(
-                            currentState = curState,
-                            serverErrorReceived = serverErrorReceived,
-                            shouldStayConnected = shouldStayConnected,
-                            isInForeground = isInForeground,
-                            reason = reason,
-                            httpStatusCode = httpStatusCode,
-                        ),
-                    )
-                _uiState.update { cur ->
-                    cur.copy(
-                        connectionState = outcome.nextState,
-                        isReplaying = false,
-                        errorMessage = outcome.errorMessage,
-                    )
-                }
-                debugRecorder?.record(
-                    category = "pty",
-                    event = "pty_closed",
-                    detail =
-                        "tab=$tabId retry=${outcome.shouldRetry} status=${httpStatusCode ?: 0}",
-                )
-                outcome.shouldRetry
+                recordSocketCloseLocked(reason, httpStatusCode)
             }
-
         if (shouldRetry) {
             scheduleReconnect(generation)
         }
     }
 
+    private fun recordSocketCloseLocked(reason: String?, httpStatusCode: Int?): Boolean {
+        val outcome =
+            resolveSocketCloseOutcome(
+                PtySocketCloseInput(
+                    currentState = uiState.value,
+                    serverErrorReceived = serverErrorReceived,
+                    shouldStayConnected = shouldStayConnected,
+                    isInForeground = isInForeground,
+                    reason = reason,
+                    httpStatusCode = httpStatusCode,
+                ),
+            )
+        completeSocketCloseOutcome(tabId, outcome, httpStatusCode, debugRecorder, statePublisher)
+        return outcome.shouldRetry
+    }
+
     private fun canReconnectLocked(expectedGeneration: Long): Boolean {
-        val active = !closed && expectedGeneration == socketGeneration
+        val active = !isClosed && expectedGeneration == socketGeneration
         return active && shouldStayConnected && isInForeground
     }
 
@@ -671,15 +710,15 @@ class PtyTabSession(
     fun onForegroundChanged(inForeground: Boolean) {
         val shouldReconnect =
             synchronized(stateLock) {
-                if (closed) return
+                if (isClosed) return
                 isInForeground = inForeground
                 if (!inForeground) {
                     reconnectJob?.cancel()
                     reconnectJob = null
                     false
                 } else {
-                    val activeConn = _uiState.value.connectionState
-                    val needsSocket = shouldStayConnected && webSocket == null
+                    val activeConn = uiState.value.connectionState
+                    val needsSocket = shouldStayConnected && activeWebSocket == null
                     needsSocket &&
                         activeConn != PtyConnectionState.EXITED &&
                         activeConn != PtyConnectionState.CONNECTING &&
@@ -699,54 +738,64 @@ class PtyTabSession(
     ) {
         val clampedCols = cols.coerceIn(MIN_COLS, MAX_COLS)
         val clampedRows = rows.coerceIn(MIN_ROWS, MAX_ROWS)
-        val (sendToDaemon, frame) =
+        val clampedCellW = cellWidthPx.coerceAtLeast(1)
+        val clampedCellH = cellHeightPx.coerceAtLeast(1)
+        val shouldDispatch =
             synchronized(stateLock) {
-                if (closed) return
-                desiredCellWidthPx = cellWidthPx.coerceAtLeast(1)
-                desiredCellHeightPx = cellHeightPx.coerceAtLeast(1)
+                if (isClosed) return
+                desiredCellWidthPx = clampedCellW
+                desiredCellHeightPx = clampedCellH
                 if (desiredCols == clampedCols && desiredRows == clampedRows) {
                     return
                 }
                 desiredCols = clampedCols
                 desiredRows = clampedRows
-                val eng = engine
-                val updatedFrame =
-                    if (eng != null && !isReplaying) {
-                        eng.resize(
-                            clampedCols,
-                            clampedRows,
-                            desiredCellWidthPx,
-                            desiredCellHeightPx,
-                        )
-                        engineCols = clampedCols
-                        engineRows = clampedRows
-                        daemonCols = clampedCols
-                        daemonRows = clampedRows
-                        eng.captureFrame(forceFull = true)
-                    } else {
-                        null
-                    }
-                val shouldSend = webSocket != null && !isReplaying
-                shouldSend to updatedFrame
+                activeEngine != null && !isReplaying
             }
-        if (frame != null) {
-            publishFrame(frame)
-        }
-        if (sendToDaemon) {
-            sendResizeControl(clampedCols, clampedRows)
+        if (shouldDispatch) {
+            commandScope.launch { applyPendingResizeOnBackground() }
         }
     }
 
-    private fun sendResizeControl(cols: Int, rows: Int) {
-        val ws = synchronized(stateLock) { webSocket } ?: return
-        ws.send(encodeAgentsTermJson(PtyResizePayload(cols = cols, rows = rows)))
+    private fun applyPendingResizeOnBackground() {
+        val action =
+            synchronized(stateLock) {
+                if (isClosed || isReplaying) return
+                val eng = activeEngine ?: return
+                val cols = desiredCols
+                val rows = desiredRows
+                val cellW = desiredCellWidthPx
+                val cellH = desiredCellHeightPx
+                val needsEngineResize = cols != engineCols || rows != engineRows
+                val needsDaemonResize = cols != daemonCols || rows != daemonRows
+                if (!needsEngineResize && !needsDaemonResize) return
+                engineCols = cols
+                engineRows = rows
+                daemonCols = cols
+                daemonRows = rows
+                ResizeEngineAction(
+                    engine = eng,
+                    cols = cols,
+                    rows = rows,
+                    cellW = cellW,
+                    cellH = cellH,
+                    sendToDaemon = activeWebSocket != null,
+                )
+            }
+        action.engine.resize(action.cols, action.rows, action.cellW, action.cellH)
+        captureAndPublishFrame(action.engine, forceFull = true)
+        if (action.sendToDaemon) {
+            activeWebSocket?.send(
+                encodeAgentsTermJson(PtyResizePayload(cols = action.cols, rows = action.rows)),
+            )
+        }
     }
 
     fun restart() {
         val (ws, cols, rows) =
             synchronized(stateLock) {
-                if (closed) return
-                val currentWs = webSocket
+                if (isClosed) return
+                val currentWs = activeWebSocket
                 if (currentWs != null) {
                     pendingRestart = false
                     Triple(currentWs, desiredCols, desiredRows)
@@ -765,56 +814,12 @@ class PtyTabSession(
     }
 
     /** Sends raw bytes to the PTY; never logged or persisted. */
-    fun sendRawBytes(bytes: ByteArray, snapToBottom: Boolean = true) {
-        if (bytes.isEmpty()) return
-        val (ws, frame) =
-            synchronized(stateLock) {
-                if (closed) return
-                val updatedFrame =
-                    if (snapToBottom && engine != null) {
-                        if (_uiState.value.frame?.selection != null) {
-                            engine?.clearSelection()
-                        }
-                        engine?.scrollViewportBottom()
-                        engine?.captureFrame(forceFull = false)
-                    } else {
-                        null
-                    }
-                webSocket to updatedFrame
-            }
-        if (frame != null) {
-            publishFrame(frame)
-        }
-        ws?.send(bytes.toByteString())
-    }
+    fun sendRawBytes(bytes: ByteArray, snapToBottom: Boolean = true) =
+        inputHandler.sendRawBytes(bytes, snapToBottom)
 
     /** Sends committed UTF-8 text from the IME (applying latched Ctrl/Alt if provided). */
-    fun sendText(text: String, latchedMods: Int = GhosttyMods.NONE) {
-        if (text.isEmpty()) return
-        if (latchedMods != GhosttyMods.NONE && text.length == 1) {
-            val ch = text[0]
-            val key = GhosttyKey.fromAsciiChar(ch)
-            if (key != GhosttyKey.UNIDENTIFIED) {
-                val encoded =
-                    synchronized(stateLock) {
-                        if (closed) return
-                        ensureEngineLocked()
-                            .encodeKey(
-                                key = key,
-                                mods = latchedMods,
-                                action = GhosttyKeyAction.PRESS,
-                                utf8 = text,
-                                unshiftedCodepoint = ch.lowercaseChar().code,
-                            )
-                    }
-                if (encoded != null && encoded.isNotEmpty()) {
-                    sendRawBytes(encoded)
-                    return
-                }
-            }
-        }
-        sendRawBytes(text.encodeToByteArray())
-    }
+    fun sendText(text: String, latchedMods: Int = GhosttyMods.NONE) =
+        inputHandler.sendText(text, latchedMods)
 
     /** Encodes a physical key using Ghostty's mode-synchronized key encoder and writes to PTY. */
     fun sendKey(
@@ -822,77 +827,30 @@ class PtyTabSession(
         mods: Int = GhosttyMods.NONE,
         utf8: String? = null,
         unshiftedCodepoint: Int = 0,
-    ) {
-        val encoded =
-            synchronized(stateLock) {
-                if (closed) return
-                ensureEngineLocked()
-                    .encodeKey(
-                        key = key,
-                        mods = mods,
-                        action = GhosttyKeyAction.PRESS,
-                        utf8 = utf8,
-                        unshiftedCodepoint = unshiftedCodepoint,
-                    )
-            }
-        if (encoded != null && encoded.isNotEmpty()) {
-            sendRawBytes(encoded)
-        }
-    }
+    ) = inputHandler.sendKey(key, mods, utf8, unshiftedCodepoint)
 
     /** Pastes clipboard text via Ghostty's paste API (bracketed paste + unsafe newline safety). */
-    fun pasteText(text: String, allowUnsafe: Boolean = false): PtyPasteOutcome {
-        if (text.isEmpty()) return PtyPasteOutcome.Empty
-        val encoded =
-            synchronized(stateLock) {
-                if (closed) return PtyPasteOutcome.Empty
-                ensureEngineLocked().encodePaste(text, allowUnsafe = allowUnsafe)
-            }
-        if (encoded == null) {
-            return if (!allowUnsafe) PtyPasteOutcome.NeedsConfirmation(text)
-            else PtyPasteOutcome.Empty
-        }
-        sendRawBytes(encoded)
-        return PtyPasteOutcome.Sent
-    }
+    fun pasteText(text: String, allowUnsafe: Boolean = false): PtyPasteOutcome =
+        inputHandler.pasteText(text, allowUnsafe)
 
     fun scrollLines(deltaLines: Int) {
-        if (deltaLines == 0) return
-        val frame =
-            synchronized(stateLock) {
-                if (closed) return
-                val eng = engine ?: return
-                eng.scrollViewportDelta(deltaLines)
-                eng.captureFrame(forceFull = false)
-            }
-        if (frame != null) {
-            publishFrame(frame)
-        }
+        if (deltaLines == 0 || isClosed || activeEngine == null) return
+        scrollRunner.enqueue(deltaLines)
     }
 
     fun scrollToBottom() {
-        val frame =
-            synchronized(stateLock) {
-                if (closed) return
-                val eng = engine ?: return
-                eng.scrollViewportBottom()
-                eng.captureFrame(forceFull = false)
-            }
-        if (frame != null) {
-            publishFrame(frame)
-        }
+        if (isClosed || activeEngine == null) return
+        scrollRunner.scrollToBottom()
     }
 
     private inline fun mutateSelection(action: (GhosttyTerminalEngine) -> Boolean): Boolean {
-        val (ok, frame) =
-            synchronized(stateLock) {
-                if (closed) return false
-                val eng = engine ?: return false
-                val changed = action(eng)
-                changed to if (changed) eng.captureFrame(forceFull = false) else null
-            }
-        if (frame != null) publishFrame(frame)
-        return ok
+        if (isClosed) return false
+        val eng = activeEngine ?: return false
+        val changed = action(eng)
+        if (changed) {
+            captureAndPublishFrame(eng, forceFull = false)
+        }
+        return changed
     }
 
     fun selectWord(col: Int, row: Int): Boolean = mutateSelection { it.selectWord(col, row) }
@@ -902,9 +860,7 @@ class PtyTabSession(
     fun selectAll(): Boolean = mutateSelection { it.selectAll() }
 
     fun beginSelectionHandleDrag(isStartHandle: Boolean): Boolean =
-        synchronized(stateLock) {
-            !closed && engine?.beginSelectionHandleDrag(isStartHandle) == true
-        }
+        !isClosed && activeEngine?.beginSelectionHandleDrag(isStartHandle) == true
 
     fun extendSelection(col: Int, row: Int): Boolean = mutateSelection {
         it.extendSelection(col, row)
@@ -917,50 +873,46 @@ class PtyTabSession(
         }
     }
 
-    fun getSelectionText(): String? =
-        synchronized(stateLock) { if (closed) null else engine?.getSelectionText() }
+    fun getSelectionText(): String? = if (isClosed) null else activeEngine?.getSelectionText()
 
     fun getViewportPlainText(): String =
-        synchronized(stateLock) {
-            if (closed) ""
-            else engine?.getViewportPlainText() ?: _uiState.value.frame?.toPlainText().orEmpty()
+        if (isClosed) {
+            ""
+        } else {
+            activeEngine?.getViewportPlainText() ?: frameState.value?.toPlainText().orEmpty()
         }
 
     /**
-     * Resolves a clickable `http://` or `https://` URL at viewport cell ([col], [row]), checking
-     * OSC 8 hyperlinks first and then the full unwrapped logical line (including off-screen
-     * soft-wrapped continuations).
+     * Resolves a clickable `http://` or `https://` URL at viewport cell ([col], [row]), using a
+     * lock-free fast path against the latest [TerminalFrame] when the cell has no OSC 8 hyperlink
+     * and its logical line does not wrap off-screen, and falling back to native Ghostty inspection
+     * otherwise.
      */
     fun resolveLinkAt(col: Int, row: Int): String? =
-        synchronized(stateLock) {
-            if (closed) return null
-            val eng = engine ?: return null
-            val osc8 = eng.getHyperlinkUri(col, row)
-            if (osc8 != null && TerminalLinkDetector.isSafeTerminalLinkUrl(osc8)) return osc8
-            val line = eng.getLogicalLineAtViewport(col, row) ?: return null
-            TerminalLinkDetector.extractUrlAtCharOffset(line.text, line.charOffset)
-        }
+        if (isClosed) null else resolveTerminalLink(frameState.value, activeEngine, col, row)
 
     override fun close() {
-        val socketToClose =
-            synchronized(stateLock) {
-                if (closed) return
-                closed = true
-                shouldStayConnected = false
-                pendingRestart = false
-                isReplaying = false
-                socketGeneration++
-                reconnectJob?.cancel()
-                reconnectJob = null
-                flushJob?.cancel()
-                flushJob = null
-                val ws = webSocket
-                webSocket = null
-                engine?.close()
-                engine = null
-                ws
-            }
+        val socketToClose: WebSocket?
+        val engineToClose: GhosttyTerminalEngine?
+        synchronized(stateLock) {
+            if (isClosed) return
+            isClosed = true
+            shouldStayConnected = false
+            pendingRestart = false
+            isReplaying = false
+            socketGeneration++
+            reconnectJob?.cancel()
+            reconnectJob = null
+            flushJob?.cancel()
+            flushJob = null
+            socketToClose = activeWebSocket
+            activeWebSocket = null
+            engineToClose = activeEngine
+            activeEngine = null
+        }
         scope.cancel()
+        commandScope.cancel()
+        engineToClose?.close()
         socketToClose?.close(1000, "Tab closed")
     }
 
@@ -982,6 +934,436 @@ class PtyTabSession(
 
 private const val HTTP_BAD_REQUEST = 400
 private const val HTTP_NOT_FOUND = 404
+private const val VT_WRITE_CHUNK_BYTES = 16 * 1024
+
+private class PtyUserInputHandler(
+    private val commandScope: CoroutineScope,
+    private val isClosed: () -> Boolean,
+    private val webSocketProvider: () -> WebSocket?,
+    private val engineProvider: () -> GhosttyTerminalEngine?,
+    private val ensureEngine: () -> GhosttyTerminalEngine?,
+    private val statePublisher: PtyStatePublisher,
+    private val onScrollToBottom: () -> Unit,
+) {
+    fun sendRawBytes(bytes: ByteArray, snapToBottom: Boolean) {
+        if (bytes.isEmpty() || isClosed()) return
+        webSocketProvider()?.send(bytes.toByteString())
+        if (!snapToBottom) return
+        val curFrame = statePublisher.frameState.value ?: return
+        if (curFrame.selection == null && curFrame.scrollbar.isAtBottom) return
+        if (curFrame.selection != null) {
+            engineProvider()?.clearSelection()
+            statePublisher.clearSelection(curFrame)
+        }
+        if (!curFrame.scrollbar.isAtBottom) {
+            onScrollToBottom()
+        }
+    }
+
+    fun sendText(text: String, latchedMods: Int) {
+        if (text.isEmpty() || isClosed()) return
+        if (latchedMods != GhosttyMods.NONE && text.length == 1) {
+            val ch = text[0]
+            val key = GhosttyKey.fromAsciiChar(ch)
+            if (key != GhosttyKey.UNIDENTIFIED) {
+                sendKey(
+                    key = key,
+                    mods = latchedMods,
+                    utf8 = text,
+                    unshiftedCodepoint = ch.lowercaseChar().code,
+                )
+                return
+            }
+        }
+        sendRawBytes(text.encodeToByteArray(), snapToBottom = true)
+    }
+
+    fun sendKey(key: Int, mods: Int, utf8: String?, unshiftedCodepoint: Int) {
+        if (isClosed()) return
+        val curFrame = statePublisher.frameState.value
+        if (curFrame?.selection != null) {
+            engineProvider()?.clearSelection()
+            statePublisher.clearSelection(curFrame)
+        }
+        commandScope.launch {
+            if (isClosed()) return@launch
+            val eng = ensureEngine() ?: return@launch
+            val encoded =
+                eng.encodeKey(
+                    key = key,
+                    mods = mods,
+                    action = GhosttyKeyAction.PRESS,
+                    utf8 = utf8,
+                    unshiftedCodepoint = unshiftedCodepoint,
+                )
+            if (encoded != null && encoded.isNotEmpty()) {
+                sendRawBytes(encoded, snapToBottom = true)
+            }
+        }
+    }
+
+    fun pasteText(text: String, allowUnsafe: Boolean): PtyPasteOutcome {
+        if (text.isEmpty() || isClosed()) return PtyPasteOutcome.Empty
+        val eng = engineProvider() ?: ensureEngine() ?: return PtyPasteOutcome.Empty
+        val encoded = eng.encodePaste(text, allowUnsafe = allowUnsafe)
+        if (encoded == null) {
+            return if (!allowUnsafe) PtyPasteOutcome.NeedsConfirmation(text)
+            else PtyPasteOutcome.Empty
+        }
+        sendRawBytes(encoded, snapToBottom = true)
+        return PtyPasteOutcome.Sent
+    }
+}
+
+private class PtyStatePublisher {
+    private val _uiState = MutableStateFlow(PtyTabUiState())
+    val uiState: StateFlow<PtyTabUiState> = _uiState.asStateFlow()
+
+    private val _frameState = MutableStateFlow<TerminalFrame?>(null)
+    val frameState: StateFlow<TerminalFrame?> = _frameState.asStateFlow()
+
+    private val _chromeState = MutableStateFlow(PtyTabChromeState())
+    val chromeState: StateFlow<PtyTabChromeState> = _chromeState.asStateFlow()
+
+    fun update(transform: (PtyTabUiState) -> PtyTabUiState) {
+        var nextState = _uiState.value
+        _uiState.update { cur ->
+            val updated = transform(cur)
+            nextState = updated
+            updated
+        }
+        updatedChromeIfChanged(_chromeState.value, nextState)?.let { _chromeState.value = it }
+    }
+
+    fun publishFrameOnly(frame: TerminalFrame) {
+        val prev = _frameState.value
+        if (prev == null || frame.revision >= prev.revision) {
+            _frameState.value = frame
+        }
+    }
+
+    fun publishFrame(frame: TerminalFrame, seqSnapshot: Long? = null) {
+        publishFrameOnly(frame)
+        update { cur -> cur.withFrameIfNewer(frame, seqSnapshot) }
+    }
+
+    fun clearSelection(curFrame: TerminalFrame) {
+        _frameState.value = curFrame.copy(selection = null)
+        update { cur ->
+            if (cur.frame?.selection != null) {
+                cur.copy(frame = cur.frame.copy(selection = null))
+            } else {
+                cur
+            }
+        }
+    }
+}
+
+private fun createPtySocketListener(
+    socketClosed: AtomicBoolean,
+    onOpen: (WebSocket) -> Unit,
+    onText: (WebSocket, String) -> Unit,
+    onBinary: (WebSocket, ByteString) -> Unit,
+    onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+): WebSocketListener =
+    object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            onOpen(webSocket)
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            onText(webSocket, text)
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            onBinary(webSocket, bytes)
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            if (socketClosed.compareAndSet(false, true)) {
+                onClosed(reason.ifBlank { null }, null)
+            }
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (socketClosed.compareAndSet(false, true)) {
+                onClosed(reason.ifBlank { null }, null)
+            }
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (socketClosed.compareAndSet(false, true)) {
+                val reason =
+                    response?.let { "HTTP ${it.code}: ${it.message}" }
+                        ?: t.message
+                        ?: "Terminal connection lost"
+                onClosed(reason, response?.code)
+            }
+        }
+    }
+
+private class CoalescedScrollRunner(
+    private val scope: CoroutineScope,
+    private val isClosed: () -> Boolean,
+    private val engineProvider: () -> GhosttyTerminalEngine?,
+    private val onCaptured: (GhosttyTerminalEngine) -> Unit,
+) {
+    private val pendingDelta = AtomicInteger(0)
+    private val drainScheduled = AtomicBoolean(false)
+
+    fun enqueue(deltaLines: Int) {
+        pendingDelta.addAndGet(deltaLines)
+        if (drainScheduled.compareAndSet(false, true)) {
+            scope.launch { drain() }
+        }
+    }
+
+    fun scrollToBottom() {
+        pendingDelta.set(0)
+        scope.launch {
+            if (isClosed()) return@launch
+            val eng = engineProvider() ?: return@launch
+            eng.scrollViewportBottom()
+            onCaptured(eng)
+        }
+    }
+
+    private fun drain() {
+        try {
+            while (!isClosed()) {
+                val delta = pendingDelta.getAndSet(0)
+                if (delta == 0) break
+                val eng = engineProvider() ?: break
+                eng.scrollViewportDelta(delta)
+                onCaptured(eng)
+            }
+        } finally {
+            drainScheduled.set(false)
+            if (
+                !isClosed() && pendingDelta.get() != 0 && drainScheduled.compareAndSet(false, true)
+            ) {
+                scope.launch { drain() }
+            }
+        }
+    }
+}
+
+private fun resolveTerminalLink(
+    frame: TerminalFrame?,
+    engine: GhosttyTerminalEngine?,
+    col: Int,
+    row: Int,
+): String? {
+    if (frame != null && row in frame.grid.indices) {
+        val rowObj = frame.grid[row]
+        val hasOsc8 = col in 0 until rowObj.cellCount && rowObj.hasHyperlinkAt(col)
+        if (!hasOsc8 && !TerminalLinkDetector.logicalLineWrapsOffscreen(frame.grid, row)) {
+            val links = frame.detectedLinks ?: TerminalLinkDetector.detectLinks(frame)
+            return TerminalLinkDetector.findLinkAt(links, col, row)?.url
+        }
+    }
+    val eng = engine ?: return null
+    val osc8 = eng.getHyperlinkUri(col, row)
+    if (osc8 != null && TerminalLinkDetector.isSafeTerminalLinkUrl(osc8)) return osc8
+    val line = eng.getLogicalLineAtViewport(col, row) ?: return null
+    return TerminalLinkDetector.extractUrlAtCharOffset(line.text, line.charOffset)
+}
+
+private fun captureWithLinks(
+    eng: GhosttyTerminalEngine,
+    forceFull: Boolean,
+): TerminalFrame? {
+    val frame = eng.captureFrame(forceFull = forceFull) ?: return null
+    val links = TerminalLinkDetector.detectLinks(frame)
+    return frame.copy(detectedLinks = links)
+}
+
+private fun writeVtChunked(
+    engine: GhosttyTerminalEngine,
+    data: ByteArray,
+    offset: Int,
+    length: Int,
+    suppressReplies: Boolean,
+): List<ByteArray>? {
+    var remaining = length
+    var cursor = offset
+    var replies: ArrayList<ByteArray>? = null
+    while (remaining > 0) {
+        val slice = remaining.coerceAtMost(VT_WRITE_CHUNK_BYTES)
+        val reply = engine.writeVt(data, cursor, slice, suppressReplies = suppressReplies)
+        if (reply != null && reply.isNotEmpty()) {
+            (replies ?: ArrayList<ByteArray>(1).also { replies = it }).add(reply)
+        }
+        cursor += slice
+        remaining -= slice
+    }
+    return replies
+}
+
+private fun completeReadyAction(
+    tabId: String,
+    action: ReadyEngineAction,
+    msg: PtyServerControlMessage,
+    debugRecorder: DebugRecorder?,
+    statePublisher: PtyStatePublisher,
+) {
+    if (action.isColdReset) {
+        action.engine.reset()
+        action.engine.setThemeColors(action.palette)
+    }
+    if (action.needsResize) {
+        val g = action.geometry
+        action.engine.resize(g.cols, g.rows, g.cellW, g.cellH)
+    }
+    debugRecorder?.record(
+        category = "pty",
+        event = "pty_ready",
+        detail =
+            "tab=$tabId cols=${action.geometry.cols} rows=${action.geometry.rows} " +
+                "replayFrom=${action.replayFrom} truncated=${msg.truncated} running=${msg.running}",
+    )
+    val nextConnState = if (msg.running) PtyConnectionState.CONNECTED else PtyConnectionState.EXITED
+    statePublisher.update {
+        it.copy(
+            connectionState = nextConnState,
+            isReplaying = true,
+            exitCode = if (msg.running) null else msg.exitCode,
+            exitSignal = if (msg.running) null else msg.signal,
+            errorMessage = null,
+            appliedSeq = action.seqSnapshot,
+            sessionId = action.sessionId,
+        )
+    }
+}
+
+private fun completeReplayEndAction(
+    action: ReplayEndAction,
+    socket: WebSocket,
+    statePublisher: PtyStatePublisher,
+) {
+    action.resizeTarget?.let { (c, r) ->
+        action.engine.resize(c, r, action.cellW, action.cellH)
+    }
+    val fullFrame = captureWithLinks(action.engine, forceFull = true)
+    if (fullFrame != null) {
+        statePublisher.publishFrameOnly(fullFrame)
+    }
+    statePublisher.update { cur ->
+        cur.withFrameIfNewer(fullFrame)
+            .copy(
+                isReplaying = false,
+                appliedSeq = action.seqSnapshot,
+            )
+    }
+    action.resizeTarget?.let { (c, r) ->
+        socket.send(encodeAgentsTermJson(PtyResizePayload(cols = c, rows = r)))
+    }
+}
+
+private fun completeExitAction(
+    tabId: String,
+    eng: GhosttyTerminalEngine,
+    msg: PtyServerControlMessage,
+    debugRecorder: DebugRecorder?,
+    statePublisher: PtyStatePublisher,
+) {
+    val frame = captureWithLinks(eng, forceFull = false)
+    if (frame != null) {
+        statePublisher.publishFrameOnly(frame)
+    }
+    debugRecorder?.record(
+        category = "pty",
+        event = "pty_exit",
+        detail = "tab=$tabId exitCode=${msg.exitCode} signal=${msg.signal}",
+    )
+    statePublisher.update { cur ->
+        cur.withFrameIfNewer(frame)
+            .copy(
+                connectionState = PtyConnectionState.EXITED,
+                exitCode = msg.exitCode,
+                exitSignal = msg.signal,
+            )
+    }
+}
+
+private fun completeErrorAction(
+    tabId: String,
+    msg: PtyServerControlMessage,
+    debugRecorder: DebugRecorder?,
+    statePublisher: PtyStatePublisher,
+) {
+    val errText = msg.error ?: "PTY error"
+    debugRecorder?.record(
+        category = "error",
+        event = "pty_error",
+        detail = "tab=$tabId $errText",
+    )
+    statePublisher.update {
+        it.copy(
+            connectionState = PtyConnectionState.ERROR,
+            errorMessage = errText,
+        )
+    }
+}
+
+private fun completeSocketCloseOutcome(
+    tabId: String,
+    outcome: PtySocketCloseOutcome,
+    httpStatusCode: Int?,
+    debugRecorder: DebugRecorder?,
+    statePublisher: PtyStatePublisher,
+) {
+    statePublisher.update { cur ->
+        cur.copy(
+            connectionState = outcome.nextState,
+            isReplaying = false,
+            errorMessage = outcome.errorMessage,
+        )
+    }
+    debugRecorder?.record(
+        category = "pty",
+        event = "pty_closed",
+        detail = "tab=$tabId retry=${outcome.shouldRetry} status=${httpStatusCode ?: 0}",
+    )
+}
+
+private fun updatedChromeIfChanged(
+    cur: PtyTabChromeState,
+    state: PtyTabUiState,
+): PtyTabChromeState? {
+    val f = state.frame
+    val nextBg = f?.defaultBgArgb
+    val nextHasSel = f?.selection != null
+    val nextShowScroll = f != null && !f.isAlternateScreen && !f.scrollbar.isAtBottom
+    val nextPassword = f?.cursor?.passwordInput == true
+    val unchanged =
+        cur.connectionState == state.connectionState &&
+            cur.title == state.title &&
+            cur.exitCode == state.exitCode &&
+            cur.exitSignal == state.exitSignal &&
+            cur.errorMessage == state.errorMessage &&
+            cur.isReplaying == state.isReplaying &&
+            cur.sessionId == state.sessionId &&
+            cur.defaultBgArgb == nextBg &&
+            cur.hasSelection == nextHasSel &&
+            cur.showScrollToBottom == nextShowScroll &&
+            cur.isPasswordInput == nextPassword
+    if (unchanged) return null
+    return PtyTabChromeState(
+        connectionState = state.connectionState,
+        title = state.title,
+        exitCode = state.exitCode,
+        exitSignal = state.exitSignal,
+        errorMessage = state.errorMessage,
+        isReplaying = state.isReplaying,
+        sessionId = state.sessionId,
+        defaultBgArgb = nextBg,
+        hasSelection = nextHasSel,
+        showScrollToBottom = nextShowScroll,
+        isPasswordInput = nextPassword,
+    )
+}
 
 private data class PtyConnectParams(
     val config: ConnectionConfig,
@@ -991,6 +1373,48 @@ private data class PtyConnectParams(
     val cols: Int,
     val rows: Int,
     val previousSocket: WebSocket?,
+)
+
+private class TerminalGridGeometry(
+    val cols: Int,
+    val rows: Int,
+    val cellW: Int,
+    val cellH: Int,
+)
+
+private class ReadyEngineAction(
+    val engine: GhosttyTerminalEngine,
+    val isColdReset: Boolean,
+    val needsResize: Boolean,
+    val palette: TerminalThemePalette,
+    val geometry: TerminalGridGeometry,
+    val replayFrom: Long,
+    val seqSnapshot: Long,
+    val sessionId: String?,
+)
+
+private class ReplayEndAction(
+    val engine: GhosttyTerminalEngine,
+    val resizeTarget: Pair<Int, Int>?,
+    val cellW: Int,
+    val cellH: Int,
+    val seqSnapshot: Long,
+)
+
+private class BinaryWritePlan(
+    val engine: GhosttyTerminalEngine,
+    val offset: Int,
+    val count: Int,
+    val replaying: Boolean,
+)
+
+private class ResizeEngineAction(
+    val engine: GhosttyTerminalEngine,
+    val cols: Int,
+    val rows: Int,
+    val cellW: Int,
+    val cellH: Int,
+    val sendToDaemon: Boolean,
 )
 
 private data class PtySocketCloseInput(

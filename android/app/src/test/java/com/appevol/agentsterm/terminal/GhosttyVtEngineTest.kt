@@ -330,4 +330,29 @@ class GhosttyVtEngineTest {
             assertNull(engine.getHyperlinkUri(col = 20, row = oscRowIdx))
         }
     }
+
+    @Test
+    fun soaDecoderKeepsPureAsciiRowsComplexFreeAndPreservesWideUtf8AndPlainText() {
+        GhosttyTerminalEngine(initialCols = 40, initialRows = 5).use { engine ->
+            engine.writeVt("plain ascii line: /tmp/ok\r\n".encodeToByteArray())
+            engine.writeVt("日本語 🚀 café\r\n".encodeToByteArray())
+            engine.writeVt("   \r\n".encodeToByteArray())
+
+            val frame = engine.captureFrame(forceFull = true)!!
+            val asciiRow = frame.grid[0]
+            assertNull("Pure ASCII row should not allocate complexTexts", asciiRow.complexTexts)
+            assertTrue(asciiRow.hasColon)
+            assertTrue(asciiRow.hasSlash)
+            assertEquals("plain ascii line: /tmp/ok", asciiRow.toPlainText())
+
+            val unicodeRow = frame.grid[1]
+            assertNotNull("Unicode/wide row should populate complexTexts", unicodeRow.complexTexts)
+            assertEquals(GhosttyCellWide.WIDE, unicodeRow.wideAt(0))
+            assertEquals(GhosttyCellWide.SPACER_TAIL, unicodeRow.wideAt(1))
+            assertEquals("日本語 🚀 café", unicodeRow.toPlainText())
+
+            // Frame toPlainText trims trailing blank rows while preserving interior lines.
+            assertEquals("plain ascii line: /tmp/ok\n日本語 🚀 café", frame.toPlainText())
+        }
+    }
 }

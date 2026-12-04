@@ -1,8 +1,11 @@
 package com.appevol.agentsterm.ui.terminal
 
+import android.content.Context
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -13,12 +16,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -46,11 +51,11 @@ import com.appevol.agentsterm.terminal.GhosttyCellWide
 import com.appevol.agentsterm.terminal.GhosttyCursorStyle
 import com.appevol.agentsterm.terminal.GhosttyStyleFlags
 import com.appevol.agentsterm.terminal.PtyTabSession
-import com.appevol.agentsterm.terminal.TerminalCell
 import com.appevol.agentsterm.terminal.TerminalCellPoint
 import com.appevol.agentsterm.terminal.TerminalFrame
 import com.appevol.agentsterm.terminal.TerminalLinkDetector
 import com.appevol.agentsterm.terminal.TerminalLinkMatch
+import com.appevol.agentsterm.terminal.TerminalRow
 import com.appevol.agentsterm.terminal.TerminalSelection
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
@@ -60,10 +65,13 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TERMINAL_PADDING_DP = 6
 private const val RESIZE_DEBOUNCE_MS = 120L
@@ -74,6 +82,8 @@ private const val AUTO_SCROLL_EDGE_ROWS = 1.5f
 private const val SELECTION_FILL_ALPHA = 0.34f
 private const val LINK_UNDERLINE_ALPHA = 0.72f
 private const val MAX_ALT_SCROLL_STEPS = 5
+internal const val SEMANTICS_DEBOUNCE_MS = 300L
+private const val SEMANTICS_A11Y_MAX_INTERVAL_MS = 1_000L
 
 @Immutable
 internal data class TerminalCanvasCallbacks(
@@ -113,14 +123,42 @@ private data class HandleGeometry(
     val hitRadiusPx: Float,
 )
 
-private data class TerminalCanvasDrawEnv(
-    val canvas: android.graphics.Canvas,
+private class TerminalCanvasDrawEnv(
     val metrics: TerminalFontMetrics,
     val textPaint: Paint,
     val bgPaint: Paint,
     val decoPaint: Paint,
     val padPx: Float,
-)
+) {
+    lateinit var canvas: android.graphics.Canvas
+}
+
+private class RunCharBuffer(initialCapacity: Int = 256) {
+    var chars: CharArray = CharArray(initialCapacity)
+
+    fun ensureCapacity(minSize: Int): CharArray {
+        if (chars.size < minSize) {
+            chars = CharArray(max(minSize, chars.size * 2))
+        }
+        return chars
+    }
+}
+
+private class FallbackLinkCache {
+    private var revision: Long = Long.MIN_VALUE
+    private var links: List<TerminalLinkMatch> = emptyList()
+
+    fun resolve(frame: TerminalFrame): List<TerminalLinkMatch> {
+        frame.detectedLinks?.let {
+            return it
+        }
+        if (revision != frame.revision) {
+            revision = frame.revision
+            links = TerminalLinkDetector.detectLinks(frame)
+        }
+        return links
+    }
+}
 
 private data class TerminalGestureEnv(
     val geom: HandleGeometry,
@@ -128,7 +166,7 @@ private data class TerminalGestureEnv(
     val coroutineScope: CoroutineScope,
     val frameProvider: () -> TerminalFrame?,
     val hasContextMenuProvider: () -> Boolean,
-    val linksProvider: () -> List<TerminalLinkMatch>,
+    val linksProvider: (TerminalFrame) -> List<TerminalLinkMatch>,
     val callbacksProvider: () -> TerminalCanvasCallbacks,
     val performLongPressHaptic: () -> Unit,
     val performHandleHaptic: () -> Unit,
@@ -185,7 +223,7 @@ private fun rememberTerminalFontMetrics(fontSizeSp: Float): TerminalFontMetrics 
 
 @Composable
 internal fun TerminalGridCanvas(
-    frame: TerminalFrame?,
+    frameState: State<TerminalFrame?>,
     fallbackBgColor: Color,
     fontSizeSp: Float,
     resizeKey: Any,
@@ -193,6 +231,7 @@ internal fun TerminalGridCanvas(
     modifier: Modifier = Modifier,
     hasContextMenu: Boolean = false,
 ) {
+    val context = LocalContext.current
     val metrics = rememberTerminalFontMetrics(fontSizeSp)
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -212,7 +251,6 @@ internal fun TerminalGridCanvas(
         }
 
     val latestCallbacks by rememberUpdatedState(callbacks)
-    val latestFrame by rememberUpdatedState(frame)
     val latestHasContextMenu by rememberUpdatedState(hasContextMenu)
     val latestHaptic by rememberUpdatedState(haptic)
 
@@ -227,16 +265,64 @@ internal fun TerminalGridCanvas(
     val decoPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val handlePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val handlePath = remember { Path() }
+    val runChars = remember { RunCharBuffer() }
+    val linkCache = remember { FallbackLinkCache() }
+    val drawEnv =
+        remember(metrics, textPaint, bgPaint, decoPaint, padPx) {
+            TerminalCanvasDrawEnv(
+                metrics = metrics,
+                textPaint = textPaint,
+                bgPaint = bgPaint,
+                decoPaint = decoPaint,
+                padPx = padPx,
+            )
+        }
 
-    val screenAccessibilityText =
-        remember(frame?.revision) {
-            frame?.toPlainText().orEmpty()
-        }
-    val detectedLinks =
-        remember(frame?.revision) {
-            frame?.let(TerminalLinkDetector::detectLinks).orEmpty()
-        }
-    val latestDetectedLinks by rememberUpdatedState(detectedLinks)
+    // Decoupled accessibility/semantics text updated off the main thread only after rapid output
+    // settles (or at most once per second while TalkBack touch exploration is active). Conflating
+    // and checking revision after each debounce sleep avoids per-frame coroutine allocations.
+    val semanticsTextState = remember { mutableStateOf<AnnotatedString?>(null) }
+    LaunchedEffect(frameState, context) {
+        val a11yManager =
+            context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        var publishedRevision = Long.MIN_VALUE
+        var lastPublishedMs = 0L
+        snapshotFlow { frameState.value }
+            .conflate()
+            .collect { initialFrame ->
+                if (initialFrame == null) {
+                    publishedRevision = Long.MIN_VALUE
+                    semanticsTextState.value = null
+                    return@collect
+                }
+                if (initialFrame.revision == publishedRevision) return@collect
+                var latest: TerminalFrame = initialFrame
+                while (true) {
+                    delay(SEMANTICS_DEBOUNCE_MS)
+                    val current = frameState.value
+                    if (current == null) {
+                        publishedRevision = Long.MIN_VALUE
+                        semanticsTextState.value = null
+                        break
+                    }
+                    val touchExploration = a11yManager?.isTouchExplorationEnabled == true
+                    val maxIntervalElapsed =
+                        touchExploration &&
+                            lastPublishedMs > 0L &&
+                            SystemClock.uptimeMillis() - lastPublishedMs >=
+                                SEMANTICS_A11Y_MAX_INTERVAL_MS
+                    if (current.revision == latest.revision || maxIntervalElapsed) {
+                        val plain = withContext(Dispatchers.Default) { current.toPlainText() }
+                        semanticsTextState.value =
+                            if (plain.isNotEmpty()) AnnotatedString(plain) else null
+                        publishedRevision = current.revision
+                        lastPublishedMs = SystemClock.uptimeMillis()
+                        break
+                    }
+                    latest = current
+                }
+            }
+    }
 
     val handleGeom =
         remember(
@@ -259,15 +345,15 @@ internal fun TerminalGridCanvas(
         modifier =
             modifier
                 .background(fallbackBgColor)
-                .pointerInput(handleGeom) {
+                .pointerInput(handleGeom, frameState) {
                     val gestureEnv =
                         TerminalGestureEnv(
                             geom = handleGeom,
                             canvasHeightPx = size.height.toFloat(),
                             coroutineScope = coroutineScope,
-                            frameProvider = { latestFrame },
+                            frameProvider = { frameState.value },
                             hasContextMenuProvider = { latestHasContextMenu },
-                            linksProvider = { latestDetectedLinks },
+                            linksProvider = { f -> linkCache.resolve(f) },
                             callbacksProvider = { latestCallbacks },
                             performLongPressHaptic = {
                                 latestHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -282,8 +368,9 @@ internal fun TerminalGridCanvas(
                 }
                 .semantics {
                     contentDescription = "Interactive terminal"
-                    if (screenAccessibilityText.isNotEmpty()) {
-                        text = AnnotatedString(screenAccessibilityText)
+                    val a11yText = semanticsTextState.value
+                    if (a11yText != null) {
+                        text = a11yText
                     }
                     pasteText {
                         latestCallbacks.onPaste()
@@ -328,35 +415,26 @@ internal fun TerminalGridCanvas(
         }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val f = frame ?: return@Canvas
+            val f = frameState.value ?: return@Canvas
             appTrace(AppTrace.TERMINAL_CANVAS_DRAW) {
                 val canvas = drawContext.canvas.nativeCanvas
-                val drawEnv =
-                    TerminalCanvasDrawEnv(
-                        canvas = canvas,
-                        metrics = metrics,
-                        textPaint = textPaint,
-                        bgPaint = bgPaint,
-                        decoPaint = decoPaint,
-                        padPx = padPx,
-                    )
+                drawEnv.canvas = canvas
                 val cw = metrics.cellWidthPx
                 val ch = metrics.cellHeightPx
 
                 bgPaint.color = f.defaultBgArgb
                 canvas.drawRect(0f, 0f, size.width, size.height, bgPaint)
 
-                val runBuilder = StringBuilder(f.cols)
+                val runBuf = runChars.ensureCapacity(f.cols)
                 val selection = f.selection
 
                 for (rowIdx in f.grid.indices) {
                     val row = f.grid[rowIdx]
-                    val cells = row.cells
                     val topY = padPx + rowIdx * ch
                     val bottomY = topY + ch
 
                     // Pass 1: coalesce contiguous cell backgrounds.
-                    drawRowBackgrounds(drawEnv, cells, topY, bottomY)
+                    drawRowBackgrounds(drawEnv, row, topY, bottomY)
 
                     // Pass 1.5: selection highlight fill for this row.
                     val rowSel = selection?.boundsForRow(rowIdx)
@@ -374,14 +452,19 @@ internal fun TerminalGridCanvas(
                     }
 
                     // Pass 2: draw coalesced styled text runs and decorations.
-                    drawRowTextAndDecorations(drawEnv, cells, runBuilder, topY)
+                    drawRowTextAndDecorations(drawEnv, row, runBuf, topY)
 
                     // Pass 2.5a: subtle underline for OSC 8 hyperlink cells.
-                    drawOsc8LinkUnderlines(drawEnv, cells, linkAccentArgb, topY)
+                    drawOsc8LinkUnderlines(drawEnv, row, linkAccentArgb, topY)
                 }
 
                 // Pass 2.5b: subtle underlines for detected plain-text URLs.
-                drawDetectedLinkUnderlines(drawEnv, detectedLinks, linkAccentArgb, f.grid.size)
+                drawDetectedLinkUnderlines(
+                    drawEnv,
+                    linkCache.resolve(f),
+                    linkAccentArgb,
+                    f.grid.size,
+                )
 
                 // Pass 3: cursor.
                 drawTerminalCursor(drawEnv, f)
@@ -491,9 +574,24 @@ private fun handleTerminalTap(position: Offset, env: TerminalGestureEnv) {
     if (frame != null) {
         val cell = pixelToCell(position, env.geom, frame.cols, frame.rows, clamp = false)
         if (cell != null) {
+            val rowObj = frame.grid.getOrNull(cell.row)
+            val needsNativeLookup =
+                rowObj != null &&
+                    ((cell.col in 0 until rowObj.cellCount && rowObj.hasHyperlinkAt(cell.col)) ||
+                        TerminalLinkDetector.logicalLineWrapsOffscreen(frame.grid, cell.row))
             val url =
-                callbacks.onResolveLinkAt(cell.col, cell.row)
-                    ?: TerminalLinkDetector.findLinkAt(env.linksProvider(), cell.col, cell.row)?.url
+                if (needsNativeLookup) {
+                    callbacks.onResolveLinkAt(cell.col, cell.row)
+                        ?: TerminalLinkDetector.findLinkAt(
+                                env.linksProvider(frame),
+                                cell.col,
+                                cell.row,
+                            )
+                            ?.url
+                } else {
+                    TerminalLinkDetector.findLinkAt(env.linksProvider(frame), cell.col, cell.row)
+                        ?.url
+                }
             if (url != null) {
                 callbacks.onOpenLink(url)
                 return
@@ -694,20 +792,22 @@ private fun hitTestSelectionHandle(
 
 private fun drawRowBackgrounds(
     env: TerminalCanvasDrawEnv,
-    cells: List<TerminalCell>,
+    row: TerminalRow,
     topY: Float,
     bottomY: Float,
 ) {
+    val count = row.cellCount
+    val bgs = row.bgArgb
     val cw = env.metrics.cellWidthPx
     var col = 0
-    while (col < cells.size) {
-        val bg = cells[col].bgArgb
+    while (col < count) {
+        val bg = bgs[col]
         if (bg == 0) {
             col++
             continue
         }
         val startCol = col
-        while (col < cells.size && cells[col].bgArgb == bg) {
+        while (col < count && bgs[col] == bg) {
             col++
         }
         env.bgPaint.color = bg
@@ -723,66 +823,95 @@ private fun drawRowBackgrounds(
 
 private fun drawRowTextAndDecorations(
     env: TerminalCanvasDrawEnv,
-    cells: List<TerminalCell>,
-    runBuilder: StringBuilder,
+    row: TerminalRow,
+    runBuf: CharArray,
     topY: Float,
 ) {
+    val count = row.cellCount
     val baselineY = topY + env.metrics.baselineOffsetPx
     var col = 0
-    while (col < cells.size) {
-        val cell = cells[col]
-        if (cell.isSkippedOrBlank()) {
+    while (col < count) {
+        if (isCellSkippedOrBlank(row, col)) {
             col++
             continue
         }
-        applyCellTextPaint(env, cell)
+        val fg = row.fgAt(col)
+        val flags = row.styleFlagsAt(col)
+        applyCellTextPaint(env, fg, flags)
         col =
-            if (cell.isCoalescableAscii()) {
-                drawCoalescedAsciiRun(env, cells, col, runBuilder, topY, baselineY)
+            if (isCellCoalescableAscii(row, col, flags)) {
+                drawCoalescedAsciiRun(env, row, col, fg, flags, runBuf, topY, baselineY)
             } else {
-                drawSingleCell(env, cell, col, topY, baselineY)
+                drawSingleCell(env, row, col, flags, topY, baselineY)
                 col + 1
             }
     }
 }
 
-private fun TerminalCell.isSkippedOrBlank(): Boolean {
-    if (wide == GhosttyCellWide.SPACER_TAIL || wide == GhosttyCellWide.SPACER_HEAD || isInvisible) {
+private fun hasAnyDecoration(flags: Int): Boolean =
+    GhosttyStyleFlags.underlineStyle(flags) != 0 ||
+        (flags and (GhosttyStyleFlags.STRIKETHROUGH or GhosttyStyleFlags.OVERLINE)) != 0
+
+private fun isCellSkippedOrBlank(row: TerminalRow, col: Int): Boolean {
+    val wide = row.wideAt(col)
+    val flags = row.styleFlagsAt(col)
+    if (
+        wide == GhosttyCellWide.SPACER_TAIL ||
+            wide == GhosttyCellWide.SPACER_HEAD ||
+            (flags and GhosttyStyleFlags.INVISIBLE) != 0
+    ) {
         return true
     }
-    return text.isEmpty() && !hasUnderline && !isStrikethrough && !isOverline
+    val ch = row.asciiChars[col]
+    val isEmpty =
+        ch == TerminalRow.ASCII_EMPTY ||
+            (ch == TerminalRow.ASCII_COMPLEX && row.complexTexts?.get(col).isNullOrEmpty())
+    return isEmpty && !hasAnyDecoration(flags)
 }
 
-private fun applyCellTextPaint(env: TerminalCanvasDrawEnv, cell: TerminalCell) {
+private fun isCellCoalescableAscii(row: TerminalRow, col: Int, flags: Int): Boolean {
+    if (row.wideAt(col) != GhosttyCellWide.NARROW || (flags and GhosttyStyleFlags.INVISIBLE) != 0) {
+        return false
+    }
+    val ch = row.asciiChars[col]
+    return ch == TerminalRow.ASCII_EMPTY || ch in ' '..'~'
+}
+
+private fun applyCellTextPaint(env: TerminalCanvasDrawEnv, fgArgb: Int, flags: Int) {
+    val isBold = (flags and GhosttyStyleFlags.BOLD) != 0
+    val isItalic = (flags and GhosttyStyleFlags.ITALIC) != 0
+    val isFaint = (flags and GhosttyStyleFlags.FAINT) != 0
     env.textPaint.typeface =
         when {
-            cell.isBold && cell.isItalic -> env.metrics.boldItalicTypeface
-            cell.isBold -> env.metrics.boldTypeface
-            cell.isItalic -> env.metrics.italicTypeface
+            isBold && isItalic -> env.metrics.boldItalicTypeface
+            isBold -> env.metrics.boldTypeface
+            isItalic -> env.metrics.italicTypeface
             else -> env.metrics.regularTypeface
         }
-    env.textPaint.color = if (cell.isFaint) applyFaintAlpha(cell.fgArgb) else cell.fgArgb
+    env.textPaint.color = if (isFaint) applyFaintAlpha(fgArgb) else fgArgb
 }
 
 private fun drawSingleCell(
     env: TerminalCanvasDrawEnv,
-    cell: TerminalCell,
+    row: TerminalRow,
     startCol: Int,
+    flags: Int,
     topY: Float,
     baselineY: Float,
 ) {
     val cw = env.metrics.cellWidthPx
     val left = env.padPx + startCol * cw
-    if (cell.text.isNotEmpty()) {
-        env.canvas.drawText(cell.text, left, baselineY, env.textPaint)
+    val text = row.textAt(startCol)
+    if (text.isNotEmpty()) {
+        env.canvas.drawText(text, left, baselineY, env.textPaint)
     }
-    if (cell.hasUnderline || cell.isStrikethrough || cell.isOverline) {
-        val spanCols = if (cell.wide == GhosttyCellWide.WIDE) 2 else 1
+    if (hasAnyDecoration(flags)) {
+        val spanCols = if (row.wideAt(startCol) == GhosttyCellWide.WIDE) 2 else 1
         drawCellDecorations(
             canvas = env.canvas,
             paint = env.decoPaint,
             fg = env.textPaint.color,
-            flags = cell.styleFlags,
+            flags = flags,
             bounds =
                 CellDecorationBounds(
                     left = left,
@@ -797,27 +926,39 @@ private fun drawSingleCell(
 
 private fun drawCoalescedAsciiRun(
     env: TerminalCanvasDrawEnv,
-    cells: List<TerminalCell>,
+    row: TerminalRow,
     startCol: Int,
-    runBuilder: StringBuilder,
+    fg: Int,
+    flags: Int,
+    runBuf: CharArray,
     topY: Float,
     baselineY: Float,
 ): Int {
-    val first = cells[startCol]
-    val fg = first.fgArgb
-    val flags = first.styleFlags
+    val count = row.cellCount
+    val fgs = row.fgArgb
+    val styles = row.styleFlags
+    val ascii = row.asciiChars
+    val expectedStyle = flags.toShort()
     var col = startCol
-    runBuilder.setLength(0)
-    while (col < cells.size && cells[col].canCoalesceWith(fg, flags)) {
-        val next = cells[col]
-        runBuilder.append(if (next.text.isEmpty()) ' ' else next.text[0])
+    var runLen = 0
+    while (col < count && runLen < runBuf.size) {
+        if (fgs[col] != fg || styles[col] != expectedStyle) break
+        if (row.wideAt(col) != GhosttyCellWide.NARROW) break
+        val ch = ascii[col]
+        val outChar =
+            when {
+                ch == TerminalRow.ASCII_EMPTY -> ' '
+                ch in ' '..'~' -> ch
+                else -> break
+            }
+        runBuf[runLen++] = outChar
         col++
     }
     val cw = env.metrics.cellWidthPx
     val left = env.padPx + startCol * cw
     val right = env.padPx + col * cw
-    env.canvas.drawText(runBuilder.toString(), left, baselineY, env.textPaint)
-    if (first.hasUnderline || first.isStrikethrough || first.isOverline) {
+    env.canvas.drawText(runBuf, 0, runLen, left, baselineY, env.textPaint)
+    if (hasAnyDecoration(flags)) {
         drawCellDecorations(
             canvas = env.canvas,
             paint = env.decoPaint,
@@ -838,10 +979,11 @@ private fun drawCoalescedAsciiRun(
 
 private fun drawOsc8LinkUnderlines(
     env: TerminalCanvasDrawEnv,
-    cells: List<TerminalCell>,
+    row: TerminalRow,
     linkArgb: Int,
     topY: Float,
 ) {
+    val count = row.cellCount
     val cw = env.metrics.cellWidthPx
     val ch = env.metrics.cellHeightPx
     val baselineY = topY + env.metrics.baselineOffsetPx
@@ -850,13 +992,19 @@ private fun drawOsc8LinkUnderlines(
     env.decoPaint.color = linkArgb
     env.decoPaint.style = Paint.Style.FILL
     var col = 0
-    while (col < cells.size) {
-        if (!cells[col].hasHyperlink || cells[col].hasUnderline) {
+    while (col < count) {
+        val hasLink =
+            row.hasHyperlinkAt(col) && GhosttyStyleFlags.underlineStyle(row.styleFlagsAt(col)) == 0
+        if (!hasLink) {
             col++
             continue
         }
         val startCol = col
-        while (col < cells.size && cells[col].hasHyperlink && !cells[col].hasUnderline) {
+        while (
+            col < count &&
+                row.hasHyperlinkAt(col) &&
+                GhosttyStyleFlags.underlineStyle(row.styleFlagsAt(col)) == 0
+        ) {
             col++
         }
         env.canvas.drawRect(
@@ -906,8 +1054,10 @@ private fun drawTerminalCursor(env: TerminalCanvasDrawEnv, frame: TerminalFrame)
     val cw = env.metrics.cellWidthPx
     val ch = env.metrics.cellHeightPx
     val cursorCol = if (cur.wideTail) (cur.x - 1).coerceAtLeast(0) else cur.x
+    val row = frame.grid[cur.y]
     val isWideCursor =
-        cur.wideTail || frame.grid[cur.y].cells.getOrNull(cursorCol)?.wide == GhosttyCellWide.WIDE
+        cur.wideTail ||
+            (cursorCol in 0 until row.cellCount && row.wideAt(cursorCol) == GhosttyCellWide.WIDE)
     val cx = env.padPx + cursorCol * cw
     val cy = env.padPx + cur.y * ch
     val cursorWidth = if (isWideCursor) cw * 2f else cw
@@ -1000,14 +1150,6 @@ private data class CellDecorationBounds(
     val baselineY: Float,
     val cellHeight: Float,
 )
-
-private fun TerminalCell.isCoalescableAscii(): Boolean {
-    val singleAscii = text.isEmpty() || (text.length == 1 && text[0] in ' '..'~')
-    return wide == GhosttyCellWide.NARROW && !isInvisible && singleAscii
-}
-
-private fun TerminalCell.canCoalesceWith(fg: Int, flags: Int): Boolean =
-    fgArgb == fg && styleFlags == flags && isCoalescableAscii()
 
 private fun drawCellDecorations(
     canvas: android.graphics.Canvas,

@@ -703,4 +703,87 @@ class PtySessionManagerTest {
             serverSocket?.close(1000, null)
         }
     }
+
+    @Test
+    fun concurrentVtFloodWithUiInputScrollAndLinkResolveCompletesWithoutDeadlock() {
+        val receivedBinaries = CopyOnWriteArrayList<ByteArray>()
+        val opened = CountDownLatch(1)
+        var serverSocket: WebSocket? = null
+
+        server.enqueue(
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_conc","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":0,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send("""{"type":"replay_end","seq":0}""")
+                            opened.countDown()
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                            receivedBinaries.add(bytes.toByteArray())
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
+        )
+
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_conc",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 2L,
+            )
+
+        try {
+            session.connect()
+            assertTrue(opened.await(5, TimeUnit.SECONDS))
+            waitUntil { session.chromeState.value.connectionState == PtyConnectionState.CONNECTED }
+
+            val chunk =
+                "Compiling mod (src/a.rs:10:2) https://example.com/build/123 ok\r\n"
+                    .repeat(30)
+                    .encodeToByteArray()
+            val producerDone = CountDownLatch(1)
+            val producer = Thread {
+                try {
+                    repeat(40) {
+                        session.injectOfflineVtOutput(chunk, flushImmediately = (it % 4 == 0))
+                    }
+                } finally {
+                    producerDone.countDown()
+                }
+            }
+            producer.start()
+
+            repeat(40) { i ->
+                session.sendText("x")
+                session.scrollLines(if (i % 2 == 0) -1 else 1)
+                session.resolveLinkAt(col = 5, row = 5)
+            }
+            session.scrollToBottom()
+
+            assertTrue("VT producer thread stalled", producerDone.await(10, TimeUnit.SECONDS))
+            waitUntil { receivedBinaries.size >= 40 }
+            val latestFrame = session.frameState.value
+            assertTrue(
+                "Expected frames with precomputed detectedLinks",
+                latestFrame?.detectedLinks != null,
+            )
+        } finally {
+            session.close()
+            serverSocket?.close(1000, null)
+        }
+    }
 }
