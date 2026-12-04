@@ -12,7 +12,8 @@ use persistence::{SaveRequest, StoreFiles};
 
 use crate::attachments::normalize_attachments;
 use crate::config::{
-    agents_term_home, home_dir, quarantine_corrupt_file, sweep_stale_tmp_files, write_atomic_file,
+    agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
+    write_atomic_file,
 };
 use crate::failpoint;
 use crate::log::{log_error, log_warn};
@@ -369,7 +370,7 @@ impl StateStore {
                 v.get("activeTabId")
                     .and_then(Value::as_str)
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| is_safe_tab_id(s))
                     .map(str::to_string)
             });
         let mut tabs: Vec<TabRecord> = Vec::new();
@@ -413,6 +414,15 @@ impl StateStore {
                         had_corrupt_lines = true;
                         continue;
                     };
+                    if !is_safe_tab_id(&tab.id) {
+                        log_warn(&format!(
+                            "Ignoring tab record with unsafe id at line {} in {}",
+                            line_no + 1,
+                            index_path.display()
+                        ));
+                        had_corrupt_lines = true;
+                        continue;
+                    }
 
                     if is_closed {
                         tab.queued_messages.clear();
@@ -1369,3 +1379,67 @@ mod crash_tests;
 mod pbt_tests;
 #[cfg(test)]
 mod persistence_tests;
+
+#[cfg(test)]
+mod tab_id_security_tests {
+    use super::*;
+    use crate::config::next_atomic_seq;
+    use serde_json::json;
+
+    #[test]
+    fn load_rejects_unsafe_persisted_tab_ids_in_tabs_jsonl() {
+        let root = std::env::temp_dir().join(format!(
+            "agentsterm-unsafe-tabid-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        let tabs_dir = root.join("agents_tabs");
+        fs::create_dir_all(&tabs_dir).unwrap();
+
+        let make_line = |id: &str| {
+            json!({
+                "state": "open",
+                "id": id,
+                "title": "T",
+                "agent": "shell",
+                "cwd": "/tmp",
+                "status": "idle",
+                "createdAt": 1,
+                "updatedAt": 1
+            })
+            .to_string()
+        };
+        let index_body = format!(
+            "{}\n{}\n{}\n{}\n",
+            make_line("../escape"),
+            make_line("foo/bar"),
+            make_line(".hidden"),
+            make_line("tab_safe_1"),
+        );
+        fs::write(tabs_dir.join("tabs.jsonl"), index_body).unwrap();
+        fs::write(
+            tabs_dir.join("workspace.json"),
+            json!({ "schemaVersion": 1, "activeTabId": "../escape" }).to_string(),
+        )
+        .unwrap();
+
+        let store = StateStore::open_in(root.clone());
+        let snap = store.list_tabs();
+        assert_eq!(snap.tabs.len(), 1);
+        assert_eq!(snap.tabs[0].id, "tab_safe_1");
+        assert_eq!(snap.active_tab_id.as_deref(), Some("tab_safe_1"));
+
+        // Corrupt/tampered tabs.jsonl must be quarantined.
+        let has_quarantine = fs::read_dir(&tabs_dir).unwrap().flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("tabs.jsonl.corrupt.")
+        });
+        assert!(
+            has_quarantine,
+            "expected tampered tabs.jsonl to be quarantined"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

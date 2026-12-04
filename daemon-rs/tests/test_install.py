@@ -252,6 +252,57 @@ class InstallScriptTest(unittest.TestCase):
         res = self.run_install()
         self.assertEqual(res.returncode, 4)
 
+    def test_private_dirs_are_0700_and_reject_symlinks_wrong_owner_and_chmod_failure(self) -> None:
+        self.publish_fake_binary("secure")
+
+        # 1. Fresh install creates $APP_HOME, $APP_HOME/tmp, and $BIN_DIR with mode 0700.
+        ok = self.run_install()
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        app_home = self.home / ".agents-term"
+        for sub in (app_home, app_home / "tmp", app_home / "bin"):
+            self.assertEqual(os.lstat(sub).st_mode & 0o777, 0o700, f"expected 0700 on {sub}")
+
+        # 2. Symlinked AGENTSTERM_HOME is rejected without writing into target.
+        victim = self.tmp / "victim-dir"
+        victim.mkdir()
+        sym_home = self.tmp / "sym-home"
+        sym_home.symlink_to(victim)
+        sym_res = self.run_install(env_override={"AGENTSTERM_HOME": str(sym_home)})
+        self.assertEqual(sym_res.returncode, 3)
+        self.assertIn("Refusing symlink", sym_res.stderr)
+        self.assertEqual(list(victim.iterdir()), [])
+
+        # 3. Symlinked tmp subdir under AGENTSTERM_HOME is rejected.
+        custom_home = self.tmp / "custom-sym-tmp"
+        custom_home.mkdir(mode=0o700)
+        (custom_home / "tmp").symlink_to(victim)
+        sym_tmp_res = self.run_install(env_override={"AGENTSTERM_HOME": str(custom_home)})
+        self.assertEqual(sym_tmp_res.returncode, 3)
+        self.assertIn("Refusing symlink", sym_tmp_res.stderr)
+        self.assertEqual(list(victim.iterdir()), [])
+
+        # 4. Directory owned by another user (e.g. root-owned /etc when non-root) is rejected.
+        if os.geteuid() != 0 and Path("/etc").is_dir() and os.stat("/etc").st_uid == 0:
+            foreign_res = self.run_install(env_override={"AGENTSTERM_HOME": "/etc"})
+            self.assertEqual(foreign_res.returncode, 3)
+            self.assertIn("owned by uid", foreign_res.stderr)
+
+        # 5. chmod failure is propagated rather than ignored.
+        fake_bin = self.tmp / "fake-bin"
+        fake_bin.mkdir()
+        fake_chmod = fake_bin / "chmod"
+        fake_chmod.write_text("#!/usr/bin/env sh\nexit 1\n", encoding="utf-8")
+        fake_chmod.chmod(0o755)
+        chmod_home = self.tmp / "chmod-fail-home"
+        chmod_res = self.run_install(
+            env_override={
+                "AGENTSTERM_HOME": str(chmod_home),
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+            }
+        )
+        self.assertEqual(chmod_res.returncode, 3)
+        self.assertIn("Failed to set mode 0700", chmod_res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

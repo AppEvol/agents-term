@@ -163,10 +163,37 @@ verify_embedded_build_hash() {
   fi
 }
 
-mkdir -p "$APP_HOME" "$APP_HOME/tmp" "$BIN_DIR"
-chmod 700 "$APP_HOME" "$APP_HOME/tmp" 2>/dev/null || true
+ORIG_UMASK="$(umask)"
+umask 077
+CURRENT_UID="$(id -u)"
+
+ensure_private_dir() {
+  d="$1"
+  if [ -L "$d" ]; then
+    die 3 "Refusing symlink for private directory: $d"
+  fi
+  if [ -e "$d" ] && [ ! -d "$d" ]; then
+    die 3 "Private directory path is not a directory: $d"
+  fi
+  if [ ! -d "$d" ]; then
+    mkdir -p "$d" || die 3 "Failed to create private directory: $d"
+  fi
+  if [ -L "$d" ] || [ ! -d "$d" ]; then
+    die 3 "Private directory verification failed: $d"
+  fi
+  # shellcheck disable=SC2012 # POSIX fallback when stat is absent; only reads the numeric UID field
+  owner_uid="$(stat -c '%u' "$d" 2>/dev/null || ls -ldn -- "$d" | awk '{print $3}')"
+  if [ "$owner_uid" != "$CURRENT_UID" ]; then
+    die 3 "Private directory $d is owned by uid ${owner_uid:-unknown}, expected $CURRENT_UID."
+  fi
+  chmod 700 "$d" || die 3 "Failed to set mode 0700 on private directory: $d"
+}
+
+ensure_private_dir "$APP_HOME"
+ensure_private_dir "$APP_HOME/tmp"
+ensure_private_dir "$BIN_DIR"
 TMP_DIR="$(mktemp -d "$APP_HOME/tmp/agentsterm-dl.XXXXXX")"
-chmod 700 "$TMP_DIR" 2>/dev/null || true
+chmod 700 "$TMP_DIR" || die 3 "Failed to set mode 0700 on temporary directory: $TMP_DIR"
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
 log "Checking latest AgentsTerm daemon (${ASSET})..."
@@ -213,5 +240,6 @@ fi
 
 rm -rf "$TMP_DIR"
 trap - EXIT INT TERM
+umask "$ORIG_UMASK"
 
 exec "$BIN_PATH" install "$@"

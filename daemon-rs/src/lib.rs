@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::config::{
-    acquire_daemon_lock, daemon_commit, detect_tailscale_ip, is_wildcard_host,
+    acquire_daemon_lock, daemon_commit, detect_tailscale_ip, is_valid_host, is_wildcard_host,
     load_config_if_exists, load_or_create_config, pairing_uri, rotate_token, save_config,
     BUILD_HASH, EMBEDDED_BUILD_HASH_MARKER, SERVER_VERSION,
 };
@@ -193,11 +193,19 @@ pub fn run_main() -> ExitCode {
                 eprintln!("ERROR: --host value must not be empty");
                 return ExitCode::from(2);
             }
+            if !is_valid_host(v) {
+                eprintln!("ERROR: Invalid --host value '{v}' (expected an IP address or RFC-1123 hostname)");
+                return ExitCode::from(2);
+            }
             host = Some(v.to_string());
         } else if let Some(v) = arg.strip_prefix("--host=") {
             let v = v.trim();
             if v.is_empty() {
                 eprintln!("ERROR: --host value must not be empty");
+                return ExitCode::from(2);
+            }
+            if !is_valid_host(v) {
+                eprintln!("ERROR: Invalid --host value '{v}' (expected an IP address or RFC-1123 hostname)");
                 return ExitCode::from(2);
             }
             host = Some(v.to_string());
@@ -294,6 +302,10 @@ pub fn run_main() -> ExitCode {
                 );
                 return ExitCode::from(3);
             };
+            if !is_valid_host(&resolved_host) {
+                eprintln!("ERROR: Invalid host value '{resolved_host}'");
+                return ExitCode::from(2);
+            }
             let resolved_port = match port_arg.or_else(|| existing.as_ref().and_then(|c| c.port)) {
                 Some(p) => p,
                 None => match resolve_default_port_or_exit() {
@@ -340,6 +352,13 @@ pub fn run_main() -> ExitCode {
                 );
                 return ExitCode::from(3);
             };
+
+            if !is_valid_host(&bind_host) {
+                eprintln!(
+                    "ERROR: Invalid host value '{bind_host}' (expected an IP address or RFC-1123 hostname)"
+                );
+                return ExitCode::from(2);
+            }
 
             let daemon_lock = match acquire_daemon_lock() {
                 Ok(lock) => lock,
