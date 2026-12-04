@@ -315,7 +315,6 @@ class RealVmDockerE2ETest {
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         // Wait for NewTabSheet to dismiss first: otherwise waitForText(name) can match
         // new_tab_name_input while POST /api/tabs is still in flight.
@@ -510,7 +509,6 @@ class RealVmDockerE2ETest {
         closeSoftKeyboard()
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         waitForTagGone("create_tab_button")
 

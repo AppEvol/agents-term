@@ -1,7 +1,11 @@
 package com.appevol.agentsterm.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -14,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
@@ -274,13 +279,12 @@ class NewTabSheetTest {
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("new_tab_create_error")
-            .performScrollTo()
             .assertIsDisplayed()
             .assertTextContains(errorMsg, substring = true)
 
         composeRule
             .onNodeWithTag("create_tab_button")
-            .performScrollTo()
+            .assertIsDisplayed()
             .assertIsNotEnabled()
             .assertTextEquals("Creating…")
     }
@@ -344,7 +348,7 @@ class NewTabSheetTest {
             .assertTextContains("Interactive Bash terminal (PTY)", substring = true)
 
         // Default selection is Interactive terminal (PTY).
-        composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
         assertEquals("shell", createdAgent)
         assertEquals(SHELL_MODE_PTY, createdShellMode)
@@ -355,7 +359,7 @@ class NewTabSheetTest {
         composeRule
             .onNodeWithTag("new_tab_shell_description")
             .assertTextContains("Stdin mode", substring = true)
-        composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
         assertEquals("shell", createdAgent)
         assertEquals(SHELL_MODE_COMMAND, createdShellMode)
@@ -387,9 +391,123 @@ class NewTabSheetTest {
             0,
             composeRule.onAllNodesWithTag("new_tab_shell_mode_pty").fetchSemanticsNodes().size,
         )
-        composeRule.onNodeWithTag("create_tab_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
         assertNull(createdShellMode)
+    }
+
+    @Test
+    fun createTabButtonStaysVisibleInStickyFooterWhenFormExceedsViewport() {
+        val viewportHeight = 420.dp
+        val manyDirs =
+            (1..18).map { idx -> FsDirectoryEntry("subdir-$idx", "/home/ned/subdir-$idx") }
+        var createdTitle: String? = null
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                Box(modifier = Modifier.width(360.dp).height(viewportHeight)) {
+                    NewTabSheetContent(
+                        agents = defaultAgents,
+                        defaultCwd = "/home/ned",
+                        canCreateTab = true,
+                        onLoadDirectories = {
+                            Result.success(
+                                FsListResponse(
+                                    path = "/home/ned",
+                                    parent = "/home",
+                                    directories = manyDirs,
+                                ),
+                            )
+                        },
+                        onCreate = { _, _, _, title, _, _, _ -> createdTitle = title },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val initialButtonBounds =
+            composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed().getBoundsInRoot()
+        assertTrue(
+            "Expected create_tab_button ($initialButtonBounds) to stay inside $viewportHeight viewport",
+            initialButtonBounds.top >= 0.dp && initialButtonBounds.bottom <= viewportHeight,
+        )
+
+        // Scrolling the form down to Tab Name keeps the sticky Create Tab button pinned on screen.
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextReplacement("Pinned Footer Tab")
+        composeRule.waitForIdle()
+
+        val afterScrollButtonBounds =
+            composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed().getBoundsInRoot()
+        assertEquals(initialButtonBounds.top.value, afterScrollButtonBounds.top.value, 1f)
+        assertEquals(initialButtonBounds.bottom.value, afterScrollButtonBounds.bottom.value, 1f)
+
+        composeRule.onNodeWithTag("create_tab_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Pinned Footer Tab", createdTitle)
+    }
+
+    @Test
+    fun tabNameImeDoneSubmitsWhenAllowedAndNoOpsWhenDisabledOrCreating() {
+        var canCreateTab by mutableStateOf(false)
+        var isCreating by mutableStateOf(false)
+        var createCount = 0
+        var createdAgent: String? = null
+        var createdCwd: String? = null
+        var createdTitle: String? = null
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = defaultAgents,
+                    defaultCwd = "/home/ned/repo",
+                    canCreateTab = canCreateTab,
+                    isCreating = isCreating,
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(path = "/home/ned/repo"))
+                    },
+                    onCreate = { agent, cwd, _, title, _, _, _ ->
+                        createCount += 1
+                        createdAgent = agent
+                        createdCwd = cwd
+                        createdTitle = title
+                    },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("new_tab_name_input")
+            .performScrollTo()
+            .performTextReplacement("  Quick Tab  ")
+        composeRule.waitForIdle()
+
+        // Blocked while tab limit is reached (canCreateTab = false).
+        composeRule.onNodeWithTag("new_tab_name_input").performImeAction()
+        composeRule.waitForIdle()
+        assertEquals(0, createCount)
+
+        // Blocked while a create request is already in flight (isCreating = true).
+        canCreateTab = true
+        isCreating = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_name_input").performImeAction()
+        composeRule.waitForIdle()
+        assertEquals(0, createCount)
+
+        // Submits once allowed and idle, trimming the entered title.
+        isCreating = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_tab_name_input").performImeAction()
+        composeRule.waitForIdle()
+        assertEquals(1, createCount)
+        assertEquals("agy", createdAgent)
+        assertEquals("/home/ned/repo", createdCwd)
+        assertEquals("Quick Tab", createdTitle)
     }
 
     @Test
