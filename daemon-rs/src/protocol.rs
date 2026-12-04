@@ -308,8 +308,8 @@ pub struct QueuedMessage {
     pub skills: Vec<MessageSkill>,
 }
 
-/// Persisted cumulative token counters for harnesses whose CLI reports session-cumulative
-/// totals across resumed turns (e.g. Codex).
+/// Persisted cumulative usage counters for harnesses whose CLI reports session-cumulative
+/// totals across resumed turns (e.g. Codex token counters, Claude `total_cost_usd`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsageBaseline {
@@ -320,8 +320,15 @@ pub struct SessionUsageBaseline {
     pub output_tokens: Option<u64>,
     #[serde(default)]
     pub thinking_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
+    /// Cumulative session cost in integer nanodollars (1 USD = 1_000_000_000) so this struct
+    /// remains `Eq` while computing exact per-message cost deltas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd_nanos: Option<u64>,
     /// False when an intervening turn on this session ended without reporting usage, so the
-    /// next cumulative report includes unattributed tokens and must not emit a throughput sample.
+    /// next cumulative report includes unattributed tokens/cost and must not emit a throughput
+    /// sample or per-message cost delta.
     #[serde(default = "default_true")]
     pub valid: bool,
 }
@@ -519,17 +526,27 @@ pub struct DeniedAction {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Per-message usage statistics.
+///
+/// - `input_tokens` holds uncached input tokens; `cached_input_tokens` holds cached input tokens
+///   (cache read + cache creation where reported separately).
+/// - `cost_usd` is strictly the cost of this message/turn; `session_cost_usd` is the running
+///   session total when reported by the harness.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageStats {
     #[serde(default)]
     pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<u64>,
     #[serde(default)]
     pub output_tokens: Option<u64>,
     #[serde(default)]
     pub thinking_tokens: Option<u64>,
     #[serde(default)]
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cost_usd: Option<f64>,
     #[serde(default)]
     pub duration_ms: Option<i64>,
 }
@@ -1568,9 +1585,11 @@ mod contract_tests {
             // Deliberately exceed i32::MAX to lock down 64-bit token counters across Rust and Kotlin.
             usage: Some(UsageStats {
                 input_tokens: Some(2_500_000_000),
+                cached_input_tokens: Some(2_300_000_000),
                 output_tokens: Some(2_200_000_000),
                 thinking_tokens: Some(2_150_000_000),
                 cost_usd: Some(0.1234),
+                session_cost_usd: Some(1.5678),
                 duration_ms: Some(3_450),
             }),
             created_at: 1_700_000_003_100,
@@ -2167,6 +2186,38 @@ mod contract_tests {
         }))
         .expect("deserialize InterruptTabRequest with skills");
         assert_eq!(interrupt.skills.as_ref().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn usage_and_session_baseline_handle_legacy_json_and_omit_none_new_fields() {
+        let legacy_baseline: SessionUsageBaseline = serde_json::from_value(json!({
+            "sessionId": "sess-old",
+            "inputTokens": 1000,
+            "outputTokens": 200,
+            "thinkingTokens": null,
+            "valid": true
+        }))
+        .expect("deserialize legacy SessionUsageBaseline");
+        assert_eq!(legacy_baseline.session_id, "sess-old");
+        assert_eq!(legacy_baseline.cached_input_tokens, None);
+        assert_eq!(legacy_baseline.cost_usd_nanos, None);
+        let serialized_baseline =
+            serde_json::to_value(&legacy_baseline).expect("serialize baseline");
+        assert!(serialized_baseline.get("cachedInputTokens").is_none());
+        assert!(serialized_baseline.get("costUsdNanos").is_none());
+
+        let legacy_usage: UsageStats = serde_json::from_value(json!({
+            "inputTokens": 12,
+            "outputTokens": 34,
+            "costUsd": 0.01,
+            "durationMs": 500
+        }))
+        .expect("deserialize legacy UsageStats");
+        assert_eq!(legacy_usage.cached_input_tokens, None);
+        assert_eq!(legacy_usage.session_cost_usd, None);
+        let serialized_usage = serde_json::to_value(&legacy_usage).expect("serialize usage");
+        assert!(serialized_usage.get("cachedInputTokens").is_none());
+        assert!(serialized_usage.get("sessionCostUsd").is_none());
     }
 }
 

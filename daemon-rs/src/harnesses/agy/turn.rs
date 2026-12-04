@@ -91,6 +91,7 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
 #[derive(Clone, Debug, Default)]
 struct AgyStepUsage {
     input_tokens: Option<u64>,
+    cached_input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     thinking_tokens: Option<u64>,
     cost_usd: Option<f64>,
@@ -124,9 +125,22 @@ fn parse_agy_usage(
     let cost_usd = cost_override
         .and_then(is_finite_number)
         .or_else(|| u.get("total_cost_usd").and_then(is_finite_number))
-        .or_else(|| u.get("cost_usd").and_then(is_finite_number));
+        .or_else(|| u.get("cost_usd").and_then(is_finite_number))
+        .filter(|&c| c >= 0.0);
+    let cached_input_tokens = match (
+        value_as_u64(u.get("cached_input_tokens")),
+        value_as_u64(u.get("cache_read_input_tokens")),
+        value_as_u64(u.get("cache_creation_input_tokens")),
+    ) {
+        (Some(direct), _, _) => Some(direct),
+        (None, Some(r), Some(c)) => Some(r.saturating_add(c)),
+        (None, Some(r), None) => Some(r),
+        (None, None, Some(c)) => Some(c),
+        (None, None, None) => None,
+    };
     Some(AgyStepUsage {
         input_tokens: value_as_u64(u.get("input_tokens")),
+        cached_input_tokens,
         output_tokens: value_as_u64(u.get("output_tokens")),
         thinking_tokens: value_as_u64(u.get("thinking_tokens")),
         cost_usd,
@@ -723,6 +737,7 @@ impl TurnParser for AgyTurn {
             // `agy` CLI emits exact per-LLM-call usage and duration_seconds on each
             // `agent_response` step, excluding tool calls and prior turns in the conversation.
             let turn_in = sum_opt_u64(self.step_usages.values().map(|s| s.input_tokens));
+            let turn_cached = sum_opt_u64(self.step_usages.values().map(|s| s.cached_input_tokens));
             let turn_out = sum_opt_u64(self.step_usages.values().map(|s| s.output_tokens));
             let turn_think = sum_opt_u64(self.step_usages.values().map(|s| s.thinking_tokens));
             let turn_cost = sum_opt_f64(self.step_usages.values().map(|s| s.cost_usd));
@@ -743,9 +758,11 @@ impl TurnParser for AgyTurn {
             });
             let usage = Some(UsageStats {
                 input_tokens: turn_in,
+                cached_input_tokens: turn_cached,
                 output_tokens: turn_out,
                 thinking_tokens: turn_think,
                 cost_usd: turn_cost,
+                session_cost_usd: None,
                 duration_ms: None,
             });
             (usage, throughput)
@@ -884,5 +901,24 @@ mod tests {
             })
         );
         assert_eq!(outcome.session_usage, None);
+    }
+
+    #[test]
+    fn sums_cached_input_tokens_across_agy_steps() {
+        let env = TestTurnEnv::new("agy");
+        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        turn.parser.handle_line(
+            r#"{"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","state":"DONE","usage":{"input_tokens":100,"cache_read_input_tokens":400,"cache_creation_input_tokens":50,"output_tokens":20}}}"#,
+            &env.sink,
+        );
+        turn.parser.handle_line(
+            r#"{"event":"step_update","step_update":{"step_index":2,"step_type":"agent_response","state":"DONE","usage":{"input_tokens":50,"cached_input_tokens":300,"output_tokens":15}}}"#,
+            &env.sink,
+        );
+        let outcome = turn.parser.finish();
+        let usage = outcome.usage.expect("usage");
+        assert_eq!(usage.input_tokens, Some(150));
+        assert_eq!(usage.cached_input_tokens, Some(750));
+        assert_eq!(usage.output_tokens, Some(35));
     }
 }

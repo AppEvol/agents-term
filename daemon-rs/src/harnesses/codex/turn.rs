@@ -109,11 +109,18 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     }
 }
 
+struct CodexRawUsage {
+    input_tokens: Option<u64>,
+    cached_input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    thinking_tokens: Option<u64>,
+}
+
 struct CodexTurn {
     session_ref: Option<AgentSessionRef>,
     is_resume: bool,
     prior_session_usage: Option<SessionUsageBaseline>,
-    raw_usage: Option<(Option<u64>, Option<u64>, Option<u64>)>,
+    raw_usage: Option<CodexRawUsage>,
     started_at: i64,
     turn_started_at: Option<i64>,
     turn_completed_at: Option<i64>,
@@ -223,11 +230,12 @@ impl TurnParser for CodexTurn {
         } else if ev_type == "turn.completed" {
             self.turn_completed_at = Some(now_ms());
             if let Some(u) = obj.get("usage").and_then(Value::as_object) {
-                self.raw_usage = Some((
-                    value_as_u64(u.get("input_tokens")),
-                    value_as_u64(u.get("output_tokens")),
-                    value_as_u64(u.get("reasoning_output_tokens")),
-                ));
+                self.raw_usage = Some(CodexRawUsage {
+                    input_tokens: value_as_u64(u.get("input_tokens")),
+                    cached_input_tokens: value_as_u64(u.get("cached_input_tokens")),
+                    output_tokens: value_as_u64(u.get("output_tokens")),
+                    thinking_tokens: value_as_u64(u.get("reasoning_output_tokens")),
+                });
             }
         } else if ev_type == "error" {
             if let Some(err_msg) = obj.get("message").and_then(Value::as_str) {
@@ -249,22 +257,42 @@ impl TurnParser for CodexTurn {
             .as_ref()
             .filter(|b| Some(b.session_id.as_str()) == session_id.as_deref());
 
-        let (usage, throughput, session_usage) = if let Some((raw_in, raw_out, raw_think)) =
-            self.raw_usage
-        {
-            let turn_in = cumulative_delta(raw_in, matching_prior.and_then(|p| p.input_tokens));
-            let turn_out = cumulative_delta(raw_out, matching_prior.and_then(|p| p.output_tokens));
-            let turn_think =
-                cumulative_delta(raw_think, matching_prior.and_then(|p| p.thinking_tokens));
+        let (usage, throughput, session_usage) = if let Some(raw) = self.raw_usage {
+            let turn_in_total = cumulative_delta(
+                raw.input_tokens,
+                matching_prior.and_then(|p| p.input_tokens),
+            );
+            let prior_cached = matching_prior.and_then(|p| p.cached_input_tokens);
+            let turn_cached = if self.is_resume && prior_cached.is_none() {
+                None
+            } else {
+                cumulative_delta(raw.cached_input_tokens, prior_cached)
+            };
+            // Codex's `input_tokens` includes `cached_input_tokens`; split them so `UsageStats`
+            // holds uncached `input_tokens` + `cached_input_tokens` consistently across harnesses.
+            let turn_in = match (turn_in_total, turn_cached) {
+                (Some(total), Some(cached)) => Some(total.saturating_sub(cached)),
+                (total, _) => total,
+            };
+            let turn_out = cumulative_delta(
+                raw.output_tokens,
+                matching_prior.and_then(|p| p.output_tokens),
+            );
+            let turn_think = cumulative_delta(
+                raw.thinking_tokens,
+                matching_prior.and_then(|p| p.thinking_tokens),
+            );
             let baseline_clean = match matching_prior {
                 Some(p) => p.valid,
                 None => !self.is_resume,
             };
             let usage = Some(UsageStats {
                 input_tokens: turn_in,
+                cached_input_tokens: turn_cached,
                 output_tokens: turn_out,
                 thinking_tokens: turn_think,
                 cost_usd: None,
+                session_cost_usd: None,
                 duration_ms: None,
             });
             let throughput = if baseline_clean {
@@ -285,9 +313,11 @@ impl TurnParser for CodexTurn {
             };
             let updated_baseline = session_id.map(|sid| SessionUsageBaseline {
                 session_id: sid,
-                input_tokens: raw_in,
-                output_tokens: raw_out,
-                thinking_tokens: raw_think,
+                input_tokens: raw.input_tokens,
+                output_tokens: raw.output_tokens,
+                thinking_tokens: raw.thinking_tokens,
+                cached_input_tokens: raw.cached_input_tokens,
+                cost_usd_nanos: None,
                 valid: true,
             });
             (usage, throughput, updated_baseline)
@@ -297,6 +327,8 @@ impl TurnParser for CodexTurn {
                 input_tokens: matching_prior.and_then(|p| p.input_tokens),
                 output_tokens: matching_prior.and_then(|p| p.output_tokens),
                 thinking_tokens: matching_prior.and_then(|p| p.thinking_tokens),
+                cached_input_tokens: matching_prior.and_then(|p| p.cached_input_tokens),
+                cost_usd_nanos: matching_prior.and_then(|p| p.cost_usd_nanos),
                 valid: false,
             });
             (None, None, invalidated)
@@ -459,6 +491,8 @@ mod tests {
                 input_tokens: Some(10_000),
                 output_tokens: Some(1_000),
                 thinking_tokens: Some(200),
+                cached_input_tokens: Some(8_000),
+                cost_usd_nanos: None,
                 valid: true,
             }),
             raw_usage: None,
@@ -471,13 +505,15 @@ mod tests {
             tool_intervals: vec![(3000, 9000), (6000, 11000)],
         };
         parser.handle_line(
-            r#"{"type":"turn.completed","usage":{"input_tokens":15000,"output_tokens":1400,"reasoning_output_tokens":350}}"#,
+            r#"{"type":"turn.completed","usage":{"input_tokens":15000,"cached_input_tokens":12500,"output_tokens":1400,"reasoning_output_tokens":350}}"#,
             &env.sink,
         );
         parser.turn_completed_at = Some(15_000);
         let outcome = Box::new(parser).finish();
         let usage = outcome.usage.expect("usage");
-        assert_eq!(usage.input_tokens, Some(5_000));
+        // Total input delta = 5_000, cached delta = 4_500 -> 500 uncached + 4_500 cached.
+        assert_eq!(usage.input_tokens, Some(500));
+        assert_eq!(usage.cached_input_tokens, Some(4_500));
         assert_eq!(usage.output_tokens, Some(400));
         assert_eq!(usage.thinking_tokens, Some(150));
         // Window [2000, 15000] = 13000ms minus 8000ms tool union = 5000ms active LLM time.
@@ -489,6 +525,8 @@ mod tests {
             })
         );
         let baseline = outcome.session_usage.expect("baseline");
+        assert_eq!(baseline.input_tokens, Some(15_000));
+        assert_eq!(baseline.cached_input_tokens, Some(12_500));
         assert_eq!(baseline.output_tokens, Some(1400));
         assert!(baseline.valid);
     }
@@ -508,6 +546,8 @@ mod tests {
                 input_tokens: Some(1_000),
                 output_tokens: Some(500),
                 thinking_tokens: None,
+                cached_input_tokens: None,
+                cost_usd_nanos: None,
                 valid: false,
             }),
             raw_usage: None,
@@ -551,5 +591,35 @@ mod tests {
         let invalidated = aborted_outcome.session_usage.expect("invalidated baseline");
         assert_eq!(invalidated.output_tokens, Some(2000));
         assert!(!invalidated.valid);
+    }
+
+    #[test]
+    fn resumed_codex_without_prior_cached_baseline_does_not_dump_cumulative_cached_tokens() {
+        let env = TestTurnEnv::new("codex");
+        let mut req = test_request(
+            test_tab(None, Some(("codex", "thread-legacy"))),
+            "default",
+            false,
+        );
+        req.prior_session_usage = Some(SessionUsageBaseline {
+            session_id: "thread-legacy".to_string(),
+            input_tokens: Some(10_000),
+            output_tokens: Some(500),
+            thinking_tokens: None,
+            cached_input_tokens: None,
+            cost_usd_nanos: None,
+            valid: true,
+        });
+        let mut turn = prepare_turn(req);
+        turn.parser.handle_line(
+            r#"{"type":"turn.completed","usage":{"input_tokens":15000,"cached_input_tokens":12000,"output_tokens":700}}"#,
+            &env.sink,
+        );
+        let outcome = turn.parser.finish();
+        let usage = outcome.usage.expect("usage");
+        assert_eq!(usage.input_tokens, Some(5_000));
+        assert_eq!(usage.cached_input_tokens, None);
+        let baseline = outcome.session_usage.expect("baseline");
+        assert_eq!(baseline.cached_input_tokens, Some(12_000));
     }
 }
