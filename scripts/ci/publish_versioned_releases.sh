@@ -16,7 +16,7 @@ IS_OFFICIAL="$("$(dirname "$0")/is_official_release_build.sh")"
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RELEASE_SIGNING_SCRIPT="${RELEASE_SIGNING_SCRIPT:-${REPO_ROOT}/scripts/release_signing.py}"
-RELEASE_SIGNING_PUBKEY_FILE="${RELEASE_SIGNING_PUBKEY_FILE:-${REPO_ROOT}/daemon-rs/src/release_signing.pub}"
+RELEASE_SIGNING_PUBKEY_FILE="${RELEASE_SIGNING_PUBKEY_FILE:-${REPO_ROOT}/daemon/src/release_signing.pub}"
 
 python3 "${RELEASE_SIGNING_SCRIPT}" sign \
   --key-env DAEMON_RELEASE_SIGNING_KEY \

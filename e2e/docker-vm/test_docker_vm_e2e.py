@@ -195,7 +195,7 @@ class MinimalWsClient:
 
 
 def _default_signing_pubkey_spki_b64() -> str:
-    pub_file = REPO_ROOT / "daemon-rs" / "src" / "release_signing.pub"
+    pub_file = REPO_ROOT / "daemon" / "src" / "release_signing.pub"
     return "".join(
         line.strip()
         for line in pub_file.read_text(encoding="utf-8").splitlines()

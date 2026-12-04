@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Builds and runs all coverage-guided daemon-rs fuzz targets under pinned nightly
+# Builds and runs all coverage-guided daemon fuzz targets under pinned nightly
 # Rust + libFuzzer/ASan for a bounded time budget per target.
 #
 # Seed corpora are copied to a scratch directory so fuzzing never dirties the
-# committed corpus tree under daemon-rs/fuzz/corpus/. Crash reproducers (if any)
-# are written to daemon-rs/fuzz/artifacts/<target>/ for CI upload.
+# committed corpus tree under daemon/fuzz/corpus/. Crash reproducers (if any)
+# are written to daemon/fuzz/artifacts/<target>/ for CI upload.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-DAEMON_DIR="${REPO_ROOT}/daemon-rs"
+DAEMON_DIR="${REPO_ROOT}/daemon"
 FUZZ_DIR="${DAEMON_DIR}/fuzz"
 
 RUST_FUZZ_NIGHTLY="${RUST_FUZZ_NIGHTLY:-nightly-2026-11-20}"
@@ -34,7 +34,7 @@ else
   TARGETS=("${ALL_TARGETS[@]}")
 fi
 
-echo "==> Clippy on daemon-rs/fuzz (${RUST_FUZZ_NIGHTLY})"
+echo "==> Clippy on daemon/fuzz (${RUST_FUZZ_NIGHTLY})"
 cargo +"${RUST_FUZZ_NIGHTLY}" clippy \
   --manifest-path "${FUZZ_DIR}/Cargo.toml" \
   --all-targets \

@@ -26,7 +26,7 @@ from infra.runners.emulator_diagnostics import (
 )
 
 MICROBENCHMARK_TASK = ":microbenchmark:connectedReleaseAndroidTest"
-MICROBENCHMARK_BUILD = Path("microbenchmark/build")
+MICROBENCHMARK_BUILD = Path("android/benchmarks/micro/build")
 MICROBENCHMARK_JUNIT_DIR = MICROBENCHMARK_BUILD / "outputs/androidTest-results/connected"
 MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR = MICROBENCHMARK_BUILD / "outputs/connected_android_test_additional_output"
 MICROBENCHMARK_ALLURE_DIR = Path("allure-results/android-microbenchmark")

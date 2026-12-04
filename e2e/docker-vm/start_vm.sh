@@ -42,10 +42,10 @@ case "$RAW_ARCH" in
 esac
 
 if [ -z "$BINARY_PATH" ]; then
-  CANDIDATE="$REPO_ROOT/daemon-rs/target/${RUST_TARGET}/release/agentsterm-daemon"
+  CANDIDATE="$REPO_ROOT/daemon/target/${RUST_TARGET}/release/agentsterm-daemon"
   if [ ! -x "$CANDIDATE" ]; then
     echo ">>> Building static Rust daemon (${RUST_TARGET})..." >&2
-    (cd "$REPO_ROOT/daemon-rs" && cargo build --release --target "$RUST_TARGET" >&2)
+    (cd "$REPO_ROOT/daemon" && cargo build --release --target "$RUST_TARGET" >&2)
   fi
   BINARY_PATH="$CANDIDATE"
 fi

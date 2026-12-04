@@ -39,7 +39,7 @@ ANDROID_EMULATOR_IMAGE="system-images;android-35;google_apis;x86_64"
 ANDROID_EMULATOR_AVD=agentsterm-api35
 ANDROID_EMULATOR_DEVICE=pixel_6
 MIN_JDK=17
-# Robolectric needs this Java version for the unit tests. app/build.gradle.kts
+# Robolectric needs this Java version for the unit tests. android/app/build.gradle.kts
 # asks Gradle for it as a toolchain; keep the two in step.
 UNIT_TEST_JDK=21
 # Pinned Rust toolchain; keep in step with rust-toolchain.toml.
@@ -47,7 +47,7 @@ RUST_VERSION=1.100.0
 RUST_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 RUST_COMPONENTS=(rustfmt clippy)
 RUST_LINKS=(cargo rustc rustup rustfmt cargo-fmt cargo-clippy clippy-driver)
-# Pinned nightly Rust toolchain and cargo-fuzz for daemon-rs/fuzz;
+# Pinned nightly Rust toolchain and cargo-fuzz for daemon/fuzz;
 # keep in step with scripts/ci/setup_rust_fuzz.sh.
 RUST_FUZZ_NIGHTLY=nightly-2026-11-20
 CARGO_FUZZ_VERSION=0.13.2
@@ -217,7 +217,7 @@ run_checks() {
   check_that "clippy" cargo clippy --version
   check_that "musl targets (${RUST_TARGETS[*]})" rust_targets_ok
 
-  echo "Rust fuzzing (optional: coverage-guided daemon-rs/fuzz via libFuzzer + ASan)"
+  echo "Rust fuzzing (optional: coverage-guided daemon/fuzz via libFuzzer + ASan)"
   if rust_fuzz_nightly_ok && cargo_fuzz_ok; then
     ok "Rust $RUST_FUZZ_NIGHTLY + cargo-fuzz $CARGO_FUZZ_VERSION"
   else

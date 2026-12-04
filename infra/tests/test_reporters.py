@@ -30,7 +30,7 @@ from infra.runners.cargo_runner import parse_cargo_test_output
 
 ALLURERC_JSON = REPO_ROOT / "allurerc.json"
 GENERATE_CI_PY = REPO_ROOT / "scripts" / "ci" / "generate_allure_report.py"
-ALLURE_REPORT_PY = REPO_ROOT / "scripts" / "allure-report.py"
+ALLURE_REPORT_PY = REPO_ROOT / "scripts" / "allure_report.py"
 
 
 def _read_results(results_dir: Path) -> List[Dict[str, Any]]:
@@ -77,7 +77,7 @@ class AllureConfigAndVersionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="agentsterm-allure-cli-") as tmp:
             root = Path(tmp)
             fake_repo = root / "repo"
-            unit_xml = fake_repo / "app/build/test-results/testDebugUnitTest"
+            unit_xml = fake_repo / "android/app/build/test-results/testDebugUnitTest"
             unit_xml.mkdir(parents=True)
             (unit_xml / "TEST-Sample.xml").write_text(
                 '<testsuite name="Sample" tests="1"><testcase classname="Sample" name="ok" time="0.1"/></testsuite>',

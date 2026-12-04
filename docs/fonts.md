@@ -1,6 +1,6 @@
 # Bundled fonts
 
-The fonts in `app/src/main/res/font/` are licensed under the SIL Open Font License 1.1. Each file is
+The fonts in `android/app/src/main/res/font/` are licensed under the SIL Open Font License 1.1. Each file is
 a subset with the Latin characters the app uses.
 
 | File | Font | Source |

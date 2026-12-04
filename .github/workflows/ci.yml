@@ -140,7 +140,7 @@ jobs:
       - name: Run HTML artifact viewer unit tests
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
-          --start-dir viewer/tests
+          --start-dir artifact-viewer/tests
           --top-level-dir .
           --output allure-results/viewer
           --parent-suite "HTML Artifact Viewer Tests"
@@ -216,7 +216,7 @@ jobs:
           key-prefix: cargo
 
       - name: Check formatting and Clippy
-        working-directory: daemon-rs
+        working-directory: daemon
         run: |
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
@@ -227,7 +227,7 @@ jobs:
           AGENTSTERM_TEST_TRACE_DIR: ${{ github.workspace }}/daemon-traces/rust-tests
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py cargo
-          --cwd daemon-rs
+          --cwd daemon
           --output allure-results/rust-daemon
           --parent-suite "Rust VM Daemon"
           --tag rust-daemon
@@ -280,8 +280,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/bin/cargo-fuzz
-            daemon-rs/fuzz/target
-          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('scripts/ci/setup_rust_fuzz.sh', 'daemon-rs/Cargo.toml', 'daemon-rs/Cargo.lock', 'daemon-rs/fuzz/Cargo.toml', 'daemon-rs/fuzz/Cargo.lock') }}
+            daemon/fuzz/target
+          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('scripts/ci/setup_rust_fuzz.sh', 'daemon/Cargo.toml', 'daemon/Cargo.lock', 'daemon/fuzz/Cargo.toml', 'daemon/fuzz/Cargo.lock') }}
           restore-keys: |
             cargo-fuzz-${{ runner.os }}-
 
@@ -296,7 +296,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: daemon-fuzz-artifacts
-          path: daemon-rs/fuzz/artifacts/
+          path: daemon/fuzz/artifacts/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -337,7 +337,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Android Lint report
@@ -345,7 +345,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-lint-report
-          path: app/build/reports/lint-results-debug.*
+          path: android/app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
 
       - name: Upload unit test report
@@ -353,7 +353,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
-          path: app/build/ci-test-attempts/android-unit/
+          path: android/app/build/ci-test-attempts/android-unit/
           if-no-files-found: ignore
 
       - name: Upload golden image differences
@@ -361,7 +361,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: golden-image-differences
-          path: app/build/ci-test-attempts/android-unit/**/goldens/
+          path: android/app/build/ci-test-attempts/android-unit/**/goldens/
           if-no-files-found: ignore
 
       - name: Upload Allure results (Android unit tests)
@@ -397,7 +397,7 @@ jobs:
           PYTHON_VERSION: ${{ matrix.python }}
         run: >-
           python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
-          --start-dir daemon-rs/installer
+          --start-dir daemon/installer
           --output allure-results/installer
           --parent-suite "Daemon Installer Tests"
           --suite "Python ${PYTHON_VERSION}"
@@ -568,7 +568,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android-test-report
-          path: app/build/ci-test-attempts/android-e2e/
+          path: android/app/build/ci-test-attempts/android-e2e/
           if-no-files-found: ignore
 
       - name: Upload Allure results (Android E2E)
@@ -1040,7 +1040,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
   publish-apk:

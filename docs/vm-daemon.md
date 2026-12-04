@@ -1,6 +1,6 @@
 # VM Daemon Setup & Operations
 
-The AgentsTerm VM daemon (`agentsterm-daemon`) is a single static Rust binary built from [`daemon-rs/`](../daemon-rs/). All binaries, configuration, persistent tab histories, logs, and debug dumps live under `$HOME/.agents-term/` (see [Architecture](architecture.md)).
+The AgentsTerm VM daemon (`agentsterm-daemon`) is a single static Rust binary built from [`daemon/`](../daemon/). All binaries, configuration, persistent tab histories, logs, and debug dumps live under `$HOME/.agents-term/` (see [Architecture](architecture.md)).
 
 ## VM Prerequisites
 
@@ -22,7 +22,7 @@ From a checkout on the VM, run the installer over SSH.
 > **Warning:** Restarting the daemon terminates active agent turns, including an AgentsTerm tab running the installer. Run manual updates from a regular SSH session, not from inside an agent tab.
 
 ```sh
-sh daemon-rs/installer/install.sh --port 7501
+sh daemon/installer/install.sh --port 7501
 ```
 
 Useful environment overrides:

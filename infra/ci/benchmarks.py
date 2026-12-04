@@ -25,9 +25,9 @@ from infra.reporters.benchmarks_page import (
 )
 
 SCHEMA_VERSION = 1
-DEFAULT_INPUT_DIR = "microbenchmark/build/outputs/connected_android_test_additional_output"
+DEFAULT_INPUT_DIR = "android/benchmarks/micro/build/outputs/connected_android_test_additional_output"
 DEFAULT_OUTPUT_DIR = "benchmark-results"
-DEFAULT_MACRO_INPUT_DIR = "macrobenchmark/build/outputs/connected_android_test_additional_output"
+DEFAULT_MACRO_INPUT_DIR = "android/benchmarks/macro/build/outputs/connected_android_test_additional_output"
 DEFAULT_MACRO_OUTPUT_DIR = "macrobenchmark-results"
 DEFAULT_HISTORY_MAX_ENTRIES = 30
 BENCHMARK_JSON_GLOB = "*-benchmarkData.json"

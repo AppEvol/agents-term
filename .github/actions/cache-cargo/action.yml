@@ -1,5 +1,5 @@
 name: Cache Cargo
-description: Cache the Cargo registry and daemon-rs build artifacts.
+description: Cache the Cargo registry and daemon build artifacts.
 
 inputs:
   key-prefix:
@@ -18,7 +18,7 @@ runs:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          daemon-rs/target
-        key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'daemon-rs/Cargo.toml', 'daemon-rs/Cargo.lock') }}
+          daemon/target
+        key: ${{ inputs.key-prefix }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'daemon/Cargo.toml', 'daemon/Cargo.lock') }}
         restore-keys: |
           ${{ inputs.key-prefix }}-${{ runner.os }}-

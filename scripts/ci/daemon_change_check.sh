@@ -13,10 +13,10 @@ PR_BASE_SHA="${PR_BASE_SHA:-}"
 MERGE_GROUP_BASE_SHA="${MERGE_GROUP_BASE_SHA:-}"
 PUSH_BEFORE_SHA="${PUSH_BEFORE_SHA:-}"
 FORCE_DAEMON_TESTS="${FORCE_DAEMON_TESTS:-false}"
-DAEMON_BUILD_HASH_SCRIPT="${DAEMON_BUILD_HASH_SCRIPT:-scripts/daemon-build-hash.py}"
+DAEMON_BUILD_HASH_SCRIPT="${DAEMON_BUILD_HASH_SCRIPT:-scripts/daemon_build_hash.py}"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RELEASE_SIGNING_SCRIPT="${RELEASE_SIGNING_SCRIPT:-${REPO_ROOT}/scripts/release_signing.py}"
-RELEASE_SIGNING_PUBKEY_FILE="${RELEASE_SIGNING_PUBKEY_FILE:-${REPO_ROOT}/daemon-rs/src/release_signing.pub}"
+RELEASE_SIGNING_PUBKEY_FILE="${RELEASE_SIGNING_PUBKEY_FILE:-${REPO_ROOT}/daemon/src/release_signing.pub}"
 
 EXPECTED_HASH="$(python3 "${DAEMON_BUILD_HASH_SCRIPT}")"
 EXPECTED_MARKER="AGENTSTERM_BUILD_HASH_V1:${EXPECTED_HASH}:END"
@@ -92,16 +92,16 @@ fi
 
 if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
   CHANGED_FILES="$(git diff --name-only "${BASE_SHA}" HEAD || true)"
-  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(contracts/|daemon-rs/tests/.*\.rs$|rust-toolchain\.toml$|scripts/ci/(build_rust_daemon|setup_rust_toolchain)\.sh$)'; then
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(contracts/|daemon/tests/.*\.rs$|rust-toolchain\.toml$|scripts/ci/(build_rust_daemon|setup_rust_toolchain)\.sh$)'; then
     DAEMON_RS_TESTS_CHANGED="true"
   fi
-  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(daemon-rs/fuzz/|scripts/ci/(setup|run)_rust_fuzz\.sh$)'; then
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(daemon/fuzz/|scripts/ci/(setup|run)_rust_fuzz\.sh$)'; then
     DAEMON_FUZZ_CHANGED="true"
   fi
-  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(e2e/docker-vm/|scripts/daemon-build-hash\.py$)'; then
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(e2e/docker-vm/|scripts/daemon_build_hash\.py$)'; then
     DAEMON_E2E_HARNESS_CHANGED="true"
   fi
-  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^daemon-rs/installer/'; then
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^daemon/installer/'; then
     INSTALLER_TESTS_CHANGED="true"
   fi
   # Exercise all native suites when their common CI runner changes.
@@ -113,7 +113,7 @@ if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; t
   # A pull request that only touches documentation cannot change the APK,
   # so it skips the Android build and emulator jobs, on its own run and
   # on its merge queue run. Documentation means docs/ and top-level Markdown
-  # files, except the two docs that daemon-rs/build.rs embeds in the daemon
+  # files, except the two docs that daemon/build.rs embeds in the daemon
   # binary the emulator tests run against. Pushes to main and manual runs
   # always build: they publish. Anything that is not plainly documentation
   # leaves NOT_DOCS non-empty, so a surprise here runs the full suite rather

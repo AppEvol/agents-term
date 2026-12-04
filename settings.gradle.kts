@@ -26,12 +26,24 @@ rootProject.name = "AgentsTerm"
 
 include(":app")
 
+project(":app").projectDir = file("android/app")
+
 include(":core-data")
+
+project(":core-data").projectDir = file("android/core/data")
 
 include(":core-markdown")
 
+project(":core-markdown").projectDir = file("android/core/markdown")
+
 include(":core-trace")
+
+project(":core-trace").projectDir = file("android/core/trace")
 
 include(":microbenchmark")
 
+project(":microbenchmark").projectDir = file("android/benchmarks/micro")
+
 include(":macrobenchmark")
+
+project(":macrobenchmark").projectDir = file("android/benchmarks/macro")

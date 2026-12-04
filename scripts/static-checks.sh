@@ -117,19 +117,19 @@ run() { # run <name> <command...>
 }
 
 kotlin_sources=(
-  app/src
-  core-data/src
-  core-markdown/src
-  core-trace/src
-  microbenchmark/src
-  macrobenchmark/src
+  android/app/src
+  android/core/data/src
+  android/core/markdown/src
+  android/core/trace/src
+  android/benchmarks/micro/src
+  android/benchmarks/macro/src
   *.kts
-  app/*.kts
-  core-data/*.kts
-  core-markdown/*.kts
-  core-trace/*.kts
-  microbenchmark/*.kts
-  macrobenchmark/*.kts
+  android/app/*.kts
+  android/core/data/*.kts
+  android/core/markdown/*.kts
+  android/core/trace/*.kts
+  android/benchmarks/micro/*.kts
+  android/benchmarks/macro/*.kts
 )
 mapfile -t shell_scripts < <(git ls-files '*.sh')
 
@@ -137,8 +137,8 @@ if $fix; then
   run "ruff check --fix" "$venv/bin/ruff" check --fix .
   run "ruff format" "$venv/bin/ruff" format .
   run "ktfmt (Kotlin formatting)" java -jar "$ktfmt" --kotlinlang-style --quiet "${kotlin_sources[@]}"
-  run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon-rs/Cargo.toml
-  run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon-rs/fuzz/Cargo.toml
+  run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon/Cargo.toml
+  run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon/fuzz/Cargo.toml
 fi
 
 run "ruff check (Python lint, import order)" "$venv/bin/ruff" check .
@@ -148,13 +148,13 @@ run "vulture (Python dead code)" "$venv/bin/vulture"
 run "ktfmt (Kotlin formatting, import order)" java -jar "$ktfmt" \
   --kotlinlang-style --dry-run --set-exit-if-changed "${kotlin_sources[@]}"
 run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
-  --input app/src,core-data/src,core-markdown/src,core-trace/src,microbenchmark/src,macrobenchmark/src \
+  --input android/app/src,android/core/data/src,android/core/markdown/src,android/core/trace/src,android/benchmarks/micro/src,android/benchmarks/macro/src \
   --build-upon-default-config \
   --config config/detekt/detekt.yml \
   --baseline config/detekt/baseline.xml
-run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon-rs/Cargo.toml --check
-run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon-rs/fuzz/Cargo.toml --check
-run "cargo clippy (Rust lints)" cargo clippy --manifest-path daemon-rs/Cargo.toml --all-targets -- -D warnings
+run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon/Cargo.toml --check
+run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon/fuzz/Cargo.toml --check
+run "cargo clippy (Rust lints)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings
 run "shellcheck (shell scripts)" "$shellcheck" "${shell_scripts[@]}"
 run "actionlint (GitHub workflows)" "$actionlint" -shellcheck "$shellcheck"
 

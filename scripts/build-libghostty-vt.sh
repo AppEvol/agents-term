@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and caches libghostty-vt (pinned to 1.0.2) and the thin JNI bridge
-# (app/src/main/jni/ghostty_vt_jni.c) for Android ABIs and/or the Linux host
+# (android/app/src/main/jni/ghostty_vt_jni.c) for Android ABIs and/or the Linux host
 # JVM used by unit tests.
 set -euo pipefail
 
@@ -95,8 +95,8 @@ if [ "$MODE" = "print-ndk-home" ]; then
 fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-JNI_SRC="$REPO_ROOT/app/src/main/jni/ghostty_vt_jni.c"
-OUT_ROOT="${GHOSTTY_VT_OUT_DIR:-$REPO_ROOT/app/build/ghostty-vt}"
+JNI_SRC="$REPO_ROOT/android/app/src/main/jni/ghostty_vt_jni.c"
+OUT_ROOT="${GHOSTTY_VT_OUT_DIR:-$REPO_ROOT/android/app/build/ghostty-vt}"
 CACHE_DIR="${GHOSTTY_VT_CACHE_DIR:-$HOME/.cache/agentsterm-ghostty-vt}"
 
 if [ ! -f "$JNI_SRC" ]; then

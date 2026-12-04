@@ -56,7 +56,7 @@ Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, a
                         │ Text:   JSON control (ready, replay_end, resize...)
                         ▼
 ┌───────────────────────────────────────────────────────────────────────────┐
-│ VM Daemon (daemon-rs/)                                                    │
+│ VM Daemon (daemon/)                                                    │
 │                                                                           │
 │  server.rs (pty_ws_handler / handle_pty_ws)                               │
 │   ├── Bearer header auth, tab & shellMode validation                      │
@@ -76,7 +76,7 @@ Interactive shell sessions routinely handle passwords (`sudo`, `ssh`), tokens, a
 
 ## Rust Daemon PTY Subsystem
 
-Implementation lives in [`daemon-rs/src/pty.rs`](../daemon-rs/src/pty.rs), wired into HTTP/WS routes in [`daemon-rs/src/server.rs`](../daemon-rs/src/server.rs), tab persistence in [`daemon-rs/src/store.rs`](../daemon-rs/src/store.rs), and capability reporting in [`daemon-rs/src/config.rs`](../daemon-rs/src/config.rs).
+Implementation lives in [`daemon/src/pty.rs`](../daemon/src/pty/mod.rs), wired into HTTP/WS routes in [`daemon/src/server.rs`](../daemon/src/server/mod.rs), tab persistence in [`daemon/src/store.rs`](../daemon/src/store/mod.rs), and capability reporting in [`daemon/src/config.rs`](../daemon/src/sys/config.rs).
 
 ### Key Constants
 
@@ -201,19 +201,19 @@ Client                                                    Daemon
 
 ### Reproducible Native Build (`scripts/build-libghostty-vt.sh`)
 
-[`scripts/build-libghostty-vt.sh`](../scripts/build-libghostty-vt.sh) builds and caches `libghostty-vt` `1.0.2` and compiles the thin C JNI wrapper [`app/src/main/jni/ghostty_vt_jni.c`](../app/src/main/jni/ghostty_vt_jni.c):
+[`scripts/build-libghostty-vt.sh`](../scripts/build-libghostty-vt.sh) builds and caches `libghostty-vt` `1.0.2` and compiles the thin C JNI wrapper [`android/app/src/main/jni/ghostty_vt_jni.c`](../android/app/src/main/jni/ghostty_vt_jni.c):
 
 - **Pinned, SHA-256 verified inputs:** Downloads and verifies `libghostty-vt` `1.0.2` source and offline dependency bundle (`--system "$DEPS_ROOT"`), plus Zig `0.17.0` (`x86_64-linux` and `aarch64-linux`).
 - **Android NDK resolution:** Targets NDK `29.0.14206865` (`ANDROID_NDK_VERSION`, min API `24`), checking `GHOSTTY_VT_ANDROID_NDK_HOME`, `$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION`, major-version-matching `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT`, then highest available NDK under `$ANDROID_HOME/ndk`.
 - **Cache & `flock` serialization:** Stores downloaded toolchains and compiled static libraries (`libghostty-vt.a` + headers) under `~/.cache/agentsterm-ghostty-vt` (`GHOSTTY_VT_CACHE_DIR`). Static builds are serialized with an exclusive `flock` on `$CACHE_DIR/.lock` so concurrent Gradle tasks or parallel worktrees on the same machine never corrupt shared cache entries. Per-target `.libghostty_vt_jni.stamp` files (`<version>:<zig_target>:<sha256(ghostty_vt_jni.c)>`) skip unnecessary recompiles.
 - **Targets & 16 KB ELF alignment:**
-  - **Android ABIs** (`--android-only`, `ReleaseSmall`): `arm64-v8a` (`aarch64-linux-android`), `x86_64` (`x86_64-linux-android`), and `armeabi-v7a` (`arm-linux-androideabi` / `armv7a-linux-androideabi24-clang`). Linked with `-Wl,-z,max-page-size=16384` (Android 15+ 16 KB page-size compatibility), `-Wl,--gc-sections`, `-Wl,--exclude-libs,ALL`, and `-s` into `app/build/ghostty-vt/jniLibs/<abi>/libghostty_vt_jni.so`.
-  - **Host Linux JVM** (`--host-only`, `ReleaseFast`): Compiles `app/build/ghostty-vt/host/libghostty_vt_jni.so` with host `cc` against the JDK's `jni.h` so JVM unit tests exercise the real `libghostty-vt` library without an emulator.
-- **Gradle wiring ([`app/build.gradle.kts`](../app/build.gradle.kts)):** Registers `buildGhosttyVtHostNative` (wired into all `Test` tasks with `java.library.path` prepended) and `buildGhosttyVtAndroidNative` (wired into `merge*JniLibFolders` and added to `main.jniLibs.directories`).
+  - **Android ABIs** (`--android-only`, `ReleaseSmall`): `arm64-v8a` (`aarch64-linux-android`), `x86_64` (`x86_64-linux-android`), and `armeabi-v7a` (`arm-linux-androideabi` / `armv7a-linux-androideabi24-clang`). Linked with `-Wl,-z,max-page-size=16384` (Android 15+ 16 KB page-size compatibility), `-Wl,--gc-sections`, `-Wl,--exclude-libs,ALL`, and `-s` into `android/app/build/ghostty-vt/jniLibs/<abi>/libghostty_vt_jni.so`.
+  - **Host Linux JVM** (`--host-only`, `ReleaseFast`): Compiles `android/app/build/ghostty-vt/host/libghostty_vt_jni.so` with host `cc` against the JDK's `jni.h` so JVM unit tests exercise the real `libghostty-vt` library without an emulator.
+- **Gradle wiring ([`android/app/build.gradle.kts`](../android/app/build.gradle.kts)):** Registers `buildGhosttyVtHostNative` (wired into all `Test` tasks with `java.library.path` prepended) and `buildGhosttyVtAndroidNative` (wired into `merge*JniLibFolders` and added to `main.jniLibs.directories`).
 
 ### JNI Wrapper & Compact Binary Frame Protocol
 
-[`app/src/main/jni/ghostty_vt_jni.c`](../app/src/main/jni/ghostty_vt_jni.c) exposes a flat C JNI surface bound by `GhosttyVtNative` and wrapped in the thread-safe `AutoCloseable` `GhosttyTerminalEngine` ([`GhosttyVtNative.kt`](../app/src/main/java/com/appevol/agentsterm/terminal/GhosttyVtNative.kt), [`TerminalFrame.kt`](../app/src/main/java/com/appevol/agentsterm/terminal/TerminalFrame.kt)):
+[`android/app/src/main/jni/ghostty_vt_jni.c`](../android/app/src/main/jni/ghostty_vt_jni.c) exposes a flat C JNI surface bound by `GhosttyVtNative` and wrapped in the thread-safe `AutoCloseable` `GhosttyTerminalEngine` ([`GhosttyVtNative.kt`](../android/app/src/main/java/com/appevol/agentsterm/terminal/GhosttyVtNative.kt), [`TerminalFrame.kt`](../android/app/src/main/java/com/appevol/agentsterm/terminal/TerminalFrame.kt)):
 
 - **Per-handle native state (`GhosttyHandle`):** Owns `GhosttyTerminal` (4 MiB default scrollback, `CONTINUATION_MAX_BYTES = 4096`), `GhosttyRenderState`, reusable row/cell iterators, `GhosttyKeyEncoder`, `GhosttyKeyEvent`, reusable `ByteBuf` buffers (`pty_out`, `frame_buf`), `suppress_pty_writes`, and latched `bell_rung` / `title_changed` flags.
 - **Core operations:**
@@ -238,7 +238,7 @@ Client                                                    Daemon
 
 ### Session Lifecycle (`PtySessionManager` & `PtyTabSession`)
 
-[`app/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt`](../app/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt) is owned by `MainViewModel` (`ptySessions`) and integrated into [`AgentsTermApp.kt`](../app/src/main/java/com/appevol/agentsterm/ui/AgentsTermApp.kt) (routing `activeTab.isPtyShell` to `PtyTerminalWorkspace`, keyed by `activeTab.id`) and [`NewTabSheet.kt`](../app/src/main/java/com/appevol/agentsterm/ui/NewTabSheet.kt):
+[`android/app/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt`](../android/app/src/main/java/com/appevol/agentsterm/terminal/PtySessionManager.kt) is owned by `MainViewModel` (`ptySessions`) and integrated into [`AgentsTermApp.kt`](../android/app/src/main/java/com/appevol/agentsterm/ui/AgentsTermApp.kt) (routing `activeTab.isPtyShell` to `PtyTerminalWorkspace`, keyed by `activeTab.id`) and [`NewTabSheet.kt`](../android/app/src/main/java/com/appevol/agentsterm/ui/workspace/NewTabSheet.kt):
 
 - **Workspace synchronization:** `observeWorkspace` collects `(config, connected, openPtyIds)` from `WorkspaceState`, propagating config updates and pruning closed PTY tabs once connected. Deleting a tab calls `remove(tabId)`; `MainViewModel.onCleared()` calls `closeAll()`.
 - **Server-switch isolation:** Tracks `lastEndpoint = (host, port)`. When the active VM endpoint changes, `getOrCreate` and `updateConfig` immediately close and evict all sessions from the previous host so old WebSockets never attempt to reconnect to a different VM.
@@ -249,7 +249,7 @@ Client                                                    Daemon
 
 ### Mobile Terminal UI (`PtyTerminalScreen.kt`)
 
-[`app/src/main/java/com/appevol/agentsterm/ui/PtyTerminalScreen.kt`](../app/src/main/java/com/appevol/agentsterm/ui/PtyTerminalScreen.kt) provides the Compose terminal canvas, IME input bridge, and extra-keys toolbar:
+[`android/app/src/main/java/com/appevol/agentsterm/ui/PtyTerminalScreen.kt`](../android/app/src/main/java/com/appevol/agentsterm/ui/terminal/PtyTerminalScreen.kt) provides the Compose terminal canvas, IME input bridge, and extra-keys toolbar:
 
 - **Three-pass `Canvas` rendering (`TerminalGridCanvas`):**
   - Uses bundled `JetBrains Mono` (`R.font.jetbrains_mono` / `jetbrains_mono_bold`, fallback `Typeface.MONOSPACE`), zoomable between `9 sp` and `22 sp` (default `13 sp`, step `1.5 sp`, saved per tab with `rememberSaveable`).
@@ -277,12 +277,12 @@ All PTY tests run in GitHub Actions (`.github/workflows/ci.yml`) and are require
 
 | Layer | Suite / File | What It Verifies | CI Job |
 | :--- | :--- | :--- | :--- |
-| Rust daemon unit | [`daemon-rs/src/pty.rs`](../daemon-rs/src/pty.rs) | Echo, `stty size` resize, warm/cold replay, `terminate()` killing foreground + `trap '' HUP` background jobs, trailing output drained before `Exit`, `shutdown_all()` rejecting new spawns, lagging-subscriber eviction | `rust-daemon-build-and-test` |
-| Rust daemon integration | [`daemon-rs/tests/daemon_integration.rs`](../daemon-rs/tests/daemon_integration.rs) | `/api/info` `pty` capability, default `"command"` vs opt-in `"pty"`, HTTP `400` on command/stdin/interrupt APIs, auth enforcement, tab-completion, `Ctrl+C`, `stty -echo` secret non-echo, resize, warm reconnect, `?restart=1`, trailing output before `exit`, `DELETE /api/tabs/:id` killing active jobs | `rust-daemon-build-and-test` |
-| Android native JNI unit | [`GhosttyVtEngineTest.kt`](../app/src/test/java/com/appevol/agentsterm/terminal/GhosttyVtEngineTest.kt) | Styled cells & dirty-row batching, live vs. replay `WRITE_PTY` reply suppression, mode-synchronized key encoding, JNI bounds checks, paste safety & bracketed paste, alternate screen, title, scrollback, snapshot round-trip (runs against real host `libghostty_vt_jni.so`) | `build-and-unit-test` |
-| Android session unit | [`PtySessionManagerTest.kt`](../app/src/test/java/com/appevol/agentsterm/terminal/PtySessionManagerTest.kt) | Replay suppression & privacy check (no raw PTY bytes in `DebugRecorder`), warm reconnect with `afterSeq` + `sessionId`, non-retryable server errors & HTTP `404`, disconnected restart, server-switch isolation, latched `Ctrl` punctuation | `build-and-unit-test` |
-| Android Compose UI unit | [`PtyTerminalScreenTest.kt`](../app/src/test/java/com/appevol/agentsterm/ui/PtyTerminalScreenTest.kt), [`NewTabSheetTest.kt`](../app/src/test/java/com/appevol/agentsterm/ui/NewTabSheetTest.kt) | Extra-keys toolbar & `Ctrl` latch, IME `Enter` → CR & codepoint-safe emoji composing, `NewTabSheet` Command default vs. PTY opt-in and hiding selector on older daemons | `build-and-unit-test` |
-| Android Emulator ↔ Docker VM E2E | [`RealVmDockerE2ETest.kt`](../app/src/androidTest/java/com/appevol/agentsterm/RealVmDockerE2ETest.kt) (`test04_interactivePtyShellTabSupportsAutocompleteAndCtrlC`) | Real SSH bootstrap into Docker VM, creating an opt-in PTY tab, rendering live `bash` prompt on native `libghostty-vt` canvas, IME focus, and `Tab` / `^C` toolbar dispatch | `e2e-tests` |
+| Rust daemon unit | [`daemon/src/pty.rs`](../daemon/src/pty/mod.rs) | Echo, `stty size` resize, warm/cold replay, `terminate()` killing foreground + `trap '' HUP` background jobs, trailing output drained before `Exit`, `shutdown_all()` rejecting new spawns, lagging-subscriber eviction | `rust-daemon-build-and-test` |
+| Rust daemon integration | [`daemon/tests/daemon_integration.rs`](../daemon/tests/daemon_integration.rs) | `/api/info` `pty` capability, default `"command"` vs opt-in `"pty"`, HTTP `400` on command/stdin/interrupt APIs, auth enforcement, tab-completion, `Ctrl+C`, `stty -echo` secret non-echo, resize, warm reconnect, `?restart=1`, trailing output before `exit`, `DELETE /api/tabs/:id` killing active jobs | `rust-daemon-build-and-test` |
+| Android native JNI unit | [`GhosttyVtEngineTest.kt`](../android/app/src/test/java/com/appevol/agentsterm/terminal/GhosttyVtEngineTest.kt) | Styled cells & dirty-row batching, live vs. replay `WRITE_PTY` reply suppression, mode-synchronized key encoding, JNI bounds checks, paste safety & bracketed paste, alternate screen, title, scrollback, snapshot round-trip (runs against real host `libghostty_vt_jni.so`) | `build-and-unit-test` |
+| Android session unit | [`PtySessionManagerTest.kt`](../android/app/src/test/java/com/appevol/agentsterm/terminal/PtySessionManagerTest.kt) | Replay suppression & privacy check (no raw PTY bytes in `DebugRecorder`), warm reconnect with `afterSeq` + `sessionId`, non-retryable server errors & HTTP `404`, disconnected restart, server-switch isolation, latched `Ctrl` punctuation | `build-and-unit-test` |
+| Android Compose UI unit | [`PtyTerminalScreenTest.kt`](../android/app/src/test/java/com/appevol/agentsterm/ui/terminal/PtyTerminalScreenTest.kt), [`NewTabSheetTest.kt`](../android/app/src/test/java/com/appevol/agentsterm/ui/workspace/NewTabSheetTest.kt) | Extra-keys toolbar & `Ctrl` latch, IME `Enter` → CR & codepoint-safe emoji composing, `NewTabSheet` Command default vs. PTY opt-in and hiding selector on older daemons | `build-and-unit-test` |
+| Android Emulator ↔ Docker VM E2E | [`RealVmDockerE2ETest.kt`](../android/app/src/androidTest/java/com/appevol/agentsterm/RealVmDockerE2ETest.kt) (`test04_interactivePtyShellTabSupportsAutocompleteAndCtrlC`) | Real SSH bootstrap into Docker VM, creating an opt-in PTY tab, rendering live `bash` prompt on native `libghostty-vt` canvas, IME focus, and `Tab` / `^C` toolbar dispatch | `e2e-tests` |
 
 ### CI Caching & Local Toolchains
 

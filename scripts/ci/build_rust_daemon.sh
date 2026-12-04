@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds static Linux musl release binaries (x86_64 and aarch64) for the Rust
 # VM daemon, writes SHA-256 checksums into dist-daemon/, and verifies that the
-# embedded build hash matches scripts/daemon-build-hash.py.
+# embedded build hash matches scripts/daemon_build_hash.py.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-DAEMON_DIR="${REPO_ROOT}/daemon-rs"
+DAEMON_DIR="${REPO_ROOT}/daemon"
 DIST_DIR="${REPO_ROOT}/dist-daemon"
 
 (
@@ -30,10 +30,10 @@ chmod 755 \
   sha256sum agentsterm-daemon-linux-aarch64 > agentsterm-daemon-linux-aarch64.sha256
 )
 
-EXPECTED_HASH="$(python3 "${REPO_ROOT}/scripts/daemon-build-hash.py" "${DAEMON_DIR}")"
+EXPECTED_HASH="$(python3 "${REPO_ROOT}/scripts/daemon_build_hash.py" "${DAEMON_DIR}")"
 BUILT_HASH="$("${DIST_DIR}/agentsterm-daemon-linux-x86_64" version --hash-only)"
 if [ "${EXPECTED_HASH}" != "${BUILT_HASH}" ]; then
-  echo "ERROR: scripts/daemon-build-hash.py (${EXPECTED_HASH}) != binary hash (${BUILT_HASH})" >&2
+  echo "ERROR: scripts/daemon_build_hash.py (${EXPECTED_HASH}) != binary hash (${BUILT_HASH})" >&2
   exit 1
 fi
 MARKER="AGENTSTERM_BUILD_HASH_V1:${EXPECTED_HASH}:END"

@@ -66,10 +66,10 @@ class DaemonChangeCheckTest(unittest.TestCase):
         self._write_repo_file("docs/architecture.md", "# Arch\n")
         self._write_repo_file("docs/live-debugging.md", "# Live\n")
         self._write_repo_file("docs/agents_debugging_tips.md", "# Tips\n")
-        self._write_repo_file("app/Main.kt", "fun main() {}\n")
-        self._write_repo_file("daemon-rs/installer/install.sh", "#!/bin/sh\n")
-        self._write_repo_file("daemon-rs/tests/integration.rs", "// test\n")
-        self._write_repo_file("daemon-rs/installer/test_install.py", "# test\n")
+        self._write_repo_file("android/app/Main.kt", "fun main() {}\n")
+        self._write_repo_file("daemon/installer/install.sh", "#!/bin/sh\n")
+        self._write_repo_file("daemon/tests/integration.rs", "// test\n")
+        self._write_repo_file("daemon/installer/test_install.py", "# test\n")
         self._write_repo_file("e2e/docker-vm/test_e2e.py", "# test\n")
         self._git("add", ".")
         self._git("commit", "-q", "-m", "initial")
@@ -219,7 +219,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
 
     def test_matching_published_hash_reuses_binaries(self) -> None:
         self._install_fake_gh(published_hash=EXPECTED_HASH)
-        self._commit_change("app/Main.kt", "fun main() { println(1) }\n")
+        self._commit_change("android/app/Main.kt", "fun main() { println(1) }\n")
 
         outputs, summary = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
         self.assertEqual(
@@ -238,7 +238,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
 
     def test_mismatched_published_hash_rebuilds_and_cleans_dist(self) -> None:
         self._install_fake_gh(published_hash="b" * 40)
-        self._commit_change("app/Main.kt", "fun main() { println(2) }\n")
+        self._commit_change("android/app/Main.kt", "fun main() { println(2) }\n")
 
         outputs, _ = self._run_script(EVENT_NAME="pull_request", PR_BASE_SHA=self.base_sha)
         self.assertEqual(outputs["binary_changed"], "true")
@@ -350,22 +350,22 @@ class DaemonChangeCheckTest(unittest.TestCase):
         self.assertEqual(outputs["run_android_build"], "true")
 
     def test_build_hash_includes_build_rs_toolchain_and_ci_build_script(self) -> None:
-        hash_script = REPO_ROOT / "scripts" / "daemon-build-hash.py"
+        hash_script = REPO_ROOT / "scripts" / "daemon_build_hash.py"
         fixture_root = self.tmp / "hash-fixture"
-        daemon_dir = fixture_root / "daemon-rs"
+        daemon_dir = fixture_root / "daemon"
         (daemon_dir / "src").mkdir(parents=True)
         (fixture_root / "docs").mkdir(parents=True)
         (fixture_root / "scripts" / "ci").mkdir(parents=True)
 
         files = {
             "VERSION": "version=0.4\nofficial_release=0.4\n",
-            "daemon-rs/build-hash-inputs.txt": (REPO_ROOT / "daemon-rs" / "build-hash-inputs.txt").read_text(
+            "daemon/build-hash-inputs.txt": (REPO_ROOT / "daemon" / "build-hash-inputs.txt").read_text(
                 encoding="utf-8"
             ),
-            "daemon-rs/Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
-            "daemon-rs/Cargo.lock": "# lock\n",
-            "daemon-rs/build.rs": "fn main() {}\n",
-            "daemon-rs/src/main.rs": "fn main() {}\n",
+            "daemon/Cargo.toml": '[package]\nname = "agentsterm-daemon"\n',
+            "daemon/Cargo.lock": "# lock\n",
+            "daemon/build.rs": "fn main() {}\n",
+            "daemon/src/main.rs": "fn main() {}\n",
             "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.0"\n',
             "scripts/ci/build_rust_daemon.sh": "#!/usr/bin/env bash\necho build\n",
             "docs/live-debugging.md": "# Live\n",
@@ -388,8 +388,8 @@ class DaemonChangeCheckTest(unittest.TestCase):
 
         for rel in (
             "VERSION",
-            "daemon-rs/build-hash-inputs.txt",
-            "daemon-rs/build.rs",
+            "daemon/build-hash-inputs.txt",
+            "daemon/build.rs",
             "rust-toolchain.toml",
             "scripts/ci/build_rust_daemon.sh",
         ):
@@ -405,9 +405,9 @@ class DaemonChangeCheckTest(unittest.TestCase):
     def test_build_hash_uses_plain_utf8_relative_path_order(self) -> None:
         import hashlib
 
-        hash_script = REPO_ROOT / "scripts" / "daemon-build-hash.py"
+        hash_script = REPO_ROOT / "scripts" / "daemon_build_hash.py"
         fixture_root = self.tmp / "utf8-order-fixture"
-        daemon_dir = fixture_root / "daemon-rs"
+        daemon_dir = fixture_root / "daemon"
         (daemon_dir / "src" / "a").mkdir(parents=True)
 
         # In plain UTF-8 byte order, "src/a-b.rs" ('-' = 0x2D) sorts BEFORE "src/a/c.rs" ('/' = 0x2F),
@@ -457,8 +457,8 @@ class DaemonChangeCheckTest(unittest.TestCase):
 
         cases = [
             ("contracts/wire-v1/server_info.json", "true", "false", "false"),
-            ("daemon-rs/tests/integration.rs", "true", "false", "false"),
-            ("daemon-rs/fuzz/corpus/protocol_wire/seed.json", "true", "false", "false"),
+            ("daemon/tests/integration.rs", "true", "false", "false"),
+            ("daemon/fuzz/corpus/protocol_wire/seed.json", "true", "false", "false"),
             ("scripts/ci/run_rust_fuzz.sh", "true", "false", "false"),
             ("scripts/ci/setup_rust_fuzz.sh", "true", "false", "false"),
             ("rust-toolchain.toml", "true", "false", "false"),
@@ -468,8 +468,8 @@ class DaemonChangeCheckTest(unittest.TestCase):
             ("infra/retry.py", "true", "true", "true"),
             ("infra/ci/cleanup_releases.py", "false", "false", "false"),
             ("scripts/native_test_retries.py", "true", "true", "true"),
-            ("daemon-rs/installer/install.sh", "false", "false", "true"),
-            ("daemon-rs/installer/test_install.py", "false", "false", "true"),
+            ("daemon/installer/install.sh", "false", "false", "true"),
+            ("daemon/installer/test_install.py", "false", "false", "true"),
         ]
         for path, exp_rust, exp_vm, exp_inst in cases:
             with self.subTest(path=path):
