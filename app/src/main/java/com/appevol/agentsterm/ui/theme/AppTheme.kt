@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
-import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 
 /** Status and accent colors that Material's color scheme has no slot for. */

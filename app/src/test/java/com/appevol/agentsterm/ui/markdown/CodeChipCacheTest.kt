@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.theme.AppThemeId
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals

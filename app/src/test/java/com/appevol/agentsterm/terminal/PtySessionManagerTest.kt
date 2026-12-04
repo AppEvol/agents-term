@@ -1,7 +1,7 @@
 package com.appevol.agentsterm.terminal
 
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.data.DebugRecorder
+import com.appevol.agentsterm.debug.DebugRecorder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList

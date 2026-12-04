@@ -1,8 +1,9 @@
 package com.appevol.agentsterm.ui
 
+import com.appevol.agentsterm.connect.SshAuthMethod
+import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.data.SshAuthMethod
-import com.appevol.agentsterm.data.SshProfile
+import com.appevol.agentsterm.updates.buildAutoBreakglassRollbackConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

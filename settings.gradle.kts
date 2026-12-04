@@ -30,6 +30,8 @@ include(":core-data")
 
 include(":core-markdown")
 
+include(":core-trace")
+
 include(":microbenchmark")
 
 include(":macrobenchmark")

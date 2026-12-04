@@ -56,7 +56,7 @@
         </activity>
 
         <service
-            android:name=".data.ScreenRecordingService"
+            android:name=".debug.ScreenRecordingService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 

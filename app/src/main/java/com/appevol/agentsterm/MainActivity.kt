@@ -18,10 +18,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.metrics.performance.JankStats
 import androidx.metrics.performance.PerformanceMetricsState
-import com.appevol.agentsterm.data.ForegroundActivityTracker
-import com.appevol.agentsterm.data.JankStatsTracker
-import com.appevol.agentsterm.data.ScreenCaptureConsent
-import com.appevol.agentsterm.data.ScreenCaptureConsentHost
+import com.appevol.agentsterm.debug.ForegroundActivityTracker
+import com.appevol.agentsterm.debug.JankStatsTracker
+import com.appevol.agentsterm.debug.ScreenCaptureConsent
+import com.appevol.agentsterm.debug.ScreenCaptureConsentHost
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.AppRoute
 import com.appevol.agentsterm.ui.MainViewModel

@@ -51,11 +51,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.DeniedAction
-import com.appevol.agentsterm.data.ToolCallDetailKey
-import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.formatToolCallSummary
 import com.appevol.agentsterm.data.formatToolRunSummary
+import com.appevol.agentsterm.sync.ToolCallDetailKey
+import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.SandclockIndicator
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily

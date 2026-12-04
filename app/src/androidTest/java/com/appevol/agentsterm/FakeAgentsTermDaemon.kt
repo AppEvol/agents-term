@@ -1,0 +1,1725 @@
+package com.appevol.agentsterm
+
+import com.appevol.agentsterm.data.AgentModelOption
+import com.appevol.agentsterm.data.AgentModelsResponse
+import com.appevol.agentsterm.data.AgentUsageItem
+import com.appevol.agentsterm.data.AgentUsageResponse
+import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.AvailableAgentInfo
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.ClosedTabsResponse
+import com.appevol.agentsterm.data.CreateTabRequest
+import com.appevol.agentsterm.data.DEFAULT_AGENT_SYSTEM_PROMPT
+import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
+import com.appevol.agentsterm.data.DaemonRollbackRequest
+import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
+import com.appevol.agentsterm.data.DaemonUpdateRequest
+import com.appevol.agentsterm.data.DaemonUpdateStatus
+import com.appevol.agentsterm.data.DebugDumpUploadRequest
+import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.DeniedAction
+import com.appevol.agentsterm.data.FsDirectoryEntry
+import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.MAX_CLOSED_TABS
+import com.appevol.agentsterm.data.MAX_OPEN_TABS
+import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.QueueActionResponse
+import com.appevol.agentsterm.data.QueuedMessage
+import com.appevol.agentsterm.data.ReviveTabResponse
+import com.appevol.agentsterm.data.SendMessageRequest
+import com.appevol.agentsterm.data.SendMessageResponse
+import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.SingleTabResponse
+import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabsResponse
+import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallResponse
+import com.appevol.agentsterm.data.UpdateTabRequest
+import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.updates.EXPECTED_DAEMON_PROTOCOL_VERSION
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+
+/**
+ * In-process fake AgentsTerm VM daemon implementing the full HTTP + WebSocket contract expected by
+ * the Android client so E2E tests exercise real OkHttp networking, JSON serialization,
+ * ViewModel/Repository state management, and Jetpack Compose UI.
+ */
+class FakeAgentsTermDaemon(
+    val token: String = "e2e-test-token",
+    val hostname: String = "ci-test-vm",
+    initialTabs: List<TabRecord> = emptyList(),
+    initialMessages: Map<String, List<ChatMessage>> = emptyMap(),
+    initialClosedTabs: List<TabRecord> = emptyList(),
+    initialClosedMessages: Map<String, List<ChatMessage>> = emptyMap(),
+    extraModelsByAgent: Map<String, List<AgentModelOption>> = emptyMap(),
+    private val agentUsageByType: Map<String, AgentUsageResponse> = emptyMap(),
+    protocolVersion: Int? = EXPECTED_DAEMON_PROTOCOL_VERSION,
+    initialBuildHash: String = BuildConfig.EXPECTED_DAEMON_BUILD_HASH,
+    initialSelfUpdate: DaemonSelfUpdateInfo? = null,
+) : AutoCloseable {
+
+    private val lock = Any()
+    private val tabCounter = AtomicInteger(initialTabs.size)
+    private val msgCounter = AtomicInteger(100)
+    private val executor = Executors.newCachedThreadPool()
+
+    private val messagesByTab =
+        initialMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+    private val tabs =
+        initialTabs
+            .map { tab ->
+                val msgs = initialMessages[tab.id].orEmpty()
+                tab.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+            }
+            .toMutableList()
+    private val closedTabs = initialClosedTabs.toMutableList()
+    private val closedMessagesByTab =
+        initialClosedMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+
+    private fun withMessageMetaLocked(tab: TabRecord): TabRecord {
+        val msgs = messagesByTab[tab.id].orEmpty()
+        return tab.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+    }
+
+    private val activeSockets = CopyOnWriteArrayList<WebSocket>()
+
+    val interruptedTabIds = CopyOnWriteArrayList<String>()
+    val markedReadTabIds = CopyOnWriteArrayList<String>()
+    val receivedOverrideModes = CopyOnWriteArrayList<String>()
+    val uploadedDebugDumps = CopyOnWriteArrayList<DebugDumpUploadRequest>()
+    val recordedRequests = CopyOnWriteArrayList<String>()
+    val recordedDaemonUpdateRequests = CopyOnWriteArrayList<DaemonUpdateRequest>()
+    val daemonUpdateCancelCount = AtomicInteger(0)
+    val recordedDaemonRollbackRequests = CopyOnWriteArrayList<DaemonRollbackRequest>()
+    val webSocketUpgradeCount = AtomicInteger(0)
+    val usageFetchCount = AtomicInteger(0)
+
+    private class FetchGate {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+    }
+
+    private val messageFetchGates = ConcurrentHashMap<String, FetchGate>()
+    private val wildcardMessageFetchGate = AtomicReference<FetchGate?>(null)
+    private val messageFetchCounts = ConcurrentHashMap<String, AtomicInteger>()
+
+    fun tabMessagesFetchCount(tabId: String): Int = messageFetchCounts[tabId]?.get() ?: 0
+
+    fun pauseTabMessagesFetch(tabId: String) {
+        messageFetchGates.put(tabId, FetchGate())?.release?.countDown()
+    }
+
+    fun pauseAllTabMessagesFetches() {
+        wildcardMessageFetchGate.getAndSet(FetchGate())?.release?.countDown()
+    }
+
+    fun awaitTabMessagesFetchStarted(tabId: String, timeoutMs: Long = 10_000L): Boolean {
+        val gate = messageFetchGates[tabId] ?: wildcardMessageFetchGate.get() ?: return false
+        return gate.entered.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    fun releaseTabMessagesFetch(tabId: String) {
+        messageFetchGates.remove(tabId)?.release?.countDown()
+    }
+
+    fun releaseAllTabMessagesFetches() {
+        wildcardMessageFetchGate.getAndSet(null)?.release?.countDown()
+        val keys = messageFetchGates.keys.toList()
+        for (key in keys) {
+            messageFetchGates.remove(key)?.release?.countDown()
+        }
+    }
+
+    /** Raw text frames the app sent over the WebSocket (app_hello, app_state_response). */
+    val receivedAppFrames = CopyOnWriteArrayList<String>()
+    private val appStateRequestCounter = AtomicInteger(0)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun parseFrame(raw: String): Map<String, Any?> =
+        (AgentsTermMoshi.adapter(Any::class.java).fromJson(raw) as? Map<String, Any?>).orEmpty()
+
+    /** `reporter.enabled` from the most recent app_hello frame, or null if none arrived yet. */
+    @Suppress("UNCHECKED_CAST")
+    fun latestAppHello(): Map<String, Any?>? =
+        receivedAppFrames
+            .map { parseFrame(it) }
+            .lastOrNull { it["type"] == "app_hello" }
+            ?.let { it["reporter"] as? Map<String, Any?> }
+
+    /**
+     * Sends an app_state_request like the real daemon's broker and waits for the app's response.
+     * Returns the parsed app_state_response frame.
+     */
+    fun requestAppState(
+        command: String,
+        argsJson: String = "{}",
+        timeoutMs: Long = 15_000L,
+    ): Map<String, Any?> {
+        val requestId = "e2e-req-${appStateRequestCounter.incrementAndGet()}"
+        val frame =
+            """{"type":"app_state_request","requestId":"$requestId","command":"$command","args":$argsJson}"""
+        check(activeSockets.isNotEmpty()) { "No app WebSocket connected" }
+        for (ws in activeSockets) ws.send(frame)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            receivedAppFrames
+                .map { parseFrame(it) }
+                .firstOrNull { it["type"] == "app_state_response" && it["requestId"] == requestId }
+                ?.let {
+                    return it
+                }
+            Thread.sleep(50)
+        }
+        throw AssertionError(
+            "App did not answer app_state_request '$command' within ${timeoutMs}ms",
+        )
+    }
+
+    fun dropAllWebSockets() {
+        val snapshot = activeSockets.toList()
+        activeSockets.clear()
+        for (ws in snapshot) {
+            runCatching { ws.close(1001, "Simulated network drop") }
+        }
+    }
+
+    @Volatile
+    private var serverInfo =
+        ServerInfo(
+            version = "0.3.0-e2e",
+            protocolVersion = protocolVersion,
+            commit = initialBuildHash.take(7),
+            buildHash = initialBuildHash,
+            runtime = "rust",
+            hostname = hostname,
+            tailscaleIp = "127.0.0.1",
+            defaultCwd = "/home/ci",
+            defaultSystemPrompt = DEFAULT_AGENT_SYSTEM_PROMPT,
+            defaultSystemPromptFullAccess = DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT,
+            selfUpdate = initialSelfUpdate,
+            agents =
+                listOf(
+                    AvailableAgentInfo(
+                        type = "agy",
+                        name = "Antigravity",
+                        description = "Antigravity CLI",
+                        binary = "agy",
+                        available = true,
+                        defaultModel = "gemini-4-neon-high",
+                        models =
+                            listOf(
+                                AgentModelOption(
+                                    "gemini-4-neon-high",
+                                    "Gemini 4 Neon (High)",
+                                    isDefault = true,
+                                ),
+                                AgentModelOption("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+                                AgentModelOption(
+                                    "gemini-3.8-flash-high",
+                                    "Gemini 3.8 Flash (High)",
+                                ),
+                            ),
+                    ),
+                    AvailableAgentInfo(
+                        type = "claude",
+                        name = "Claude Code",
+                        description = "Claude CLI",
+                        binary = "claude",
+                        available = true,
+                        defaultModel = null,
+                        models =
+                            listOf(
+                                AgentModelOption(
+                                    "claude-opus-5-5",
+                                    "Opus 5.5",
+                                    "For complex work and everyday tasks",
+                                ),
+                                AgentModelOption(
+                                    "claude-sonnet-5-5",
+                                    "Sonnet 5.5",
+                                    "Most efficient for simpler tasks",
+                                ),
+                                AgentModelOption(
+                                    "claude-haiku-5-5",
+                                    "Haiku 5.5",
+                                    "Fastest for quick answers",
+                                ),
+                            ) + extraModelsByAgent["claude"].orEmpty(),
+                    ),
+                    AvailableAgentInfo(
+                        type = "codex",
+                        name = "Codex",
+                        description = "Codex CLI",
+                        binary = "codex",
+                        available = true,
+                        defaultModel = "gpt-6-astra",
+                        models =
+                            listOf(
+                                AgentModelOption("gpt-6.2-sol", "GPT-6.2-Sol"),
+                                AgentModelOption("gpt-6-astra", "GPT-6-Astra", isDefault = true),
+                            ) + extraModelsByAgent["codex"].orEmpty(),
+                    ),
+                    AvailableAgentInfo("shell", "Shell", "Persistent bash", "bash", true),
+                ),
+        )
+
+    fun tabModel(tabId: String): String? =
+        synchronized(lock) {
+            tabs.firstOrNull { it.id == tabId }?.model
+        }
+
+    fun tabPermissionMode(tabId: String): String? =
+        synchronized(lock) {
+            tabs.firstOrNull { it.id == tabId }?.permissionMode
+        }
+
+    fun hasTab(tabId: String): Boolean = synchronized(lock) { tabs.any { it.id == tabId } }
+
+    fun closedTabIds(): List<String> = synchronized(lock) { closedTabs.map { it.id } }
+
+    fun tabSystemPrompt(tabId: String): String? =
+        synchronized(lock) {
+            tabs.firstOrNull { it.id == tabId }?.systemPrompt
+        }
+
+    /** Simulates a completed assistant turn on [tabId] while the user is viewing another tab. */
+    fun completeBackgroundReply(tabId: String, replyText: String) {
+        val now = System.currentTimeMillis()
+        val (updatedTab, replyMsg) =
+            synchronized(lock) {
+                val idx = tabs.indexOfFirst { it.id == tabId }
+                check(idx >= 0) { "Tab $tabId not found" }
+                val msg =
+                    ChatMessage(
+                        id = "msg_${msgCounter.incrementAndGet()}",
+                        tabId = tabId,
+                        role = "assistant",
+                        text = replyText,
+                        status = "complete",
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                messagesByTab.getOrPut(tabId) { mutableListOf() }.add(msg)
+                val next =
+                    withMessageMetaLocked(
+                        tabs[idx].copy(
+                            status = "idle",
+                            statusDetail = null,
+                            unread = true,
+                            lastMessagePreview = replyText,
+                            updatedAt = now,
+                        ),
+                    )
+                tabs[idx] = next
+                next to msg
+            }
+        broadcast(WsServerEnvelope(type = "message_created", tabId = tabId, message = replyMsg))
+        broadcast(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
+    }
+
+    private val fsListings =
+        mutableMapOf(
+            "/home/ci" to
+                FsListResponse(
+                    path = "/home/ci",
+                    parent = "/home",
+                    directories =
+                        listOf(
+                            FsDirectoryEntry("projects", "/home/ci/projects"),
+                            FsDirectoryEntry("scripts", "/home/ci/scripts"),
+                        ),
+                ),
+            "/home/ci/projects" to
+                FsListResponse(
+                    path = "/home/ci/projects",
+                    parent = "/home/ci",
+                    directories =
+                        listOf(
+                            FsDirectoryEntry("agents-term", "/home/ci/projects/agents-term"),
+                        ),
+                ),
+            "/home/ci/projects/agents-term" to
+                FsListResponse(
+                    path = "/home/ci/projects/agents-term",
+                    parent = "/home/ci/projects",
+                    directories = emptyList(),
+                ),
+            "/home" to
+                FsListResponse(
+                    path = "/home",
+                    parent = "/",
+                    directories =
+                        listOf(
+                            FsDirectoryEntry("ci", "/home/ci"),
+                        ),
+                ),
+        )
+
+    fun deleteDirectory(path: String) {
+        val normalized = path.trimEnd('/').ifEmpty { "/" }
+        synchronized(lock) {
+            fsListings.keys
+                .filter { it == normalized || it.startsWith("$normalized/") }
+                .forEach { fsListings.remove(it) }
+            val parent = normalized.substringBeforeLast('/').ifBlank { "/" }
+            val parentListing = fsListings[parent]
+            if (parentListing != null) {
+                fsListings[parent] =
+                    parentListing.copy(
+                        directories =
+                            parentListing.directories.filterNot {
+                                it.path.trimEnd('/') == normalized
+                            },
+                    )
+            }
+        }
+    }
+
+    private val server =
+        MockWebServer().apply {
+            dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        try {
+                            val resp = handleRequest(request)
+                            recordedRequests.add("  -> ${resp.status}")
+                            resp
+                        } catch (t: Throwable) {
+                            recordedRequests.add("  -> EXCEPTION: $t")
+                            throw t
+                        }
+                }
+        }
+
+    val host: String = "127.0.0.1"
+    val port: Int
+        get() = server.port
+
+    fun start() {
+        server.start(InetAddress.getByName(host), 0)
+    }
+
+    fun pairingUri(): String = "agentsterm://connect?host=$host&port=$port&token=$token"
+
+    private fun handleRequest(request: RecordedRequest): MockResponse {
+        val path = request.requestUrl?.encodedPath.orEmpty()
+        val method = request.method.orEmpty().uppercase()
+        recordedRequests.add("$method ${request.path.orEmpty()} (url=${request.requestUrl})")
+
+        if (!isAuthorized(request)) {
+            return jsonResponse(401, """{"error":"Invalid bearer token"}""")
+        }
+
+        if (path == "/ws") {
+            return handleWebSocketUpgrade()
+        }
+
+        if (method == "GET" && path == "/api/info") {
+            return jsonResponse(200, encodeAgentsTermJson(serverInfo))
+        }
+
+        if (path == "/api/daemon/update") {
+            return when (method) {
+                "GET" -> jsonResponse(200, encodeAgentsTermJson(currentUpdateStatus))
+                "POST" -> handleStartDaemonUpdate(request.body.readUtf8())
+                "DELETE" -> handleCancelDaemonUpdate()
+                else -> jsonResponse(405, """{"error":"Method not allowed"}""")
+            }
+        }
+
+        if (method == "POST" && path == "/api/daemon/rollback") {
+            return handleDaemonRollback(request.body.readUtf8())
+        }
+
+        val agentModelsMatch = Regex("^/api/agents/([^/]+)/models$").matchEntire(path)
+        if (method == "GET" && agentModelsMatch != null) {
+            val agentType = agentModelsMatch.groupValues[1]
+            val found = serverInfo.agents.firstOrNull { it.type == agentType }
+            val resp =
+                AgentModelsResponse(
+                    agent = agentType,
+                    defaultModel = found?.defaultModel,
+                    models = found?.models.orEmpty(),
+                )
+            return jsonResponse(200, encodeAgentsTermJson(resp))
+        }
+
+        handleAgentUsageRoute(method, path)?.let {
+            return it
+        }
+
+        if (method == "GET" && path == "/api/fs") {
+            val requestedPath = request.requestUrl?.queryParameter("path") ?: serverInfo.defaultCwd
+            val listing =
+                synchronized(lock) {
+                    fsListings[requestedPath]
+                }
+                    ?: FsListResponse(
+                        path = requestedPath,
+                        parent =
+                            requestedPath.trimEnd('/').substringBeforeLast('/').ifBlank { "/" },
+                        directories = emptyList(),
+                        exists = false,
+                    )
+            return jsonResponse(200, encodeAgentsTermJson(listing))
+        }
+
+        if (method == "POST" && path == "/api/debug/dumps") {
+            val req = decodeAgentsTermJson<DebugDumpUploadRequest>(request.body.readUtf8())
+            uploadedDebugDumps.add(req)
+            val remoteDir = "/home/ci/.agents-term/debug-dumps/20261124_${req.dumpId}"
+            val resp =
+                DebugDumpUploadResponse(
+                    ok = true,
+                    dumpId = req.dumpId,
+                    remoteDir = remoteDir,
+                    latestSymlink = "/home/ci/.agents-term/debug-dumps/latest",
+                    files = listOf("summary.md", "meta.json", "state.json", "events.ndjson"),
+                )
+            return jsonResponse(200, encodeAgentsTermJson(resp))
+        }
+
+        if (method == "GET" && path == "/api/tabs") {
+            val response =
+                synchronized(lock) {
+                    TabsResponse(
+                        tabs = tabs.map(::withMessageMetaLocked),
+                        activeTabId = tabs.firstOrNull()?.id,
+                    )
+                }
+            return jsonResponse(200, encodeAgentsTermJson(response))
+        }
+
+        if (method == "POST" && path == "/api/tabs") {
+            val req = decodeAgentsTermJson<CreateTabRequest>(request.body.readUtf8())
+            val id = "tab_${tabCounter.incrementAndGet()}"
+            val cwd = req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
+            val folder = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
+            val defaultLabel =
+                when (req.agent) {
+                    "agy" -> "Antigravity"
+                    "claude" -> "Claude"
+                    "codex" -> "Codex"
+                    "shell" -> "Shell"
+                    else -> req.agent
+                }
+            val now = System.currentTimeMillis()
+            val tab =
+                TabRecord(
+                    id = id,
+                    title = req.title?.ifBlank { null } ?: "$defaultLabel · $folder",
+                    agent = req.agent,
+                    cwd = cwd,
+                    permissionMode = req.permissionMode,
+                    model = req.model?.trim()?.ifEmpty { null },
+                    systemPrompt =
+                        if (req.agent == "shell") null
+                        else req.systemPrompt?.trim()?.ifEmpty { null },
+                    status = "idle",
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            synchronized(lock) {
+                tabs.add(tab)
+                messagesByTab[id] = mutableListOf()
+            }
+            broadcast(WsServerEnvelope(type = "tab_created", tab = tab))
+            return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(tab)))
+        }
+
+        handleClosedTabsRoute(method, path)?.let {
+            return it
+        }
+
+        val toolMatch =
+            Regex("^/api/tabs/([^/]+)/messages/([^/]+)/tools/([^/]+)$").matchEntire(path)
+        if (toolMatch != null) {
+            return if (method == "GET") {
+                handleGetToolCallDetails(
+                    tabId = toolMatch.groupValues[1],
+                    messageId = toolMatch.groupValues[2],
+                    toolCallId = toolMatch.groupValues[3],
+                )
+            } else {
+                jsonResponse(405, """{"error":"Method not allowed"}""")
+            }
+        }
+
+        val tabSubMatch =
+            Regex("^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue)(?:/([^/]+))?)?$")
+                .matchEntire(path)
+        if (tabSubMatch != null) {
+            val tabId = tabSubMatch.groupValues[1]
+            val subResource = tabSubMatch.groupValues[2]
+            val itemId = tabSubMatch.groupValues[3]
+
+            if (subResource.isEmpty()) {
+                return when (method) {
+                    "PATCH" -> handleUpdateTab(tabId, request.body.readUtf8())
+                    "DELETE" -> handleDeleteTab(tabId)
+                    else -> jsonResponse(405, """{"error":"Method not allowed"}""")
+                }
+            }
+
+            return when (subResource) {
+                "messages" ->
+                    when (method) {
+                        "GET" -> handleGetMessages(tabId, request)
+                        "POST" -> handleSendMessage(tabId, request.body.readUtf8())
+                        else -> jsonResponse(405, """{"error":"Method not allowed"}""")
+                    }
+
+                "queue" ->
+                    when (method) {
+                        "DELETE" ->
+                            if (itemId.isNotEmpty()) {
+                                handleRemoveQueuedMessage(tabId, itemId)
+                            } else {
+                                jsonResponse(404, """{"error":"Not found"}""")
+                            }
+
+                        else -> jsonResponse(405, """{"error":"Method not allowed"}""")
+                    }
+
+                "interrupt" -> handleInterrupt(tabId, request.body.readUtf8())
+
+                "read" -> handleMarkRead(tabId)
+
+                else -> jsonResponse(404, """{"error":"Not found"}""")
+            }
+        }
+
+        return jsonResponse(404, """{"error":"Unknown endpoint $method $path"}""")
+    }
+
+    private fun isAuthorized(request: RecordedRequest): Boolean {
+        if (token.isBlank()) return true
+        val authHeader = request.getHeader("Authorization")
+        return authHeader == "Bearer $token"
+    }
+
+    private fun handleWebSocketUpgrade(): MockResponse {
+        webSocketUpgradeCount.incrementAndGet()
+        return MockResponse()
+            .withWebSocketUpgrade(
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        activeSockets.add(webSocket)
+                        val snapshot =
+                            synchronized(lock) {
+                                WsServerEnvelope(
+                                    type = "snapshot",
+                                    server = serverInfo,
+                                    tabs = tabs.map(::withMessageMetaLocked),
+                                    closedTabs = closedTabs.toList(),
+                                    activeTabId = tabs.firstOrNull()?.id,
+                                    ts = System.currentTimeMillis(),
+                                )
+                            }
+                        webSocket.send(encodeAgentsTermJson(snapshot))
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        receivedAppFrames.add(text)
+                    }
+
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        activeSockets.remove(webSocket)
+                        webSocket.close(1000, null)
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        activeSockets.remove(webSocket)
+                    }
+
+                    override fun onFailure(
+                        webSocket: WebSocket,
+                        t: Throwable,
+                        response: Response?,
+                    ) {
+                        activeSockets.remove(webSocket)
+                    }
+                },
+            )
+    }
+
+    private fun handleUpdateTab(tabId: String, body: String): MockResponse {
+        val req = decodeAgentsTermJson<UpdateTabRequest>(body)
+        val updated =
+            synchronized(lock) {
+                val idx = tabs.indexOfFirst { it.id == tabId }
+                if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
+                val cur = tabs[idx]
+                val reqModel = req.model
+                val nextModel =
+                    if (reqModel != null) {
+                        reqModel.trim().ifEmpty { null }
+                    } else {
+                        cur.model
+                    }
+                val reqSystemPrompt = req.systemPrompt
+                val nextSystemPrompt =
+                    if (reqSystemPrompt != null) {
+                        if (cur.agent == "shell") null else reqSystemPrompt.trim().ifEmpty { null }
+                    } else {
+                        cur.systemPrompt
+                    }
+                val nextStatus =
+                    if (req.status in setOf("done", "idle") && cur.agent != "shell") {
+                        req.status!!
+                    } else {
+                        cur.status
+                    }
+                val nextStatusDetail =
+                    when {
+                        req.status == "done" && cur.agent != "shell" -> "Task finished"
+                        req.status == "idle" && cur.agent != "shell" -> null
+                        else -> cur.statusDetail
+                    }
+                val next =
+                    cur.copy(
+                        title = req.title ?: cur.title,
+                        cwd = req.cwd ?: cur.cwd,
+                        permissionMode = req.permissionMode ?: cur.permissionMode,
+                        model = nextModel,
+                        systemPrompt = nextSystemPrompt,
+                        status = nextStatus,
+                        statusDetail = nextStatusDetail,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                tabs[idx] = next
+                next
+            }
+        broadcast(WsServerEnvelope(type = "tab_updated", tab = updated))
+        return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(updated)))
+    }
+
+    private fun handleAgentUsageRoute(method: String, path: String): MockResponse? {
+        val match = Regex("^/api/agents/([^/]+)/usage$").matchEntire(path) ?: return null
+        if (method != "GET") return jsonResponse(405, """{"error":"Method not allowed"}""")
+        val agentType = match.groupValues[1]
+        usageFetchCount.incrementAndGet()
+        val now = System.currentTimeMillis()
+        val resp =
+            agentUsageByType[agentType]
+                ?: AgentUsageResponse(
+                    agent = agentType,
+                    fetchedAt = now,
+                    plan = "Pro",
+                    items =
+                        listOf(
+                            AgentUsageItem(
+                                id = "session",
+                                label = "5-hour session",
+                                subtitle = "All models",
+                                remainingPercent = 82.0,
+                                resetsAtMs = now + 7_200_000L,
+                            ),
+                        ),
+                )
+        return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleClosedTabsRoute(method: String, path: String): MockResponse? {
+        if (path == "/api/tabs/closed") {
+            if (method != "GET") return jsonResponse(405, """{"error":"Method not allowed"}""")
+            val resp = synchronized(lock) { ClosedTabsResponse(closedTabs = closedTabs.toList()) }
+            return jsonResponse(200, encodeAgentsTermJson(resp))
+        }
+        val reviveMatch =
+            Regex("^/api/tabs/closed/([^/]+)/revive$").matchEntire(path) ?: return null
+        if (method != "POST") return jsonResponse(405, """{"error":"Method not allowed"}""")
+        return handleReviveClosedTab(reviveMatch.groupValues[1])
+    }
+
+    private fun handleReviveClosedTab(tabId: String): MockResponse {
+        val (revived, restoredMessages) =
+            synchronized(lock) {
+                if (tabs.size >= MAX_OPEN_TABS) {
+                    return jsonResponse(409, """{"error":"Tab limit reached"}""")
+                }
+                val idx = closedTabs.indexOfFirst { it.id == tabId }
+                if (idx < 0) return jsonResponse(404, """{"error":"Closed tab not found"}""")
+                val archived = closedTabs.removeAt(idx)
+                val restored =
+                    archived.copy(
+                        status = "idle",
+                        statusDetail = null,
+                        closedAt = null,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                val msgs = closedMessagesByTab.remove(tabId)?.toMutableList() ?: mutableListOf()
+                val enriched =
+                    restored.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+                tabs.add(enriched)
+                messagesByTab[tabId] = msgs
+                enriched to msgs.toList()
+            }
+        broadcast(
+            WsServerEnvelope(type = "tab_created", tab = revived),
+        )
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(
+                ReviveTabResponse(
+                    tab = revived,
+                    messages = restoredMessages,
+                    hasMore = false,
+                    totalCount = restoredMessages.size,
+                ),
+            ),
+        )
+    }
+
+    private fun handleDeleteTab(tabId: String): MockResponse {
+        val (archived, prunedIds) =
+            synchronized(lock) {
+                val idx = tabs.indexOfFirst { it.id == tabId }
+                val removed = if (idx >= 0) tabs.removeAt(idx) else null
+                val removedMsgs = messagesByTab.remove(tabId)
+                if (removed != null) {
+                    val now = System.currentTimeMillis()
+                    val closed = removed.copy(closedAt = now, updatedAt = now)
+                    closedTabs.removeAll { it.id == tabId }
+                    closedTabs.add(0, closed)
+                    val pruned = mutableListOf<String>()
+                    while (closedTabs.size > MAX_CLOSED_TABS) {
+                        val dropped = closedTabs.removeAt(closedTabs.lastIndex)
+                        pruned.add(dropped.id)
+                        closedMessagesByTab.remove(dropped.id)
+                    }
+                    if (removedMsgs != null) {
+                        closedMessagesByTab[tabId] = removedMsgs
+                    }
+                    closed to pruned
+                } else {
+                    null to emptyList<String>()
+                }
+            }
+        broadcast(
+            WsServerEnvelope(
+                type = "tab_deleted",
+                tabId = tabId,
+                closedTab = archived,
+                prunedTabIds = prunedIds,
+            ),
+        )
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(
+                DeleteTabResponse(ok = true, closedTab = archived, prunedTabIds = prunedIds),
+            ),
+        )
+    }
+
+    private fun handleGetMessages(tabId: String, request: RecordedRequest): MockResponse {
+        messageFetchCounts.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
+        val gate = messageFetchGates[tabId] ?: wildcardMessageFetchGate.get()
+        if (gate != null) {
+            gate.entered.countDown()
+            gate.release.await(15, TimeUnit.SECONDS)
+        }
+        val url = request.requestUrl
+        val after = url?.queryParameter("after")?.trim()?.takeIf { it.isNotEmpty() }
+        val before = url?.queryParameter("before")?.trim()?.takeIf { it.isNotEmpty() }
+        val limit = url?.queryParameter("limit")?.toIntOrNull()?.coerceIn(1, 200)
+        val resp =
+            synchronized(lock) {
+                val tab =
+                    tabs.firstOrNull { it.id == tabId }
+                        ?: return jsonResponse(404, """{"error":"Tab not found"}""")
+                val all = messagesByTab[tabId].orEmpty().toList()
+                val enrichedTab =
+                    tab.copy(messageCount = all.size, lastMessageId = all.lastOrNull()?.id)
+                when {
+                    after != null -> {
+                        val pos = all.indexOfFirst { it.id == after }
+                        if (pos >= 0) {
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = all.subList(pos + 1, all.size),
+                                hasMore = false,
+                                totalCount = all.size,
+                                incremental = true,
+                            )
+                        } else {
+                            val pageSize = limit ?: 20
+                            val start = (all.size - pageSize).coerceAtLeast(0)
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = all.subList(start, all.size),
+                                hasMore = start > 0,
+                                totalCount = all.size,
+                                incremental = false,
+                            )
+                        }
+                    }
+
+                    before != null -> {
+                        val pos = all.indexOfFirst { it.id == before }
+                        if (pos < 0) {
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = emptyList(),
+                                hasMore = false,
+                                totalCount = all.size,
+                                incremental = false,
+                            )
+                        } else {
+                            val pageSize = limit ?: 20
+                            val start = (pos - pageSize).coerceAtLeast(0)
+                            TabMessagesResponse(
+                                tab = enrichedTab,
+                                messages = all.subList(start, pos),
+                                hasMore = start > 0,
+                                totalCount = all.size,
+                                incremental = false,
+                            )
+                        }
+                    }
+
+                    limit != null -> {
+                        val start = (all.size - limit).coerceAtLeast(0)
+                        TabMessagesResponse(
+                            tab = enrichedTab,
+                            messages = all.subList(start, all.size),
+                            hasMore = start > 0,
+                            totalCount = all.size,
+                            incremental = false,
+                        )
+                    }
+
+                    else ->
+                        TabMessagesResponse(
+                            tab = enrichedTab,
+                            messages = all,
+                            hasMore = false,
+                            totalCount = all.size,
+                            incremental = false,
+                        )
+                }
+            }
+        return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleGetToolCallDetails(
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+    ): MockResponse {
+        val toolCall =
+            synchronized(lock) {
+                if (tabs.none { it.id == tabId }) {
+                    return jsonResponse(404, """{"error":"Tab not found"}""")
+                }
+                messagesByTab[tabId]
+                    .orEmpty()
+                    .firstOrNull { it.id == messageId }
+                    ?.toolCalls
+                    ?.firstOrNull { it.id == toolCallId }
+            } ?: return jsonResponse(404, """{"error":"Tool call not found"}""")
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(
+                ToolCallResponse(
+                    toolCall =
+                        toolCall.copy(
+                            hasDetails =
+                                toolCall.hasDetails ||
+                                    !toolCall.inputJson.isNullOrBlank() ||
+                                    !toolCall.output.isNullOrBlank(),
+                        ),
+                ),
+            ),
+        )
+    }
+
+    private fun handleSendMessage(tabId: String, body: String): MockResponse {
+        val req = decodeAgentsTermJson<SendMessageRequest>(body)
+        req.overridePermissionMode?.let { receivedOverrideModes.add(it) }
+
+        val now = System.currentTimeMillis()
+        val queuedResult =
+            synchronized(lock) {
+                val idx = tabs.indexOfFirst { it.id == tabId }
+                if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
+                val cur = tabs[idx]
+                if (cur.status == "working") {
+                    val item =
+                        QueuedMessage(
+                            id = "q_${msgCounter.incrementAndGet()}",
+                            text = req.text.trim(),
+                            overridePermissionMode = req.overridePermissionMode,
+                            createdAt = now,
+                        )
+                    val updated =
+                        cur.copy(
+                            queuedMessages = cur.queuedMessages + item,
+                            updatedAt = now,
+                        )
+                    tabs[idx] = updated
+                    Pair(updated, item)
+                } else {
+                    null
+                }
+            }
+        if (queuedResult != null) {
+            val (updatedTab, item) = queuedResult
+            broadcast(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
+            return jsonResponse(
+                200,
+                encodeAgentsTermJson(
+                    SendMessageResponse(queued = true, queuedMessage = item, tab = updatedTab),
+                ),
+            )
+        }
+
+        val (workingTab, userMsg, assistantMsg, effectivePrompt) =
+            startTurnInternal(
+                tabId = tabId,
+                promptText = req.text,
+            ) ?: return jsonResponse(404, """{"error":"Tab not found"}""")
+
+        executor.submit {
+            emitTurnEvents(
+                tab = workingTab,
+                userMsg = userMsg,
+                assistantMsg = assistantMsg,
+                prompt = effectivePrompt,
+                overridePermissionMode = req.overridePermissionMode,
+            )
+        }
+
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(
+                SendMessageResponse(userMessage = userMsg, assistantMessage = assistantMsg),
+            ),
+        )
+    }
+
+    private data class StartedTurn(
+        val tab: TabRecord,
+        val userMsg: ChatMessage,
+        val assistantMsg: ChatMessage,
+        val effectivePrompt: String,
+    )
+
+    private fun startTurnInternal(
+        tabId: String,
+        promptText: String,
+    ): StartedTurn? {
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val idx = tabs.indexOfFirst { it.id == tabId }
+            if (idx < 0) return@synchronized null
+            val cur = tabs[idx]
+            val combinedText =
+                if (cur.queuedMessages.isNotEmpty()) {
+                    (cur.queuedMessages.map { it.text } + promptText.trim())
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n\n")
+                } else {
+                    promptText
+                }
+            val userMsg =
+                ChatMessage(
+                    id = "msg_${msgCounter.incrementAndGet()}",
+                    tabId = tabId,
+                    role = "user",
+                    text = combinedText,
+                    status = "complete",
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            val assistantMsg =
+                ChatMessage(
+                    id = "msg_${msgCounter.incrementAndGet()}",
+                    tabId = tabId,
+                    role = "assistant",
+                    text = "",
+                    status = "streaming",
+                    createdAt = now + 1,
+                    updatedAt = now + 1,
+                )
+            val msgs = messagesByTab.getOrPut(tabId) { mutableListOf() }
+            msgs.add(userMsg)
+            msgs.add(assistantMsg)
+            val updated =
+                cur.copy(
+                    status = "working",
+                    statusDetail = "Processing prompt...",
+                    lastMessagePreview = combinedText,
+                    queuedMessages = emptyList(),
+                    updatedAt = now,
+                )
+            tabs[idx] = updated
+            StartedTurn(updated, userMsg, assistantMsg, combinedText)
+        }
+    }
+
+    private fun handleRemoveQueuedMessage(tabId: String, queuedId: String): MockResponse {
+        val updated =
+            synchronized(lock) {
+                val idx = tabs.indexOfFirst { it.id == tabId }
+                if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
+                val cur = tabs[idx]
+                val next =
+                    cur.copy(
+                        queuedMessages = cur.queuedMessages.filterNot { it.id == queuedId },
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                tabs[idx] = next
+                next
+            }
+        broadcast(WsServerEnvelope(type = "tab_updated", tab = updated))
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(QueueActionResponse(ok = true, tab = updated)),
+        )
+    }
+
+    private fun emitFinishTaskTurn(tab: TabRecord, assistantMsg: ChatMessage) {
+        val doneText =
+            "All done! This task is finished — you can close this tab whenever you're ready."
+        broadcast(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = tab.id,
+                messageId = assistantMsg.id,
+                textDelta = doneText,
+            ),
+        )
+        val completeMsg =
+            assistantMsg.copy(
+                text = doneText,
+                status = "complete",
+                usage = UsageStats(inputTokens = 60L, outputTokens = 20L, durationMs = 200L),
+                updatedAt = System.currentTimeMillis(),
+            )
+        replaceMessage(tab.id, completeMsg)
+        val doneTab = updateTabState(tab.id, status = "done", statusDetail = "Task finished")
+        broadcast(WsServerEnvelope(type = "message_updated", tabId = tab.id, message = completeMsg))
+        if (doneTab != null) {
+            broadcast(WsServerEnvelope(type = "tab_updated", tab = doneTab))
+        }
+    }
+
+    private fun emitTurnEvents(
+        tab: TabRecord,
+        userMsg: ChatMessage,
+        assistantMsg: ChatMessage,
+        prompt: String,
+        overridePermissionMode: String?,
+    ) {
+        broadcast(WsServerEnvelope(type = "message_created", tabId = tab.id, message = userMsg))
+        broadcast(
+            WsServerEnvelope(type = "message_created", tabId = tab.id, message = assistantMsg),
+        )
+        broadcast(WsServerEnvelope(type = "tab_updated", tab = tab))
+
+        if (prompt.contains("hold_working")) {
+            // Stay in working state until client calls POST /api/tabs/:id/interrupt
+            return
+        }
+
+        if (prompt.contains("finish_task")) {
+            emitFinishTaskTurn(tab, assistantMsg)
+            return
+        }
+
+        if (prompt.contains("simulate_empty_response")) {
+            // Reproduces the dump scenario where a daemon finishes a turn with empty text and no
+            // error
+            val emptyComplete =
+                assistantMsg.copy(
+                    text = "",
+                    status = "complete",
+                    usage = UsageStats(durationMs = 320L),
+                    updatedAt = System.currentTimeMillis(),
+                )
+            replaceMessage(tab.id, emptyComplete)
+            val idleTab = updateTabState(tab.id, status = "idle", statusDetail = null)
+            broadcast(
+                WsServerEnvelope(type = "message_updated", tabId = tab.id, message = emptyComplete),
+            )
+            if (idleTab != null) {
+                broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+            }
+            return
+        }
+
+        if (prompt.contains("multi_tool_turn")) {
+            val step1 = "Checking repository state first."
+            broadcast(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = tab.id,
+                    messageId = assistantMsg.id,
+                    textDelta = step1,
+                ),
+            )
+            val tool1 =
+                ToolCallItem(
+                    id = "tool_${assistantMsg.id}_1",
+                    name = "Bash",
+                    inputSummary = "Check git status",
+                    inputJson =
+                        """{"command":"cd ~/projects/agents-term && git status","description":"Check git status"}""",
+                    output = "On branch main",
+                    status = "done",
+                    durationMs = 110L,
+                )
+            val tool2 =
+                ToolCallItem(
+                    id = "tool_${assistantMsg.id}_2",
+                    name = "Bash",
+                    inputSummary = "git diff --stat",
+                    inputJson = """{"command":"cd ~/projects/agents-term && git diff --stat"}""",
+                    output = "0 files changed",
+                    status = "done",
+                    durationMs = 140L,
+                )
+            val tool3 =
+                ToolCallItem(
+                    id = "tool_${assistantMsg.id}_3",
+                    name = "Bash",
+                    inputSummary = "Run unit tests",
+                    inputJson =
+                        """{"command":"cd ~/projects/agents-term && pytest","description":"Run unit tests"}""",
+                    output = "28 passed",
+                    status = "done",
+                    durationMs = 350L,
+                )
+            for (tc in listOf(tool1, tool2, tool3)) {
+                broadcast(
+                    WsServerEnvelope(
+                        type = "tool_update",
+                        tabId = tab.id,
+                        messageId = assistantMsg.id,
+                        toolCall = tc.copy(status = "running", output = null, durationMs = null),
+                    ),
+                )
+                broadcast(
+                    WsServerEnvelope(
+                        type = "tool_update",
+                        tabId = tab.id,
+                        messageId = assistantMsg.id,
+                        toolCall = tc,
+                    ),
+                )
+            }
+            val step2 = "All repository checks passed."
+            broadcast(
+                WsServerEnvelope(
+                    type = "message_delta",
+                    tabId = tab.id,
+                    messageId = assistantMsg.id,
+                    textDelta = "\n\n$step2",
+                ),
+            )
+            val completeMsg =
+                assistantMsg.copy(
+                    text = "$step1\n\n$step2",
+                    toolCalls = listOf(tool1, tool2, tool3),
+                    segments =
+                        listOf(
+                            MessageSegment("text", text = step1),
+                            MessageSegment("tool", toolCallId = tool1.id),
+                            MessageSegment("tool", toolCallId = tool2.id),
+                            MessageSegment("tool", toolCallId = tool3.id),
+                            MessageSegment("text", text = step2),
+                        ),
+                    status = "complete",
+                    usage = UsageStats(inputTokens = 210L, outputTokens = 64L, durationMs = 720L),
+                    updatedAt = System.currentTimeMillis(),
+                )
+            replaceMessage(tab.id, completeMsg)
+            val idleTab = updateTabState(tab.id, status = "idle", statusDetail = null)
+            broadcast(
+                WsServerEnvelope(type = "message_updated", tabId = tab.id, message = completeMsg),
+            )
+            if (idleTab != null) {
+                broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+            }
+            return
+        }
+
+        if (prompt.contains("needs_permission") && overridePermissionMode != "full-access") {
+            val blockedMsg =
+                assistantMsg.copy(
+                    text = "I need permission before running the command.",
+                    deniedActions =
+                        listOf(
+                            DeniedAction(
+                                action = "bash",
+                                displayName = "Run Shell Command",
+                                detail = "gradle test",
+                            ),
+                        ),
+                    status = "complete",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            val blockedTab =
+                updateTabState(tab.id, status = "blocked", statusDetail = "Waiting for approval")
+            replaceMessage(tab.id, blockedMsg)
+            broadcast(
+                WsServerEnvelope(type = "message_updated", tabId = tab.id, message = blockedMsg),
+            )
+            if (blockedTab != null) {
+                broadcast(WsServerEnvelope(type = "tab_updated", tab = blockedTab))
+            }
+            return
+        }
+
+        val thinkingText = "Inspecting repository context for: $prompt"
+        broadcast(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = tab.id,
+                messageId = assistantMsg.id,
+                thinkingDelta = thinkingText,
+            ),
+        )
+
+        val runningTool =
+            ToolCallItem(
+                id = "tool_${assistantMsg.id}",
+                name = "Bash",
+                inputSummary = "git status",
+                inputJson = """{"command":"git status"}""",
+                status = "running",
+            )
+        broadcast(
+            WsServerEnvelope(
+                type = "tool_update",
+                tabId = tab.id,
+                messageId = assistantMsg.id,
+                toolCall = runningTool,
+            ),
+        )
+
+        val doneTool =
+            runningTool.copy(
+                output = "On branch main\nnothing to commit",
+                status = "done",
+                durationMs = 120L,
+            )
+        broadcast(
+            WsServerEnvelope(
+                type = "tool_update",
+                tabId = tab.id,
+                messageId = assistantMsg.id,
+                toolCall = doneTool,
+            ),
+        )
+
+        val chunk1 =
+            if (overridePermissionMode == "full-access") {
+                "Full access granted. "
+            } else {
+                "Repository is clean on "
+            }
+        val chunk2 =
+            if (overridePermissionMode == "full-access") {
+                "Command completed successfully."
+            } else {
+                "main branch."
+            }
+        val fullText = chunk1 + chunk2
+
+        broadcast(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = tab.id,
+                messageId = assistantMsg.id,
+                textDelta = chunk1,
+            ),
+        )
+        broadcast(
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = tab.id,
+                messageId = assistantMsg.id,
+                textDelta = chunk2,
+            ),
+        )
+
+        val completeMsg =
+            assistantMsg.copy(
+                text = fullText,
+                thinking = thinkingText,
+                toolCalls = listOf(doneTool),
+                status = "complete",
+                usage = UsageStats(inputTokens = 120L, outputTokens = 45L, durationMs = 450L),
+                updatedAt = System.currentTimeMillis(),
+            )
+        replaceMessage(tab.id, completeMsg)
+        val idleTab = updateTabState(tab.id, status = "idle", statusDetail = null)
+        broadcast(WsServerEnvelope(type = "message_updated", tabId = tab.id, message = completeMsg))
+        if (idleTab != null) {
+            broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+        }
+    }
+
+    private fun handleInterrupt(tabId: String, body: String): MockResponse {
+        val req =
+            if (body.isNotBlank()) {
+                runCatching { decodeAgentsTermJson<InterruptTabRequest>(body) }
+                    .getOrDefault(InterruptTabRequest())
+            } else {
+                InterruptTabRequest()
+            }
+        interruptedTabIds.add(tabId)
+        val interruptedMsg =
+            synchronized(lock) {
+                val list = messagesByTab[tabId] ?: return@synchronized null
+                val idx = list.indexOfLast { it.role == "assistant" && it.status == "streaming" }
+                if (idx < 0) return@synchronized null
+                val updated =
+                    list[idx].copy(
+                        status = "interrupted",
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                list[idx] = updated
+                updated
+            }
+        if (interruptedMsg != null) {
+            broadcast(
+                WsServerEnvelope(type = "message_updated", tabId = tabId, message = interruptedMsg),
+            )
+        }
+
+        val combinedToRun: Pair<String, String?>? =
+            synchronized(lock) {
+                val idx = tabs.indexOfFirst { it.id == tabId }
+                if (idx < 0) return@synchronized null
+                val cur = tabs[idx]
+                val draftText = req.text?.trim()?.takeIf { it.isNotEmpty() }
+                val allQueued =
+                    if (draftText != null) {
+                        cur.queuedMessages +
+                            QueuedMessage(
+                                id = "q_${msgCounter.incrementAndGet()}",
+                                text = draftText,
+                                overridePermissionMode = req.overridePermissionMode,
+                                createdAt = System.currentTimeMillis(),
+                            )
+                    } else {
+                        cur.queuedMessages
+                    }
+                if (req.processQueue && allQueued.isNotEmpty()) {
+                    val combined = allQueued.joinToString("\n\n") { it.text }
+                    val override = allQueued.mapNotNull { it.overridePermissionMode }.lastOrNull()
+                    tabs[idx] =
+                        cur.copy(
+                            queuedMessages = emptyList(),
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    Pair(combined, override)
+                } else {
+                    tabs[idx] =
+                        cur.copy(
+                            queuedMessages = allQueued,
+                            status = "idle",
+                            statusDetail = null,
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                    null
+                }
+            }
+
+        if (combinedToRun != null) {
+            val (combinedPrompt, overrideMode) = combinedToRun
+            val started = startTurnInternal(tabId, combinedPrompt)
+            if (started != null) {
+                executor.submit {
+                    emitTurnEvents(
+                        tab = started.tab,
+                        userMsg = started.userMsg,
+                        assistantMsg = started.assistantMsg,
+                        prompt = started.effectivePrompt,
+                        overridePermissionMode = overrideMode,
+                    )
+                }
+                return jsonResponse(
+                    200,
+                    encodeAgentsTermJson(QueueActionResponse(ok = true, tab = started.tab)),
+                )
+            }
+        }
+
+        val idleTab = synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
+        if (idleTab != null) {
+            broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+        }
+        return jsonResponse(
+            200,
+            encodeAgentsTermJson(QueueActionResponse(ok = true, tab = idleTab)),
+        )
+    }
+
+    private fun handleMarkRead(tabId: String): MockResponse {
+        markedReadTabIds.add(tabId)
+        synchronized(lock) {
+            val idx = tabs.indexOfFirst { it.id == tabId }
+            if (idx >= 0) {
+                tabs[idx] = tabs[idx].copy(unread = false)
+            }
+        }
+        return jsonResponse(200, """{"ok":true}""")
+    }
+
+    private fun updateTabState(tabId: String, status: String, statusDetail: String?): TabRecord? {
+        return synchronized(lock) {
+            val idx = tabs.indexOfFirst { it.id == tabId }
+            if (idx < 0) return null
+            val next =
+                withMessageMetaLocked(
+                    tabs[idx].copy(
+                        status = status,
+                        statusDetail = statusDetail,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            tabs[idx] = next
+            next
+        }
+    }
+
+    private fun replaceMessage(tabId: String, updated: ChatMessage) {
+        synchronized(lock) {
+            val list = messagesByTab.getOrPut(tabId) { mutableListOf() }
+            val idx = list.indexOfFirst { it.id == updated.id }
+            if (idx >= 0) {
+                list[idx] = updated
+            } else {
+                list.add(updated)
+            }
+            val tabIdx = tabs.indexOfFirst { it.id == tabId }
+            if (tabIdx >= 0) {
+                tabs[tabIdx] = withMessageMetaLocked(tabs[tabIdx])
+            }
+        }
+    }
+
+    private fun broadcast(envelope: WsServerEnvelope) {
+        val json = encodeAgentsTermJson(envelope)
+        for (ws in activeSockets) {
+            ws.send(json)
+        }
+    }
+
+    @Volatile
+    private var currentUpdateStatus: DaemonUpdateStatus =
+        DaemonUpdateStatus(
+            state = "idle",
+            currentBuildHash = initialBuildHash,
+            rollbackAvailable = initialSelfUpdate?.rollbackAvailable == true,
+            previousBuildHash = initialSelfUpdate?.previousBuildHash,
+        )
+
+    private fun handleStartDaemonUpdate(body: String): MockResponse {
+        val req = decodeAgentsTermJson<DaemonUpdateRequest>(body)
+        recordedDaemonUpdateRequests.add(req)
+        val workingIds =
+            synchronized(lock) {
+                tabs.filter { it.status == "working" }.map { it.id }
+            }
+        val oldHash = serverInfo.buildHash ?: "e2e0000000000000000000000000000000000001"
+        val upgradedHash =
+            req.expectedHash?.takeIf { it.isNotBlank() }
+                ?: "e2e9999000000000000000000000000000000002"
+        if (workingIds.isNotEmpty() && req.whenBusy == "defer") {
+            val pending =
+                DaemonUpdateStatus(
+                    state = "pending_restart",
+                    targetVersion = req.version,
+                    targetBuildHash = upgradedHash,
+                    currentBuildHash = oldHash,
+                    activeTabIds = workingIds,
+                    activeTurnsCount = workingIds.size,
+                    whenBusy = "defer",
+                    detail = "Staged update; waiting for ${workingIds.size} active tab(s)",
+                    rollbackAvailable = serverInfo.selfUpdate?.rollbackAvailable == true,
+                    previousBuildHash = serverInfo.selfUpdate?.previousBuildHash,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            currentUpdateStatus = pending
+            broadcast(
+                WsServerEnvelope(
+                    type = "daemon_update_status",
+                    update = pending,
+                    ts = System.currentTimeMillis(),
+                ),
+            )
+            return jsonResponse(202, encodeAgentsTermJson(pending))
+        }
+
+        val restarting =
+            DaemonUpdateStatus(
+                state = "restarting",
+                targetVersion = req.version,
+                targetBuildHash = upgradedHash,
+                currentBuildHash = oldHash,
+                whenBusy = req.whenBusy,
+                detail = "Restarting daemon...",
+                rollbackAvailable = true,
+                previousBuildHash = oldHash,
+                updatedAt = System.currentTimeMillis(),
+            )
+        currentUpdateStatus = restarting
+        broadcast(
+            WsServerEnvelope(
+                type = "daemon_update_status",
+                update = restarting,
+                ts = System.currentTimeMillis(),
+            ),
+        )
+        scheduleSimulatedUpgradeRestart(oldHash = oldHash, upgradedHash = upgradedHash)
+        return jsonResponse(202, encodeAgentsTermJson(restarting))
+    }
+
+    private fun scheduleSimulatedUpgradeRestart(oldHash: String, upgradedHash: String) {
+        executor.submit {
+            Thread.sleep(150)
+            serverInfo =
+                serverInfo.copy(
+                    protocolVersion = EXPECTED_DAEMON_PROTOCOL_VERSION,
+                    commit = upgradedHash.take(7),
+                    buildHash = upgradedHash,
+                    selfUpdate =
+                        DaemonSelfUpdateInfo(
+                            supported = true,
+                            rollbackAvailable = true,
+                            previousBuildHash = oldHash,
+                            lastError = null,
+                        ),
+                )
+            currentUpdateStatus =
+                DaemonUpdateStatus(
+                    state = "idle",
+                    currentBuildHash = upgradedHash,
+                    rollbackAvailable = true,
+                    previousBuildHash = oldHash,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            dropAllWebSockets()
+        }
+    }
+
+    private fun handleCancelDaemonUpdate(): MockResponse {
+        daemonUpdateCancelCount.incrementAndGet()
+        val idle =
+            DaemonUpdateStatus(
+                state = "idle",
+                currentBuildHash = serverInfo.buildHash,
+                rollbackAvailable = serverInfo.selfUpdate?.rollbackAvailable == true,
+                previousBuildHash = serverInfo.selfUpdate?.previousBuildHash,
+                updatedAt = System.currentTimeMillis(),
+            )
+        currentUpdateStatus = idle
+        broadcast(
+            WsServerEnvelope(
+                type = "daemon_update_status",
+                update = idle,
+                ts = System.currentTimeMillis(),
+            ),
+        )
+        return jsonResponse(200, encodeAgentsTermJson(idle))
+    }
+
+    private fun handleDaemonRollback(body: String): MockResponse {
+        val req =
+            if (body.isNotBlank()) {
+                runCatching { decodeAgentsTermJson<DaemonRollbackRequest>(body) }
+                    .getOrDefault(DaemonRollbackRequest())
+            } else {
+                DaemonRollbackRequest()
+            }
+        recordedDaemonRollbackRequests.add(req)
+        val prevHash =
+            serverInfo.selfUpdate?.previousBuildHash
+                ?: return jsonResponse(404, """{"error":"No previous daemon backup available"}""")
+        val restarting =
+            DaemonUpdateStatus(
+                state = "restarting",
+                targetBuildHash = prevHash,
+                currentBuildHash = serverInfo.buildHash,
+                detail = "Reverting to previous daemon...",
+                rollbackAvailable = true,
+                previousBuildHash = prevHash,
+                updatedAt = System.currentTimeMillis(),
+            )
+        currentUpdateStatus = restarting
+        broadcast(
+            WsServerEnvelope(
+                type = "daemon_update_status",
+                update = restarting,
+                ts = System.currentTimeMillis(),
+            ),
+        )
+        executor.submit {
+            Thread.sleep(150)
+            serverInfo =
+                serverInfo.copy(
+                    commit = prevHash.take(7),
+                    buildHash = prevHash,
+                    selfUpdate =
+                        DaemonSelfUpdateInfo(
+                            supported = true,
+                            rollbackAvailable = false,
+                            previousBuildHash = null,
+                            lastError = null,
+                        ),
+                )
+            currentUpdateStatus =
+                DaemonUpdateStatus(
+                    state = "idle",
+                    currentBuildHash = prevHash,
+                    rollbackAvailable = false,
+                    previousBuildHash = null,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            dropAllWebSockets()
+        }
+        return jsonResponse(202, encodeAgentsTermJson(restarting))
+    }
+
+    private fun jsonResponse(code: Int, body: String): MockResponse =
+        MockResponse()
+            .setResponseCode(code)
+            .addHeader("Content-Type", "application/json; charset=utf-8")
+            .addHeader("Connection", "close")
+            .setBody(body)
+
+    override fun close() {
+        releaseAllTabMessagesFetches()
+        for (ws in activeSockets) {
+            runCatching { ws.close(1000, "test finished") }
+        }
+        activeSockets.clear()
+        executor.shutdownNow()
+        runCatching { server.shutdown() }
+    }
+}
