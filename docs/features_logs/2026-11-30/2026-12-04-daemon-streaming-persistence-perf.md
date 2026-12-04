@@ -1,0 +1,5 @@
+- **Daemon streaming persistence & delta allocation optimizations** ([#327](https://github.com/AppEvol/agents-term/issues/327)):
+  - Added tiered per-item persistence debouncing (`3s` for in-flight streaming deltas and tool updates vs. `250ms` for structural tab/message writes and immediate flush on turn end/shutdown) plus `Vec<Arc<ChatMessage>>` copy-on-write snapshots so streaming tabs no longer deep-clone and fsync full message history every 250ms.
+  - Eliminated O(L²) full-text/thinking clones per streaming delta in Claude and Antigravity turn handlers by inspecting trailing bytes lazily without cloning.
+  - Added in-place `StateStore::upsert_tool_call` so `AgentRunner::upsert_tool_call` mutates tool calls without cloning the entire `ChatMessage`.
+  - Added zero-dependency `streaming_perf` Rust benchmark suite (`daemon/benches/streaming_perf.rs`) and persistence/PBT regression tests.

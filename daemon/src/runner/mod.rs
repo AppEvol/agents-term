@@ -28,8 +28,8 @@ use crate::protocol::{
 };
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{
-    apply_message_delta, validate_working_dir, EnqueueMessageError, StateStore,
-    RESTART_INTERRUPTED_REASON,
+    apply_message_delta, apply_tool_call_upsert, validate_working_dir, EnqueueMessageError,
+    StateStore, RESTART_INTERRUPTED_REASON,
 };
 use crate::sys::config::{enriched_path, home_dir, resolve_binary};
 use crate::sys::log::{log_error, log_info, log_warn};
@@ -1126,29 +1126,25 @@ impl AgentRunner {
         msg_arc: &Arc<Mutex<ChatMessage>>,
         tool_call: ToolCallItem,
     ) {
-        let tool_id = tool_call.id.clone();
-        let (msg_id, snapshot) = {
+        let updated_at = now_ms();
+        let wire_summary = tool_call.to_wire_summary();
+        let msg_id = {
             let mut m = msg_arc.lock_recovered();
             let msg_id = m.id.clone();
-            if let Some(existing) = m.tool_calls.iter_mut().find(|t| t.id == tool_id) {
-                *existing = tool_call.clone();
-            } else {
-                m.tool_calls.push(tool_call.clone());
-            }
-            let exists = m.segments.iter().any(|s| {
-                s.seg_type == "tool" && s.tool_call_id.as_deref() == Some(tool_id.as_str())
-            });
-            if !exists {
-                m.segments.push(MessageSegment::tool(tool_id));
-            }
-            m.updated_at = now_ms();
-            (msg_id, m.clone())
+            apply_tool_call_upsert(&mut m, tool_call.clone(), updated_at);
+            msg_id
         };
-        self.store.replace_message(tab_id, snapshot);
+        if !self
+            .store
+            .upsert_tool_call(tab_id, &msg_id, tool_call, updated_at)
+        {
+            let snapshot = msg_arc.lock_recovered().clone();
+            self.store.replace_message(tab_id, snapshot);
+        }
         (self.broadcast)(WsServerEvent::ToolUpdate {
             tab_id: tab_id.to_string(),
             message_id: msg_id,
-            tool_call: tool_call.to_wire_summary(),
+            tool_call: wire_summary,
         });
     }
 

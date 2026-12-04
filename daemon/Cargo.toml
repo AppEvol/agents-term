@@ -10,6 +10,10 @@ description = "Single-binary VM daemon and live app-debugging CLI for AgentsTerm
 name = "agentsterm-daemon"
 path = "src/main.rs"
 
+[[bench]]
+name = "streaming_perf"
+harness = false
+
 [dependencies]
 axum = { version = "0.8", features = ["ws", "json"] }
 base64 = "0.22"
