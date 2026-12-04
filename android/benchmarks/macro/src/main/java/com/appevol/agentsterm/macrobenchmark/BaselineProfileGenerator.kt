@@ -14,33 +14,49 @@ private const val EXTRA_BENCHMARK_MODE = "mode"
 private const val MODE_STREAMING_REPLY = "streaming_reply"
 private const val STREAM_COMPLETE_TIMEOUT_MS = 30_000L
 private const val GESTURE_MARGIN_DIVISOR = 5
+private const val BENCHMARK_HARNESS_DESCRIPTOR_PREFIX = "Lcom/appevol/agentsterm/benchmark/"
+
+private fun excludeBenchmarkHarnessRules(rule: String): Boolean =
+    !rule.contains(BENCHMARK_HARNESS_DESCRIPTOR_PREFIX)
 
 /**
- * Generates an ART Baseline Profile covering cold startup, heavy Markdown chat scrolling, tab
- * switching, and live streaming replies.
+ * Generates unobfuscated ART Baseline & Startup Profiles against the unminified
+ * `:app:benchmarkProfile` variant, covering cold startup, heavy Markdown chat scrolling, tab
+ * switching (including PTY), and live streaming replies.
  *
- * The generated `*-baseline-prof.txt` is written to
- * `macrobenchmark/build/outputs/connected_android_test_additional_output/` and copied into the
- * `macrobenchmark-results/baseline-profile/` CI artifact so it can be checked into
- * `app/src/main/baseline-prof.txt`.
+ * CI runs this generator first, merges and validates the unobfuscated `baseline-prof.txt` and
+ * `startup-prof.txt` outputs (with benchmark-only harness classes excluded), verifies them in the
+ * R8-minified `:app:benchmark` macrobenchmarks, and feeds the artifact into official `:app:release`
+ * builds.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
     @get:Rule val baselineProfileRule = BaselineProfileRule()
 
     @Test
-    fun generateBaselineProfile() {
+    fun generateStartupProfile() {
+        baselineProfileRule.collect(
+            packageName = TARGET_PACKAGE_NAME,
+            maxIterations = 3,
+            stableIterations = 1,
+            includeInStartupProfile = true,
+            filterPredicate = ::excludeBenchmarkHarnessRules,
+        ) {
+            pressHome()
+            startActivityAndWait()
+        }
+    }
+
+    @Test
+    fun generateJourneyBaselineProfile() {
         baselineProfileRule.collect(
             packageName = TARGET_PACKAGE_NAME,
             maxIterations = 3,
             stableIterations = 1,
             includeInStartupProfile = false,
+            filterPredicate = ::excludeBenchmarkHarnessRules,
         ) {
-            // 1. Cold startup path.
-            pressHome()
-            startActivityAndWait()
-
-            // 2. Heavy chat scroll & tab switching path.
+            // 1. Heavy chat scroll & tab switching path (including PTY tab).
             pressHome()
             startActivityAndWait(
                 Intent(BENCHMARK_ACTIVITY_ACTION).apply { setPackage(TARGET_PACKAGE_NAME) },
@@ -69,7 +85,7 @@ class BaselineProfileGenerator {
                     }
             }
 
-            // 3. Streaming reply path.
+            // 2. Streaming reply path.
             pressHome()
             startActivityAndWait(
                 Intent(BENCHMARK_ACTIVITY_ACTION).apply {

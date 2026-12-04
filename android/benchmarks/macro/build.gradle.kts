@@ -22,6 +22,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
+        // Pairs with `:app:benchmarkProfile` (unminified, non-debuggable) so
+        // `BaselineProfileGenerator` captures unobfuscated rules for R8.
+        create("benchmarkProfile") {
+            initWith(getByName("benchmark"))
+            matchingFallbacks += listOf("benchmark", "release")
+        }
     }
 
     targetProjectPath = ":app"

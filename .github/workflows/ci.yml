@@ -727,6 +727,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload CI-generated Baseline Profile
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-profile
+          path: android/app/build/generated/ci-baseline-profile/
+          retention-days: 30
+          if-no-files-found: error
+
       - name: Process macrobenchmark results and write step summary
         env:
           BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
@@ -999,7 +1007,7 @@ jobs:
   build-release-apk:
     name: Build Official Release APK
     runs-on: ubuntu-latest
-    needs: [daemon-change-check]
+    needs: [daemon-change-check, android-macrobenchmark]
     if: >-
       needs.daemon-change-check.outputs.run_android_build == 'true' &&
       github.ref == 'refs/heads/main' &&
@@ -1018,6 +1026,13 @@ jobs:
         id: official
         run: echo "official=$(scripts/ci/is_official_release_build.sh)" >> "$GITHUB_OUTPUT"
 
+      - name: Download CI-generated Baseline Profile
+        if: steps.official.outputs.official == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: baseline-profile
+          path: baseline-profile
+
       - name: Set up JDK, Android SDK, Gradle and build caches
         if: steps.official.outputs.official == 'true'
         uses: ./.github/actions/setup-android
@@ -1030,6 +1045,7 @@ jobs:
           APP_VERSION_CODE: ${{ github.run_number }}
           GITHUB_SHA_FULL: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          AGENTSTERM_BASELINE_PROFILE_DIR: ${{ github.workspace }}/baseline-profile
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}

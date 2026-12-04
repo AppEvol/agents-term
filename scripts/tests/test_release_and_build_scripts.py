@@ -832,6 +832,68 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertIn("after 3 attempts", proc.stderr)
         self.assertEqual(sleep_log.read_text(encoding="utf-8").splitlines(), ["1", "2"])
 
+    def test_build_official_release_apk_passes_baseline_profile_and_verifies_apk(self) -> None:
+        profile_dir = self.work / "baseline-profile"
+        profile_dir.mkdir()
+        (profile_dir / "baseline-prof.txt").write_text(
+            "Lcom/appevol/agentsterm/MainActivity;\n",
+            encoding="utf-8",
+        )
+        apk_path = self.work / "android/app/build/outputs/apk/release/app-release.apk"
+        _write_executable(
+            self.fake_bin / "gradle",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env python3
+                import json, os, sys, zipfile
+                from pathlib import Path
+
+                with open({str(self.log_file)!r}, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(sys.argv[1:]) + "\\n")
+                apk = Path({str(apk_path)!r})
+                apk.parent.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(apk, "w") as zf:
+                    if os.environ.get("FAKE_OMIT_BASELINE_PROF") != "1":
+                        zf.writestr("assets/dexopt/baseline.prof", b"compiled-profile-bytes")
+                """
+            ),
+        )
+        runner_temp = self.tmp / "runner-temp"
+        runner_temp.mkdir()
+        env = self._base_env(
+            APP_VERSION_CODE="42",
+            GITHUB_SHA_FULL="abcdef1234567890",
+            GITHUB_REPOSITORY="AppEvol/agents-term",
+            RUNNER_TEMP=str(runner_temp),
+            RELEASE_KEYSTORE_BASE64="ZmFrZS1rZXlzdG9yZQ==",
+            STORE_PASSWORD="store",
+            KEY_PASSWORD="key",
+            AGENTSTERM_BASELINE_PROFILE_DIR=str(profile_dir),
+        )
+        proc = subprocess.run(
+            [str(CI_SCRIPTS / "build_official_release_apk.sh")],
+            cwd=self.work,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        invocations = self._read_invocations()
+        self.assertEqual(len(invocations), 1)
+        self.assertIn(f"-Pagentsterm.baselineProfileDir={profile_dir}", invocations[0])
+        self.assertIn("Verified packaged Baseline Profile", proc.stdout)
+
+        # Missing assets/dexopt/baseline.prof in the built APK must fail the release build.
+        proc_missing = subprocess.run(
+            [str(CI_SCRIPTS / "build_official_release_apk.sh")],
+            cwd=self.work,
+            env={**env, "FAKE_OMIT_BASELINE_PROF": "1"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc_missing.returncode, 0)
+        self.assertIn("missing assets/dexopt/baseline.prof", proc_missing.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
