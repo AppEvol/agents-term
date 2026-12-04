@@ -159,7 +159,7 @@ private val pairingUriRegex =
     Regex("""agentsterm://connect\?[^\s"'`<>)\]]+""", RegexOption.IGNORE_CASE)
 
 fun isValidHost(raw: String): Boolean {
-    val clean = raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+    val clean = cleanHost(raw)
     return clean.isNotBlank() && hostAllowedRegex.matches(clean)
 }
 
@@ -168,8 +168,14 @@ fun isValidUsername(raw: String): Boolean {
     return clean.isNotBlank() && usernameAllowedRegex.matches(clean)
 }
 
-fun cleanHost(raw: String): String =
-    raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+fun cleanHost(raw: String): String {
+    var s = raw.trim()
+    when {
+        s.startsWith("http://", ignoreCase = true) -> s = s.substring("http://".length)
+        s.startsWith("https://", ignoreCase = true) -> s = s.substring("https://".length)
+    }
+    return s.trimEnd('/')
+}
 
 fun stripAnsiCodes(line: String): String = ansiEscapeRegex.replace(line, "")
 

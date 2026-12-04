@@ -323,14 +323,21 @@ object ArtifactWebViewPolicy {
     val OPAQUE_BASE_URL: String? = null
 
     fun normalizeHost(rawHost: String?): String? {
+        var stripped = rawHost?.trim().orEmpty()
+        when {
+            stripped.startsWith("http://", ignoreCase = true) ->
+                stripped = stripped.substring("http://".length)
+            stripped.startsWith("https://", ignoreCase = true) ->
+                stripped = stripped.substring("https://".length)
+        }
         val cleaned =
-            rawHost
-                ?.trim()
-                ?.removePrefix("http://")
-                ?.removePrefix("https://")
-                ?.substringBefore('/')
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() } ?: return null
+            stripped
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringAfterLast('@')
+                .trim()
+                .takeIf { it.isNotEmpty() } ?: return null
         val withoutBrackets =
             if (cleaned.startsWith("[")) {
                 cleaned.substringAfter('[').substringBefore(']')
@@ -418,16 +425,29 @@ object ArtifactWebViewPolicy {
         if (zeroPrefix15 && (bytes[15] == 0 || bytes[15] == 1)) return true
         val isLinkLocal = bytes[0] == 0xfe && (bytes[1] and 0xc0) == 0x80
         val isUla = (bytes[0] and 0xfe) == 0xfc
-        return isLinkLocal || isUla
+        val isMulticast = bytes[0] == 0xff
+        return isLinkLocal || isUla || isMulticast
     }
 
-    private fun isIpv4EmbeddedIpv6(bytes: IntArray): Boolean {
-        val zeroPrefix10 = (0..9).all { bytes[it] == 0 }
-        if (!zeroPrefix10) return false
-        val isMapped = bytes[10] == 0xff && bytes[11] == 0xff
-        val isCompat = bytes[10] == 0 && bytes[11] == 0
-        return isMapped || isCompat
+    private fun isIpv4EmbeddedIpv6(bytes: IntArray): Boolean =
+        matchesPrefix(bytes, IPV4_MAPPED_PREFIX) ||
+            matchesPrefix(bytes, IPV4_COMPAT_PREFIX) ||
+            matchesPrefix(bytes, IPV4_SIIT_PREFIX) ||
+            matchesPrefix(bytes, NAT64_WELL_KNOWN_PREFIX) ||
+            matchesPrefix(bytes, NAT64_LOCAL_PREFIX)
+
+    private fun matchesPrefix(bytes: IntArray, prefix: IntArray): Boolean {
+        for (i in prefix.indices) {
+            if (bytes[i] != prefix[i]) return false
+        }
+        return true
     }
+
+    private val IPV4_MAPPED_PREFIX = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff)
+    private val IPV4_COMPAT_PREFIX = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    private val IPV4_SIIT_PREFIX = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0)
+    private val NAT64_WELL_KNOWN_PREFIX = intArrayOf(0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0)
+    private val NAT64_LOCAL_PREFIX = intArrayOf(0, 0x64, 0xff, 0x9b, 0, 0x01)
 
     private fun parseIpv6Bytes(host: String): IntArray? {
         val compressedIdx = host.indexOf("::")
@@ -491,10 +511,19 @@ object ArtifactWebViewPolicy {
             return true
         }
         val lower = trimmed.lowercase(Locale.US)
-        if (lower.startsWith("data:") || lower.startsWith("blob:")) {
+        if (lower.startsWith("data:")) {
             return true
         }
-        val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        if (lower.startsWith("blob:")) {
+            val inner = trimmed.substring("blob:".length)
+            if (inner.startsWith("null/", ignoreCase = true)) return true
+            return isAllowedHttpsUrl(inner, daemonHost)
+        }
+        return isAllowedHttpsUrl(trimmed, daemonHost)
+    }
+
+    private fun isAllowedHttpsUrl(url: String, daemonHost: String?): Boolean {
+        val parsed = runCatching { URI(url) }.getOrNull() ?: return false
         if (!parsed.scheme.equals("https", ignoreCase = true)) return false
         val host = parsed.host ?: return false
         return !isBlockedHost(host, daemonHost)

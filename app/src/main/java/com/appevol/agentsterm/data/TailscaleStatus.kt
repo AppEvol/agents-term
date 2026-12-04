@@ -94,8 +94,16 @@ private fun isTailscaleMagicDnsHost(dnsHost: String): Boolean {
     if (!dnsHost.endsWith(TAILSCALE_MAGIC_DNS_SUFFIX)) return false
     val prefix = dnsHost.removeSuffix(TAILSCALE_MAGIC_DNS_SUFFIX)
     if (prefix.isEmpty() || prefix.startsWith('.') || prefix.endsWith('.')) return false
-    return !prefix.contains("..")
+    return prefix.split('.').all(::isValidDnsLabel)
 }
+
+private fun isValidDnsLabel(label: String): Boolean {
+    if (label.isEmpty() || label.length > MAX_DNS_LABEL_LEN) return false
+    if (label.first() == '-' || label.last() == '-') return false
+    return label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+}
+
+private const val MAX_DNS_LABEL_LEN = 63
 
 /**
  * Silent trust-on-first-use (TOFU) is only allowed inside an active Tailscale tunnel targeting a
