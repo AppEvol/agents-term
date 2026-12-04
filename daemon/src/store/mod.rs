@@ -53,6 +53,14 @@ fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[Arc<ChatM
 }
 const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabStatusUpdate {
+    pub tab_id: String,
+    pub status: String,
+    pub status_detail: Option<String>,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CreateTabError {
     #[error("{0}")]
@@ -1065,6 +1073,70 @@ impl StateStore {
         };
         self.schedule_save();
         Some(updated)
+    }
+
+    /// Updates only a tab's ephemeral `status_detail` in memory without cloning the full
+    /// `TabRecord` or dirtying `tabs.jsonl` on disk. Returns `None` if the tab does not exist
+    /// or already has the same `status_detail`.
+    pub fn set_tab_status_detail(
+        &self,
+        tab_id: &str,
+        detail: Option<String>,
+    ) -> Option<TabStatusUpdate> {
+        let mut inner = lock_or_recover(&self.inner);
+        let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+        if tab.status_detail == detail {
+            return None;
+        }
+        let updated_at = now_ms();
+        tab.status_detail = detail.clone();
+        tab.updated_at = updated_at;
+        Some(TabStatusUpdate {
+            tab_id: tab.id.clone(),
+            status: tab.status.clone(),
+            status_detail: detail,
+            updated_at,
+        })
+    }
+
+    /// Updates a tab's `status` and `status_detail` in place, returning the lightweight status
+    /// update when either field changed. Only marks `tabs.jsonl` dirty when `status` itself
+    /// changed (`status_detail` is ephemeral progress text cleared on restart).
+    pub fn set_tab_status_and_detail(
+        &self,
+        tab_id: &str,
+        status: &str,
+        detail: Option<String>,
+    ) -> Option<TabStatusUpdate> {
+        let (update, persist) = {
+            let mut inner = lock_or_recover(&self.inner);
+            let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            let status_changed = tab.status != status;
+            let detail_changed = tab.status_detail != detail;
+            if !status_changed && !detail_changed {
+                return None;
+            }
+            let updated_at = now_ms();
+            if status_changed {
+                tab.status = status.to_string();
+            }
+            tab.status_detail = detail.clone();
+            tab.updated_at = updated_at;
+            let update = TabStatusUpdate {
+                tab_id: tab.id.clone(),
+                status: tab.status.clone(),
+                status_detail: detail,
+                updated_at,
+            };
+            if status_changed {
+                inner.mark_index_dirty();
+            }
+            (update, status_changed)
+        };
+        if persist {
+            self.schedule_save();
+        }
+        Some(update)
     }
 
     pub fn enqueue_message(

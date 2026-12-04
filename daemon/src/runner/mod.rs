@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
@@ -29,7 +29,7 @@ use crate::protocol::{
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{
     apply_message_delta, apply_tool_call_upsert, validate_working_dir, validate_working_dir_async,
-    EnqueueMessageError, StateStore, RESTART_INTERRUPTED_REASON,
+    EnqueueMessageError, StateStore, TabStatusUpdate, RESTART_INTERRUPTED_REASON,
 };
 use crate::sys::config::{enriched_path, home_dir, resolve_binary};
 use crate::sys::log::{log_error, log_info, log_warn};
@@ -106,6 +106,17 @@ struct ShellSessionEntry {
 
 pub type OnIdleFn = Arc<dyn Fn() + Send + Sync>;
 
+/// Per-tab minimum interval between progress-only `tab_status` broadcasts (≤ 2/s per tab).
+pub(crate) const STATUS_DETAIL_THROTTLE: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct StatusDetailSlot {
+    last_emitted: Option<Instant>,
+    pending: Option<TabStatusUpdate>,
+    generation: u64,
+    timer: Option<tokio::task::JoinHandle<()>>,
+}
+
 #[derive(Clone)]
 pub struct AgentRunner {
     store: StateStore,
@@ -115,12 +126,22 @@ pub struct AgentRunner {
     system_prompt_dirty: Arc<Mutex<HashSet<String>>>,
     summary_filters: Arc<Mutex<HashMap<String, TaskSummaryStreamFilter>>>,
     done_filters: Arc<Mutex<HashMap<String, WorkDoneStreamFilter>>>,
+    status_throttle: Arc<Mutex<HashMap<String, StatusDetailSlot>>>,
+    status_detail_throttle: Duration,
     shutting_down: Arc<AtomicBool>,
     on_idle: Arc<Mutex<Option<OnIdleFn>>>,
 }
 
 impl AgentRunner {
     pub fn new(store: StateStore, broadcast: BroadcastFn) -> Self {
+        Self::new_with_status_throttle(store, broadcast, STATUS_DETAIL_THROTTLE)
+    }
+
+    pub(crate) fn new_with_status_throttle(
+        store: StateStore,
+        broadcast: BroadcastFn,
+        status_detail_throttle: Duration,
+    ) -> Self {
         Self {
             store,
             broadcast,
@@ -129,9 +150,44 @@ impl AgentRunner {
             system_prompt_dirty: Arc::new(Mutex::new(HashSet::new())),
             summary_filters: Arc::new(Mutex::new(HashMap::new())),
             done_filters: Arc::new(Mutex::new(HashMap::new())),
+            status_throttle: Arc::new(Mutex::new(HashMap::new())),
+            status_detail_throttle,
             shutting_down: Arc::new(AtomicBool::new(false)),
             on_idle: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub(crate) fn clear_pending_status_detail(&self, tab_id: &str, remove_slot: bool) {
+        let mut map = self.status_throttle.lock_recovered();
+        if remove_slot {
+            if let Some(mut slot) = map.remove(tab_id) {
+                slot.generation = slot.generation.wrapping_add(1);
+                if let Some(handle) = slot.timer.take() {
+                    handle.abort();
+                }
+            }
+        } else if let Some(slot) = map.get_mut(tab_id) {
+            slot.generation = slot.generation.wrapping_add(1);
+            slot.pending = None;
+            if let Some(handle) = slot.timer.take() {
+                handle.abort();
+            }
+            slot.last_emitted = None;
+        }
+    }
+
+    fn broadcast_tab_updated(&self, tab: TabRecord, remove_status_slot: bool) {
+        self.clear_pending_status_detail(&tab.id, remove_status_slot);
+        (self.broadcast)(WsServerEvent::TabUpdated { tab });
+    }
+
+    fn broadcast_tab_status(&self, update: TabStatusUpdate) {
+        (self.broadcast)(WsServerEvent::TabStatus {
+            tab_id: update.tab_id,
+            status: update.status,
+            status_detail: update.status_detail,
+            updated_at: update.updated_at,
+        });
     }
 
     pub fn set_on_idle(&self, cb: Arc<dyn Fn() + Send + Sync>) {
@@ -450,9 +506,7 @@ impl AgentRunner {
             attachments,
             skills,
         )?;
-        (self.broadcast)(WsServerEvent::TabUpdated {
-            tab: updated_tab.clone(),
-        });
+        self.broadcast_tab_updated(updated_tab.clone(), false);
         Ok(SendMessageResponse::Queued {
             queued: true,
             queued_message: Box::new(queued_item),
@@ -475,9 +529,7 @@ impl AgentRunner {
             .unwrap_or_default();
         let updated = self.store.remove_queued_message(tab_id, queued_id)?;
         remove_attachment_files_async(tab_id.to_string(), attachments).await;
-        (self.broadcast)(WsServerEvent::TabUpdated {
-            tab: updated.clone(),
-        });
+        self.broadcast_tab_updated(updated.clone(), false);
         Some(updated)
     }
 
@@ -531,9 +583,7 @@ impl AgentRunner {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                (self.broadcast)(WsServerEvent::TabUpdated {
-                    tab: updated_tab.clone(),
-                });
+                self.broadcast_tab_updated(updated_tab.clone(), false);
                 if text.is_empty() && item.attachments.is_empty() {
                     continue;
                 }
@@ -553,7 +603,7 @@ impl AgentRunner {
         let (combined_text, combined_override, attachments, skills) =
             Self::combine_queued_messages(&popped);
         if combined_text.is_empty() && attachments.is_empty() {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
+            self.broadcast_tab_updated(updated_tab, false);
             return None;
         }
         Some(self.start_turn(
@@ -624,7 +674,7 @@ impl AgentRunner {
                     ..Default::default()
                 },
             ) {
-                (self.broadcast)(WsServerEvent::TabUpdated { tab: idle });
+                self.broadcast_tab_updated(idle, true);
             }
             return Ok(false);
         };
@@ -699,20 +749,18 @@ impl AgentRunner {
         } else {
             "Stopping…"
         };
-        if let Some(stopping_tab) = self.store.update_tab(
-            tab_id,
-            TabPatch {
-                status: Some("working".to_string()),
-                status_detail: Some(Some(detail.to_string())),
-                ..Default::default()
-            },
-        ) {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: stopping_tab });
+        self.clear_pending_status_detail(tab_id, false);
+        if let Some(update) =
+            self.store
+                .set_tab_status_and_detail(tab_id, "working", Some(detail.to_string()))
+        {
+            self.broadcast_tab_status(update);
         }
         Ok(true)
     }
 
     pub async fn kill_if_running(&self, tab_id: &str) {
+        self.clear_pending_status_detail(tab_id, true);
         self.system_prompt_dirty.lock_recovered().remove(tab_id);
         let turn_arc = self.active.lock_recovered().remove(tab_id);
         if let Some(turn_arc) = turn_arc {
@@ -842,7 +890,7 @@ impl AgentRunner {
             message: assistant_message.clone(),
         });
         if let Some(wt) = working_tab {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: wt });
+            self.broadcast_tab_updated(wt, false);
         }
 
         let raw_cwd = if !tab.cwd.trim().is_empty() {
@@ -927,7 +975,7 @@ impl AgentRunner {
                 _ => "CLI default".to_string(),
             };
             (
-                Some(tab.clone()),
+                None,
                 format!(
                     "Current model for this tab: {current}. Use the model picker or send \
 `/model <model-id>` (or `/model default`) to change it."
@@ -949,7 +997,7 @@ impl AgentRunner {
                 "Model reset to CLI default for this tab.".to_string(),
             )
         } else if let Err(err) = validate_model_name(arg) {
-            (Some(tab.clone()), err)
+            (None, err)
         } else {
             (
                 self.store.update_tab(
@@ -985,7 +1033,7 @@ impl AgentRunner {
             message: assistant_message.clone(),
         });
         if let Some(ut) = updated_tab {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: ut });
+            self.broadcast_tab_updated(ut, true);
         }
         SendMessageResponse::Immediate {
             user_message: Box::new(user_message),
@@ -1031,7 +1079,7 @@ impl AgentRunner {
             log_info(&format!(
                 "Persisted sessionRef immediately for tab={tab_id} kind={kind} value={value}"
             ));
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
+            self.broadcast_tab_updated(updated_tab, false);
         }
     }
 
@@ -1063,7 +1111,7 @@ impl AgentRunner {
                                     ..Default::default()
                                 },
                             ) {
-                                (self.broadcast)(WsServerEvent::TabUpdated { tab: updated_tab });
+                                self.broadcast_tab_updated(updated_tab, false);
                             }
                         }
                         final_text = if vis.is_empty() { None } else { Some(vis) };
@@ -1161,14 +1209,81 @@ impl AgentRunner {
     }
 
     pub(crate) fn set_status_detail(&self, tab_id: &str, detail: &str) {
-        if let Some(updated) = self.store.update_tab(
-            tab_id,
-            TabPatch {
-                status_detail: Some(Some(detail.to_string())),
-                ..Default::default()
-            },
-        ) {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: updated });
+        let Some(update) = self
+            .store
+            .set_tab_status_detail(tab_id, Some(detail.to_string()))
+        else {
+            return;
+        };
+        if self.status_detail_throttle.is_zero() {
+            self.broadcast_tab_status(update);
+            return;
+        }
+        let immediate = {
+            let mut map = self.status_throttle.lock_recovered();
+            let slot = map.entry(tab_id.to_string()).or_default();
+            let now = Instant::now();
+            let remaining = slot
+                .last_emitted
+                .and_then(|last| {
+                    self.status_detail_throttle
+                        .checked_sub(now.saturating_duration_since(last))
+                })
+                .filter(|d| !d.is_zero());
+            if let Some(wait) = remaining {
+                slot.pending = Some(update);
+                if slot.timer.is_none() {
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        let generation = slot.generation;
+                        let throttle_map = Arc::clone(&self.status_throttle);
+                        let broadcast = Arc::clone(&self.broadcast);
+                        let tid = tab_id.to_string();
+                        slot.timer = Some(handle.spawn(async move {
+                            tokio::time::sleep(wait).await;
+                            let to_send = {
+                                let mut map = throttle_map.lock_recovered();
+                                match map.get_mut(&tid) {
+                                    Some(s) if s.generation == generation => {
+                                        s.timer = None;
+                                        let pending = s.pending.take();
+                                        if pending.is_some() {
+                                            s.last_emitted = Some(Instant::now());
+                                        }
+                                        pending
+                                    }
+                                    _ => None,
+                                }
+                            };
+                            if let Some(ev) = to_send {
+                                (broadcast)(WsServerEvent::TabStatus {
+                                    tab_id: ev.tab_id,
+                                    status: ev.status,
+                                    status_detail: ev.status_detail,
+                                    updated_at: ev.updated_at,
+                                });
+                            }
+                        }));
+                        None
+                    } else {
+                        // Sync test without a Tokio runtime: deliver immediately.
+                        slot.last_emitted = Some(now);
+                        slot.pending.take()
+                    }
+                } else {
+                    None
+                }
+            } else {
+                if let Some(handle) = slot.timer.take() {
+                    handle.abort();
+                }
+                slot.pending = None;
+                slot.generation = slot.generation.wrapping_add(1);
+                slot.last_emitted = Some(now);
+                Some(update)
+            }
+        };
+        if let Some(ev) = immediate {
+            self.broadcast_tab_status(ev);
         }
     }
 
@@ -1216,7 +1331,7 @@ impl AgentRunner {
             message: final_msg.to_wire_summary(),
         });
         if let Some(ut) = updated_tab {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: ut });
+            self.broadcast_tab_updated(ut, true);
         }
         self.notify_if_idle();
     }
@@ -1488,7 +1603,7 @@ impl AgentRunner {
             message: final_msg.to_wire_summary(),
         });
         if let Some(ref ut) = updated_tab {
-            (self.broadcast)(WsServerEvent::TabUpdated { tab: ut.clone() });
+            self.broadcast_tab_updated(ut.clone(), true);
         }
 
         if !newer_turn_running {
@@ -2800,5 +2915,160 @@ mod tests {
         );
         env.runner.kill_if_running(&tab.id).await;
         assert_eq!(env.runner.active_turn_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_skips_index_writes(
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let root = std::env::temp_dir().join(format!("agentsterm-status-test-{}", rand_hex(12)));
+        fs::create_dir_all(&root).unwrap();
+        let index_writes = Arc::new(AtomicUsize::new(0));
+        let iw = Arc::clone(&index_writes);
+        let store = StateStore::open_with_writer(root.clone(), move |path, _bytes, _mode| {
+            if path.file_name().and_then(|n| n.to_str()) == Some("tabs.jsonl") {
+                iw.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        });
+
+        let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev_sink = Arc::clone(&events);
+        let runner = AgentRunner::new_with_status_throttle(
+            store.clone(),
+            Arc::new(move |ev| ev_sink.lock_recovered().push(ev)),
+            Duration::from_millis(60),
+        );
+
+        let long_prompt = "x".repeat(1500);
+        let tab = store
+            .create_tab(
+                "agy",
+                Some("Busy Tab"),
+                Some(&root.to_string_lossy()),
+                Some("full-access"),
+                Some("gemini-4-neon-high"),
+                Some(&long_prompt),
+                None,
+            )
+            .unwrap();
+        let _ = store.update_tab(
+            &tab.id,
+            TabPatch {
+                status: Some("working".to_string()),
+                ..Default::default()
+            },
+        );
+        store.save_now().unwrap();
+        index_writes.store(0, Ordering::SeqCst);
+        events.lock_recovered().clear();
+
+        // 1. Leading edge emits immediately as lightweight TabStatus (no systemPrompt).
+        runner.set_status_detail(&tab.id, "Running read_file: a.rs");
+        {
+            let captured = events.lock_recovered();
+            assert_eq!(captured.len(), 1);
+            let raw = serde_json::to_string(&captured[0]).unwrap();
+            assert!(
+                raw.contains("\"type\":\"tab_status\""),
+                "expected tab_status frame, got {raw}"
+            );
+            assert!(
+                !raw.contains(&long_prompt),
+                "tab_status must not serialize systemPrompt"
+            );
+            assert!(
+                raw.len() < 256,
+                "tab_status frame too large: {}B",
+                raw.len()
+            );
+        }
+
+        // 2. Duplicate detail is a no-op (0 new frames).
+        runner.set_status_detail(&tab.id, "Running read_file: a.rs");
+        assert_eq!(events.lock_recovered().len(), 1);
+
+        // 3. Burst within the 60ms throttle window coalesces to a single trailing TabStatus with
+        //    the latest detail (in-memory store still reflects the latest detail immediately).
+        runner.set_status_detail(&tab.id, "Running edit_file: b.rs");
+        runner.set_status_detail(&tab.id, "Running edit_file: c.rs");
+        runner.set_status_detail(&tab.id, "Running cargo test");
+        assert_eq!(
+            store.get_tab(&tab.id).unwrap().status_detail.as_deref(),
+            Some("Running cargo test")
+        );
+        assert_eq!(
+            events.lock_recovered().len(),
+            1,
+            "burst within throttle window should defer trailing emit"
+        );
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        {
+            let captured = events.lock_recovered();
+            assert_eq!(
+                captured.len(),
+                2,
+                "expected exactly 1 trailing coalesced TabStatus, got {captured:?}"
+            );
+            match &captured[1] {
+                WsServerEvent::TabStatus {
+                    tab_id,
+                    status,
+                    status_detail,
+                    ..
+                } => {
+                    assert_eq!(tab_id, &tab.id);
+                    assert_eq!(status, "working");
+                    assert_eq!(status_detail.as_deref(), Some("Running cargo test"));
+                }
+                other => panic!("expected TabStatus, got {other:?}"),
+            }
+        }
+
+        // 4. Ephemeral status_detail updates never dirtied tabs.jsonl on disk.
+        store.save_now().unwrap();
+        assert_eq!(
+            index_writes.load(Ordering::SeqCst),
+            0,
+            "status_detail-only updates must not rewrite tabs.jsonl"
+        );
+
+        // 5. Structural TabUpdated cancels any pending trailing TabStatus so a stale "working"
+        //    status can never arrive after the tab transitions to "idle".
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        events.lock_recovered().clear();
+        runner.set_status_detail(&tab.id, "Step 1");
+        runner.set_status_detail(&tab.id, "Step 2 (pending trailing)");
+        assert_eq!(events.lock_recovered().len(), 1);
+
+        let done_tab = store
+            .update_tab(
+                &tab.id,
+                TabPatch {
+                    status: Some("idle".to_string()),
+                    status_detail: Some(None),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        runner.broadcast_tab_updated(done_tab, true);
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        {
+            let captured = events.lock_recovered();
+            assert_eq!(
+                captured.len(),
+                2,
+                "pending trailing TabStatus must be cancelled by structural TabUpdated: {captured:?}"
+            );
+            assert!(matches!(
+                &captured[1],
+                WsServerEvent::TabUpdated { tab } if tab.status == "idle" && tab.status_detail.is_none()
+            ));
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

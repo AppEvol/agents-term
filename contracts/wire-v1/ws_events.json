@@ -421,6 +421,13 @@
     "tabId": "tab_closed1",
     "type": "tab_deleted"
   },
+  "tab_status": {
+    "status": "working",
+    "statusDetail": "Running Bash: cargo test",
+    "tabId": "tab_abc123",
+    "type": "tab_status",
+    "updatedAt": 1700000010500
+  },
   "tab_updated": {
     "tab": {
       "agent": "claude",

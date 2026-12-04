@@ -157,6 +157,23 @@ data class WorkspaceChromeState(
     fun isTabFinished(tab: TabRecord): Boolean = tab.id in finishedTabIds
 }
 
+private fun canReuseFinishedTabState(
+    prev: WorkspaceState,
+    next: WorkspaceState,
+    prevTab: TabRecord?,
+    tab: TabRecord,
+): Boolean {
+    if (prevTab == null) return false
+    val tabRelevantSame =
+        prevTab === tab ||
+            (prevTab.agent == tab.agent &&
+                prevTab.status == tab.status &&
+                prevTab.lastMessagePreview == tab.lastMessagePreview)
+    return tabRelevantSame &&
+        (tab.id in next.reopenedTabIds) == (tab.id in prev.reopenedTabIds) &&
+        next.messagesByTab[tab.id] === prev.messagesByTab[tab.id]
+}
+
 /**
  * Incrementally updates `finishedTabIds` from [prev] to [next], reusing each unchanged tab's
  * membership in [prevFinished] without re-scanning [WORK_DONE_TOKEN] across untouched tabs.
@@ -177,11 +194,7 @@ fun computeFinishedTabIdsIncremental(
                     tab.id,
                 ]
         val isFinished =
-            if (
-                prevTab === tab &&
-                    (tab.id in next.reopenedTabIds) == (tab.id in prev.reopenedTabIds) &&
-                    next.messagesByTab[tab.id] === prev.messagesByTab[tab.id]
-            ) {
+            if (canReuseFinishedTabState(prev, next, prevTab, tab)) {
                 tab.id in prevFinished
             } else {
                 next.isTabFinished(tab)
@@ -205,6 +218,7 @@ fun reduceWorkspaceEvent(
             "model_throughput" -> state.copy(throughput = event.throughput.orEmpty())
             "tab_created" -> reduceTabCreatedEvent(state, event)
             "tab_updated" -> reduceTabUpdatedEvent(state, event)
+            "tab_status" -> reduceTabStatusEvent(state, event)
             "tab_deleted" ->
                 event.tabId?.let { id ->
                     applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
@@ -299,19 +313,57 @@ private fun reduceTabUpdatedEvent(
     event: WsServerEnvelope,
 ): WorkspaceState {
     val tab = event.tab ?: return state
-    val updated =
-        if (state.tabs.any { it.id == tab.id }) {
-            state.tabs.map { if (it.id == tab.id) tab else it }
-        } else {
-            state.tabs + tab
-        }
+    val idx = state.tabs.indexOfFirst { it.id == tab.id }
     val nextReopened =
-        if (tab.status == "working" || tab.status == "done") {
+        if ((tab.status == "working" || tab.status == "done") && tab.id in state.reopenedTabIds) {
             state.reopenedTabIds - tab.id
         } else {
             state.reopenedTabIds
         }
+    if (idx >= 0 && state.tabs[idx] == tab && nextReopened === state.reopenedTabIds) {
+        return state
+    }
+    val updated =
+        if (idx >= 0) {
+            ArrayList(state.tabs).apply { set(idx, tab) }
+        } else {
+            state.tabs + tab
+        }
     return state.copy(tabs = updated, reopenedTabIds = nextReopened)
+}
+
+private fun reduceTabStatusEvent(
+    state: WorkspaceState,
+    event: WsServerEnvelope,
+): WorkspaceState {
+    val tabId = event.tabId ?: return state
+    val nextStatus = event.status ?: return state
+    val idx = state.tabs.indexOfFirst { it.id == tabId }
+    if (idx < 0) return state
+    val existing = state.tabs[idx]
+    val nextDetail = event.statusDetail
+    val nextUpdatedAt = event.updatedAt ?: existing.updatedAt
+    val nextReopened =
+        if ((nextStatus == "working" || nextStatus == "done") && tabId in state.reopenedTabIds) {
+            state.reopenedTabIds - tabId
+        } else {
+            state.reopenedTabIds
+        }
+    val statusUnchanged =
+        existing.status == nextStatus &&
+            existing.statusDetail == nextDetail &&
+            existing.updatedAt == nextUpdatedAt
+    if (statusUnchanged && nextReopened === state.reopenedTabIds) {
+        return state
+    }
+    val updatedTab =
+        existing.copy(
+            status = nextStatus,
+            statusDetail = nextDetail,
+            updatedAt = nextUpdatedAt,
+        )
+    val updatedTabs = ArrayList(state.tabs).apply { set(idx, updatedTab) }
+    return state.copy(tabs = updatedTabs, reopenedTabIds = nextReopened)
 }
 
 private fun reduceMessageCreatedEvent(

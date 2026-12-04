@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 private const val EXTRA_BENCHMARK_MODE = "mode"
 private const val MODE_STREAMING_REPLY = "streaming_reply"
 private const val MODE_STREAMING_HEAVY = "streaming_reply_heavy"
+private const val MODE_STREAMING_STATUS_CHURN = "streaming_status_churn"
 private const val STREAM_COMPLETE_TIMEOUT_MS = 30_000L
 
 @OptIn(ExperimentalMetricApi::class)
@@ -37,6 +38,13 @@ class StreamingReplyMacrobenchmark {
     fun streamingReplyHeavyWorkspace() =
         runStreamingReplyBenchmark(
             mode = MODE_STREAMING_HEAVY,
+            includeFlushDeltas = true,
+        )
+
+    @Test
+    fun streamingStatusChurnMultiTab() =
+        runStreamingReplyBenchmark(
+            mode = MODE_STREAMING_STATUS_CHURN,
             includeFlushDeltas = true,
         )
 

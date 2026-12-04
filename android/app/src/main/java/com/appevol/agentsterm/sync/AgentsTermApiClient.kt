@@ -928,6 +928,16 @@ internal class WsFrameLogAggregator(
                 }
             }
 
+            "tab_status" -> {
+                val tabId = env.tabId
+                val status = env.status
+                if (tabId.isNullOrBlank() || status.isNullOrBlank()) {
+                    false
+                } else {
+                    synchronized(lock) { lastTabStatus.put(tabId, status) == status }
+                }
+            }
+
             else -> false
         }
 
@@ -945,7 +955,8 @@ internal class WsFrameLogAggregator(
                     thinkingChars += env.thinkingDelta?.length ?: 0
                 }
 
-                "tab_updated" -> tabUpdates++
+                "tab_updated",
+                "tab_status" -> tabUpdates++
 
                 "tool_update" -> toolUpdates++
 
@@ -999,6 +1010,7 @@ internal class WsFrameLogAggregator(
         env.tabId?.takeIf { it.isNotBlank() }?.let { append(" tab=$it") }
         env.messageId?.takeIf { it.isNotBlank() }?.let { append(" msg=$it") }
         env.tab?.let { append(" tabStatus=${it.status}") }
+            ?: env.status?.takeIf { it.isNotBlank() }?.let { append(" tabStatus=$it") }
         env.message?.let { append(" msgStatus=${it.status}") }
         env.toolCall?.let { append(" tool=${it.name}:${it.status}") }
     }

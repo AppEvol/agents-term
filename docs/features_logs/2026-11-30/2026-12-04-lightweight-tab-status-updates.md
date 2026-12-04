@@ -1,0 +1,4 @@
+- **Lightweight `tab_status` WebSocket updates & Android chrome isolation** ([#186](https://github.com/AppEvol/agents-term/issues/186)):
+  - Added a lightweight `tab_status` WebSocket frame (`tabId`, `status`, `statusDetail`, `updatedAt`) to avoid re-sending full `TabRecord` objects (including `systemPrompt` and `queuedMessages`) on progress-only updates, with per-tab deduplication, leading+trailing 500 ms coalescing, and in-memory-only `statusDetail` updates (skipping redundant `tabs.jsonl` disk rewrites and no-op `/read` broadcasts).
+  - Isolated `statusDetail` on Android via a dedicated `activeStatusDetail` flow so progress-only updates on active or background tabs skip `WorkspaceChromeState` emissions and avoid recomposing the drawer, top bar, quick tab strip, and chat feed.
+  - Added daemon (`tab_status_broadcast`), microbenchmark (`tabStatusDetailBurst10Tabs`), and macrobenchmark (`streamingStatusChurnMultiTab`) coverage.

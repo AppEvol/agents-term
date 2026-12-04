@@ -678,6 +678,35 @@ data class TabRecord(
                 agent == "shell" -> "Shell"
                 else -> agent
             }
+
+    /**
+     * True when every chrome-relevant field matches [other], ignoring ephemeral [statusDetail]
+     * progress text and [updatedAt] timestamps that do not affect the drawer, header, or tab strip.
+     */
+    fun hasSameChromeAs(other: TabRecord): Boolean =
+        this === other || (hasSameChromeIdentity(other) && hasSameChromeMetadata(other))
+
+    private fun hasSameChromeIdentity(other: TabRecord): Boolean =
+        id == other.id &&
+            title == other.title &&
+            agent == other.agent &&
+            cwd == other.cwd &&
+            permissionMode == other.permissionMode &&
+            model == other.model &&
+            systemPrompt == other.systemPrompt &&
+            shellMode == other.shellMode &&
+            status == other.status
+
+    private fun hasSameChromeMetadata(other: TabRecord): Boolean =
+        sessionRef == other.sessionRef &&
+            unread == other.unread &&
+            lastMessagePreview == other.lastMessagePreview &&
+            taskSummary == other.taskSummary &&
+            queuedMessages == other.queuedMessages &&
+            createdAt == other.createdAt &&
+            closedAt == other.closedAt &&
+            messageCount == other.messageCount &&
+            lastMessageId == other.lastMessageId
 }
 
 @JsonClass(generateAdapter = true)
@@ -1159,6 +1188,9 @@ data class WsServerEnvelope(
     val closedTab: TabRecord? = null,
     val prunedTabIds: List<String> = emptyList(),
     val tabId: String? = null,
+    val status: String? = null,
+    val statusDetail: String? = null,
+    val updatedAt: Long? = null,
     val message: ChatMessage? = null,
     val messageId: String? = null,
     val textDelta: String? = null,

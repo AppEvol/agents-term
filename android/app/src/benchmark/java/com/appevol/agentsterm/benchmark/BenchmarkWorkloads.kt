@@ -69,6 +69,7 @@ internal object BenchmarkWorkloads {
     const val MODE_HEAVY_SCROLL = "heavy_scroll"
     const val MODE_STREAMING_REPLY = "streaming_reply"
     const val MODE_STREAMING_HEAVY = "streaming_reply_heavy"
+    const val MODE_STREAMING_STATUS_CHURN = "streaming_status_churn"
     const val MODE_PTY_TERMINAL = "pty_terminal"
 
     const val TAB_SCROLL_AUDIT_ID = "bench-tab-1"
@@ -78,6 +79,7 @@ internal object BenchmarkWorkloads {
 
     const val STREAMING_MESSAGE_ID = "bench-tab-1-stream-reply"
     const val STREAMING_HEAVY_MESSAGE_ID = "bench-tab-1-stream-heavy-reply"
+    const val STREAMING_STATUS_CHURN_MESSAGE_ID = "bench-tab-1-status-churn-reply"
     const val STREAMING_DELTA_INTERVAL_MS = 60L
     const val PTY_CHUNK_INTERVAL_MS = 20L
     private const val PTY_BURST_COUNT = 60
@@ -338,6 +340,22 @@ internal object BenchmarkWorkloads {
      */
     fun streamingHeavyReplyPlan(): StreamingReplyPlan =
         HeavyStreamingWorkload.replyPlan(scrollAuditTab())
+
+    /**
+     * Builds a 9-tab workspace with 3 concurrently working tabs (active [TAB_SCROLL_AUDIT_ID] plus
+     * background [TAB_DAEMON_REFACTOR_ID] and [TAB_CI_PIPELINE_ID]) to stress multi-tab
+     * `tab_status` progress churn without invalidating chrome or background-tab observers (#186).
+     */
+    fun streamingStatusChurnWorkspace(): WorkspaceState =
+        StatusChurnStreamingWorkload.workspace(streamingHeavyWorkspace())
+
+    /**
+     * Builds a deterministic 60 ms-paced multi-tab reply stream interleaving active-tab deltas,
+     * tool updates, and 60+ `tab_status` progress frames across the active tab and two working
+     * background tabs.
+     */
+    fun streamingStatusChurnReplyPlan(): StreamingReplyPlan =
+        StatusChurnStreamingWorkload.replyPlan(scrollAuditTab())
 
     private fun streamingInitialMessage(): ChatMessage =
         ChatMessage(
@@ -1411,5 +1429,159 @@ private object HeavyStreamingWorkload {
             "See [Android Perfetto tracing](https://ui.perfetto.dev) to inspect individual frame " +
                 "slices and recomposition counts end-to-end. ",
             "Heavy workspace streaming frame audit complete.",
+        )
+}
+
+private object StatusChurnStreamingWorkload {
+    private const val STREAM_TIMESTAMP_MS = 1_764_374_520_000L
+    private const val STATUS_CHURN_ROUNDS = 24
+
+    fun workspace(heavyBase: WorkspaceState): WorkspaceState {
+        val workingBgIds =
+            setOf(
+                BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID,
+                BenchmarkWorkloads.TAB_CI_PIPELINE_ID,
+            )
+        val updatedTabs =
+            heavyBase.tabs.map { tab ->
+                if (tab.id in workingBgIds) {
+                    tab.copy(status = "working", statusDetail = "Running background checks…")
+                } else {
+                    tab
+                }
+            }
+        return heavyBase.copy(tabs = updatedTabs)
+    }
+
+    fun replyPlan(baseTab: TabRecord): StreamingReplyPlan {
+        val tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID
+        val messageId = BenchmarkWorkloads.STREAMING_STATUS_CHURN_MESSAGE_ID
+        val initialMessage =
+            ChatMessage(
+                id = messageId,
+                tabId = tabId,
+                role = "assistant",
+                text = "",
+                status = "streaming",
+                model = "gemini-4-neon-high",
+                createdAt = STREAM_TIMESTAMP_MS,
+                updatedAt = STREAM_TIMESTAMP_MS,
+            )
+
+        val (events, fullText) = buildStatusChurnEvents(tabId = tabId, messageId = messageId)
+        val durationMs = events.size * BenchmarkWorkloads.STREAMING_DELTA_INTERVAL_MS
+        val completedMessage =
+            initialMessage.copy(
+                text = fullText,
+                segments = listOf(MessageSegment(type = "text", text = fullText)),
+                status = "complete",
+                usage =
+                    UsageStats(
+                        inputTokens = 14_200L,
+                        outputTokens = 1_180L,
+                        durationMs = durationMs,
+                    ),
+                updatedAt = STREAM_TIMESTAMP_MS + durationMs,
+            )
+        return StreamingReplyPlan(
+            tabId = tabId,
+            messageId = messageId,
+            deltaIntervalMs = BenchmarkWorkloads.STREAMING_DELTA_INTERVAL_MS,
+            tabWorkingEvent =
+                WsServerEnvelope(
+                    type = "tab_updated",
+                    tab =
+                        baseTab.copy(
+                            status = "working",
+                            statusDetail = "Starting multi-tab status churn audit…",
+                            updatedAt = STREAM_TIMESTAMP_MS,
+                        ),
+                ),
+            messageCreatedEvent =
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = tabId,
+                    message = initialMessage,
+                ),
+            deltaEvents = events,
+            messageUpdatedEvent =
+                WsServerEnvelope(
+                    type = "message_updated",
+                    tabId = tabId,
+                    message = completedMessage,
+                ),
+            tabIdleEvent =
+                WsServerEnvelope(
+                    type = "tab_updated",
+                    tab =
+                        baseTab.copy(
+                            status = "idle",
+                            statusDetail = null,
+                            updatedAt = STREAM_TIMESTAMP_MS + durationMs,
+                        ),
+                ),
+        )
+    }
+
+    private fun buildStatusChurnEvents(
+        tabId: String,
+        messageId: String,
+    ): Pair<List<WsServerEnvelope>, String> {
+        val bgTabA = BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID
+        val bgTabB = BenchmarkWorkloads.TAB_CI_PIPELINE_ID
+        val text = StringBuilder()
+        val events = buildList {
+            for (round in 1..STATUS_CHURN_ROUNDS) {
+                val atMs = STREAM_TIMESTAMP_MS + round * 180L
+                add(
+                    statusEvent(
+                        tabId = bgTabA,
+                        detail = "Running cargo test --manifest-path daemon/Cargo.toml ($round)",
+                        atMs = atMs,
+                    ),
+                )
+                val chunk =
+                    if (round == 1) {
+                        "## Multi-Tab Status Churn Benchmark\n\n" +
+                            "Streaming reply while two background tabs emit rapid `tab_status` updates. "
+                    } else {
+                        "Step $round: verified `WorkspaceChromeState` skips progress-only updates " +
+                            "while `activeStatusDetail` updates the composer leaf.\n"
+                    }
+                text.append(chunk)
+                add(
+                    WsServerEnvelope(
+                        type = "message_delta",
+                        tabId = tabId,
+                        messageId = messageId,
+                        textDelta = chunk,
+                    ),
+                )
+                val activeDetail =
+                    if (round % 2 == 0) {
+                        "Antigravity is thinking…"
+                    } else {
+                        "Running edit_file: WorkspaceChrome.kt (pass $round)"
+                    }
+                add(statusEvent(tabId = tabId, detail = activeDetail, atMs = atMs + 60L))
+                add(
+                    statusEvent(
+                        tabId = bgTabB,
+                        detail = "Running gradle :app:testDebugUnitTest (step $round)",
+                        atMs = atMs + 120L,
+                    ),
+                )
+            }
+        }
+        return events to text.toString()
+    }
+
+    private fun statusEvent(tabId: String, detail: String, atMs: Long): WsServerEnvelope =
+        WsServerEnvelope(
+            type = "tab_status",
+            tabId = tabId,
+            status = "working",
+            statusDetail = detail,
+            updatedAt = atMs,
         )
 }

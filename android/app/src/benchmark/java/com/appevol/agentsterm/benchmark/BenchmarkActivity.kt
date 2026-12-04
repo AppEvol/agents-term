@@ -69,7 +69,8 @@ class BenchmarkActivity : ComponentActivity() {
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: BenchmarkWorkloads.MODE_HEAVY_SCROLL
         val isStreamingMode =
             mode == BenchmarkWorkloads.MODE_STREAMING_REPLY ||
-                mode == BenchmarkWorkloads.MODE_STREAMING_HEAVY
+                mode == BenchmarkWorkloads.MODE_STREAMING_HEAVY ||
+                mode == BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN
         val isPtyMode = mode == BenchmarkWorkloads.MODE_PTY_TERMINAL
         val autoStart = intent?.getBooleanExtra(EXTRA_AUTO_START, false) ?: false
 
@@ -132,15 +133,21 @@ class BenchmarkActivity : ComponentActivity() {
                 BenchmarkWorkloads.MODE_STREAMING_REPLY -> BenchmarkWorkloads.streamingReplyPlan()
                 BenchmarkWorkloads.MODE_STREAMING_HEAVY ->
                     BenchmarkWorkloads.streamingHeavyReplyPlan()
+                BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN ->
+                    BenchmarkWorkloads.streamingStatusChurnReplyPlan()
                 else -> null
             }
-        useBufferedStreamingDeltas = mode == BenchmarkWorkloads.MODE_STREAMING_HEAVY
+        useBufferedStreamingDeltas =
+            mode == BenchmarkWorkloads.MODE_STREAMING_HEAVY ||
+                mode == BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN
         ptyPlan = if (isPtyMode) BenchmarkWorkloads.ptyHighThroughputPlan() else null
         viewModel.loadOfflineBenchmarkState(
             when (mode) {
                 BenchmarkWorkloads.MODE_STREAMING_REPLY -> BenchmarkWorkloads.streamingWorkspace()
                 BenchmarkWorkloads.MODE_STREAMING_HEAVY ->
                     BenchmarkWorkloads.streamingHeavyWorkspace()
+                BenchmarkWorkloads.MODE_STREAMING_STATUS_CHURN ->
+                    BenchmarkWorkloads.streamingStatusChurnWorkspace()
                 BenchmarkWorkloads.MODE_PTY_TERMINAL -> BenchmarkWorkloads.ptyWorkspace()
                 else -> BenchmarkWorkloads.heavyWorkspace()
             },

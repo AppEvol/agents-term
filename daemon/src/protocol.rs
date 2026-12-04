@@ -1087,6 +1087,13 @@ pub enum WsServerEvent {
     #[serde(rename_all = "camelCase")]
     TabUpdated { tab: TabRecord },
     #[serde(rename_all = "camelCase")]
+    TabStatus {
+        tab_id: String,
+        status: String,
+        status_detail: Option<String>,
+        updated_at: i64,
+    },
+    #[serde(rename_all = "camelCase")]
     TabDeleted {
         tab_id: String,
         closed_tab: Option<ClosedTabSummary>,
@@ -1807,7 +1814,7 @@ mod contract_tests {
     #[test]
     fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
         let mut ws_map = Map::new();
-        let ws_cases: [(&str, WsServerEvent); 13] = [
+        let ws_cases: [(&str, WsServerEvent); 14] = [
             (
                 "snapshot",
                 WsServerEvent::Snapshot {
@@ -1829,6 +1836,15 @@ mod contract_tests {
                 "tab_updated",
                 WsServerEvent::TabUpdated {
                     tab: sample_open_tab(),
+                },
+            ),
+            (
+                "tab_status",
+                WsServerEvent::TabStatus {
+                    tab_id: "tab_abc123".to_string(),
+                    status: "working".to_string(),
+                    status_detail: Some("Running Bash: cargo test".to_string()),
+                    updated_at: 1_700_000_010_500,
                 },
             ),
             (

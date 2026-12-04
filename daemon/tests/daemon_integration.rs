@@ -4986,3 +4986,113 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":5,"output_tokens":5}}
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn issue_186_ws_emits_tab_status_and_skips_redundant_read_broadcast() {
+    let home = make_temp_dir("agentsterm-rs-186");
+    let daemon = TestDaemon::start(&home, None);
+
+    let (st, created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({
+            "agent": "shell",
+            "title": "Status Test",
+            "cwd": home.to_string_lossy(),
+        })),
+    );
+    assert_eq!(st, 200, "{created}");
+    let tab_id = created["tab"]["id"].as_str().unwrap().to_string();
+
+    let mut ws =
+        TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).expect("connect /ws");
+    // Drain initial snapshot.
+    let snap = ws.read_frame().expect("snapshot frame");
+    assert!(matches!(snap, TestWsFrame::Text(ref t) if t.contains("\"type\":\"snapshot\"")));
+
+    // Send a short shell command and capture WS frames until the tab settles back to idle.
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "echo hi-186" })),
+    );
+    assert_eq!(st, 200);
+
+    let mut saw_tab_status = false;
+    let mut saw_settled_tab_updated = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    ws.stream
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .unwrap();
+    while Instant::now() < deadline && !saw_settled_tab_updated {
+        if let Some(TestWsFrame::Text(raw)) = ws.read_frame() {
+            let v: Value = serde_json::from_str(&raw).unwrap();
+            match v["type"].as_str() {
+                Some("tab_status") if v["tabId"].as_str() == Some(tab_id.as_str()) => {
+                    assert_eq!(v["status"].as_str(), Some("working"));
+                    assert!(
+                        v["statusDetail"]
+                            .as_str()
+                            .unwrap_or("")
+                            .contains("echo hi-186"),
+                        "unexpected tab_status detail: {v}"
+                    );
+                    assert!(v.get("tab").is_none(), "tab_status must not embed full tab");
+                    saw_tab_status = true;
+                }
+                Some("tab_updated")
+                    if v["tab"]["id"].as_str() == Some(tab_id.as_str())
+                        && v["tab"]["status"].as_str() == Some("idle") =>
+                {
+                    saw_settled_tab_updated = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        saw_tab_status,
+        "expected lightweight tab_status frame during shell turn"
+    );
+    assert!(
+        saw_settled_tab_updated,
+        "expected final tab_updated when shell turn settled"
+    );
+
+    // First POST /read clears unread=true and broadcasts tab_updated.
+    let (st, _) = daemon.api("POST", &format!("/api/tabs/{tab_id}/read"), None);
+    assert_eq!(st, 200);
+    let mut saw_read_update = false;
+    let read_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < read_deadline && !saw_read_update {
+        if let Some(TestWsFrame::Text(raw)) = ws.read_frame() {
+            let v: Value = serde_json::from_str(&raw).unwrap();
+            if v["type"].as_str() == Some("tab_updated")
+                && v["tab"]["id"].as_str() == Some(tab_id.as_str())
+                && v["tab"]["unread"].as_bool() == Some(false)
+            {
+                saw_read_update = true;
+            }
+        }
+    }
+    assert!(saw_read_update, "first /read must broadcast tab_updated");
+
+    // Second POST /read on already-read tab must NOT broadcast a redundant tab_updated.
+    let (st, _) = daemon.api("POST", &format!("/api/tabs/{tab_id}/read"), None);
+    assert_eq!(st, 200);
+    ws.stream
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    if let Some(TestWsFrame::Text(raw)) = ws.read_frame() {
+        let v: Value = serde_json::from_str(&raw).unwrap();
+        assert_ne!(
+            v["type"].as_str(),
+            Some("tab_updated"),
+            "second /read on already-read tab must not broadcast tab_updated: {v}"
+        );
+    }
+
+    drop(ws);
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
