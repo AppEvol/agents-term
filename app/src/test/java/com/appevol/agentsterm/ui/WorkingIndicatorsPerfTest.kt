@@ -13,8 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.RetroMarquee
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

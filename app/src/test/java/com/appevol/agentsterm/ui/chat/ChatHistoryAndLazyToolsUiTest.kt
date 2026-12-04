@@ -9,9 +9,9 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.ToolCallDetailKey
-import com.appevol.agentsterm.data.ToolCallDetailState
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.sync.ToolCallDetailKey
+import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals

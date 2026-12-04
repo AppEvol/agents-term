@@ -13,8 +13,8 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
-import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
 import org.junit.Rule

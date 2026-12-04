@@ -1,13 +1,9 @@
 package com.appevol.agentsterm.pbt
 
-import com.appevol.agentsterm.data.AgentsTermApiClient
-import com.appevol.agentsterm.data.AgentsTermRepository
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.data.ConnectionSettings
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.HtmlArtifact
-import com.appevol.agentsterm.data.MESSAGES_PAGE_SIZE
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
@@ -16,8 +12,12 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
-import com.appevol.agentsterm.data.mergeLoadedMessages
-import com.appevol.agentsterm.data.prependOlderMessages
+import com.appevol.agentsterm.storage.ConnectionSettings
+import com.appevol.agentsterm.sync.AgentsTermApiClient
+import com.appevol.agentsterm.sync.AgentsTermRepository
+import com.appevol.agentsterm.sync.MESSAGES_PAGE_SIZE
+import com.appevol.agentsterm.sync.mergeLoadedMessages
+import com.appevol.agentsterm.sync.prependOlderMessages
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -7,9 +7,8 @@ naming:
     # @Composable functions are PascalCase by convention.
     ignoreAnnotated: ['Composable']
     # Tests may use `backticked names` or snake_case.
-    excludes: ['**/test/**']
+    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**']
   InvalidPackageDeclaration:
-    # Built-in skills live directly under `app/src/skills/` using `com.appevol.agentsterm.skills.*`.
     rootPackage: 'com.appevol.agentsterm'
 
 style:
@@ -32,12 +31,12 @@ complexity:
   LargeClass:
     # 100-char ktfmt wrapping adds ~15-25% physical lines; test suites are naturally large.
     threshold: 700
-    excludes: ['**/test/**']
+    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**']
   LongMethod:
     # 100-char ktfmt wrapping adds ~15-25% physical lines; Composables and tests are naturally long.
     threshold: 75
     ignoreAnnotated: ['Composable']
-    excludes: ['**/test/**']
+    excludes: ['**/test/**', '**/androidTest/**', '**/macrobenchmark/**']
   LongParameterList:
     # Enforce on @Composable functions as well so screens group state/callbacks into holders.
     functionThreshold: 10

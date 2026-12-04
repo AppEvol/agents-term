@@ -281,13 +281,9 @@ android {
     }
     sourceSets {
         getByName("main") {
-            kotlin.directories.add("src/skills")
             jniLibs.directories.add(
                 layout.buildDirectory.dir("ghostty-vt/jniLibs").get().asFile.path,
             )
-        }
-        getByName("androidTest") {
-            setRoot("src/test/integration")
         }
     }
     testOptions {
@@ -381,6 +377,7 @@ dependencies {
     implementation(libs.androidx.tracing.perfetto.binary)
     implementation(project(":core-data"))
     implementation(project(":core-markdown"))
+    implementation(project(":core-trace"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.moshi.kotlin)

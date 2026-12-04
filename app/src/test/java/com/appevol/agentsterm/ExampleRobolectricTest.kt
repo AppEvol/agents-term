@@ -2,7 +2,7 @@ package com.appevol.agentsterm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.appevol.agentsterm.data.SettingsStore
+import com.appevol.agentsterm.storage.SettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

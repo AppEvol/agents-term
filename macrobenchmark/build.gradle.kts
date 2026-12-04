@@ -32,12 +32,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    sourceSets {
-        getByName("main") {
-            setRoot("../app/src/test/macrobenchmark")
-        }
-    }
-
     lint {
         warningsAsErrors = true
         abortOnError = true

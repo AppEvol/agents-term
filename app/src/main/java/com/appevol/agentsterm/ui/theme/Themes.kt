@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.appevol.agentsterm.data.AppThemeId
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 
 private val MidnightColors =

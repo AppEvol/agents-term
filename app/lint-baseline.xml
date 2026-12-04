@@ -2,50 +2,6 @@
 <issues format="6" by="lint 9.1.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.1.1)" variant="all" version="9.1.1">
 
     <issue
-        id="DiscouragedPrivateApi"
-        message="Reflective access to mViews, which is not part of the public SDK and therefore likely to change in future Android releases"
-        errorLine1="            val field = global.getDeclaredField(&quot;mViews&quot;).apply { isAccessible = true }"
-        errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/appevol/agentsterm/data/AndroidUiDriver.kt"
-            line="46"
-            column="25"/>
-    </issue>
-
-    <issue
-        id="PrivateApi"
-        message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future"
-        errorLine1="            val global = Class.forName(&quot;android.view.WindowManagerGlobal&quot;)"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/appevol/agentsterm/data/AndroidUiDriver.kt"
-            line="44"
-            column="26"/>
-    </issue>
-
-    <issue
-        id="VisibleForTests"
-        message="This class should only be accessed from tests or within private scope"
-        errorLine1="    private fun composeRoots(view: View): List&lt;ViewRootForTest> {"
-        errorLine2="                                               ~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/appevol/agentsterm/data/AndroidUiDriver.kt"
-            line="153"
-            column="48"/>
-    </issue>
-
-    <issue
-        id="VisibleForTests"
-        message="This class should only be accessed from tests or within private scope"
-        errorLine1="            if (v is ViewRootForTest) {"
-        errorLine2="                     ~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/appevol/agentsterm/data/AndroidUiDriver.kt"
-            line="157"
-            column="22"/>
-    </issue>
-
-    <issue
         id="InsecureBaseConfiguration"
         message="Insecure Base Configuration"
         errorLine1="    &lt;base-config cleartextTrafficPermitted=&quot;true&quot; />"

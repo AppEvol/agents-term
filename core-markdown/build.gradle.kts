@@ -31,7 +31,7 @@ android {
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.runtime)
-    implementation(libs.androidx.tracing.ktx)
+    implementation(project(":core-trace"))
     implementation(libs.commonmark)
     implementation(libs.commonmark.ext.autolink)
     implementation(libs.commonmark.ext.gfm.strikethrough)

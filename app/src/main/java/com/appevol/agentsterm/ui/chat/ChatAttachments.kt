@@ -62,11 +62,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.appevol.agentsterm.R
-import com.appevol.agentsterm.data.AttachmentImageStore
+import com.appevol.agentsterm.attachments.AttachmentImageStore
+import com.appevol.agentsterm.attachments.PendingAttachment
+import com.appevol.agentsterm.attachments.PendingAttachmentState
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageAttachment
-import com.appevol.agentsterm.ui.PendingAttachment
-import com.appevol.agentsterm.ui.PendingAttachmentState
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File

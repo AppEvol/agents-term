@@ -72,7 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
-import com.appevol.agentsterm.data.PtyTheme
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.terminal.GhosttyKey
 import com.appevol.agentsterm.terminal.GhosttyMods
@@ -84,6 +83,7 @@ import com.appevol.agentsterm.terminal.TerminalLinkDetector
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.solid

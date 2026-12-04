@@ -25,8 +25,8 @@ Our testing strategy is built around three core principles:
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon-rs/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon-rs/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `build-and-unit-test` |
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon-rs/src/`, `daemon-rs/tests/`) and POSIX `install.sh` tests (`daemon-rs/tests/test_install.py`) | `cargo test --manifest-path daemon-rs/Cargo.toml` & `python3 -m unittest discover -s daemon-rs/tests` | `rust-daemon-build-and-test`, `installer-tests` |
 | Multi-distro Docker VM E2E | Headless daemon install/runtime matrix across 7 Linux distros (`e2e/docker-vm/`) | `python3 -W error::ResourceWarning -m unittest discover -s e2e/docker-vm -v` | `docker-vm-e2e` |
-| Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`app/src/test/integration/`) | Rely on CI; target single tests locally only when debugging | `e2e-tests` |
-| Jetpack Microbenchmarks & Macrobenchmarks | `core-markdown`/`core-data` latency & allocations (`app/src/test/microbenchmark/`), cold startup/scrolling/PTY/Baseline Profile (`app/src/test/macrobenchmark/`) | Rely on CI (emulator/device benchmark jobs) | `android-microbenchmark`, `android-macrobenchmark` |
+| Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`app/src/androidTest/`) | Rely on CI; target single tests locally only when debugging | `e2e-tests` |
+| Jetpack Microbenchmarks & Macrobenchmarks | `core-markdown`/`core-data` latency & allocations (`microbenchmark/src/androidTest/`), cold startup/scrolling/PTY/Baseline Profile (`macrobenchmark/src/main/`) | Rely on CI (emulator/device benchmark jobs) | `android-microbenchmark`, `android-macrobenchmark` |
 | CI, infra & viewer Python tests | Unit tests for `scripts/`, `infra/`, and `viewer/` | `python3 -W error::ResourceWarning -m unittest discover -s scripts/tests -v` (and `infra/tests`, `viewer/tests`) | `script-tests` |
 
 ---
@@ -215,9 +215,9 @@ Tests the static musl Rust daemon binary, POSIX installer, service persistence, 
 
 See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for target details and local commands.
 
-### Android Emulator Instrumented E2E (`app/src/test/integration/`)
+### Android Emulator Instrumented E2E (`app/src/androidTest/`)
 
-The `androidTest` source set (`app/src/test/integration/`) runs full Compose UI + mock daemon (`AgentsTermE2ETest`, `WorkspaceFeaturesE2ETest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`).
+The `androidTest` source set (`app/src/androidTest/`) runs full Compose UI + mock daemon (`AgentsTermE2ETest`, `WorkspaceFeaturesE2ETest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`).
 
 **Local guidance:** Avoid running the full Android instrumented E2E suite (`android-e2e`, `scripts/ci/run_android_e2e.py`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `scripts/android_test_retries.py android-e2e` serializes runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
 
@@ -227,8 +227,8 @@ The `androidTest` source set (`app/src/test/integration/`) runs full Compose UI 
 
 ### Jetpack Microbenchmarks & Macrobenchmarks
 
-- **Microbenchmarks (`:microbenchmark`, sources in `app/src/test/microbenchmark/`):** `MarkdownMicrobenchmark` and `StreamingStateMicrobenchmark` measure median/min/max latency and allocation counts for `:core-markdown` and `:core-data` hot paths on the emulator (`android-microbenchmark` CI job). Trends from `main` are published at <https://appevol.github.io/agents-term/benchmarks.html>.
-- **Macrobenchmarks (`:macrobenchmark`, sources in `app/src/test/macrobenchmark/`):** `StartupMacrobenchmark`, `ChatScrollMacrobenchmark`, `StreamingReplyMacrobenchmark`, `PtyTerminalMacrobenchmark`, and `BaselineProfileGenerator` run against the non-debuggable, R8-minified `:app:benchmark` variant (`android-macrobenchmark` CI job). They measure cold startup, scrolling/streaming/PTY frame timings (P50/P90/P95/P99), and verify `app/src/main/baseline-prof.txt` by comparing `CompilationMode.None()` vs `CompilationMode.Partial(BaselineProfileMode.Require)`. Trends from `main` are published at <https://appevol.github.io/agents-term/macrobenchmarks.html>.
+- **Microbenchmarks (`:microbenchmark`, sources in `microbenchmark/src/androidTest/`):** `MarkdownMicrobenchmark` and `StreamingStateMicrobenchmark` measure median/min/max latency and allocation counts for `:core-markdown` and `:core-data` hot paths on the emulator (`android-microbenchmark` CI job). Trends from `main` are published at <https://appevol.github.io/agents-term/benchmarks.html>.
+- **Macrobenchmarks (`:macrobenchmark`, sources in `macrobenchmark/src/main/`):** `StartupMacrobenchmark`, `ChatScrollMacrobenchmark`, `StreamingReplyMacrobenchmark`, `PtyTerminalMacrobenchmark`, and `BaselineProfileGenerator` run against the non-debuggable, R8-minified `:app:benchmark` variant (`android-macrobenchmark` CI job). They measure cold startup, scrolling/streaming/PTY frame timings (P50/P90/P95/P99), and verify `app/src/main/baseline-prof.txt` by comparing `CompilationMode.None()` vs `CompilationMode.Partial(BaselineProfileMode.Require)`. Trends from `main` are published at <https://appevol.github.io/agents-term/macrobenchmarks.html>.
 - **Harness guard (`BenchmarkHarnessGuardTest.kt`):** Runs in unit tests to verify benchmark fixtures and hooks stay valid without regressing production behavior.
 
 ### Perfetto Traces from CI Tests

@@ -1,7 +1,7 @@
 package com.appevol.agentsterm.pbt
 
-import com.appevol.agentsterm.data.ArtifactWebViewPolicy
-import com.appevol.agentsterm.data.HtmlArtifactCodec
+import com.appevol.agentsterm.artifacts.ArtifactWebViewPolicy
+import com.appevol.agentsterm.artifacts.HtmlArtifactCodec
 import com.appevol.agentsterm.terminal.GhosttyKey
 import com.appevol.agentsterm.terminal.GhosttyKeyAction
 import com.appevol.agentsterm.terminal.GhosttyMods

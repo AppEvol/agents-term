@@ -30,7 +30,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":core-markdown"))
+    implementation(project(":core-trace"))
     api(libs.kotlinx.coroutines.core)
     api(libs.moshi.kotlin)
     implementation(libs.okhttp)

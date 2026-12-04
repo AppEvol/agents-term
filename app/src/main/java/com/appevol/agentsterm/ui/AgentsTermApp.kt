@@ -25,21 +25,28 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.connect.ConnectScreen
+import com.appevol.agentsterm.connect.ConnectScreenActions
+import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.ModelSlashCommand
 import com.appevol.agentsterm.data.SkillCapabilities
 import com.appevol.agentsterm.data.attachmentLimitsForTab
-import com.appevol.agentsterm.data.captureWindowScreenshotBase64
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.parseModelSlashCommand
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
 import com.appevol.agentsterm.data.resolveModelIdFromQuery
 import com.appevol.agentsterm.data.resolveTabTaskSummary
+import com.appevol.agentsterm.debug.captureWindowScreenshotBase64
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.skills.SkillRegistry
 import com.appevol.agentsterm.skills.skillsEnabledForTab
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.settings.SettingsDebugActions
+import com.appevol.agentsterm.ui.settings.SettingsDebugState
+import com.appevol.agentsterm.ui.settings.SettingsScreen
+import com.appevol.agentsterm.ui.settings.findActivityOrNull
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import com.appevol.agentsterm.ui.workspace.WorkspaceActions
 import com.appevol.agentsterm.ui.workspace.WorkspaceChatActions
@@ -49,6 +56,7 @@ import com.appevol.agentsterm.ui.workspace.WorkspaceNavigationShell
 import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import com.appevol.agentsterm.ui.workspace.dismissSoftKeyboard
 import com.appevol.agentsterm.ui.workspace.rememberActiveDraft
+import com.appevol.agentsterm.updates.DaemonUpdateActions
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)

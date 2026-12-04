@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.appevol.agentsterm.data.AppThemeId
 
 /**
  * The color for a tab status, from [colors] (pass a bar's `semantic` colors when drawing on that

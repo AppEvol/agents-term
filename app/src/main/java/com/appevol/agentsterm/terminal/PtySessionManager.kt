@@ -3,11 +3,11 @@ package com.appevol.agentsterm.terminal
 import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
-import com.appevol.agentsterm.data.DebugRecorder
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.data.isAuthStatusCode
+import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.sync.isAuthStatusCode
 import com.squareup.moshi.JsonClass
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

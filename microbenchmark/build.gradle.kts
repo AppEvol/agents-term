@@ -27,12 +27,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    sourceSets {
-        getByName("androidTest") {
-            setRoot("../app/src/test/microbenchmark")
-        }
-    }
-
     lint {
         warningsAsErrors = true
         abortOnError = true
