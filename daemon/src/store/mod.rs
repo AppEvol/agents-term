@@ -159,6 +159,12 @@ pub fn validate_working_dir(raw: &str) -> Result<String, String> {
     }
 }
 
+pub async fn validate_working_dir_async(raw: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || validate_working_dir(&raw))
+        .await
+        .map_err(|e| format!("Failed to validate working directory: {e}"))?
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DirtyState {
     pub(super) revision: u64,
@@ -367,7 +373,6 @@ impl StateStore {
         Self::open(StoreFiles::new(agents_term_home()), write_atomic_file)
     }
 
-    #[cfg(test)]
     pub(crate) fn open_in(root: std::path::PathBuf) -> Self {
         Self::open(StoreFiles::new(root), write_atomic_file)
     }
@@ -807,6 +812,11 @@ impl StateStore {
         Some(rates)
     }
 
+    /// Returns the number of currently open tabs without cloning tab records or pruning closed tabs.
+    pub fn open_tab_count(&self) -> usize {
+        lock_or_recover(&self.inner).tabs.len()
+    }
+
     pub fn list_tabs(&self) -> TabsResponse {
         let (result, pruned) = {
             let mut inner = lock_or_recover(&self.inner);
@@ -869,25 +879,83 @@ impl StateStore {
         system_prompt: Option<&str>,
         shell_mode: Option<&str>,
     ) -> Result<TabRecord, CreateTabError> {
-        let now = now_ms();
-        let tab_id = format!("tab_{}", rand_hex(6));
-        let resolved_shell_mode = if agent == "shell" {
-            match trim_non_empty(shell_mode).as_deref() {
-                None | Some("command") => Some("command".to_string()),
-                Some("pty") => Some("pty".to_string()),
-                Some(other) => {
-                    return Err(CreateTabError::InvalidShellMode(format!(
-                        "Unsupported shellMode: {other} (expected \"command\" or \"pty\")"
-                    )));
-                }
-            }
-        } else {
-            None
-        };
+        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode)?;
         let resolved_cwd = match trim_non_empty(cwd) {
             Some(raw_cwd) => validate_working_dir(&raw_cwd).map_err(CreateTabError::InvalidCwd)?,
             None => resolve_abs_path(&home_dir().to_string_lossy()),
         };
+        self.create_tab_with_cwd(
+            agent,
+            title,
+            resolved_cwd,
+            permission_mode,
+            model,
+            system_prompt,
+            resolved_shell_mode,
+        )
+    }
+
+    /// Async version of `create_tab` that validates `cwd` on Tokio's blocking pool so HTTP
+    /// handler tasks never stall on synchronous `fs::metadata`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_tab_async(
+        &self,
+        agent: &str,
+        title: Option<&str>,
+        cwd: Option<&str>,
+        permission_mode: Option<&str>,
+        model: Option<&str>,
+        system_prompt: Option<&str>,
+        shell_mode: Option<&str>,
+    ) -> Result<TabRecord, CreateTabError> {
+        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode)?;
+        let resolved_cwd = match trim_non_empty(cwd) {
+            Some(raw_cwd) => validate_working_dir_async(raw_cwd)
+                .await
+                .map_err(CreateTabError::InvalidCwd)?,
+            None => resolve_abs_path(&home_dir().to_string_lossy()),
+        };
+        self.create_tab_with_cwd(
+            agent,
+            title,
+            resolved_cwd,
+            permission_mode,
+            model,
+            system_prompt,
+            resolved_shell_mode,
+        )
+    }
+
+    fn resolve_shell_mode(
+        agent: &str,
+        shell_mode: Option<&str>,
+    ) -> Result<Option<String>, CreateTabError> {
+        if agent == "shell" {
+            match trim_non_empty(shell_mode).as_deref() {
+                None | Some("command") => Ok(Some("command".to_string())),
+                Some("pty") => Ok(Some("pty".to_string())),
+                Some(other) => Err(CreateTabError::InvalidShellMode(format!(
+                    "Unsupported shellMode: {other} (expected \"command\" or \"pty\")"
+                ))),
+            }
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_tab_with_cwd(
+        &self,
+        agent: &str,
+        title: Option<&str>,
+        resolved_cwd: String,
+        permission_mode: Option<&str>,
+        model: Option<&str>,
+        system_prompt: Option<&str>,
+        resolved_shell_mode: Option<String>,
+    ) -> Result<TabRecord, CreateTabError> {
+        let now = now_ms();
+        let tab_id = format!("tab_{}", rand_hex(6));
         let folder = Path::new(&resolved_cwd)
             .file_name()
             .and_then(|s| s.to_str())

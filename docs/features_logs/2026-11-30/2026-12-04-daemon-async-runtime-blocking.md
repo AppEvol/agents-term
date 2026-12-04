@@ -1,0 +1,5 @@
+- **Offload blocking PTY, shell, FS, and trace-counter work off daemon Tokio workers** ([#328](https://github.com/AppEvol/agents-term/issues/328)):
+  - Moved `PtySession::terminate` / `spawn`, `PtyManager::{get_or_spawn, restart, kill_and_remove, shutdown_all}`, and unterminated `PtySession::drop` cleanup onto `tokio::task::spawn_blocking` so closing/restarting a PTY never blocks Tokio workers for up to 100ms.
+  - Offloaded `PersistentShell` spawn, turn FIFO/script setup & cleanup, and `kill_and_cleanup` (including `AgentRunner::reset_shell_session` and `Drop`) plus HTTP/turn `validate_working_dir`, `resolve_attachments`, `remove_attachment_files`, `resolve_binary`, and `existing_attachments_dir` calls onto `spawn_blocking`.
+  - Replaced `store.list_tabs().tabs.len()` and `runner.active_tab_ids().len()` in `sample_trace_counters` with O(1) `StateStore::open_tab_count()` and `AgentRunner::active_turn_count()`, and switched `/proc/self/statm` reading to `tokio::fs::read_to_string` with cached page size.
+  - Added `daemon/benches/runtime_blocking.rs` and deterministic single-worker Tokio regression tests.

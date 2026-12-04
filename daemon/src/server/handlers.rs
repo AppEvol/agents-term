@@ -15,7 +15,7 @@ use crate::content::artifacts::{
     MAX_ARTIFACT_BYTES,
 };
 use crate::content::attachments::{
-    check_unstaged_quota, find_attachment, referenced_attachment_ids, resolve_attachments,
+    check_unstaged_quota, find_attachment, referenced_attachment_ids, resolve_attachments_async,
     stage_attachment, sweep_stale_uploads, StageError, MAX_ATTACHMENT_BYTES,
     MAX_UNSTAGED_ATTACHMENTS_PER_TAB,
 };
@@ -35,7 +35,7 @@ use crate::protocol::{
     WsServerEvent,
 };
 use crate::store::{
-    validate_working_dir, CreateTabError, EnqueueMessageError, ReviveTabError,
+    validate_working_dir_async, CreateTabError, EnqueueMessageError, ReviveTabError,
     DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
 };
 use crate::sys::config::traces_dir;
@@ -307,15 +307,19 @@ pub(super) async fn post_tabs(
         },
         None => None,
     };
-    let tab = match st.store.create_tab(
-        agent,
-        req.title.as_deref(),
-        req.cwd.as_deref(),
-        req.permission_mode.as_deref(),
-        model.as_deref(),
-        req.system_prompt.as_deref(),
-        req.shell_mode.as_deref(),
-    ) {
+    let tab = match st
+        .store
+        .create_tab_async(
+            agent,
+            req.title.as_deref(),
+            req.cwd.as_deref(),
+            req.permission_mode.as_deref(),
+            model.as_deref(),
+            req.system_prompt.as_deref(),
+            req.shell_mode.as_deref(),
+        )
+        .await
+    {
         Ok(tab) => tab,
         Err(CreateTabError::InvalidCwd(err)) | Err(CreateTabError::InvalidShellMode(err)) => {
             return error_status(StatusCode::BAD_REQUEST, err);
@@ -360,7 +364,7 @@ pub(super) async fn patch_tab(
     }
     let mut cwd_changed = false;
     if let Some(cwd) = req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        match validate_working_dir(cwd) {
+        match validate_working_dir_async(cwd.to_string()).await {
             Ok(valid) => {
                 cwd_changed = valid != existing.cwd;
                 patch.cwd = Some(valid);
@@ -423,7 +427,7 @@ pub(super) async fn patch_tab(
             st.runner.mark_system_prompt_updated(&tab_id);
         }
         if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
-            st.runner.reset_shell_session(&tab_id);
+            st.runner.reset_shell_session(&tab_id).await;
         }
         st.broadcast_event(&WsServerEvent::TabUpdated {
             tab: updated.clone(),
@@ -442,12 +446,12 @@ pub(super) async fn delete_tab(
     if !st.authorized(&headers) {
         return unauthorized();
     }
-    st.runner.kill_if_running(&tab_id);
+    st.runner.kill_if_running(&tab_id).await;
     let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
     let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
     st.artifacts_cache.invalidate(&tab_id);
     st.artifacts_cache.invalidate_many(&pruned_tab_ids);
-    st.pty.kill_and_remove(&tab_id);
+    st.pty.kill_and_remove(&tab_id).await;
     st.broadcast_event(&WsServerEvent::TabDeleted {
         tab_id,
         closed_tab: closed_tab.clone(),
@@ -602,7 +606,7 @@ pub(super) async fn post_tab_messages(
         Err(resp) => return *resp,
     };
     let text = req.text.as_deref().map(str::trim).unwrap_or("");
-    let attachments = match message_attachments(&tab, req.attachments.as_deref().unwrap_or(&[])) {
+    let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };
@@ -632,11 +636,11 @@ pub(super) async fn post_tab_messages(
 }
 
 /// Resolves the attachment ids a message refers to into the images staged for its tab.
-fn message_attachments(
+async fn message_attachments(
     tab: &TabRecord,
-    items: &[String],
+    items: Vec<String>,
 ) -> Result<Vec<MessageAttachment>, String> {
-    let attachments = resolve_attachments(&tab.id, items)?;
+    let attachments = resolve_attachments_async(tab.id.clone(), items).await?;
     if !attachments.is_empty() && tab.is_shell() {
         return Err("Shell tabs cannot receive images".to_string());
     }
@@ -1078,7 +1082,7 @@ pub(super) async fn delete_tab_queue_item(
     if st.store.get_tab(&tab_id).is_none() {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
     }
-    let updated = st.runner.remove_queued_message(&tab_id, &item_id);
+    let updated = st.runner.remove_queued_message(&tab_id, &item_id).await;
     json_status(
         StatusCode::OK,
         QueueActionResponse {
@@ -1110,15 +1114,19 @@ pub(super) async fn post_tab_sign_in(
         );
     };
     let title = format!("Sign in · {}", harness.label());
-    let tab = match st.store.create_tab(
-        "shell",
-        Some(&title),
-        Some(&agent_tab.cwd),
-        None,
-        None,
-        None,
-        Some("pty"),
-    ) {
+    let tab = match st
+        .store
+        .create_tab_async(
+            "shell",
+            Some(&title),
+            Some(&agent_tab.cwd),
+            None,
+            None,
+            None,
+            Some("pty"),
+        )
+        .await
+    {
         Ok(tab) => tab,
         Err(CreateTabError::InvalidCwd(err)) | Err(CreateTabError::InvalidShellMode(err)) => {
             return error_status(StatusCode::BAD_REQUEST, err);
@@ -1159,7 +1167,7 @@ pub(super) async fn post_tab_interrupt(
         Ok(r) => r,
         Err(resp) => return *resp,
     };
-    let attachments = match message_attachments(&tab, req.attachments.as_deref().unwrap_or(&[])) {
+    let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
     };

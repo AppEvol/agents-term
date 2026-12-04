@@ -10,11 +10,10 @@ use axum::response::Response;
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
 use std::collections::HashMap;
-use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
@@ -239,22 +238,28 @@ async fn trace_http_request(req: Request, next: Next) -> Response {
     response
 }
 
-fn resident_memory_bytes() -> Option<i64> {
-    let statm = fs::read_to_string("/proc/self/statm").ok()?;
+fn page_size_bytes() -> i64 {
+    static PAGE_SIZE: OnceLock<i64> = OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        // SAFETY: sysconf has no preconditions.
+        unsafe { libc::sysconf(libc::_SC_PAGESIZE) }
+    })
+}
+
+pub(crate) async fn resident_memory_bytes_async() -> Option<i64> {
+    let statm = tokio::fs::read_to_string("/proc/self/statm").await.ok()?;
     let pages: i64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    // SAFETY: sysconf has no preconditions.
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    Some(pages * page_size)
+    Some(pages * page_size_bytes())
 }
 
 impl AppState {
-    fn sample_trace_counters(&self) {
-        if let Some(bytes) = resident_memory_bytes() {
+    async fn sample_trace_counters(&self) {
+        if let Some(bytes) = resident_memory_bytes_async().await {
             trace::counter("memory.rss_bytes", bytes);
         }
         trace::counter("ws.clients", lock_or_recover(&self.ws_clients).len() as i64);
-        trace::counter("turns.active", self.runner.active_tab_ids().len() as i64);
-        trace::counter("tabs.open", self.store.list_tabs().tabs.len() as i64);
+        trace::counter("turns.active", self.runner.active_turn_count() as i64);
+        trace::counter("tabs.open", self.store.open_tab_count() as i64);
     }
 }
 
@@ -265,7 +270,7 @@ pub(super) fn spawn_trace_sampler(st: Arc<AppState>) {
     };
     tokio::spawn(async move {
         while trace::recording_id() == Some(recording) {
-            st.sample_trace_counters();
+            st.sample_trace_counters().await;
             tokio::time::sleep(TRACE_SAMPLE_INTERVAL).await;
         }
     });
@@ -471,7 +476,7 @@ pub async fn run_daemon(
         ));
         let _ = ws_shutdown_tx.send(true);
         state_shutdown.runner.shutdown_active_turns(reason).await;
-        state_shutdown.pty.shutdown_all();
+        state_shutdown.pty.shutdown_all().await;
         if let Err(err) = state_shutdown.store.save_now_async().await {
             log_warn(&format!("Shutdown store flush failed: {err}"));
         }
@@ -511,6 +516,7 @@ mod tests {
     use axum::extract::{Path as AxumPath, State};
     use axum::http::{HeaderValue, StatusCode};
     use serde_json::json;
+    use std::fs;
     use std::path::Path;
 
     #[test]

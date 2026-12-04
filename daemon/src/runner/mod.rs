@@ -13,7 +13,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use crate::content::attachments::{
-    attachments_label, prompt_with_attachments, remove_attachment_files,
+    attachments_label, prompt_with_attachments, remove_attachment_files_async,
 };
 use crate::content::skills::{merge_queued_skills, prompt_with_skills, skill_summaries};
 use crate::harnesses::turn::{
@@ -28,8 +28,8 @@ use crate::protocol::{
 };
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{
-    apply_message_delta, apply_tool_call_upsert, validate_working_dir, EnqueueMessageError,
-    StateStore, RESTART_INTERRUPTED_REASON,
+    apply_message_delta, apply_tool_call_upsert, validate_working_dir, validate_working_dir_async,
+    EnqueueMessageError, StateStore, RESTART_INTERRUPTED_REASON,
 };
 use crate::sys::config::{enriched_path, home_dir, resolve_binary};
 use crate::sys::log::{log_error, log_info, log_warn};
@@ -142,6 +142,11 @@ impl AgentRunner {
         let mut ids: Vec<String> = self.active.lock_recovered().keys().cloned().collect();
         ids.sort();
         ids
+    }
+
+    /// Returns the number of currently active turns without cloning or sorting tab IDs.
+    pub fn active_turn_count(&self) -> usize {
+        self.active.lock_recovered().len()
     }
 
     fn notify_if_idle(&self) {
@@ -289,14 +294,18 @@ impl AgentRunner {
         handle.write_and_maybe_eof(data, eof).await
     }
 
-    pub fn reset_shell_session(&self, tab_id: &str) {
+    pub async fn reset_shell_session(&self, tab_id: &str) {
         let entry = self.shell_sessions.lock_recovered().remove(tab_id);
         if let Some(entry) = entry {
             if let Ok(mut shell) = entry.shell.try_lock() {
-                shell.kill_and_cleanup();
+                shell.kill_and_cleanup_async().await;
             } else {
                 signal_process_group(entry.pid, libc::SIGKILL);
-                let _ = fs::remove_dir_all(&entry.session_dir);
+                let session_dir = entry.session_dir;
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = fs::remove_dir_all(&session_dir);
+                })
+                .await;
             }
         }
     }
@@ -451,14 +460,21 @@ impl AgentRunner {
         })
     }
 
-    pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {
-        // The images of a message that will never be sent are not kept.
-        if let Some(tab) = self.store.get_tab(tab_id) {
-            if let Some(item) = tab.queued_messages.iter().find(|m| m.id == queued_id) {
-                remove_attachment_files(tab_id, &item.attachments);
-            }
-        }
+    pub async fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {
+        // Capture attachments before removing so files of a message that will never be sent
+        // are deleted off the Tokio worker thread only if the store removal succeeds.
+        let attachments = self
+            .store
+            .get_tab(tab_id)
+            .and_then(|tab| {
+                tab.queued_messages
+                    .into_iter()
+                    .find(|m| m.id == queued_id)
+                    .map(|m| m.attachments)
+            })
+            .unwrap_or_default();
         let updated = self.store.remove_queued_message(tab_id, queued_id)?;
+        remove_attachment_files_async(tab_id.to_string(), attachments).await;
         (self.broadcast)(WsServerEvent::TabUpdated {
             tab: updated.clone(),
         });
@@ -696,7 +712,7 @@ impl AgentRunner {
         Ok(true)
     }
 
-    pub fn kill_if_running(&self, tab_id: &str) {
+    pub async fn kill_if_running(&self, tab_id: &str) {
         self.system_prompt_dirty.lock_recovered().remove(tab_id);
         let turn_arc = self.active.lock_recovered().remove(tab_id);
         if let Some(turn_arc) = turn_arc {
@@ -711,7 +727,7 @@ impl AgentRunner {
             turn.cancel_escalation();
             turn.send_signal(libc::SIGKILL);
         }
-        self.reset_shell_session(tab_id);
+        self.reset_shell_session(tab_id).await;
         self.notify_if_idle();
     }
 
@@ -838,18 +854,6 @@ impl AgentRunner {
         let msg_id = assistant_message.id.clone();
         let msg_arc = Arc::new(Mutex::new(assistant_message));
 
-        let run_cwd = match validate_working_dir(&raw_cwd) {
-            Ok(valid) => valid,
-            Err(err_msg) => {
-                self.finish_turn_with_error(&tab_id, &msg_arc, &err_msg);
-                let final_assistant = msg_arc.lock_recovered().clone();
-                return SendMessageResponse::Immediate {
-                    user_message: Box::new(user_message),
-                    assistant_message: Box::new(final_assistant),
-                };
-            }
-        };
-
         let response = SendMessageResponse::Immediate {
             user_message: Box::new(user_message),
             assistant_message: Box::new(msg_arc.lock_recovered().clone()),
@@ -882,19 +886,19 @@ impl AgentRunner {
         };
 
         log_info(&format!(
-            "Turn started tab={tab_id} msg={msg_id} agent={agent} model={:?} cwd={run_cwd}",
+            "Turn started tab={tab_id} msg={msg_id} agent={agent} model={:?} cwd={raw_cwd}",
             tab.model.as_deref()
         ));
 
         match agent.as_str() {
-            "shell" => self.run_shell_turn(tab.clone(), msg_arc, prompt_text.to_string(), run_cwd),
+            "shell" => self.run_shell_turn(tab.clone(), msg_arc, prompt_text.to_string(), raw_cwd),
             other => match harnesses::get(other) {
                 Some(harness) => self.run_harness_turn(
                     harness,
                     tab.clone(),
                     msg_arc,
                     cli_prompt,
-                    run_cwd,
+                    raw_cwd,
                     effective_mode,
                 ),
                 None => {
@@ -1501,9 +1505,10 @@ impl AgentRunner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn spawn_process<FOut, FErr, FClose, Fut>(
+    async fn run_spawned_process<FOut, FErr, FClose, Fut>(
         &self,
         tab_id: String,
+        active_arc: Arc<Mutex<ActiveTurn>>,
         msg_arc: Arc<Mutex<ChatMessage>>,
         argv: Vec<String>,
         cwd: String,
@@ -1518,150 +1523,139 @@ impl AgentRunner {
         Fut: Future<Output = ()> + Send + 'static,
     {
         let msg_id = msg_arc.lock_recovered().id.clone();
-        let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
-            msg_id.clone(),
-            Arc::clone(&msg_arc),
-            label.clone(),
-        )));
-        self.active
-            .lock_recovered()
-            .insert(tab_id.clone(), active_arc.clone());
-
         let runner = self.clone();
-        tokio::spawn(async move {
-            let mut turn_span = trace::async_span("turn", label.clone());
-            let mut cmd = Command::new(&argv[0]);
-            if argv.len() > 1 {
-                cmd.args(&argv[1..]);
-            }
-            cmd.current_dir(&cwd)
-                .env("PATH", enriched_path())
-                .env("FORCE_COLOR", "0")
-                .env("NO_COLOR", "1")
-                .env("TERM", "dumb")
-                .env("AGENTSTERM_TAB_ID", &tab_id)
-                .env("AGENTSTERM_MESSAGE_ID", &msg_id)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+        let mut turn_span = trace::async_span("turn", label.clone());
+        let mut cmd = Command::new(&argv[0]);
+        if argv.len() > 1 {
+            cmd.args(&argv[1..]);
+        }
+        cmd.current_dir(&cwd)
+            .env("PATH", enriched_path())
+            .env("FORCE_COLOR", "0")
+            .env("NO_COLOR", "1")
+            .env("TERM", "dumb")
+            .env("AGENTSTERM_TAB_ID", &tab_id)
+            .env("AGENTSTERM_MESSAGE_ID", &msg_id)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
-            // Put child and all its descendants into a new session / process group so
-            // interrupt can cleanly signal and kill the entire subtree (#52).
-            unsafe {
-                cmd.pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
+        // Put child and all its descendants into a new session / process group so
+        // interrupt can cleanly signal and kill the entire subtree (#52).
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
 
-            let mut child = match cmd.spawn() {
-                Ok(c) => c,
-                Err(err) => {
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) => {
+                {
+                    let mut map = runner.active.lock_recovered();
+                    if map
+                        .get(&tab_id)
+                        .map(|a| Arc::ptr_eq(a, &active_arc))
+                        .unwrap_or(false)
                     {
-                        let mut map = runner.active.lock_recovered();
-                        if map
-                            .get(&tab_id)
-                            .map(|a| Arc::ptr_eq(a, &active_arc))
-                            .unwrap_or(false)
-                        {
-                            map.remove(&tab_id);
-                        }
+                        map.remove(&tab_id);
                     }
-                    runner.finish_turn_with_error(
-                        &tab_id,
-                        &msg_arc,
-                        &format!("Failed to start {label}: {err}"),
-                    );
-                    return;
                 }
-            };
+                runner.finish_turn_with_error(
+                    &tab_id,
+                    &msg_arc,
+                    &format!("Failed to start {label}: {err}"),
+                );
+                return;
+            }
+        };
 
-            let child_pid = child.id();
-            {
-                let mut turn = active_arc.lock_recovered();
-                turn.pid = child_pid;
-                if let Some(sig) = turn.signal_on_spawn.take() {
-                    if let Some(pid) = child_pid {
-                        signal_process_group(pid, sig);
-                    }
+        let child_pid = child.id();
+        {
+            let mut turn = active_arc.lock_recovered();
+            turn.pid = child_pid;
+            if let Some(sig) = turn.signal_on_spawn.take() {
+                if let Some(pid) = child_pid {
+                    signal_process_group(pid, sig);
                 }
             }
+        }
 
-            let stdout = child.stdout.take().unwrap();
-            let stderr = child.stderr.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
 
-            async fn pump_utf8<R: AsyncRead + Unpin, F: FnMut(String)>(mut reader: R, mut cb: F) {
-                let mut buf = [0u8; 65_536];
-                let mut pending = Vec::new();
-                loop {
-                    match reader.read(&mut buf).await {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let mut span = trace::span("turn.output_chunk");
-                            span.arg_int("bytes", n as i64);
-                            pending.extend_from_slice(&buf[..n]);
-                            loop {
-                                match std::str::from_utf8(&pending) {
-                                    Ok(s) => {
-                                        if !s.is_empty() {
-                                            cb(s.to_string());
-                                        }
-                                        pending.clear();
-                                        break;
+        async fn pump_utf8<R: AsyncRead + Unpin, F: FnMut(String)>(mut reader: R, mut cb: F) {
+            let mut buf = [0u8; 65_536];
+            let mut pending = Vec::new();
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut span = trace::span("turn.output_chunk");
+                        span.arg_int("bytes", n as i64);
+                        pending.extend_from_slice(&buf[..n]);
+                        loop {
+                            match std::str::from_utf8(&pending) {
+                                Ok(s) => {
+                                    if !s.is_empty() {
+                                        cb(s.to_string());
                                     }
-                                    Err(err) => {
-                                        let valid_len = err.valid_up_to();
-                                        if valid_len > 0 {
-                                            let valid =
-                                                String::from_utf8_lossy(&pending[..valid_len])
-                                                    .into_owned();
-                                            cb(valid);
-                                            pending.drain(..valid_len);
-                                        }
-                                        if let Some(err_len) = err.error_len() {
-                                            cb("\u{FFFD}".to_string());
-                                            pending.drain(..err_len);
-                                        } else {
-                                            // Incomplete trailing multi-byte UTF-8 sequence; wait for more bytes.
-                                            break;
-                                        }
+                                    pending.clear();
+                                    break;
+                                }
+                                Err(err) => {
+                                    let valid_len = err.valid_up_to();
+                                    if valid_len > 0 {
+                                        let valid = String::from_utf8_lossy(&pending[..valid_len])
+                                            .into_owned();
+                                        cb(valid);
+                                        pending.drain(..valid_len);
+                                    }
+                                    if let Some(err_len) = err.error_len() {
+                                        cb("\u{FFFD}".to_string());
+                                        pending.drain(..err_len);
+                                    } else {
+                                        // Incomplete trailing multi-byte UTF-8 sequence; wait for more bytes.
+                                        break;
                                     }
                                 }
                             }
                         }
-                        Err(_) => break,
                     }
-                }
-                if !pending.is_empty() {
-                    cb(String::from_utf8_lossy(&pending).into_owned());
+                    Err(_) => break,
                 }
             }
-
-            let (_, _, status) = tokio::join!(
-                pump_utf8(stdout, on_stdout),
-                pump_utf8(stderr, on_stderr),
-                child.wait()
-            );
-
-            let code = status.ok().and_then(|s| s.code());
-            let interrupted = lock_or_recover(&active_arc).interrupted;
-            if let Some(code) = code {
-                turn_span.arg_int("exit_code", i64::from(code));
+            if !pending.is_empty() {
+                cb(String::from_utf8_lossy(&pending).into_owned());
             }
-            turn_span.arg_str(
-                "outcome",
-                if interrupted { "interrupted" } else { "exited" },
-            );
-            on_close(code, interrupted).await;
-        });
+        }
+
+        let (_, _, status) = tokio::join!(
+            pump_utf8(stdout, on_stdout),
+            pump_utf8(stderr, on_stderr),
+            child.wait()
+        );
+
+        let code = status.ok().and_then(|s| s.code());
+        let interrupted = lock_or_recover(&active_arc).interrupted;
+        if let Some(code) = code {
+            turn_span.arg_int("exit_code", i64::from(code));
+        }
+        turn_span.arg_str(
+            "outcome",
+            if interrupted { "interrupted" } else { "exited" },
+        );
+        on_close(code, interrupted).await;
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn spawn_json_lines<FLine, FErrLine, FFinish, Fut>(
+    async fn run_json_lines<FLine, FErrLine, FFinish, Fut>(
         &self,
         tab_id: String,
+        active_arc: Arc<Mutex<ActiveTurn>>,
         msg_arc: Arc<Mutex<ChatMessage>>,
         argv: Vec<String>,
         cwd: String,
@@ -1733,9 +1727,10 @@ impl AgentRunner {
             finish(code, interrupted, stderr, now_ms() - start)
         };
 
-        self.spawn_process(
-            tab_id, msg_arc, argv, cwd, label, on_stdout, on_stderr, on_close,
-        );
+        self.run_spawned_process(
+            tab_id, active_arc, msg_arc, argv, cwd, label, on_stdout, on_stderr, on_close,
+        )
+        .await;
     }
 
     // ------------------------------------------------------------------ shell
@@ -1764,6 +1759,33 @@ impl AgentRunner {
         let runner = self.clone();
         tokio::spawn(async move {
             let _turn_span = trace::async_span("turn", "shell");
+            let cwd = match validate_working_dir_async(cwd).await {
+                Ok(valid) => valid,
+                Err(err) => {
+                    let _ = stdin_tx.send(StdinState::Closed);
+                    {
+                        let mut map = runner.active.lock_recovered();
+                        if map
+                            .get(&tab_id)
+                            .map(|a| Arc::ptr_eq(a, &active_arc))
+                            .unwrap_or(false)
+                        {
+                            map.remove(&tab_id);
+                        }
+                    }
+                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    return;
+                }
+            };
+            if !runner
+                .active
+                .lock_recovered()
+                .get(&tab_id)
+                .is_some_and(|a| Arc::ptr_eq(a, &active_arc))
+            {
+                let _ = stdin_tx.send(StdinState::Closed);
+                return;
+            }
             let existing = runner.shell_sessions.lock_recovered().get(&tab_id).cloned();
             let mut reused_entry: Option<ShellSessionEntry> = None;
             if let Some(entry) = existing {
@@ -1787,7 +1809,7 @@ impl AgentRunner {
 
             let entry = match reused_entry {
                 Some(e) => e,
-                None => match PersistentShell::spawn(&tab_id, &cwd) {
+                None => match PersistentShell::spawn_async(tab_id.clone(), cwd.clone()).await {
                     Ok(shell) => {
                         let entry = ShellSessionEntry {
                             pid: shell.pid(),
@@ -1883,7 +1905,7 @@ impl AgentRunner {
                     Err(_) => true,
                 };
                 if drop_session {
-                    shell.kill_and_cleanup();
+                    shell.kill_and_cleanup_async().await;
                     let mut map = runner.shell_sessions.lock_recovered();
                     if map
                         .get(&tab_id)
@@ -2009,98 +2031,206 @@ impl AgentRunner {
                 return;
             }
         }
-        let Some(binary) = resolve_binary(harness.binary()) else {
-            self.finish_turn_with_error(
-                &tab_id,
-                &msg_arc,
-                &format!(
-                    "'{}' binary not found in PATH on this VM.",
-                    harness.binary()
-                ),
-            );
-            return;
-        };
-        let prior_session_usage = tab.session_usage.clone();
-        let system_prompt_dirty = self.system_prompt_dirty.lock_recovered().remove(&tab_id);
-        let prepared = harness.prepare_turn(TurnRequest {
-            system_prompt: effective_system_prompt(&tab),
-            attachments_dir: existing_attachments_dir(&tab_id),
-            tab,
-            prompt,
-            cwd: cwd.clone(),
-            permission_mode,
-            system_prompt_dirty,
-            prior_session_usage,
-        });
-        self.set_status_detail(&tab_id, prepared.status);
+        let msg_id = msg_arc.lock_recovered().id.clone();
+        let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
+            msg_id,
+            Arc::clone(&msg_arc),
+            harness.kind().to_string(),
+        )));
+        self.active
+            .lock_recovered()
+            .insert(tab_id.clone(), active_arc.clone());
 
-        let parser = Arc::new(Mutex::new(Some(prepared.parser)));
-        let sink = TurnSink::new(self.clone(), tab_id.clone(), msg_arc.clone());
-        let parser_line = parser.clone();
-        let runner_out = self.clone();
-        let tid_out = tab_id.clone();
-        let handle_line = move |line: &str| {
-            if harness.is_signed_out(OutputStream::Stdout, line) {
-                runner_out.stop_for_sign_in(&tid_out);
-            }
-            if let Some(p) = parser_line.lock_recovered().as_mut() {
-                p.handle_line(line, &sink);
-            }
-        };
-        let runner_err = self.clone();
-        let tid_err = tab_id.clone();
-        let handle_stderr_line = move |line: &str| {
-            if harness.is_signed_out(OutputStream::Stderr, line) {
-                runner_err.stop_for_sign_in(&tid_err);
-            }
-        };
+        let runner = self.clone();
+        tokio::spawn(async move {
+            let bin_name = harness.binary();
+            let raw_cwd = cwd;
+            let tid_probe = tab_id.clone();
+            let probed = tokio::task::spawn_blocking(move || {
+                (
+                    validate_working_dir(&raw_cwd),
+                    resolve_binary(bin_name),
+                    existing_attachments_dir(&tid_probe),
+                )
+            })
+            .await;
 
-        let runner_fin = self.clone();
-        let tid_fin = tab_id.clone();
-        let msg_fin = msg_arc.clone();
-        let finish = move |code: Option<i32>, interrupted: bool, stderr: String, duration: i64| {
-            let outcome = lock_or_recover(&parser)
-                .take()
-                .map(TurnParser::finish)
-                .unwrap_or(TurnOutcome {
-                    session_ref: None,
-                    usage: None,
-                    denied: Vec::new(),
-                    throughput: None,
-                    session_usage: None,
-                });
-            async move {
-                runner_fin
+            let (cwd_res, binary_opt, attachments_dir) = match probed {
+                Ok(res) => res,
+                Err(err) => {
+                    {
+                        let mut map = runner.active.lock_recovered();
+                        if map
+                            .get(&tab_id)
+                            .map(|a| Arc::ptr_eq(a, &active_arc))
+                            .unwrap_or(false)
+                        {
+                            map.remove(&tab_id);
+                        }
+                    }
+                    runner.finish_turn_with_error(
+                        &tab_id,
+                        &msg_arc,
+                        &format!("Failed to prepare {}: {err}", harness.kind()),
+                    );
+                    return;
+                }
+            };
+
+            if !runner
+                .active
+                .lock_recovered()
+                .get(&tab_id)
+                .is_some_and(|a| Arc::ptr_eq(a, &active_arc))
+            {
+                return;
+            }
+            if active_arc.lock_recovered().interrupted {
+                runner
                     .finalize_turn(
-                        &tid_fin,
-                        &msg_fin,
-                        interrupted,
-                        code,
-                        &stderr,
-                        duration,
-                        outcome.session_ref,
+                        &tab_id,
+                        &msg_arc,
+                        true,
                         None,
-                        outcome.usage,
-                        outcome.denied,
-                        outcome.throughput,
-                        outcome.session_usage,
+                        "",
+                        0,
+                        None,
+                        None,
+                        None,
+                        Vec::new(),
+                        None,
+                        None,
                     )
                     .await;
+                return;
             }
-        };
 
-        let mut argv = vec![binary];
-        argv.extend(prepared.args);
-        self.spawn_json_lines(
-            tab_id,
-            msg_arc,
-            argv,
-            cwd,
-            harness.kind().to_string(),
-            handle_line,
-            handle_stderr_line,
-            finish,
-        );
+            let cwd = match cwd_res {
+                Ok(valid) => valid,
+                Err(err) => {
+                    {
+                        let mut map = runner.active.lock_recovered();
+                        if map
+                            .get(&tab_id)
+                            .map(|a| Arc::ptr_eq(a, &active_arc))
+                            .unwrap_or(false)
+                        {
+                            map.remove(&tab_id);
+                        }
+                    }
+                    runner.finish_turn_with_error(&tab_id, &msg_arc, &err);
+                    return;
+                }
+            };
+
+            let Some(binary) = binary_opt else {
+                {
+                    let mut map = runner.active.lock_recovered();
+                    if map
+                        .get(&tab_id)
+                        .map(|a| Arc::ptr_eq(a, &active_arc))
+                        .unwrap_or(false)
+                    {
+                        map.remove(&tab_id);
+                    }
+                }
+                runner.finish_turn_with_error(
+                    &tab_id,
+                    &msg_arc,
+                    &format!(
+                        "'{}' binary not found in PATH on this VM.",
+                        harness.binary()
+                    ),
+                );
+                return;
+            };
+
+            let prior_session_usage = tab.session_usage.clone();
+            let system_prompt_dirty = runner.system_prompt_dirty.lock_recovered().remove(&tab_id);
+            let prepared = harness.prepare_turn(TurnRequest {
+                system_prompt: effective_system_prompt(&tab),
+                attachments_dir,
+                tab,
+                prompt,
+                cwd: cwd.clone(),
+                permission_mode,
+                system_prompt_dirty,
+                prior_session_usage,
+            });
+            runner.set_status_detail(&tab_id, prepared.status);
+
+            let parser = Arc::new(Mutex::new(Some(prepared.parser)));
+            let sink = TurnSink::new(runner.clone(), tab_id.clone(), msg_arc.clone());
+            let parser_line = parser.clone();
+            let runner_out = runner.clone();
+            let tid_out = tab_id.clone();
+            let handle_line = move |line: &str| {
+                if harness.is_signed_out(OutputStream::Stdout, line) {
+                    runner_out.stop_for_sign_in(&tid_out);
+                }
+                if let Some(p) = parser_line.lock_recovered().as_mut() {
+                    p.handle_line(line, &sink);
+                }
+            };
+            let runner_err = runner.clone();
+            let tid_err = tab_id.clone();
+            let handle_stderr_line = move |line: &str| {
+                if harness.is_signed_out(OutputStream::Stderr, line) {
+                    runner_err.stop_for_sign_in(&tid_err);
+                }
+            };
+
+            let runner_fin = runner.clone();
+            let tid_fin = tab_id.clone();
+            let msg_fin = msg_arc.clone();
+            let finish =
+                move |code: Option<i32>, interrupted: bool, stderr: String, duration: i64| {
+                    let outcome = lock_or_recover(&parser)
+                        .take()
+                        .map(TurnParser::finish)
+                        .unwrap_or(TurnOutcome {
+                            session_ref: None,
+                            usage: None,
+                            denied: Vec::new(),
+                            throughput: None,
+                            session_usage: None,
+                        });
+                    async move {
+                        runner_fin
+                            .finalize_turn(
+                                &tid_fin,
+                                &msg_fin,
+                                interrupted,
+                                code,
+                                &stderr,
+                                duration,
+                                outcome.session_ref,
+                                None,
+                                outcome.usage,
+                                outcome.denied,
+                                outcome.throughput,
+                                outcome.session_usage,
+                            )
+                            .await;
+                    }
+                };
+
+            let mut argv = vec![binary];
+            argv.extend(prepared.args);
+            runner
+                .run_json_lines(
+                    tab_id,
+                    active_arc,
+                    msg_arc,
+                    argv,
+                    cwd,
+                    harness.kind().to_string(),
+                    handle_line,
+                    handle_stderr_line,
+                    finish,
+                )
+                .await;
+        });
     }
 }
 
@@ -2643,5 +2773,32 @@ mod tests {
             .unwrap_or("")
             .contains("Invalid session ID"));
         assert!(!env.runner.is_running(&tab_id));
+    }
+
+    #[tokio::test]
+    async fn active_turn_count_tracks_active_turns() {
+        let env = ScratchRunner::new();
+        assert_eq!(env.runner.active_turn_count(), 0);
+        let tab = env
+            .store
+            .create_tab("claude", None, None, None, None, None, None)
+            .unwrap();
+        let msg = AgentRunner::new_message(&tab.id, "assistant", "", "streaming", 1);
+        let turn = Arc::new(Mutex::new(ActiveTurn::new(
+            msg.id.clone(),
+            Arc::new(Mutex::new(msg)),
+            "claude".to_string(),
+        )));
+        env.runner
+            .active
+            .lock_recovered()
+            .insert(tab.id.clone(), turn);
+        assert_eq!(env.runner.active_turn_count(), 1);
+        assert_eq!(
+            env.runner.active_turn_count(),
+            env.runner.active_tab_ids().len()
+        );
+        env.runner.kill_if_running(&tab.id).await;
+        assert_eq!(env.runner.active_turn_count(), 0);
     }
 }
