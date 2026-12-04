@@ -117,7 +117,7 @@ pub(crate) fn escape_curl_config_value(val: &str) -> String {
     out
 }
 
-fn validate_https_inputs(
+pub(crate) fn validate_https_inputs(
     method: &str,
     url: &str,
     headers: &[(&str, String)],

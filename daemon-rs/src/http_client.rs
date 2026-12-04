@@ -55,7 +55,7 @@ pub enum HttpClientError {
     },
 }
 
-fn validate_request_parts(
+pub(crate) fn validate_request_parts(
     method: &str,
     host: &str,
     path: &str,
@@ -293,6 +293,34 @@ pub fn http_request(
     )
 }
 
+pub(crate) fn format_http_request_head(
+    method: &str,
+    host: &str,
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+    body_len: Option<usize>,
+) -> Result<String, HttpClientError> {
+    validate_request_parts(method, host, path, token)?;
+    let host_port = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nAccept: application/json\r\nConnection: close\r\n"
+    );
+    if let Some(tok) = token.filter(|t| !t.is_empty()) {
+        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+    }
+    if let Some(len) = body_len {
+        req.push_str("Content-Type: application/json\r\n");
+        req.push_str(&format!("Content-Length: {len}\r\n"));
+    }
+    req.push_str("\r\n");
+    Ok(req)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn http_request_with_limit(
     method: &str,
@@ -304,7 +332,7 @@ fn http_request_with_limit(
     timeout: Duration,
     max_body_bytes: usize,
 ) -> Result<HttpResponse, HttpClientError> {
-    validate_request_parts(method, host, path, token)?;
+    let req = format_http_request_head(method, host, port, path, token, body.map(|b| b.len()))?;
     let host_port = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")
     } else {
@@ -346,18 +374,6 @@ fn http_request_with_limit(
 
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nAccept: application/json\r\nConnection: close\r\n"
-    );
-    if let Some(tok) = token.filter(|t| !t.is_empty()) {
-        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
-    }
-    if let Some(b) = body {
-        req.push_str("Content-Type: application/json\r\n");
-        req.push_str(&format!("Content-Length: {}\r\n", b.len()));
-    }
-    req.push_str("\r\n");
 
     stream
         .write_all(req.as_bytes())

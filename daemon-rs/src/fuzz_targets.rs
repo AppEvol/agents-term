@@ -4,6 +4,7 @@
 //! Every target takes raw `&[u8]` so libFuzzer and stable corpus replay execute the exact same
 //! code path byte-for-byte with zero disk I/O, network access, or subprocesses.
 
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use ed25519_dalek::VerifyingKey;
 use serde_json::Value;
 use std::io::Cursor;
@@ -14,10 +15,17 @@ use crate::artifacts::{
     resolve_artifact_title,
 };
 use crate::attachments::{is_safe_attachment_id, sniff_image};
-use crate::config::is_safe_tab_id;
-use crate::harnesses::turn::{union_interval_ms, TurnRequest, TurnSink};
+use crate::config::{is_safe_tab_id, is_valid_host};
+use crate::harnesses::turn::{
+    parse_optional_model_name, toml_basic_string, union_interval_ms, validate_model_name,
+    validate_session_id, TurnRequest, TurnSink, MAX_CLI_IDENTIFIER_LEN,
+};
 use crate::harnesses::{self, agy, claude, codex, OutputStream};
-use crate::http_client::parse_http_response;
+use crate::http_client::{format_http_request_head, parse_http_response, validate_request_parts};
+use crate::install::{
+    build_cron_reboot_entry, build_systemd_unit, cron_escape_arg, is_safe_username,
+    systemd_escape_env_line, systemd_escape_exec_arg,
+};
 use crate::protocol::{
     AgentSessionRef, AgentUsageItem, AppCommandRequest, ChatMessage, CreateArtifactRequest,
     CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest, DebugDumpUploadRequest,
@@ -30,7 +38,10 @@ use crate::pty::{
     PTY_MAX_ROWS, PTY_MIN_COLS, PTY_MIN_ROWS,
 };
 use crate::runner::{push_capped_tail, BoundedLineSplitter, ShellOutputTracker};
-use crate::server::sanitize_dump_segment;
+use crate::server::{
+    check_browser_origin_headers, is_authorized_request, is_json_content_type,
+    reject_non_json_content_type, sanitize_dump_segment, token_digest,
+};
 use crate::shell::drain_utf8_pending;
 use crate::skills::{
     is_valid_skill_id, normalize_persisted_skills, prompt_with_skills, skill_summaries,
@@ -41,7 +52,9 @@ use crate::update::{
     validate_build_hash, validate_release_base_url, validate_version_tag, verify_sha256_signature,
     WhenBusy,
 };
-use crate::usage::parse_http_status_from_stderr;
+use crate::usage::{
+    escape_curl_config_value, parse_http_status_from_stderr, validate_https_inputs,
+};
 use crate::util::{
     is_task_finished_response, summarize_command, summarize_task_prompt, truncate,
     TaskSummaryStreamFilter, WorkDoneStreamFilter,
@@ -599,5 +612,769 @@ pub fn fuzz_artifacts_and_attachments(data: &[u8]) {
             && !dump_seg.contains('\\')
             && !dump_seg.contains('\0')
             && !dump_seg.chars().any(char::is_whitespace)
+    );
+}
+
+/// Verifies structural CLI flag-injection and sandbox invariants on `prepare_turn` output across
+/// Claude, Codex, and Antigravity. Shared between `proptest` PBT and libFuzzer.
+pub(crate) fn assert_prepare_turn_security_invariants(
+    agent: &str,
+    req: &TurnRequest,
+    args: &[String],
+) {
+    let expected_model = req
+        .tab
+        .model
+        .as_deref()
+        .filter(|m| validate_model_name(m).is_ok());
+    let expected_session = req
+        .tab
+        .session_ref
+        .as_ref()
+        .filter(|s| s.kind == agent && validate_session_id(&s.value).is_ok())
+        .map(|s| s.value.as_str());
+    let is_full_access = req.permission_mode == "full-access";
+
+    match agent {
+        "claude" => {
+            assert!(args.len() >= 2, "claude args too short: {args:?}");
+            let marker_idx = args.len() - 2;
+            assert_eq!(args[marker_idx], "--", "missing `--` terminator: {args:?}");
+            assert_eq!(
+                args[marker_idx + 1],
+                req.prompt,
+                "prompt must occupy final post-`--` positional slot"
+            );
+
+            let mut seen_dangerous = false;
+            let mut seen_perm_mode: Option<&str> = None;
+            let mut seen_resume: Option<&str> = None;
+            let mut seen_model: Option<&str> = None;
+            let mut seen_sys_prompt: Option<&str> = None;
+            let mut i = 0usize;
+            while i < marker_idx {
+                let tok = args[i].as_str();
+                if tok.starts_with("--dangerously-") {
+                    seen_dangerous = true;
+                }
+                match tok {
+                    "-p"
+                    | "--verbose"
+                    | "--include-partial-messages"
+                    | "--dangerously-skip-permissions" => {
+                        i += 1;
+                    }
+                    "--output-format" => {
+                        assert!(i + 1 < marker_idx);
+                        assert_eq!(args[i + 1], "stream-json");
+                        i += 2;
+                    }
+                    "--permission-mode" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_perm_mode = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "--resume" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_resume = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "--model" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_model = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "--append-system-prompt" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_sys_prompt = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    _ if tok.starts_with("--add-dir=") => {
+                        i += 1;
+                    }
+                    unexpected => {
+                        panic!("unexpected token in claude option position: {unexpected:?} in {args:?}");
+                    }
+                }
+            }
+
+            if is_full_access {
+                assert!(seen_dangerous);
+                assert_eq!(seen_perm_mode, None);
+            } else {
+                assert!(
+                    !seen_dangerous,
+                    "non-full-access claude turn emitted dangerous flag: {args:?}"
+                );
+                let expected_perm = match req.permission_mode.as_str() {
+                    "accept-edits" => "acceptEdits",
+                    "plan" => "plan",
+                    _ => "default",
+                };
+                assert_eq!(seen_perm_mode, Some(expected_perm));
+            }
+            assert_eq!(seen_model, expected_model);
+            assert_eq!(seen_resume, expected_session);
+            if let Some(m) = seen_model {
+                assert!(!m.starts_with('-'));
+            }
+            if let Some(s) = seen_resume {
+                assert!(!s.starts_with('-'));
+            }
+            assert_eq!(seen_sys_prompt, Some(req.system_prompt.as_str()));
+        }
+        "codex" => {
+            let (opt_start, marker_idx) = if let Some(sid) = expected_session {
+                assert!(args.len() >= 5, "codex resume args too short: {args:?}");
+                assert_eq!(args[0], "exec");
+                assert_eq!(args[1], "resume");
+                let marker = args.len() - 3;
+                assert_eq!(args[marker], "--", "missing `--` in codex resume: {args:?}");
+                assert_eq!(args[marker + 1], sid);
+                assert_eq!(args[marker + 2], req.prompt);
+                (2usize, marker)
+            } else {
+                assert!(args.len() >= 3, "codex fresh args too short: {args:?}");
+                assert_eq!(args[0], "exec");
+                let marker = args.len() - 2;
+                assert_eq!(args[marker], "--", "missing `--` in codex fresh: {args:?}");
+                assert_eq!(args[marker + 1], req.prompt);
+                (1usize, marker)
+            };
+
+            let mut seen_dangerous = false;
+            let mut seen_sandbox_flag: Option<&str> = None;
+            let mut seen_config_overrides: Vec<&str> = Vec::new();
+            let mut seen_model: Option<&str> = None;
+            let mut i = opt_start;
+            while i < marker_idx {
+                let tok = args[i].as_str();
+                if tok.starts_with("--dangerously-") {
+                    seen_dangerous = true;
+                }
+                match tok {
+                    "--json"
+                    | "--skip-git-repo-check"
+                    | "--dangerously-bypass-approvals-and-sandbox" => {
+                        i += 1;
+                    }
+                    "-C" => {
+                        assert!(i + 1 < marker_idx);
+                        assert!(expected_session.is_none());
+                        i += 2;
+                    }
+                    "-s" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_sandbox_flag = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "-c" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_config_overrides.push(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "-m" => {
+                        assert!(i + 1 < marker_idx);
+                        seen_model = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    unexpected => {
+                        panic!(
+                            "unexpected token in codex option position: {unexpected:?} in {args:?}"
+                        );
+                    }
+                }
+            }
+
+            if is_full_access {
+                assert!(seen_dangerous);
+                assert_eq!(seen_sandbox_flag, None);
+                assert!(
+                    !seen_config_overrides
+                        .iter()
+                        .any(|c| c.starts_with("sandbox_mode=")),
+                    "full-access codex turn should not emit sandbox_mode override"
+                );
+            } else {
+                assert!(
+                    !seen_dangerous,
+                    "non-full-access codex turn emitted dangerous flag: {args:?}"
+                );
+                let expected_sandbox = if req.permission_mode == "plan" {
+                    "read-only"
+                } else {
+                    "workspace-write"
+                };
+                if expected_session.is_some() {
+                    let expected_override = format!("sandbox_mode=\"{expected_sandbox}\"");
+                    assert!(
+                        seen_config_overrides
+                            .iter()
+                            .any(|c| *c == expected_override),
+                        "resumed non-full-access codex turn missing sandbox_mode override: {args:?}"
+                    );
+                    assert_eq!(seen_sandbox_flag, None);
+                } else {
+                    assert_eq!(seen_sandbox_flag, Some(expected_sandbox));
+                }
+            }
+
+            assert_eq!(seen_model, expected_model);
+            if let Some(m) = seen_model {
+                assert!(!m.starts_with('-'));
+            }
+
+            let dev_instr: Vec<&str> = seen_config_overrides
+                .iter()
+                .filter_map(|c| c.strip_prefix("developer_instructions="))
+                .collect();
+            assert_eq!(dev_instr.len(), 1);
+            let encoded = dev_instr[0];
+            assert!(encoded.starts_with('"') && encoded.ends_with('"'));
+            assert!(
+                !encoded.bytes().any(|b| b <= 0x1f || b == 0x7f),
+                "unescaped control byte in codex developer_instructions: {encoded:?}"
+            );
+            let decoded: String =
+                serde_json::from_str(encoded).expect("developer_instructions must be valid string");
+            assert_eq!(decoded, req.system_prompt);
+        }
+        "agy" => {
+            assert!(!args.is_empty(), "agy args empty");
+            let last = args.last().unwrap();
+            let expected_effective_prompt = if expected_session.is_none() || req.system_prompt_dirty
+            {
+                format!(
+                    "<system_instructions>\n{}\n</system_instructions>\n\n{}",
+                    req.system_prompt, req.prompt
+                )
+            } else {
+                req.prompt.clone()
+            };
+            assert_eq!(
+                last,
+                &format!("--print={expected_effective_prompt}"),
+                "agy prompt must be bound inside trailing --print=..."
+            );
+
+            let opt_end = args.len() - 1;
+            let mut seen_dangerous = false;
+            let mut seen_mode: Option<&str> = None;
+            let mut seen_conv: Option<&str> = None;
+            let mut seen_model: Option<&str> = None;
+            let mut i = 0usize;
+            while i < opt_end {
+                let tok = args[i].as_str();
+                if tok.starts_with("--dangerously-") {
+                    seen_dangerous = true;
+                }
+                match tok {
+                    "--dangerously-skip-permissions" => {
+                        i += 1;
+                    }
+                    "--output-format" => {
+                        assert!(i + 1 < opt_end);
+                        assert_eq!(args[i + 1], "stream-json");
+                        i += 2;
+                    }
+                    "--mode" => {
+                        assert!(i + 1 < opt_end);
+                        seen_mode = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "--conversation" => {
+                        assert!(i + 1 < opt_end);
+                        seen_conv = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    "--model" => {
+                        assert!(i + 1 < opt_end);
+                        seen_model = Some(args[i + 1].as_str());
+                        i += 2;
+                    }
+                    _ if tok.starts_with("--add-dir=") => {
+                        i += 1;
+                    }
+                    unexpected => {
+                        panic!(
+                            "unexpected token in agy option position: {unexpected:?} in {args:?}"
+                        );
+                    }
+                }
+            }
+
+            if is_full_access {
+                assert!(seen_dangerous);
+                assert_eq!(seen_mode, None);
+            } else {
+                assert!(
+                    !seen_dangerous,
+                    "non-full-access agy turn emitted dangerous flag: {args:?}"
+                );
+                let expected_mode = match req.permission_mode.as_str() {
+                    "accept-edits" => "accept-edits",
+                    "plan" => "plan",
+                    _ => "auto",
+                };
+                assert_eq!(seen_mode, Some(expected_mode));
+            }
+            assert_eq!(seen_model, expected_model);
+            assert_eq!(seen_conv, expected_session);
+            if let Some(m) = seen_model {
+                assert!(!m.starts_with('-'));
+            }
+            if let Some(c) = seen_conv {
+                assert!(!c.starts_with('-'));
+            }
+        }
+        other => panic!("unknown harness kind: {other}"),
+    }
+}
+
+fn split_fields(data: &[u8], count: usize) -> Vec<String> {
+    let mut out = Vec::with_capacity(count);
+    let mut parts = data.split(|&b| b == 0xff);
+    for _ in 0..count {
+        let slice = parts.next().unwrap_or(&[]);
+        out.push(String::from_utf8_lossy(slice).into_owned());
+    }
+    out
+}
+
+/// Target 9: Security boundary validators, harness CLI flag-injection/sandbox invariants,
+/// HTTP Origin/Auth/Content-Type guards, and path/ID/URL traversal guards.
+pub fn fuzz_security_boundaries(data: &[u8]) {
+    let flags = data.first().copied().unwrap_or(0);
+    let body = if data.len() > 1 { &data[1..] } else { data };
+    let full_text = String::from_utf8_lossy(body);
+    let fields = split_fields(body, 6);
+    let prompt = &fields[0];
+    let model = &fields[1];
+    let session_id = &fields[2];
+    let system_prompt = &fields[3];
+    let header_val_a = &fields[4];
+    let header_val_b = &fields[5];
+
+    // 1. Model / session ID validators and TOML basic string escaping.
+    for candidate in [
+        full_text.as_ref(),
+        model.as_str(),
+        session_id.as_str(),
+        prompt.as_str(),
+    ] {
+        if validate_model_name(candidate).is_ok() {
+            assert!(!candidate.is_empty() && candidate.len() <= MAX_CLI_IDENTIFIER_LEN);
+            assert!(!candidate.starts_with('-'));
+            assert!(candidate != "." && candidate != "..");
+            assert!(candidate.is_ascii());
+            assert!(!candidate
+                .bytes()
+                .any(|b| b.is_ascii_control() || b.is_ascii_whitespace()));
+        }
+        if validate_session_id(candidate).is_ok() {
+            assert!(validate_model_name(candidate).is_ok());
+            assert!(!candidate.contains('[') && !candidate.contains(']'));
+        }
+        if let Ok(Some(parsed)) = parse_optional_model_name(candidate) {
+            assert!(validate_model_name(&parsed).is_ok());
+            assert!(!candidate.bytes().any(|b| b.is_ascii_control()));
+        }
+    }
+
+    let encoded_toml = toml_basic_string(system_prompt);
+    assert!(encoded_toml.starts_with('"') && encoded_toml.ends_with('"'));
+    assert!(!encoded_toml.bytes().any(|b| b <= 0x1f || b == 0x7f));
+    let decoded_toml: String =
+        serde_json::from_str(&encoded_toml).expect("toml_basic_string must round-trip");
+    assert_eq!(decoded_toml, *system_prompt);
+
+    // 2. Harness prepare_turn invariants across Claude, Codex, and Antigravity.
+    let permission_mode = match flags & 0x07 {
+        0 => "full-access",
+        1 => "accept-edits",
+        2 => "plan",
+        3 => "default",
+        4 => "",
+        5 => "FULL-ACCESS",
+        6 => "--dangerously-skip-permissions",
+        _ => header_val_a.as_str(),
+    };
+    let session_kind_idx = (flags >> 3) & 0x03;
+    let dirty = (flags & 0x20) != 0;
+    let with_attachments = (flags & 0x40) != 0;
+    let with_model = (flags & 0x80) != 0;
+
+    for &harness in harnesses::all() {
+        let session_ref = match session_kind_idx {
+            0 => None,
+            1 => Some(AgentSessionRef {
+                kind: harness.kind().to_string(),
+                value: session_id.clone(),
+            }),
+            2 => Some(AgentSessionRef {
+                kind: "other".to_string(),
+                value: session_id.clone(),
+            }),
+            _ => Some(AgentSessionRef {
+                kind: harness.kind().to_string(),
+                value: "sess-valid-1".to_string(),
+            }),
+        };
+        let mut req = fuzz_turn_request(harness.kind(), flags);
+        req.tab.model = with_model.then(|| model.clone());
+        req.tab.session_ref = session_ref;
+        req.tab.permission_mode = permission_mode.to_string();
+        req.permission_mode = permission_mode.to_string();
+        req.prompt = prompt.clone();
+        req.system_prompt = system_prompt.clone();
+        req.system_prompt_dirty = dirty;
+        req.attachments_dir = with_attachments.then(|| "/tmp/att/tab_1".to_string());
+
+        let prepared = harness.prepare_turn(req.clone());
+        assert_prepare_turn_security_invariants(harness.kind(), &req, &prepared.args);
+
+        let sink = TurnSink::in_memory(fuzz_assistant_message());
+        let mut cur_ref: Option<AgentSessionRef> = None;
+        sink.persist_session_ref(&mut cur_ref, harness.kind(), session_id);
+        if validate_session_id(session_id).is_ok() {
+            assert_eq!(
+                cur_ref.as_ref().map(|r| r.value.as_str()),
+                Some(session_id.as_str())
+            );
+        } else {
+            assert!(cur_ref.is_none());
+        }
+    }
+
+    // 3. HTTP security header guards: Origin, Sec-Fetch-Site, Bearer auth, Content-Type.
+    if let Ok(origin_val) = HeaderValue::from_str(header_val_a) {
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::ORIGIN, origin_val);
+        let resp = check_browser_origin_headers(&h).expect("any Origin header must be rejected");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+    if let Ok(site_val) = HeaderValue::from_str(header_val_b) {
+        let mut h = HeaderMap::new();
+        h.insert("sec-fetch-site", site_val);
+        let trimmed = header_val_b.trim();
+        let blocked =
+            trimmed.eq_ignore_ascii_case("cross-site") || trimmed.eq_ignore_ascii_case("same-site");
+        let resp = check_browser_origin_headers(&h);
+        if blocked {
+            assert_eq!(
+                resp.expect("cross/same-site must 403").status(),
+                StatusCode::FORBIDDEN
+            );
+        } else {
+            assert!(resp.is_none());
+        }
+    }
+
+    let expected_digest = token_digest(header_val_a);
+    let mut auth_headers = HeaderMap::new();
+    if let Ok(auth_val) = HeaderValue::from_str(header_val_b) {
+        auth_headers.insert(axum::http::header::AUTHORIZATION, auth_val);
+    }
+    assert!(!is_authorized_request(None, &auth_headers));
+    let expected_auth = !header_val_a.is_empty()
+        && auth_headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            == Some(header_val_a.as_str());
+    assert_eq!(
+        is_authorized_request(expected_digest, &auth_headers),
+        expected_auth
+    );
+
+    let mut ct_headers = HeaderMap::new();
+    if let Ok(ct_val) = HeaderValue::from_str(header_val_a) {
+        ct_headers.insert(axum::http::header::CONTENT_TYPE, ct_val);
+    }
+    let has_body = (flags & 1) != 0;
+    let is_json = is_json_content_type(&ct_headers);
+    let ct_check = reject_non_json_content_type(&ct_headers, has_body);
+    if is_json {
+        assert!(ct_check.is_ok());
+    } else if has_body || ct_headers.contains_key(axum::http::header::CONTENT_TYPE) {
+        assert_eq!(
+            ct_check
+                .expect_err("non-JSON Content-Type must 415")
+                .status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+    } else {
+        assert!(ct_check.is_ok());
+    }
+
+    // 4. Path/ID/URL traversal guards.
+    for id in [full_text.as_ref(), prompt.as_str(), header_val_a.as_str()] {
+        for safe in [
+            is_safe_tab_id(id),
+            is_safe_artifact_id(id),
+            is_safe_attachment_id(id),
+        ] {
+            if safe {
+                assert!(
+                    !id.is_empty()
+                        && id != "."
+                        && id != ".."
+                        && !id.contains('/')
+                        && !id.contains('\\')
+                        && !id.contains('\0')
+                        && !id.bytes().any(|b| b.is_ascii_control())
+                );
+            }
+        }
+        if is_safe_tab_id(id) {
+            assert!(id.len() <= 128 && !id.starts_with('.') && !id.contains(".."));
+        }
+        let seg = sanitize_dump_segment(Some(id));
+        assert!(!seg.is_empty() && seg.chars().count() <= 64);
+        assert!(
+            !seg.contains('/')
+                && !seg.contains('\\')
+                && !seg.contains('\0')
+                && !seg.chars().any(char::is_whitespace)
+        );
+        if let Ok((url, is_loopback)) = validate_release_base_url(id, false) {
+            assert!(!is_loopback);
+            assert!(url.starts_with("https://"));
+            assert!(!url.starts_with('-'));
+            assert!(!url.contains('?') && !url.contains('#'));
+        }
+    }
+
+    // 5. #211/#212 host/username validation, systemd/crontab generators, curl -K escaping,
+    //    and HTTP client request formatting.
+    let host = header_val_a;
+    let exe_str = prompt;
+    let custom_home_opt = ((flags & 2) != 0).then_some(system_prompt.as_str());
+    let port = (u16::from(flags).saturating_mul(257)).max(1);
+
+    if is_valid_host(host) {
+        assert!(!host.is_empty() && host.len() <= 253);
+        assert!(!host.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'%'));
+    }
+    if is_safe_username(header_val_b) {
+        assert!(!header_val_b.is_empty() && header_val_b.len() <= 256);
+        assert!(!header_val_b.starts_with('-'));
+        assert!(!header_val_b.contains(['/', '\\', '\0']));
+        assert!(!header_val_b
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control()));
+    }
+
+    if let Ok(unit) = build_systemd_unit(std::path::Path::new(exe_str), host, port, custom_home_opt)
+    {
+        assert_systemd_unit_invariants(&unit, exe_str, host, port, custom_home_opt);
+    }
+    if let Ok(cron_entry) =
+        build_cron_reboot_entry(std::path::Path::new(exe_str), host, port, custom_home_opt)
+    {
+        assert_cron_entry_invariants(&cron_entry);
+    }
+    if !exe_str.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        let _ = systemd_escape_exec_arg(exe_str);
+        let _ = systemd_escape_env_line("AGENTSTERM_HOME", exe_str);
+        let _ = cron_escape_arg(exe_str);
+    }
+
+    let curl_escaped = escape_curl_config_value(full_text.as_ref());
+    assert_curl_escaped_invariants(&curl_escaped);
+    let _ = validate_https_inputs(
+        model,
+        header_val_a,
+        &[(session_id.as_str(), header_val_b.clone())],
+    );
+
+    let token_opt = ((flags & 4) != 0).then_some(header_val_b.as_str());
+    let body_len = ((flags & 8) != 0).then_some(body.len());
+    let valid_http = validate_request_parts(model, host, session_id, token_opt);
+    let built_http = format_http_request_head(model, host, port, session_id, token_opt, body_len);
+    assert_eq!(valid_http.is_ok(), built_http.is_ok());
+    if let Ok(head) = built_http {
+        assert_http_request_head_invariants(
+            &head, model, host, port, session_id, token_opt, body_len,
+        );
+    }
+}
+
+pub(crate) fn assert_systemd_unit_invariants(
+    unit: &str,
+    exe: &str,
+    host: &str,
+    port: u16,
+    custom_home: Option<&str>,
+) {
+    assert!(!unit
+        .bytes()
+        .any(|b| b == b'\r' || b == 0 || (b < 0x20 && b != b'\n') || b == 0x7f));
+    let mut sections = Vec::new();
+    let mut exec_starts = Vec::new();
+    let mut env_lines = Vec::new();
+    for line in unit.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            sections.push(line);
+            continue;
+        }
+        let (key, val) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("non-directive line in systemd unit: {line:?}"));
+        assert!(
+            matches!(
+                key,
+                "Description"
+                    | "After"
+                    | "Wants"
+                    | "Type"
+                    | "ExecStart"
+                    | "Restart"
+                    | "RestartSec"
+                    | "Environment"
+                    | "WantedBy"
+            ),
+            "unexpected injected systemd directive {key:?} in:\n{unit}"
+        );
+        if key == "ExecStart" {
+            exec_starts.push(val);
+        } else if key == "Environment" {
+            env_lines.push(val);
+        }
+    }
+    assert_eq!(sections, ["[Unit]", "[Service]", "[Install]"]);
+    assert_eq!(exec_starts.len(), 1);
+    let exec_val = exec_starts[0];
+    assert!(exec_val.ends_with(&format!(" serve --host {host} --port {port}")));
+    let mut chars = exec_val.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            assert_eq!(
+                chars.next(),
+                Some('%'),
+                "unescaped % in ExecStart: {exec_val:?}"
+            );
+        } else if c == '$' {
+            assert_eq!(
+                chars.next(),
+                Some('$'),
+                "unescaped $ in ExecStart: {exec_val:?}"
+            );
+        }
+    }
+    let expected_envs = if custom_home.is_some() { 2 } else { 1 };
+    assert_eq!(env_lines.len(), expected_envs);
+    if let Some(home) = custom_home {
+        let custom_env = env_lines[1];
+        assert!(custom_env.starts_with("\"AGENTSTERM_HOME=") && custom_env.ends_with('"'));
+        let inner = &custom_env["\"AGENTSTERM_HOME=".len()..custom_env.len() - 1];
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '%' {
+                assert_eq!(
+                    chars.next(),
+                    Some('%'),
+                    "unescaped % in AGENTSTERM_HOME env: {custom_env:?}"
+                );
+            }
+        }
+        assert!(!home.is_empty());
+    }
+    assert!(!exe.is_empty());
+}
+
+pub(crate) fn assert_cron_entry_invariants(entry: &str) {
+    assert!(
+        !entry.bytes().any(|b| b < 0x20 || b == 0x7f),
+        "crontab entry contains control char/newline: {entry:?}"
+    );
+    assert!(entry.starts_with("@reboot "));
+    assert!(entry.ends_with(" # agentsterm-daemon-reboot"));
+    let mut prev = '\0';
+    for ch in entry.chars() {
+        if ch == '%' {
+            assert_eq!(prev, '\\', "unescaped % in crontab entry: {entry:?}");
+        }
+        prev = ch;
+    }
+}
+
+pub(crate) fn assert_curl_escaped_invariants(escaped: &str) {
+    assert!(
+        !escaped.chars().any(char::is_control),
+        "curl escaped value contains control char: {escaped:?}"
+    );
+    assert!(!escaped.contains(['\r', '\n', '\0', '\t']));
+    let mut escaping = false;
+    for ch in escaped.chars() {
+        if escaping {
+            escaping = false;
+        } else if ch == '\\' {
+            escaping = true;
+        } else {
+            assert_ne!(
+                ch, '"',
+                "unescaped double quote in curl -K value: {escaped:?}"
+            );
+        }
+    }
+    assert!(
+        !escaping,
+        "dangling trailing backslash in curl -K value: {escaped:?}"
+    );
+}
+
+pub(crate) fn assert_http_request_head_invariants(
+    head: &str,
+    method: &str,
+    host: &str,
+    port: u16,
+    path: &str,
+    token: Option<&str>,
+    body_len: Option<usize>,
+) {
+    assert!(
+        head.ends_with("\r\n\r\n"),
+        "HTTP head must terminate with CRLFCRLF"
+    );
+    assert!(!head.contains('\0'), "HTTP head contains NUL");
+    let header_block = &head[..head.len() - 4];
+    let lines: Vec<&str> = header_block.split("\r\n").collect();
+    for line in &lines {
+        assert!(
+            !line.contains('\r') && !line.contains('\n') && !line.contains('\0'),
+            "raw CR/LF/NUL inside HTTP line: {line:?}"
+        );
+    }
+    assert_eq!(lines[0], format!("{method} {path} HTTP/1.1"));
+    let expected_host_port = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    assert_eq!(lines[1], format!("Host: {expected_host_port}"));
+    assert_eq!(lines[2], "Accept: application/json");
+    assert_eq!(lines[3], "Connection: close");
+
+    let mut expected_lines = 4usize;
+    if let Some(tok) = token.filter(|t| !t.is_empty()) {
+        assert_eq!(
+            lines[expected_lines],
+            format!("Authorization: Bearer {tok}")
+        );
+        expected_lines += 1;
+    }
+    if let Some(len) = body_len {
+        assert_eq!(lines[expected_lines], "Content-Type: application/json");
+        assert_eq!(lines[expected_lines + 1], format!("Content-Length: {len}"));
+        expected_lines += 2;
+    }
+    assert_eq!(
+        lines.len(),
+        expected_lines,
+        "unexpected extra/injected HTTP header lines: {lines:?}"
     );
 }

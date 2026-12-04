@@ -113,7 +113,7 @@ pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<MessageAttachment,
     Ok(describe(&id, ext, mime, bytes.len() as u64, &path))
 }
 
-fn find_attachment_in(dir: &Path, id: &str) -> Option<MessageAttachment> {
+pub(crate) fn find_attachment_in(dir: &Path, id: &str) -> Option<MessageAttachment> {
     if !is_safe_attachment_id(id) {
         return None;
     }

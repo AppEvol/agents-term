@@ -71,3 +71,10 @@ path = "fuzz_targets/artifacts_and_attachments.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "security_boundaries"
+path = "fuzz_targets/security_boundaries.rs"
+test = false
+doc = false
+bench = false

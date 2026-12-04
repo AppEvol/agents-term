@@ -150,7 +150,7 @@ pub(crate) fn ensure_app_cli_symlinks(exe: &Path) {
     }
 }
 
-fn is_safe_username(name: &str) -> bool {
+pub(crate) fn is_safe_username(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 256
         && !name.starts_with('-')
@@ -343,12 +343,12 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
-fn cron_escape_arg(s: &str) -> String {
+pub(crate) fn cron_escape_arg(s: &str) -> String {
     // In crontab(5), unescaped `%` becomes a newline/stdin separator before /bin/sh runs.
     shell_quote(s).replace('%', "\\%")
 }
 
-fn systemd_escape_exec_arg(s: &str) -> String {
+pub(crate) fn systemd_escape_exec_arg(s: &str) -> String {
     let needs_quotes = s.is_empty()
         || s.chars()
             .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';'));
@@ -364,7 +364,7 @@ fn systemd_escape_exec_arg(s: &str) -> String {
     }
 }
 
-fn systemd_escape_env_line(key: &str, val: &str) -> String {
+pub(crate) fn systemd_escape_env_line(key: &str, val: &str) -> String {
     let escaped = val
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
@@ -372,7 +372,7 @@ fn systemd_escape_env_line(key: &str, val: &str) -> String {
     format!("Environment=\"{key}={escaped}\"\n")
 }
 
-fn build_systemd_unit(
+pub(crate) fn build_systemd_unit(
     exe: &Path,
     host: &str,
     port: u16,
@@ -415,7 +415,7 @@ WantedBy=default.target\n",
     ))
 }
 
-fn build_cron_reboot_entry(
+pub(crate) fn build_cron_reboot_entry(
     exe: &Path,
     host: &str,
     port: u16,
