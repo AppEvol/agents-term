@@ -140,7 +140,11 @@ def stage_baseline_profiles(
     if not baseline_files:
         raise ValueError(f"No non-empty *-baseline-prof.txt files found under {search_dir}")
 
-    baseline_rules = merge_hrf_rules(baseline_files)
+    # `BaselineProfileRule.collect(includeInStartupProfile = true)` emits only `*-startup-prof.txt`,
+    # while AGP's `MergeArtProfileTask` excludes `startup-prof.txt` from `baseline.prof`. Fold the
+    # startup rules into `baseline-prof.txt` so ART AOT-compiles cold startup as well, while keeping
+    # `startup-prof.txt` scoped solely to cold startup for R8 DEX layout optimization.
+    baseline_rules = merge_hrf_rules([*baseline_files, *startup_files])
     validate_profile_rules(baseline_rules, kind="baseline", min_rules=min_baseline_rules)
 
     startup_rules: Optional[List[str]] = None

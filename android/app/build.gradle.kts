@@ -312,6 +312,7 @@ android {
         }
         getByName("benchmarkProfile") {
             java.directories.add("src/benchmark/java")
+            kotlin.directories.add("src/benchmark/java")
             manifest.srcFile("src/benchmark/AndroidManifest.xml")
         }
         if (resolvedBaselineProfileDir != null) {

@@ -1223,9 +1223,8 @@ class BaselineProfileStagingTests(unittest.TestCase):
             in_dir.mkdir()
             out_dir.mkdir()
             (out_dir / "stale.txt").write_text("stale", encoding="utf-8")
-            (in_dir / "BaselineProfileGenerator_generateStartupProfile-baseline-prof.txt").write_text(
-                "Lcom/appevol/agentsterm/MainActivity;\n"
-                "SPLcom/appevol/agentsterm/MainActivity;->onCreate(Landroid/os/Bundle;)V\n",
+            (in_dir / "BaselineProfileGenerator_generateJourneyBaselineProfile-baseline-prof.txt").write_text(
+                "HSPLcom/appevol/agentsterm/ui/chat/ChatMessageListKt;->ChatMessageList()V\n",
                 encoding="utf-8",
             )
             (in_dir / "BaselineProfileGenerator_generateStartupProfile-startup-prof.txt").write_text(
@@ -1237,12 +1236,17 @@ class BaselineProfileStagingTests(unittest.TestCase):
                 in_dir,
                 out_dir,
                 require_startup=True,
-                min_baseline_rules=2,
+                min_baseline_rules=3,
                 min_startup_rules=2,
             )
-            self.assertEqual(staged.baseline_rule_count, 2)
+            self.assertEqual(staged.baseline_rule_count, 3)
             self.assertEqual(staged.startup_rule_count, 2)
             self.assertEqual(sorted(p.name for p in out_dir.iterdir()), ["baseline-prof.txt", "startup-prof.txt"])
+            baseline_text = (out_dir / "baseline-prof.txt").read_text(encoding="utf-8")
+            startup_text = (out_dir / "startup-prof.txt").read_text(encoding="utf-8")
+            self.assertIn("Lcom/appevol/agentsterm/MainActivity;", baseline_text)
+            self.assertIn("ChatMessageListKt", baseline_text)
+            self.assertNotIn("ChatMessageListKt", startup_text)
 
 
 class AndroidBenchmarkOutputsTests(unittest.TestCase):
