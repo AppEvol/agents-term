@@ -384,8 +384,21 @@ private fun hasSameConnectionChrome(prev: WorkspaceState, next: WorkspaceState):
         prev.connectionError === next.connectionError &&
         prev.serverInfo === next.serverInfo
 
-private fun hasSameTabChrome(prev: WorkspaceState, next: WorkspaceState): Boolean =
-    prev.tabs === next.tabs &&
+private fun hasSameTabsChrome(prev: List<TabRecord>, next: List<TabRecord>): Boolean {
+    if (prev === next) return true
+    if (prev.size != next.size) return false
+    for (i in prev.indices) {
+        if (!prev[i].hasSameChromeAs(next[i])) return false
+    }
+    return true
+}
+
+private fun hasSameTabChrome(
+    prev: WorkspaceState,
+    next: WorkspaceState,
+    tabsChromeSame: Boolean,
+): Boolean =
+    tabsChromeSame &&
         prev.closedTabs === next.closedTabs &&
         prev.selectedTabId === next.selectedTabId &&
         prev.reopenedTabIds === next.reopenedTabIds
@@ -408,17 +421,22 @@ private fun hasSameIdleTabMessages(prev: WorkspaceState, next: WorkspaceState): 
     return true
 }
 
-private fun canSkipChromeUpdate(prev: WorkspaceState, next: WorkspaceState): Boolean {
+private fun canSkipChromeUpdate(
+    prev: WorkspaceState,
+    next: WorkspaceState,
+    tabsChromeSame: Boolean,
+): Boolean {
     if (prev.throughput !== next.throughput) return false
     if (!hasSameConnectionChrome(prev, next)) return false
-    if (!hasSameTabChrome(prev, next)) return false
+    if (!hasSameTabChrome(prev, next, tabsChromeSame)) return false
     if (!hasSameAuxChrome(prev, next)) return false
     return hasSameIdleTabMessages(prev, next)
 }
 
 /**
  * Owns the canonical [WorkspaceState] flow and synchronizes derived flows ([chromeState],
- * [activeMessages], [activeArtifacts]) under a dedicated [stateLock] on the caller's thread.
+ * [activeStatusDetail], [activeMessages], [activeArtifacts]) under a dedicated [stateLock] on the
+ * caller's thread.
  *
  * Lock ordering: callers holding `AgentsTermRepository.socketLock` may call [update], acquiring
  * [stateLock] inside `socketLock`; this store never acquires `socketLock`.
@@ -427,6 +445,7 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
     private val stateLock = Any()
     private val _state = MutableStateFlow(initial)
     private val _chromeState = MutableStateFlow(initial.toChromeState())
+    private val _activeStatusDetail = MutableStateFlow(initial.activeTab?.statusDetail)
     private val _activeMessages = MutableStateFlow(initial.activeMessages)
     private val _activeArtifacts = MutableStateFlow(initial.activeArtifacts)
 
@@ -435,6 +454,7 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
 
     val state: StateFlow<WorkspaceState> = _state.asStateFlow()
     val chromeState: StateFlow<WorkspaceChromeState> = _chromeState.asStateFlow()
+    val activeStatusDetail: StateFlow<String?> = _activeStatusDetail.asStateFlow()
     val activeMessages: StateFlow<List<ChatMessage>> = _activeMessages.asStateFlow()
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = _activeArtifacts.asStateFlow()
 
@@ -450,7 +470,8 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
         }
 
     private fun syncDerivedFlowsLocked(prev: WorkspaceState, next: WorkspaceState) {
-        if (!canSkipChromeUpdate(prev, next)) {
+        val tabsChromeSame = hasSameTabsChrome(prev.tabs, next.tabs)
+        if (!canSkipChromeUpdate(prev, next, tabsChromeSame)) {
             val nextFinished =
                 computeFinishedTabIdsIncremental(prev, next, _chromeState.value.finishedTabIds)
             val nextChrome = next.toChromeState(finishedTabIdsOverride = nextFinished)
@@ -458,9 +479,15 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
                 _chromeState.value = nextChrome
             }
         }
+        if (prev.selectedTabId !== next.selectedTabId || prev.tabs !== next.tabs) {
+            val nextDetail = next.activeTab?.statusDetail
+            if (nextDetail != _activeStatusDetail.value) {
+                _activeStatusDetail.value = nextDetail
+            }
+        }
         if (
             prev.selectedTabId !== next.selectedTabId ||
-                prev.tabs !== next.tabs ||
+                !tabsChromeSame ||
                 prev.messagesByTab !== next.messagesByTab
         ) {
             val nextActiveMsgs = next.activeMessages
@@ -470,7 +497,7 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
         }
         if (
             prev.selectedTabId !== next.selectedTabId ||
-                prev.tabs !== next.tabs ||
+                !tabsChromeSame ||
                 prev.artifactsByTab !== next.artifactsByTab
         ) {
             val nextActiveArts = next.activeArtifacts
@@ -645,6 +672,7 @@ class AgentsTermRepository(
 
     val state: StateFlow<WorkspaceState> = _state.state
     val chromeState: StateFlow<WorkspaceChromeState> = _state.chromeState
+    val activeStatusDetail: StateFlow<String?> = _state.activeStatusDetail
     val activeMessages: StateFlow<List<ChatMessage>> = _state.activeMessages
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = _state.activeArtifacts
 

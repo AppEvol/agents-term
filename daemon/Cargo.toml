@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "streaming_perf"
 harness = false
 
+[[bench]]
+name = "tab_status_broadcast"
+harness = false
+
 [dependencies]
 axum = { version = "0.8", features = ["ws", "json"] }
 base64 = "0.22"

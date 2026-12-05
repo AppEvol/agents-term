@@ -855,4 +855,114 @@ class StreamingPerfTest {
 
         chromeJob.cancel()
     }
+
+    @Test
+    fun tabStatusProgressUpdatesSkipChromeStateAndIsolateActiveStatusDetail() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val tActive =
+            TabRecord(
+                id = "t1",
+                title = "Active",
+                agent = "agy",
+                cwd = "/tmp",
+                status = "working",
+                statusDetail = "Starting agy…",
+            )
+        val tBg =
+            TabRecord(
+                id = "t2",
+                title = "Background",
+                agent = "claude",
+                cwd = "/tmp",
+                status = "working",
+                statusDetail = "Starting claude…",
+            )
+        val api = FakeApi()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                ioDispatcher = dispatcher,
+            )
+        repo.connect(testConfig)
+        val socket = api.sockets.single()
+        socket.emitOpen()
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(tActive, tBg), activeTabId = "t1"),
+        )
+        runCurrent()
+
+        var chromeEmissions = 0
+        val observedActiveDetails = mutableListOf<String?>()
+        val chromeJob =
+            launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+                var first = true
+                repo.chromeState.collect {
+                    if (first) first = false else chromeEmissions++
+                }
+            }
+        val detailJob =
+            launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+                var first = true
+                repo.activeStatusDetail.collect { detail ->
+                    if (first) first = false else observedActiveDetails.add(detail)
+                }
+            }
+
+        // Background tab progress-only tab_status frames emit neither chromeState nor
+        // activeStatusDetail, while still updating canonical state.
+        repeat(25) { i ->
+            socket.emitEvent(
+                WsServerEnvelope(
+                    type = "tab_status",
+                    tabId = "t2",
+                    status = "working",
+                    statusDetail = "Background step $i",
+                    updatedAt = 2_000L + i * 500L,
+                ),
+            )
+        }
+        assertEquals(0, chromeEmissions)
+        assertEquals(emptyList<String?>(), observedActiveDetails)
+        assertEquals(
+            "Background step 24",
+            repo.state.value.tabs.first { it.id == "t2" }.statusDetail,
+        )
+
+        // Active tab progress-only tab_status frames emit ONLY activeStatusDetail, never
+        // chromeState.
+        repeat(10) { i ->
+            socket.emitEvent(
+                WsServerEnvelope(
+                    type = "tab_status",
+                    tabId = "t1",
+                    status = "working",
+                    statusDetail = "Active step $i",
+                    updatedAt = 20_000L + i * 500L,
+                ),
+            )
+        }
+        assertEquals(0, chromeEmissions)
+        assertEquals(10, observedActiveDetails.size)
+        assertEquals("Active step 9", observedActiveDetails.last())
+        assertEquals("Active step 9", repo.activeStatusDetail.value)
+
+        // Status transitions (working -> done) MUST emit chromeState and update finishedTabIds.
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "tab_status",
+                tabId = "t2",
+                status = "done",
+                statusDetail = "Task finished",
+                updatedAt = 30_000L,
+            ),
+        )
+        assertEquals(1, chromeEmissions)
+        assertTrue("t2" in repo.chromeState.value.finishedTabIds)
+        assertEquals("Active step 9", repo.activeStatusDetail.value)
+
+        chromeJob.cancel()
+        detailJob.cancel()
+    }
 }

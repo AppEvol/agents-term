@@ -5,9 +5,11 @@ import androidx.benchmark.MicrobenchmarkConfig
 import androidx.benchmark.junit4.BenchmarkRule
 import androidx.benchmark.junit4.measureRepeated
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.appevol.agentsterm.data.AgentSessionRef
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageSegment
 import com.appevol.agentsterm.data.PendingDeltaBuffer
+import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WORK_DONE_TOKEN
@@ -16,6 +18,8 @@ import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
+import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +114,33 @@ class StreamingStateMicrobenchmark {
         }
     }
 
+    @Test
+    fun tabStatusDetailBurst10Tabs() {
+        val baseState = WORKSPACE_10_TABS
+        val initialFinished = baseState.finishedTabIds
+        val statusFramesJson = TAB_STATUS_BURST_JSON
+        benchmarkRule.measureRepeated {
+            var prev = baseState
+            var finished = initialFinished
+            var chromeChanges = 0
+            for (raw in statusFramesJson) {
+                val event = decodeAgentsTermJson<WsServerEnvelope>(raw)
+                val next = reduceWorkspaceEvent(prev, event)
+                val sameChrome =
+                    prev.tabs.size == next.tabs.size &&
+                        prev.tabs.indices.all { idx ->
+                            prev.tabs[idx].hasSameChromeAs(next.tabs[idx])
+                        }
+                if (!sameChrome) {
+                    finished = computeFinishedTabIdsIncremental(prev, next, finished)
+                    chromeChanges++
+                }
+                prev = next
+            }
+            check(chromeChanges == 0)
+        }
+    }
+
     private data class InterleavedStep(
         val deltas: List<WsServerEnvelope>,
         val toolEvent: WsServerEnvelope?,
@@ -187,6 +218,34 @@ class StreamingStateMicrobenchmark {
 
         val STREAMING_DISPLAY_SNAPSHOTS: List<ChatMessage> = buildStreamingDisplaySnapshots()
 
+        val TAB_STATUS_BURST_JSON: List<String> =
+            List(100) { idx ->
+                val targetTabId =
+                    when (idx % 3) {
+                        0 -> ACTIVE_TAB_ID
+                        1 -> "tab-7"
+                        else -> "tab-8"
+                    }
+                encodeAgentsTermJson(
+                    WsServerEnvelope(
+                        type = "tab_status",
+                        tabId = targetTabId,
+                        status = "working",
+                        statusDetail = "Running edit_file: WorkspaceState.kt (step $idx)",
+                        updatedAt = 1_700_000_000_000L + idx * 500L,
+                    ),
+                )
+            }
+
+        private const val BENCH_SYSTEM_PROMPT =
+            "You are responding inside AgentsTerm, a mobile app terminal/chat view on a phone or " +
+                "tablet. Keep formatting mobile-friendly (concise paragraphs, short lists, avoid " +
+                "overly wide tables or ASCII art).\n\n" +
+                "Live app debugging: inspect the live phone app via agents_term_app_cli or check " +
+                "uploaded dumps in ~/.agents-term/debug-dumps/latest/.\n\n" +
+                "VM state rule: treat ~/.agents-term/ as read-only — only agentsterm-daemon " +
+                "manages files in that directory."
+
         private fun buildTenTabWorkspace(): WorkspaceState {
             val tabs = mutableListOf<TabRecord>()
             val messagesByTab = LinkedHashMap<String, List<ChatMessage>>()
@@ -198,6 +257,7 @@ class StreamingStateMicrobenchmark {
             for (tabIdx in 0 until 10) {
                 val tabId = "tab-$tabIdx"
                 val isActive = tabIdx == 9
+                val isWorking = tabIdx >= 7
                 val isFinishedTab = tabIdx in 0..4
                 val tab =
                     TabRecord(
@@ -205,7 +265,18 @@ class StreamingStateMicrobenchmark {
                         title = "Workspace Tab $tabIdx",
                         agent = "agy",
                         cwd = "/workspace/repo-$tabIdx",
-                        status = if (isActive) "working" else "idle",
+                        systemPrompt = BENCH_SYSTEM_PROMPT,
+                        status = if (isWorking) "working" else "idle",
+                        statusDetail = if (isWorking) "Starting agy…" else null,
+                        sessionRef = AgentSessionRef(kind = "agy", value = "sess-micro-$tabIdx"),
+                        queuedMessages =
+                            listOf(
+                                QueuedMessage(
+                                    id = "q-$tabIdx-0",
+                                    text = "Follow up after step verification in $tabId",
+                                    createdAt = 1_700_000_000_000L,
+                                ),
+                            ),
                     )
                 tabs.add(tab)
                 val msgs =

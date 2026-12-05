@@ -275,6 +275,7 @@ class WireContractTest {
                 "snapshot" to "snapshot",
                 "tab_created" to "tab_created",
                 "tab_updated" to "tab_updated",
+                "tab_status" to "tab_status",
                 "tab_deleted" to "tab_deleted",
                 "message_created" to "message_created",
                 "message_delta" to "message_delta",
@@ -301,6 +302,13 @@ class WireContractTest {
             decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["message_delta"]))
         assertEquals("All checks ", delta.textDelta)
         assertEquals("Checking...", delta.thinkingDelta)
+
+        val tabStatus =
+            decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["tab_status"]))
+        assertEquals("tab_abc123", tabStatus.tabId)
+        assertEquals("working", tabStatus.status)
+        assertEquals("Running Bash: cargo test", tabStatus.statusDetail)
+        assertEquals(1_700_000_010_500L, tabStatus.updatedAt)
 
         val ptyEvents = readObjectFixture("pty_server_control.json")
         val ready =

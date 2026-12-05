@@ -143,6 +143,15 @@ class PendingDeltaBuffer(
                 }
             }
 
+            "tab_status" -> {
+                val tabId = envelope.tabId
+                if (tabId != null && envelope.status != "working") {
+                    applyTo(current, tabId = tabId, consume = true)
+                } else {
+                    current
+                }
+            }
+
             else -> current
         }
 

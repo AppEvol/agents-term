@@ -78,8 +78,10 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     val pendingAttachments by viewModel.attachments.pendingByTab.collectAsStateWithLifecycle()
     val activeSkillIdsByTab by viewModel.skills.activeIdsByTab.collectAsStateWithLifecycle()
     // Null hides Camera/Photos: on shell tabs, and on daemons that predate attachments.
+    val activeTabId = state.activeTab?.id
+    val activeTabAgent = state.activeTab?.agent
     val composerAttachments =
-        remember(state.activeTab, state.serverInfo?.attachments, pendingAttachments) {
+        remember(activeTabId, activeTabAgent, state.serverInfo?.attachments, pendingAttachments) {
             val tab = state.activeTab
             attachmentLimitsForTab(state.serverInfo, tab)?.let { limits ->
                 ComposerAttachments(
@@ -96,7 +98,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         }
     // Null hides Skills on shell tabs.
     val composerSkills =
-        remember(state.activeTab, state.serverInfo, activeSkillIdsByTab) {
+        remember(activeTabId, activeTabAgent, state.serverInfo, activeSkillIdsByTab) {
             val tab = state.activeTab
             if (skillsEnabledForTab(tab)) {
                 val tabId = requireNotNull(tab).id
@@ -621,6 +623,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 daemonUpdateActions = daemonUpdateActions,
                 activeMessagesFlow = viewModel.activeMessages,
                 activeArtifactsFlow = viewModel.activeArtifacts,
+                activeStatusDetailFlow = viewModel.activeStatusDetail,
                 activeTabHistoryFlow = viewModel.historyController.activeTabHistoryState,
                 toolCallDetailsFlow = viewModel.historyController.toolCallDetails,
                 composerAttachments = composerAttachments,

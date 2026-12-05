@@ -352,6 +352,7 @@ internal fun WorkspaceScaffold(
     activeMessages: List<ChatMessage> = emptyList(),
     activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
     activeArtifacts: List<HtmlArtifact> = emptyList(),
+    activeStatusDetailFlow: StateFlow<String?>? = null,
     activeTabHistoryFlow: StateFlow<TabHistoryUiState>? = null,
     toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
     composerAttachments: ComposerAttachments? = null,
@@ -956,6 +957,7 @@ internal fun WorkspaceScaffold(
                     activeTabFinished = activeTabFinished,
                     activeMessagesFlow = activeMessagesFlow,
                     fallbackMessages = activeMessages,
+                    activeStatusDetailFlow = activeStatusDetailFlow,
                     onDismiss = actions.onDismissTaskSummary,
                 )
             }
@@ -1003,6 +1005,7 @@ internal fun WorkspaceScaffold(
                             fallbackMessages = activeMessages,
                             activeArtifactsFlow = activeArtifactsFlow,
                             fallbackArtifacts = activeArtifacts,
+                            activeStatusDetailFlow = activeStatusDetailFlow,
                             activeTabHistoryFlow = activeTabHistoryFlow,
                             toolCallDetailsFlow = toolCallDetailsFlow,
                             isLoading = activeTab.id in state.loadingTabIds,
@@ -1109,6 +1112,7 @@ private fun ActiveTabSummaryBanner(
     activeTabFinished: Boolean,
     activeMessagesFlow: StateFlow<List<ChatMessage>>?,
     fallbackMessages: List<ChatMessage>,
+    activeStatusDetailFlow: StateFlow<String?>? = null,
     onDismiss: () -> Unit,
 ) {
     // Only subscribe to active messages when the banner is requested and the tab has no server
@@ -1136,8 +1140,20 @@ private fun ActiveTabSummaryBanner(
         exit = shrinkVertically() + fadeOut(),
     ) {
         if (activeTab != null) {
+            val liveStatusDetail =
+                if (activeStatusDetailFlow != null) {
+                    activeStatusDetailFlow.collectAsStateWithLifecycle().value
+                } else {
+                    activeTab.statusDetail
+                }
+            val displayTab =
+                if (liveStatusDetail == activeTab.statusDetail) {
+                    activeTab
+                } else {
+                    activeTab.copy(statusDetail = liveStatusDetail)
+                }
             TabTaskSummaryCard(
-                tab = activeTab,
+                tab = displayTab,
                 taskSummary = activeTaskSummary,
                 isTaskFinished = activeTabFinished,
                 onDismiss = onDismiss,
@@ -1154,6 +1170,7 @@ private data class ActiveTabChatBindings(
     val fallbackMessages: List<ChatMessage>,
     val activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
     val fallbackArtifacts: List<HtmlArtifact>,
+    val activeStatusDetailFlow: StateFlow<String?>?,
     val activeTabHistoryFlow: StateFlow<TabHistoryUiState>?,
     val toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>?,
     val isLoading: Boolean,
@@ -1214,6 +1231,7 @@ private fun ActiveTabChatContent(
         draft = bindings.draft,
         messages = messages,
         artifacts = artifacts,
+        activeStatusDetailFlow = bindings.activeStatusDetailFlow,
         isLoading = historyState.isLoading,
         historyState = historyState,
         toolCallDetailsFlow = bindings.toolCallDetailsFlow,

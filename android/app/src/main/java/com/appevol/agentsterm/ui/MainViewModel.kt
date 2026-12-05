@@ -104,6 +104,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     val chromeState: StateFlow<WorkspaceChromeState> = repo.chromeState
 
+    /** Ephemeral progress detail for the active tab only; background updates never emit here. */
+    val activeStatusDetail: StateFlow<String?> = repo.activeStatusDetail
+
     /** Messages for the currently selected tab only; background-tab updates do not emit here. */
     val activeMessages: StateFlow<List<ChatMessage>> = repo.activeMessages
 

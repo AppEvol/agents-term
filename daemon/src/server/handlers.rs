@@ -429,6 +429,7 @@ pub(super) async fn patch_tab(
         if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
             st.runner.reset_shell_session(&tab_id).await;
         }
+        st.runner.clear_pending_status_detail(&tab_id, false);
         st.broadcast_event(&WsServerEvent::TabUpdated {
             tab: updated.clone(),
         });
@@ -1255,8 +1256,11 @@ pub(super) async fn post_tab_read(
     if let Err(resp) = reject_non_json_content_type(&headers, false) {
         return *resp;
     }
-    if st.store.get_tab(&tab_id).is_none() {
+    let Some(existing) = st.store.get_tab(&tab_id) else {
         return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    if !existing.unread {
+        return json_status(StatusCode::OK, OkResponse { ok: true });
     }
     let patch = TabPatch {
         unread: Some(false),

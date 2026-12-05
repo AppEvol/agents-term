@@ -73,6 +73,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
 import com.appevol.agentsterm.data.AssistantDisplayBlock
@@ -1411,6 +1412,7 @@ fun ChatWorkspace(
     modifier: Modifier = Modifier,
     actions: ChatWorkspaceActions = ChatWorkspaceActions(),
     artifacts: List<HtmlArtifact> = emptyList(),
+    activeStatusDetailFlow: StateFlow<String?>? = null,
     historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
     toolCallDetailsFlow: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>>? = null,
     modelLabel: String? = null,
@@ -1465,7 +1467,7 @@ fun ChatWorkspace(
             tab.agent,
             tab.agentLabel,
             tab.status,
-            tab.statusDetail,
+            if (activeStatusDetailFlow == null) tab.statusDetail else null,
             tab.permissionMode,
             throughput,
             markdownCache.commitVersion,
@@ -1626,6 +1628,7 @@ fun ChatWorkspace(
                                         item = item,
                                         markdownStyle = markdownStyle,
                                         actions = actions,
+                                        activeStatusDetailFlow = activeStatusDetailFlow,
                                     )
                                 }
                             }
@@ -1681,13 +1684,14 @@ fun ChatWorkspace(
 
                 else -> stringResource(R.string.composer_agent_placeholder, tab.agentLabel)
             }
-        val composerState =
+        val baseComposerState =
             ChatComposerState(
                 tabId = tab.id,
                 placeholder = placeholder,
                 isWorking = isWorking,
                 isConnected = isConnected,
-                statusDetail = if (isWorking) tab.statusDetail else null,
+                statusDetail =
+                    if (isWorking && activeStatusDetailFlow == null) tab.statusDetail else null,
                 queuedMessages = tab.queuedMessages,
                 modelLabel = modelLabel,
                 hasCustomModel = hasCustomModel,
@@ -1732,8 +1736,9 @@ fun ChatWorkspace(
                 )
             }
 
-        ChatComposer(
-            state = composerState,
+        ActiveChatComposer(
+            baseState = baseComposerState,
+            activeStatusDetailFlow = activeStatusDetailFlow,
             draft = draft,
             keyboard = keyboard,
             actions = composerActions,
@@ -1741,6 +1746,38 @@ fun ChatWorkspace(
             skills = skills,
         )
     }
+}
+
+@Composable
+private fun ActiveChatComposer(
+    baseState: ChatComposerState,
+    activeStatusDetailFlow: StateFlow<String?>?,
+    draft: TextFieldState,
+    keyboard: ComposerKeyboard,
+    actions: ChatComposerActions,
+    attachments: ComposerAttachments?,
+    skills: ComposerSkills?,
+) {
+    val liveStatusDetail =
+        if (baseState.isWorking && activeStatusDetailFlow != null) {
+            activeStatusDetailFlow.collectAsStateWithLifecycle().value
+        } else {
+            baseState.statusDetail
+        }
+    val composerState =
+        if (liveStatusDetail == baseState.statusDetail) {
+            baseState
+        } else {
+            baseState.copy(statusDetail = liveStatusDetail)
+        }
+    ChatComposer(
+        state = composerState,
+        draft = draft,
+        keyboard = keyboard,
+        actions = actions,
+        attachments = attachments,
+        skills = skills,
+    )
 }
 
 @Composable
@@ -1885,6 +1922,7 @@ internal fun ChatFeedItemContent(
     item: ChatFeedItem,
     markdownStyle: MarkdownStyle,
     actions: ChatWorkspaceActions,
+    activeStatusDetailFlow: StateFlow<String?>? = null,
 ) {
     when (item) {
         is ChatFeedItem.MarkdownBlock ->
@@ -1959,7 +1997,10 @@ internal fun ChatFeedItemContent(
 
         is ChatFeedItem.StreamingActivity ->
             DisableSelection {
-                AssistantStreamingActivity(statusDetail = item.statusDetail)
+                AssistantStreamingActivity(
+                    fallbackStatusDetail = item.statusDetail,
+                    activeStatusDetailFlow = activeStatusDetailFlow,
+                )
             }
 
         is ChatFeedItem.EmptyAssistantResponse ->
@@ -2093,7 +2134,16 @@ private fun AssistantMessageHeader(
 }
 
 @Composable
-private fun AssistantStreamingActivity(statusDetail: String?) {
+private fun AssistantStreamingActivity(
+    fallbackStatusDetail: String?,
+    activeStatusDetailFlow: StateFlow<String?>? = null,
+) {
+    val statusDetail =
+        if (activeStatusDetailFlow != null) {
+            activeStatusDetailFlow.collectAsStateWithLifecycle().value
+        } else {
+            fallbackStatusDetail
+        }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

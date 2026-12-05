@@ -89,6 +89,57 @@ class DebugLogFloodTest {
     }
 
     @Test
+    fun tabStatusFramesBatchRoutineUpdatesAndRecordStatusTransitions() {
+        val recorder = DebugRecorder()
+        val agg = aggregator(recorder)
+
+        agg.onFrame(
+            WsServerEnvelope(
+                type = "tab_status",
+                tabId = "t1",
+                status = "working",
+                statusDetail = "Starting agy…",
+            ),
+            "{}",
+        )
+        repeat(15) { i ->
+            agg.onFrame(
+                WsServerEnvelope(
+                    type = "tab_status",
+                    tabId = "t1",
+                    status = "working",
+                    statusDetail = "Running tool #$i",
+                ),
+                "{}",
+            )
+        }
+        agg.onFrame(
+            WsServerEnvelope(
+                type = "tab_status",
+                tabId = "t1",
+                status = "done",
+                statusDetail = "Task finished",
+            ),
+            "{}",
+        )
+
+        val individual = recorder.snapshot().map { it.detail }
+        assertEquals(
+            listOf(
+                "type=tab_status tab=t1 tabStatus=working",
+                "type=tab_status tab=t1 tabStatus=done",
+            ),
+            individual,
+        )
+
+        agg.flush()
+        val batch = recorder.snapshot().last()
+        assertEquals("ws_frame_batch", batch.event)
+        assertTrue(batch.detail, batch.detail.contains("frames=15"))
+        assertTrue(batch.detail, batch.detail.contains("tabUpdates=15"))
+    }
+
+    @Test
     fun summariesAreWrittenPerWindowAndFlushedForDumps() {
         val recorder = DebugRecorder()
         val agg = aggregator(recorder)
