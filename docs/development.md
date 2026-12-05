@@ -48,7 +48,7 @@ adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sl
 
 `android/app/build.gradle.kts` signs debug builds using the first available keystore:
 
-1. `${rootDir}/debug.keystore` (used by CI when decoding `DEBUG_KEYSTORE_BASE64`, or if you place a keystore in your checkout).
+1. `${rootDir}/debug.keystore` (used by CI on `main` pushes / `workflow_dispatch` when decoding `DEBUG_KEYSTORE_BASE64`, or if you place a keystore in your checkout; PR, merge-queue, and emulator test jobs generate a throwaway debug keystore instead).
 2. The main checkout's `debug.keystore` when building from a linked `git worktree`.
 3. AGP's default debug signing config (`~/.android/debug.keystore`, generated automatically if missing).
 
@@ -168,14 +168,15 @@ official_release=0.4
 - `version` is the `<major>.<minor>` series that `main` builds.
 - `official_release` is the series that gets the official release APK: the `release` build type, which is not debuggable, is profileable, and is signed with the release keystore. It may be behind `version` but not ahead of it (`scripts/ci/is_official_release_build.sh` fails otherwise).
 
-While the two are equal, every green `main` build also attaches `AgentsTerm-release.apk` and `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.apk` to its versioned release, and moves the rolling `official` release to that build. After `version` moves on (say to `0.5`) and `official_release` stays at `0.4`, `main` publishes debug APKs only and the last `0.4` build remains the official one. Set `official_release=0.5` to promote the new series. The release cleanup job keeps the newest official build of every series.
+While the two are equal, every green `main` build also attaches `AgentsTerm-release.apk`, `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.apk`, and the R8 `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-mapping.txt` file to its versioned release (and uploads a 90-day `app-release-mapping` CI artifact so obfuscated crash traces remain retraceable), and moves the rolling `official` release to that build. After `version` moves on (say to `0.5`) and `official_release` stays at `0.4`, `main` publishes debug APKs only and the last `0.4` build remains the official one. Set `official_release=0.5` to promote the new series. The release cleanup job keeps the newest official build of every series.
 
 - **Newest official APK:** `https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk`
 - The debug app has the application ID suffix `.debug`, so it installs next to the official app. The two are signed with different keys and do not share data.
 - The official app only offers updates to official builds. It reads the tag of the newest one from `official-release-tag.txt` on the `official` release. The debug app keeps following GitHub's Latest release.
 - Official release builds (and `benchmark` builds, which inherit from `release`) run with R8 minification and resource shrinking enabled (`android/app/proguard-rules.pro`, [#291](https://github.com/AppEvol/agents-term/issues/291)).
+- `build-release-apk` verifies the built APK with `scripts/ci/verify_release_apk.py` before upload: `apksigner` v2/v3 signature verification rejecting Android Debug certificates, `package=com.appevol.agentsterm`, `android:debuggable=false`, zero exported Compose/test activities, packaged `assets/dexopt/baseline.prof`, and non-empty R8 `mapping.txt`.
 
-The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and needs these environment secrets when the series is official:
+The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and reads these configured environment secrets when the series is official:
 
 | Secret | Value |
 | --- | --- |
@@ -183,7 +184,7 @@ The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub
 | `STORE_PASSWORD` | The keystore password. |
 | `KEY_PASSWORD` | The key password. |
 
-To create the keystore and store it:
+To generate or rotate the upload keystore and store it:
 
 ```bash
 keytool -genkeypair -v -keystore agentsterm-release.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
