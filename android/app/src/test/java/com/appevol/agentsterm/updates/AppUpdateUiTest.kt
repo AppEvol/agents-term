@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.updates
 
+import android.content.Context
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,7 +13,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
+import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -23,6 +26,7 @@ import com.appevol.agentsterm.ui.workspace.WorkspaceActions
 import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
 import com.appevol.agentsterm.ui.workspace.WorkspaceScaffold
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -294,5 +298,45 @@ class AppUpdateUiTest {
             )
 
         composeRule.onNodeWithText("Up to date (latest: v0.3.457-cc4da24)").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreenDisplaysActiveUpdateChannel() {
+        var updateState by
+            mutableStateOf(
+                AppUpdateUiState(
+                    channel = AppUpdateChannel.LATEST,
+                    currentVersionLabel = "v0.5.700-1111111",
+                    isLocalDevBuild = false,
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                SettingsScreen(
+                    workspaceState = connectedState,
+                    onBack = {},
+                    onOpenVmConnection = {},
+                    appUpdateState = updateState,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("settings_app_update_channel")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Channel: Debug").assertIsDisplayed()
+
+        updateState = updateState.copy(channel = AppUpdateChannel.OFFICIAL)
+        composeRule.onNodeWithText("Channel: Official").assertIsDisplayed()
+    }
+
+    @Test
+    fun debugBuildUsesDistinctLabelAndResolvableLauncherIcon() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("AgentsTerm Debug", context.getString(R.string.app_name))
+        assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher))
+        assertNotNull(ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round))
     }
 }

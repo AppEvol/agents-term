@@ -410,6 +410,9 @@
     <string name="action_later">Later</string>
     <string name="app_update_open_url_error">Unable to open link on this device</string>
     <string name="settings_app_update_section_title">App Updates</string>
+    <string name="settings_app_update_channel">Channel: %1$s</string>
+    <string name="settings_app_update_channel_official">Official</string>
+    <string name="settings_app_update_channel_debug">Debug</string>
     <string name="settings_app_update_installed_version">Installed: %1$s</string>
     <string name="settings_app_update_installed_dev">Installed: %1$s (local dev build)</string>
     <string name="settings_app_update_checking">Checking GitHub releases…</string>

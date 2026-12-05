@@ -14,6 +14,7 @@ const val APP_UPDATE_SUCCESS_COOLDOWN_MS = 2L * 60L * 60L * 1000L
 const val APP_UPDATE_FAILURE_BACKOFF_MS = 15L * 60L * 1000L
 
 data class AppUpdateUiState(
+    val channel: AppUpdateChannel = AppUpdateChannel.current,
     val currentVersionLabel: String = formatInstalledAppVersionLabel(),
     val isLocalDevBuild: Boolean = isLocalDevAppVersion(),
     val latestRelease: AppReleaseInfo? = null,
@@ -40,6 +41,7 @@ class AppUpdateController(
     private val fetcher: AppReleaseFetcher,
     private val prefs: AppUpdatePreferences,
     private val scope: CoroutineScope,
+    private val channel: AppUpdateChannel = AppUpdateChannel.current,
     private val currentVersionName: String = BuildConfig.VERSION_NAME,
     private val currentVersionCode: Int = BuildConfig.VERSION_CODE,
     private val releasesBaseUrl: String = APP_RELEASES_BASE_URL,
@@ -60,7 +62,10 @@ class AppUpdateController(
         val cached = prefs.loadAppUpdateState()
         lastSuccessCheckMs = cached.lastSuccessCheckMs
         dismissedTag = cached.dismissedTag
-        val cachedRelease = cached.latestTag?.let { appReleaseInfoFromTag(it, releasesBaseUrl) }
+        val cachedRelease =
+            cached.latestTag?.let {
+                appReleaseInfoFromTag(it, releasesBaseUrl, apkFilename = channel.apkFilename)
+            }
         val available =
             cachedRelease != null &&
                 isNewerReleaseAvailable(cachedRelease, currentVersionName, currentVersionCode)
@@ -71,6 +76,7 @@ class AppUpdateController(
         _uiState =
             MutableStateFlow(
                 AppUpdateUiState(
+                    channel = channel,
                     currentVersionLabel = formatInstalledAppVersionLabel(currentVersionName),
                     isLocalDevBuild = isLocalDev,
                     latestRelease = cachedRelease,

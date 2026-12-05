@@ -162,6 +162,8 @@ internal fun AppUpdateSettingsCard(
                 )
             }
 
+            UpdateChannelBadge(channel = updateState.channel)
+
             Text(
                 text =
                     if (updateState.isLocalDevBuild) {
@@ -299,5 +301,35 @@ internal fun AppUpdateSettingsCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateChannelBadge(channel: AppUpdateChannel) {
+    val channelName =
+        when (channel) {
+            AppUpdateChannel.OFFICIAL ->
+                stringResource(R.string.settings_app_update_channel_official)
+            AppUpdateChannel.LATEST -> stringResource(R.string.settings_app_update_channel_debug)
+        }
+    val accent =
+        when (channel) {
+            AppUpdateChannel.OFFICIAL -> MaterialTheme.colorScheme.primary
+            AppUpdateChannel.LATEST -> AppTheme.colors.warning
+        }
+    Surface(
+        shape = themedCorner(8.dp),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = Modifier.testTag("settings_app_update_channel"),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_app_update_channel, channelName),
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = accent,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
 }
