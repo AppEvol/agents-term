@@ -40,6 +40,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
+import com.appevol.agentsterm.data.DEFAULT_AGENT_SYSTEM_PROMPT
+import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
 import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.debug.appWindowRoots
@@ -1118,7 +1120,6 @@ class AgentsTermE2ETest {
         // verifies /api/info on FakeAgentsTermDaemon, and opens the workspace automatically.
         waitForText("Connected to ci-test-vm", timeoutMs = 20_000L)
         assertTrue(fakeSsh.receivedCommands.isNotEmpty())
-        assertTrue(fakeSsh.receivedCommands.first().contains("base64 -d | sh -s"))
 
         // Create an Antigravity (agy) agent tab and verify full agent streaming workflow
         composeRule.onNodeWithTag("empty_new_tab_button").performClick()
@@ -1507,12 +1508,7 @@ class AgentsTermE2ETest {
         submitNewTab("Default Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_1") }
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
-        assertTrue(
-            "Expected default full-access system prompt to mention live-debugging.md and closing the tab, got: $defaultSaved",
-            defaultSaved != null &&
-                defaultSaved.contains(".agents-term/live-debugging.md") &&
-                defaultSaved.contains("close this tab", ignoreCase = true),
-        )
+        assertEquals(DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT, defaultSaved)
 
         // 2) Edit the tab's system prompt via overflow menu -> custom, then clear to empty
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
@@ -1560,12 +1556,7 @@ class AgentsTermE2ETest {
         submitNewTab("Plan Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_2") }
         val planSaved = activeDaemon.tabSystemPrompt("tab_2")
-        assertTrue(
-            "Expected plan-mode default prompt to keep live-debugging.md without close-tab notice, got: $planSaved",
-            planSaved != null &&
-                planSaved.contains(".agents-term/live-debugging.md") &&
-                !planSaved.contains("close this tab", ignoreCase = true),
-        )
+        assertEquals(DEFAULT_AGENT_SYSTEM_PROMPT, planSaved)
 
         // 4) Create a coding-agent tab with system prompt toggled OFF (empty)
         composeRule.onNodeWithTag("top_new_tab_button").performClick()

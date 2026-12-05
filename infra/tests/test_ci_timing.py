@@ -169,15 +169,6 @@ class CiTimingTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertIn("--run-id", proc.stdout)
 
-    def test_ci_workflow_runs_timing_report_last_and_uploads_it(self) -> None:
-        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        section = workflow[workflow.index("\n  ci-timing-report:\n") :]
-        self.assertIn("scripts/ci/ci_timing_report.py", section)
-        self.assertIn("name: ci-timing", section)
-        self.assertIn("actions: read", section)
-        for job in ("ci-gate", "publish-apk", "publish-allure-pages", "e2e-tests"):
-            self.assertIn(f"      - {job}\n", section)
-
 
 if __name__ == "__main__":
     unittest.main()

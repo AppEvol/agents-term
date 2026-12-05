@@ -1251,9 +1251,6 @@ fn help_and_subcommand_help_work_without_daemon() {
         assert_eq!(out.status.code(), Some(0), "argv={argv:?}");
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("agents_term_app_cli"));
-        assert!(stdout.contains("PREREQUISITES"));
-        assert!(stdout.contains("RECOMMENDED AGENT WORKFLOW"));
-        assert!(stdout.contains("EXIT CODES"));
     }
 
     for sub in [

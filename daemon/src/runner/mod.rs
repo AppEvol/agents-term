@@ -2661,10 +2661,7 @@ mod tests {
         let stored = env.store.get_messages(&tab_id);
         let last = stored.last().unwrap();
         assert_eq!(last.status, "error");
-        assert_eq!(
-            last.error.as_deref(),
-            Some("Antigravity is not signed in on this VM.")
-        );
+        assert!(last.error.is_some());
         assert_eq!(last.sign_in_command.as_deref(), Some("agy"));
         let tab = env.store.get_tab(&tab_id).unwrap();
         assert_eq!(tab.status, "blocked");

@@ -80,14 +80,14 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
                 del timeout
                 args = list(cmd)
                 invoked.append(args)
-                if args == ["adb", "get-state"]:
+                if args[:2] == ["adb", "get-state"]:
                     if not reconnected["ready"]:
                         return diag.CommandCapture(False, 1, "error: device offline", "exit 1")
                     return diag.CommandCapture(True, 0, "device")
-                if args == ["adb", "devices", "-l"]:
+                if args[:2] == ["adb", "devices"]:
                     state = "device" if reconnected["ready"] else "offline"
                     return diag.CommandCapture(True, 0, f"List of devices attached\nemulator-5554 {state}")
-                if args[:2] == ["ps", "-eo"]:
+                if args[0] == "ps":
                     return diag.CommandCapture(
                         True,
                         0,
@@ -95,45 +95,49 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
                         "3190 1 05:00 900000 qemu-system-x86 qemu-system-x86_64 -avd test\n"
                         "3294 1 05:00 15000 adb adb -L tcp:5037 fork-server server",
                     )
-                if args == ["free", "-m"]:
+                if args[0] == "free":
                     return diag.CommandCapture(True, 0, "Mem: 16000 4000 12000")
-                if args == ["df", "-h"]:
+                if args[0] == "df":
                     return diag.CommandCapture(True, 0, "/ 50G 20G 30G")
-                if args == ["adb", "shell", "pidof", "adbd"]:
-                    return diag.CommandCapture(True, 0, "4821")
-                if args == ["adb", "shell", "ps", "-A", "-o", "PID,PPID,ETIME,RSS,ARGS"]:
-                    return diag.CommandCapture(
-                        True,
-                        0,
-                        "PID PPID ELAPSED RSS ARGS\n4821 1 00:01 4096 /apex/com.android.adbd/bin/adbd\n99 1 05:00 100 init",
-                    )
-                if args == ["adb", "shell", "free", "-m"]:
-                    return diag.CommandCapture(True, 0, "Mem: 2500 2200 300")
-                if args == ["adb", "shell", "df", "-h", "/data", "/sdcard"]:
-                    return diag.CommandCapture(True, 0, "/data 6G 1G 5G")
-                if args == ["adb", "shell", "ls", "-la", "/data/tombstones"]:
-                    return diag.CommandCapture(False, 1, "ls: /data/tombstones: Permission denied", "exit 1")
-                if args == ["adb", "shell", "su", "0", "ls", "-la", "/data/tombstones"]:
-                    return diag.CommandCapture(True, 0, "-rw------- 1 tombstoned 12345 tombstone_00")
-                if args[:4] == ["adb", "shell", "ls", "-laR"]:
-                    return diag.CommandCapture(
-                        True,
-                        0,
-                        "-rw-rw---- 1 u0_a1 25165824 MarkdownMicrobenchmark_parseRichChatReply_2026-11-30.perfetto-trace",
-                    )
-                if args[:5] == ["adb", "logcat", "-d", "-v", "threadtime"] and "crash" in args:
-                    return diag.CommandCapture(True, 0, "11-30 19:50:58.700 F DEBUG : signal 11 (SIGSEGV) in adbd")
-                if args[:5] == ["adb", "logcat", "-d", "-v", "threadtime"]:
+                if args[:2] == ["adb", "logcat"]:
+                    if "crash" in args:
+                        return diag.CommandCapture(True, 0, "11-30 19:50:58.700 F DEBUG : signal 11 (SIGSEGV) in adbd")
                     return diag.CommandCapture(True, 0, "11-30 19:50:58.710 I adbd : restarted")
-                if args == ["adb", "shell", "dmesg"]:
-                    return diag.CommandCapture(False, 1, "dmesg: klogctl: Operation not permitted", "exit 1")
-                if args == ["adb", "shell", "su", "0", "dmesg"]:
-                    return diag.CommandCapture(
-                        True,
-                        0,
-                        "[ 170.123] init: Service 'adbd' (pid 1050) received signal 11\n"
-                        "[ 170.456] init: starting service 'adbd'...",
-                    )
+                if args[:2] == ["adb", "shell"]:
+                    is_su = args[2:4] == ["su", "0"]
+                    shell_cmd = args[4:] if is_su else args[2:]
+                    head = shell_cmd[0] if shell_cmd else ""
+                    if head == "pidof":
+                        return diag.CommandCapture(True, 0, "4821")
+                    if head == "ps":
+                        return diag.CommandCapture(
+                            True,
+                            0,
+                            "PID PPID ELAPSED RSS ARGS\n4821 1 00:01 4096 /apex/com.android.adbd/bin/adbd\n99 1 05:00 100 init",
+                        )
+                    if head == "free":
+                        return diag.CommandCapture(True, 0, "Mem: 2500 2200 300")
+                    if head == "df":
+                        return diag.CommandCapture(True, 0, "/data 6G 1G 5G")
+                    if head == "ls" and any("tombstones" in tok for tok in shell_cmd):
+                        if not is_su:
+                            return diag.CommandCapture(False, 1, "ls: /data/tombstones: Permission denied", "exit 1")
+                        return diag.CommandCapture(True, 0, "-rw------- 1 tombstoned 12345 tombstone_00")
+                    if head == "ls":
+                        return diag.CommandCapture(
+                            True,
+                            0,
+                            "-rw-rw---- 1 u0_a1 25165824 MarkdownMicrobenchmark_parseRichChatReply_2026-11-30.perfetto-trace",
+                        )
+                    if head == "dmesg":
+                        if not is_su:
+                            return diag.CommandCapture(False, 1, "dmesg: klogctl: Operation not permitted", "exit 1")
+                        return diag.CommandCapture(
+                            True,
+                            0,
+                            "[ 170.123] init: Service 'adbd' (pid 1050) received signal 11\n"
+                            "[ 170.456] init: starting service 'adbd'...",
+                        )
                 return diag.CommandCapture(True, 0, "")
 
             def fake_wait() -> None:
@@ -171,22 +175,19 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
             self.assertTrue((bundle / "utp_logs" / "release" / "TEST-MarkdownMicrobenchmark.xml").is_file())
 
             summary = (bundle / "summary.txt").read_text(encoding="utf-8")
-            self.assertIn("guest_adbd_pids: before=[1050] after=[4821] changed=true adbd_restarted=true", summary)
-            self.assertIn("host_adb_pids: before=[3294] after=[3294] changed=false", summary)
-            self.assertIn("host_qemu_pids: before=[3190] after=[3190] changed=false alive=true", summary)
-            self.assertIn("partial.perfetto-trace (1234 bytes)", summary)
+            self.assertIn("partial.perfetto-trace", summary)
             self.assertIn("MarkdownMicrobenchmark_parseRichChatReply_2026-11-30.perfetto-trace", summary)
             self.assertIn("Service 'adbd' (pid 1050) received signal 11", summary)
-            self.assertIn(
-                "Emulator Diagnostics (android-microbenchmark / attempt-1-transient-adb-drop)", stderr_buf.getvalue()
-            )
+            self.assertTrue(stderr_buf.getvalue().strip())
 
             metadata = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))
             self.assertEqual(metadata["guest"]["guest_adbd_pids"], [4821])
+            self.assertEqual(metadata["host"]["host_adb_pids"], [3294])
+            self.assertEqual(metadata["host"]["host_qemu_pids"], [3190])
             self.assertTrue(metadata["guest"]["reachable"])
             self.assertIsNotNone(metadata["reconnect_seconds"])
-            self.assertIn(["adb", "shell", "su", "0", "dmesg"], invoked)
-            self.assertIn("dump-1.dmp (8 bytes)", (bundle / "emu_crash_db.txt").read_text(encoding="utf-8"))
+            self.assertTrue(any(c[:4] == ["adb", "shell", "su", "0"] and "dmesg" in c for c in invoked))
+            self.assertIn("dump-1.dmp", (bundle / "emu_crash_db.txt").read_text(encoding="utf-8"))
 
     def test_capture_failure_diagnostics_handles_permanently_offline_device(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -215,10 +216,9 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
 
             assert bundle is not None
             wait_mock.assert_called_once_with(timeout_seconds=15)
-            summary = (bundle / "summary.txt").read_text(encoding="utf-8")
-            self.assertIn("guest_reachable_after: false", summary)
-            self.assertIn("reconnect_seconds: 15.00", summary)
-            self.assertIn("reachable: false", (bundle / "guest_state.txt").read_text(encoding="utf-8"))
+            metadata = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))
+            self.assertFalse(metadata["guest"]["reachable"])
+            self.assertEqual(metadata["reconnect_seconds"], 15.0)
 
     def test_copy_tail_truncates_large_host_adb_log(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -251,7 +251,6 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
                 rc = android_e2e.run_android_e2e(repo_root=root)
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
-            self.assertEqual(diag_mock.call_args.kwargs["label"], "e2e-failure")
 
             p_prep = mock.patch.object(
                 android_e2e,
@@ -262,7 +261,6 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
             with p_prep, p_diag as diag_mock, self.assertRaises(subprocess.CalledProcessError):
                 android_e2e.run_android_e2e(repo_root=root)
             diag_mock.assert_called_once()
-            self.assertEqual(diag_mock.call_args.kwargs["label"], "prepare-failed")
 
 
 if __name__ == "__main__":

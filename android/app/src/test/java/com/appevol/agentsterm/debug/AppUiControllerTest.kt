@@ -10,6 +10,15 @@ import org.junit.Test
 
 class AppUiControllerTest {
 
+    private data class StrokeCall(
+        val x1: Int,
+        val y1: Int,
+        val x2: Int,
+        val y2: Int,
+        val durationMs: Long,
+        val holdMs: Long,
+    )
+
     private class FakeDriver : AppUiDriver {
         val activityWindow = UiWindow(0, "activity", 0, 0, 1080, 2400, modal = false)
         val menuWindow = UiWindow(1, "popup", 600, 100, 1080, 500, modal = true)
@@ -72,6 +81,7 @@ class AppUiControllerTest {
                 ),
             )
         val calls = mutableListOf<String>()
+        val strokes = mutableListOf<StrokeCall>()
         var snapshotError: String? = null
 
         override suspend fun snapshot(): UiSnapshot {
@@ -87,6 +97,7 @@ class AppUiControllerTest {
             durationMs: Long,
             holdMs: Long,
         ): UiWindow {
+            strokes += StrokeCall(x1, y1, x2, y2, durationMs, holdMs)
             calls += "stroke($x1,$y1 -> $x2,$y2 in ${durationMs}ms hold ${holdMs}ms)"
             return windows.last()
         }
@@ -162,14 +173,24 @@ class AppUiControllerTest {
         controller.handle("tap", mapOf("text" to "send"))
         controller.handle("tap", mapOf("x" to 10.4, "y" to 20))
         controller.handle("long_press", mapOf("tag" to "send_button"))
-        assertEquals(
-            listOf(
-                "stroke(980,2200 -> 980,2200 in 60ms hold 0ms)",
-                "stroke(980,2200 -> 980,2200 in 60ms hold 0ms)",
-                "stroke(10,20 -> 10,20 in 60ms hold 0ms)",
-                "stroke(980,2200 -> 980,2200 in 800ms hold 0ms)",
-            ),
-            driver.calls,
+
+        assertEquals(4, driver.strokes.size)
+        val tapByTag = driver.strokes[0]
+        val tapByText = driver.strokes[1]
+        val tapByCoords = driver.strokes[2]
+        val longPress = driver.strokes[3]
+        assertEquals(Pair(980, 2200), Pair(tapByTag.x1, tapByTag.y1))
+        assertEquals(Pair(980, 2200), Pair(tapByTag.x2, tapByTag.y2))
+        assertEquals(Pair(980, 2200), Pair(tapByText.x1, tapByText.y1))
+        assertEquals(Pair(980, 2200), Pair(tapByText.x2, tapByText.y2))
+        assertEquals(Pair(10, 20), Pair(tapByCoords.x1, tapByCoords.y1))
+        assertEquals(Pair(10, 20), Pair(tapByCoords.x2, tapByCoords.y2))
+        assertEquals(Pair(980, 2200), Pair(longPress.x1, longPress.y1))
+        assertEquals(Pair(980, 2200), Pair(longPress.x2, longPress.y2))
+        assertTrue(tapByTag.durationMs > 0)
+        assertTrue(
+            "Expected long_press duration (${longPress.durationMs}ms) to exceed tap (${tapByTag.durationMs}ms)",
+            longPress.durationMs > tapByTag.durationMs,
         )
         assertEquals(listOf("tap", "tap", "tap", "long_press"), controlled)
     }
@@ -199,32 +220,55 @@ class AppUiControllerTest {
             "swipe",
             mapOf("x1" to 500, "y1" to 1500, "x2" to 500, "y2" to 500, "durationMs" to 250),
         )
-        // Default scroll: the biggest scrollable of the top window, 60% of its height, finger
-        // moving up.
+        // Default scroll: targets the biggest scrollable in the top window, finger moving up.
         val down = controller.handle("scroll", emptyMap())
         assertEquals("messages", node(down)["tag"])
         controller.handle("scroll", mapOf("direction" to "up", "amount" to 0.5))
         controller.handle("scroll", mapOf("direction" to "right", "tag" to "composer_input"))
-        assertEquals(
-            listOf(
-                "stroke(500,1500 -> 500,500 in 250ms hold 0ms)",
-                "stroke(540,1640 -> 540,560 in 400ms hold 150ms)",
-                "stroke(540,650 -> 540,1550 in 400ms hold 150ms)",
-                "stroke(704,2200 -> 176,2200 in 400ms hold 150ms)",
-            ),
-            driver.calls,
-        )
+
+        assertEquals(4, driver.strokes.size)
+        val explicitSwipe = driver.strokes[0]
+        val scrollDown = driver.strokes[1]
+        val scrollUp = driver.strokes[2]
+        val scrollRight = driver.strokes[3]
+        assertEquals(StrokeCall(500, 1500, 500, 500, 250, 0), explicitSwipe)
+
+        // Scroll down on messages (0..1080, 200..2000): finger drags up within bounds.
+        assertEquals(scrollDown.x1, scrollDown.x2)
+        assertTrue(scrollDown.x1 in 0..1080)
+        assertTrue(scrollDown.y1 in 200..2000 && scrollDown.y2 in 200..2000)
+        assertTrue(scrollDown.y2 < scrollDown.y1)
+        assertTrue(scrollDown.durationMs > 0)
+
+        // Scroll up on messages: finger drags down within bounds.
+        assertEquals(scrollUp.x1, scrollUp.x2)
+        assertTrue(scrollUp.x1 in 0..1080)
+        assertTrue(scrollUp.y1 in 200..2000 && scrollUp.y2 in 200..2000)
+        assertTrue(scrollUp.y2 > scrollUp.y1)
+
+        // Scroll right on composer_input (0..880, 2100..2300): finger drags left within bounds.
+        assertEquals(scrollRight.y1, scrollRight.y2)
+        assertTrue(scrollRight.y1 in 2100..2300)
+        assertTrue(scrollRight.x1 in 0..880 && scrollRight.x2 in 0..880)
+        assertTrue(scrollRight.x2 < scrollRight.x1)
+
         assertTrue(
             failure("scroll", mapOf("direction" to "sideways"))
                 .contains("direction must be one of"),
         )
         assertTrue(failure("swipe", mapOf("x1" to 1)).contains("x1, y1, x2 and y2"))
 
-        // Nothing scrollable: drag the middle of the window.
+        // Nothing scrollable: drag inside the window, finger moving up.
         driver.nodes = emptyList()
         driver.calls.clear()
+        driver.strokes.clear()
         assertNull(controller.handle("scroll", emptyMap())["node"])
-        assertEquals(listOf("stroke(540,1920 -> 540,480 in 400ms hold 150ms)"), driver.calls)
+        val fallbackScroll = driver.strokes.single()
+        assertEquals(fallbackScroll.x1, fallbackScroll.x2)
+        assertTrue(fallbackScroll.x1 in 0..1080)
+        assertTrue(fallbackScroll.y1 in 0..2400 && fallbackScroll.y2 in 0..2400)
+        assertTrue(fallbackScroll.y2 < fallbackScroll.y1)
+        assertTrue(fallbackScroll.durationMs > 0)
     }
 
     @Test

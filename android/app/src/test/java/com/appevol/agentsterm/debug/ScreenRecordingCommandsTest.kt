@@ -253,9 +253,10 @@ class ScreenRecordingCommandsTest {
         result("record_start")
         result("record_stop")
         result("record_read")
-        assertEquals(
-            listOf("VM agent ran 'record_start'", "VM agent ran 'record_stop'"),
-            debugLog.snapshot().map { it.detail.substringBefore(" (") },
-        )
+        val details = debugLog.snapshot().map { it.detail }
+        assertEquals(2, details.size)
+        assertTrue(details.any { "record_start" in it })
+        assertTrue(details.any { "record_stop" in it })
+        assertFalse(details.any { "record_read" in it })
     }
 }

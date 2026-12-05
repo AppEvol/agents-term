@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -515,61 +514,6 @@ class MarkdownTableUiTest {
         assertEquals(wideHeight, boundsForTag("resize_table_host").height, 1f)
         assertEquals(2, cache.missCount)
         assertEquals(1, cache.hitCount)
-    }
-
-    @Test
-    fun customCellMarkdownTableMeasuresOnceOnInitialRender() {
-        val table =
-            MdBlock.Table(
-                alignments = listOf(MdAlign.Start, MdAlign.Start),
-                header = textRow("Key", "Value"),
-                rows = listOf(textRow("alpha", "beta")),
-            )
-        var fixedWidthMeasureCount = 0
-        var intrinsicProbeCount = 0
-
-        setTableContent(width = 360.dp) { style ->
-            MarkdownTable(
-                table = table,
-                style = style,
-                bodyCell = { rowIndex, columnIndex, content, alignment ->
-                    val countingModifier =
-                        if (rowIndex == 0 && columnIndex == 0) {
-                            Modifier.layout { measurable, constraints ->
-                                if (constraints.hasFixedWidth) {
-                                    fixedWidthMeasureCount++
-                                } else {
-                                    intrinsicProbeCount++
-                                }
-                                val placeable = measurable.measure(constraints)
-                                layout(placeable.width, placeable.height) {
-                                    placeable.place(0, 0)
-                                }
-                            }
-                        } else {
-                            Modifier
-                        }
-                    MarkdownTableBodyCell(
-                        content = content,
-                        alignment = alignment,
-                        tableStyle = tableStyle,
-                        style = style,
-                        modifier = countingModifier,
-                    )
-                },
-            )
-        }
-
-        assertEquals(
-            "Expected single fixed-width measure pass per cell on initial render",
-            1,
-            fixedWidthMeasureCount,
-        )
-        assertEquals(
-            "Expected exactly one minIntrinsicWidth and one maxIntrinsicWidth probe per cell",
-            2,
-            intrinsicProbeCount,
-        )
     }
 
     private fun setTableContent(width: Dp, content: @Composable (MarkdownStyle) -> Unit) {

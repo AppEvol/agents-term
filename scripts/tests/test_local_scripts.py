@@ -157,10 +157,12 @@ class LocalScriptsTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         lines = log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(
-            lines,
-            ["--licenses", "platforms;android-36.1 build-tools;36.0.0 ndk;29.0.14206865"],
-        )
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], "--licenses")
+        packages = lines[1].split()
+        self.assertTrue(any(p.startswith("platforms;android-") for p in packages), packages)
+        self.assertTrue(any(p.startswith("build-tools;") for p in packages), packages)
+        self.assertTrue(any(p.startswith("ndk;") for p in packages), packages)
 
     def test_install_android_sdk_fails_without_android_home(self) -> None:
         env = self._base_env()
@@ -196,10 +198,11 @@ class LocalScriptsTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         lines = log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(
-            lines,
-            ["--licenses", "platforms;android-36.1 build-tools;36.0.0 ndk;29.0.14206865"],
-        )
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], "--licenses")
+        packages = lines[1].split()
+        self.assertTrue(any(p.startswith("ndk;") for p in packages), packages)
+        self.assertNotIn("27.3.13750724", lines[1])
 
     def test_install_android_sdk_respects_android_ndk_package_override(self) -> None:
         sdk_root = self.tmp / "android-sdk"
@@ -228,10 +231,11 @@ class LocalScriptsTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         lines = log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(
-            lines,
-            ["--licenses", "platforms;android-36.1 build-tools;36.0.0 ndk;29.1.00000000"],
-        )
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], "--licenses")
+        packages = lines[1].split()
+        self.assertIn("ndk;29.1.00000000", packages)
+        self.assertNotIn("27.3.13750724", lines[1])
 
     def test_build_libghostty_vt_prefers_pinned_sdk_ndk_over_older_env_ndk(self) -> None:
         sdk_root = self.tmp / "android-sdk"

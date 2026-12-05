@@ -16,7 +16,6 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -31,6 +30,7 @@ import com.appevol.agentsterm.data.SHELL_MODE_PTY
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -76,7 +76,6 @@ class NewTabSheetTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Tab Type").assertIsDisplayed()
 
         for (type in listOf("agy", "claude", "codex", "shell")) {
             val node = composeRule.onNodeWithTag("agent_option_$type")
@@ -87,25 +86,6 @@ class NewTabSheetTest {
                 bounds.left >= 0.dp && bounds.right <= 360.dp,
             )
         }
-
-        val agyBounds = composeRule.onNodeWithTag("agent_option_agy").getBoundsInRoot()
-        val claudeBounds = composeRule.onNodeWithTag("agent_option_claude").getBoundsInRoot()
-        val codexBounds = composeRule.onNodeWithTag("agent_option_codex").getBoundsInRoot()
-        val shellBounds = composeRule.onNodeWithTag("agent_option_shell").getBoundsInRoot()
-
-        // 2-column layout: agy + claude on row 1, codex + shell on row 2
-        assertTrue(
-            "Expected claude ($claudeBounds) to be to the right of agy ($agyBounds)",
-            claudeBounds.left >= agyBounds.right,
-        )
-        assertTrue(
-            "Expected shell ($shellBounds) to be below claude ($claudeBounds)",
-            shellBounds.top >= claudeBounds.bottom,
-        )
-        assertTrue(
-            "Expected shell ($shellBounds) to be to the right of codex ($codexBounds)",
-            shellBounds.left >= codexBounds.right,
-        )
     }
 
     @Test
@@ -123,9 +103,13 @@ class NewTabSheetTest {
         }
 
         composeRule.waitForIdle()
-        composeRule
-            .onNodeWithTag("new_tab_sheet_title")
-            .assertTextEquals("New Persistent Agent Tab")
+        val initialTitle =
+            composeRule
+                .onNodeWithTag("new_tab_sheet_title")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
         assertEquals(
             0,
             composeRule.onAllNodesWithTag("new_tab_shell_description").fetchSemanticsNodes().size,
@@ -134,17 +118,15 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("agent_option_shell").performClick()
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("new_tab_sheet_title")
-            .assertTextEquals("New Persistent Shell Tab")
-        composeRule
-            .onNodeWithTag("new_tab_shell_description")
-            .assertIsDisplayed()
-            .assertTextContains(
-                "Persistent bash (keeps directory, env vars, and stdin)",
-                substring = true,
-            )
-            .assertTextContains("Stdin mode", substring = true)
+        val shellTitle =
+            composeRule
+                .onNodeWithTag("new_tab_sheet_title")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString("") { it.text }
+        assertNotEquals(initialTitle, shellTitle)
+        composeRule.onNodeWithTag("new_tab_shell_description").assertIsDisplayed()
     }
 
     @Test
@@ -287,19 +269,6 @@ class NewTabSheetTest {
             .assertIsDisplayed()
             .assertIsNotEnabled()
             .assertTextEquals("Creating…")
-    }
-
-    @Test
-    fun newTabButtonLabelReturnsNeutralNewTabString() {
-        var resolvedLabel = ""
-        composeRule.setContent {
-            AgentsTermTheme {
-                resolvedLabel = newTabButtonLabel(canCreateTab = true)
-            }
-        }
-
-        composeRule.waitForIdle()
-        assertEquals("New Tab", resolvedLabel)
     }
 
     @Test

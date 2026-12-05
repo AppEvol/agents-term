@@ -1650,41 +1650,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pending_input_byte_cap_enforces_limit_and_releases_on_drop() {
-        let pending = Arc::new(AtomicUsize::new(0));
-        let reserve = |len: usize| -> Option<PendingInput> {
-            let mut cur = pending.load(Ordering::Relaxed);
-            loop {
-                let next = cur
-                    .checked_add(len)
-                    .filter(|&n| n <= PTY_INPUT_MAX_PENDING_BYTES)?;
-                match pending.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Relaxed)
-                {
-                    Ok(_) => {
-                        return Some(PendingInput {
-                            data: vec![b'a'; len],
-                            pending_bytes: Arc::clone(&pending),
-                        });
-                    }
-                    Err(actual) => cur = actual,
-                }
-            }
-        };
+    async fn write_input_rejects_oversized_payload_without_blocking_subsequent_input() {
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let manager = PtyManager::new();
+        let session = manager
+            .get_or_spawn("t_cap", &cwd, 80, 24)
+            .await
+            .expect("spawn PTY");
+        let mut snap = session.attach(None, 0);
 
-        let chunk_a = reserve(PTY_INPUT_MAX_PENDING_BYTES / 2).expect("half fits");
-        let chunk_b = reserve(PTY_INPUT_MAX_PENDING_BYTES / 2).expect("second half fits");
-        assert!(reserve(1).is_none(), "exceeding byte cap must be rejected");
-        assert_eq!(pending.load(Ordering::Acquire), PTY_INPUT_MAX_PENDING_BYTES);
-
-        drop(chunk_a);
-        assert_eq!(
-            pending.load(Ordering::Acquire),
-            PTY_INPUT_MAX_PENDING_BYTES / 2
+        assert!(
+            !session.write_input(vec![b'a'; PTY_INPUT_MAX_PENDING_BYTES + 1]),
+            "input exceeding pending byte cap must be rejected"
         );
-        let chunk_c = reserve(1024).expect("space available after drop");
-        drop(chunk_b);
-        drop(chunk_c);
-        assert_eq!(pending.load(Ordering::Acquire), 0);
+
+        assert!(session.write_input(b"echo CAP_OK_$((20 + 22))\n".to_vec()));
+        let mut collected = Vec::new();
+        for (_, chunk) in std::mem::take(&mut snap.replay_chunks) {
+            collected.extend_from_slice(&chunk);
+        }
+        read_until(&mut snap, &mut collected, "CAP_OK_42").await;
+        assert!(String::from_utf8_lossy(&collected).contains("CAP_OK_42"));
+
+        session.detach(snap.subscriber_id);
+        manager.kill_and_remove("t_cap").await;
     }
 
     async fn arm_sighup_ignoring_child(session: &Arc<PtySession>) -> libc::pid_t {

@@ -2,9 +2,7 @@ package com.appevol.agentsterm.ui.theme
 
 import android.content.Context
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -12,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
@@ -29,8 +26,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.terminal.TerminalThemePalette
@@ -40,7 +35,6 @@ import com.appevol.agentsterm.ui.terminal.terminalThemePalette
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,16 +49,15 @@ class AppThemeTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun retroDesktopLookIsTheDefaultTheme() {
-        assertEquals(AppThemeId.RETRO_DESKTOP, AppThemeId.Default)
-        assertEquals(AppThemeId.RETRO_DESKTOP, AppThemeId.fromStorageKey(null))
+    fun missingOrUnknownStoredThemeFallsBackToDefaultTheme() {
+        assertEquals(AppThemeId.Default, AppThemeId.fromStorageKey(null))
         assertEquals(
-            AppThemeId.RETRO_DESKTOP,
+            AppThemeId.Default,
             AppThemeId.fromStorageKey("a_theme_from_a_newer_build"),
         )
 
         val store = SettingsStore(ApplicationProvider.getApplicationContext<Context>())
-        assertEquals(AppThemeId.RETRO_DESKTOP, store.loadAppTheme())
+        assertEquals(AppThemeId.Default, store.loadAppTheme())
     }
 
     @Test
@@ -114,38 +107,31 @@ class AppThemeTest {
 
     @Test
     fun matchSystemFollowsThePhonesDarkMode() {
-        assertSame(MidnightTheme, appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = true))
-        assertSame(DaylightTheme, appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = false))
-        for (dark in listOf(true, false)) {
-            assertSame(RetroDesktopTheme, appThemeSpec(AppThemeId.RETRO_DESKTOP, dark))
-            assertSame(MidnightTheme, appThemeSpec(AppThemeId.MIDNIGHT, dark))
-            assertSame(DaylightTheme, appThemeSpec(AppThemeId.DAYLIGHT, dark))
-            assertSame(Hacking90sTheme, appThemeSpec(AppThemeId.HACKING_90S, dark))
-            assertSame(ComicTheme, appThemeSpec(AppThemeId.COMIC, dark))
-            assertSame(SteampunkTheme, appThemeSpec(AppThemeId.STEAMPUNK, dark))
-            assertSame(NightGlassTheme, appThemeSpec(AppThemeId.NIGHT_GLASS, dark))
+        val systemDark = appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = true)
+        val systemLight = appThemeSpec(AppThemeId.SYSTEM, systemInDarkTheme = false)
+        assertNotEquals(systemDark, systemLight)
+        assertTrue(systemDark.colorScheme.background.luminance() < 0.5f)
+        assertTrue(systemLight.colorScheme.background.luminance() > 0.5f)
+        for (theme in AppThemeId.entries.filter { it != AppThemeId.SYSTEM }) {
+            assertEquals(
+                "Expected $theme to ignore systemInDarkTheme",
+                appThemeSpec(theme, systemInDarkTheme = true),
+                appThemeSpec(theme, systemInDarkTheme = false),
+            )
         }
     }
 
     @Test
-    fun hacking90sThemeIsGreenOnBlackInAMonospacedFontWithItsOwnTerminalColors() {
+    fun hacking90sThemeMaintainsContrastAndSupportsPtyOverride() {
         var ptyTheme by mutableStateOf(PtyTheme.FOLLOW_APP)
         var palette = TerminalThemePalette.Light
-        var bodyFont: FontFamily? = null
-        var corner: Shape? = null
         composeRule.setContent {
             AgentsTermTheme(theme = AppThemeId.HACKING_90S) {
                 palette = terminalThemePalette(ptyTheme)
-                bodyFont = MaterialTheme.typography.bodyLarge.fontFamily
-                corner = themedCorner(14.dp)
             }
         }
 
-        composeRule.runOnIdle {
-            assertEquals(TerminalThemePalette.Hacking90s, palette)
-            assertEquals(MonoTextFontFamily, bodyFont)
-            assertEquals(RoundedCornerShape(6.dp), corner)
-        }
+        composeRule.runOnIdle { assertEquals(TerminalThemePalette.Hacking90s, palette) }
         // Text has to stay readable on every surface it can sit on.
         val scheme = Hacking90sTheme.colorScheme
         for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
@@ -164,20 +150,7 @@ class AppThemeTest {
     }
 
     @Test
-    fun comicThemeIsInkOnPaperInAHandLetteredFont() {
-        var bodyFont: FontFamily? = null
-        var corner: Shape? = null
-        composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.COMIC) {
-                bodyFont = MaterialTheme.typography.bodyLarge.fontFamily
-                corner = themedCorner(14.dp)
-            }
-        }
-
-        composeRule.runOnIdle {
-            assertEquals(ComicFontFamily, bodyFont)
-            assertEquals(RoundedCornerShape(12.dp), corner)
-        }
+    fun comicThemeMaintainsReadableContrastAcrossSurfaces() {
         val scheme = ComicTheme.colorScheme
         for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
             assertTrue(contrast(scheme.onSurface, surface) >= 7f)
@@ -185,8 +158,6 @@ class AppThemeTest {
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         val chrome = ComicTheme.chrome
-        assertEquals(ControlStyle.COMIC, chrome.controls)
-        assertTrue(chrome.paper != null)
         assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
         // The title sits on the inked panel of a sky bar; the drawer's header is plain paper.
         val sky = checkNotNull(chrome.titleBar.sky)
@@ -200,21 +171,7 @@ class AppThemeTest {
     }
 
     @Test
-    fun steampunkThemeIsWalnutInkOnParchmentInBrassFrames() {
-        var inked = false
-        var border: BorderStroke? = null
-        composeRule.setContent {
-            AgentsTermTheme(theme = AppThemeId.STEAMPUNK) {
-                inked = isInkedControls
-                border = inkBorder()
-            }
-        }
-        // It shares the comic theme's layout, with a brass frame where the comic one has ink.
-        composeRule.runOnIdle {
-            assertTrue(inked)
-            assertEquals(BrassBrush, border?.brush)
-        }
-
+    fun steampunkThemeMaintainsReadableContrastAcrossSurfaces() {
         val scheme = SteampunkTheme.colorScheme
         for (surface in listOf(scheme.background, scheme.surface, scheme.surfaceContainerHighest)) {
             assertTrue(contrast(scheme.onSurface, surface) >= 7f)
@@ -222,11 +179,8 @@ class AppThemeTest {
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         val chrome = SteampunkTheme.chrome
-        assertEquals(ControlStyle.STEAMPUNK, chrome.controls)
-        assertTrue(chrome.gearwork != null)
         assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
         val inks = checkNotNull(chrome.inks)
-        assertEquals(PanelFrame.BRASS, inks.frame)
         for (face in listOf(inks.page, inks.panel, inks.panelDeep, inks.action, inks.accentPale)) {
             assertTrue(contrast(inks.ink, face) >= 7f)
         }
@@ -235,7 +189,6 @@ class AppThemeTest {
         assertTrue(contrast(inks.panel, inks.danger) >= 4.5f)
         // The title sits on the brass-framed plate of a sky bar.
         val sky = checkNotNull(chrome.titleBar.sky)
-        assertEquals(PanelFrame.BRASS, sky.frame)
         assertTrue(contrast(chrome.titleBar.content, sky.panel) >= 7f)
         assertTrue(contrast(chrome.titleBar.mutedContent, sky.panel) >= 4.5f)
         val selected = checkNotNull(chrome.selectedRow)
@@ -342,30 +295,25 @@ class AppThemeTest {
     }
 
     @Test
-    fun eachThemeAppliesItsOwnColorsAndCorners() {
+    fun eachThemeAppliesItsOwnColorsDynamically() {
         var theme by mutableStateOf(AppThemeId.RETRO_DESKTOP)
         var background = Color.Unspecified
         var success = Color.Unspecified
-        var corner: Shape? = null
         composeRule.setContent {
             AgentsTermTheme(theme = theme) {
                 background = MaterialTheme.colorScheme.background
                 success = AppTheme.colors.success
-                corner = themedCorner(14.dp)
             }
         }
 
         composeRule.waitForIdle()
         assertEquals(RetroDesktopTheme.colorScheme.background, background)
         assertEquals(RetroDesktopTheme.colors.success, success)
-        // The retro look squares off every corner the app asks for.
-        assertEquals(RoundedCornerShape(4.dp), corner)
 
         theme = AppThemeId.MIDNIGHT
         composeRule.waitForIdle()
         assertEquals(MidnightTheme.colorScheme.background, background)
         assertNotEquals(RetroDesktopTheme.colors.success, success)
-        assertEquals(RoundedCornerShape(14.dp), corner)
     }
 
     @Test

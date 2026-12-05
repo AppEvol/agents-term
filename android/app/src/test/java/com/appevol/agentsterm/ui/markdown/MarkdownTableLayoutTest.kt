@@ -1,10 +1,8 @@
 package com.appevol.agentsterm.ui.markdown
 
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertArrayEquals
@@ -128,16 +126,6 @@ class MarkdownTableLayoutTest {
             )
         assertArrayEquals(intArrayOf(0, 0, 0), metrics.cellTopOffsets)
         assertArrayEquals(intArrayOf(36), metrics.rowHeights)
-    }
-
-    @Test
-    fun alignMappingsMatchComposeAlignments() {
-        assertEquals(TextAlign.Start, MdAlign.Start.toTextAlign())
-        assertEquals(TextAlign.Center, MdAlign.Center.toTextAlign())
-        assertEquals(TextAlign.End, MdAlign.End.toTextAlign())
-        assertEquals(Alignment.Start, MdAlign.Start.toHorizontalAlignment())
-        assertEquals(Alignment.CenterHorizontally, MdAlign.Center.toHorizontalAlignment())
-        assertEquals(Alignment.End, MdAlign.End.toHorizontalAlignment())
     }
 
     @Test

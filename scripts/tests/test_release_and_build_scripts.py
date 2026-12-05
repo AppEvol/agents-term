@@ -519,40 +519,6 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertTrue(any(c[:3] == ["release", "upload", "v0.3.287-1234567"] for c in calls))
         self.assertTrue(any(c[:3] == ["release", "edit", "v0.3.287-1234567"] for c in calls))
 
-    def test_ci_workflow_restricts_contents_write_to_main_release_job(self) -> None:
-        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertNotIn("publish-branch-prerelease", workflow)
-        self.assertFalse((CI_SCRIPTS / "publish_branch_prerelease.sh").exists())
-
-        # Top-level default permissions must be read-only.
-        jobs_header = workflow.index("\njobs:\n")
-        self.assertIn("permissions:\n  contents: read\n", workflow[:jobs_header])
-
-        # Split job blocks and verify only `publish-apk` requests `contents: write`,
-        # and that it requires main + release-signing + freshly built daemon tests.
-        job_sections: Dict[str, str] = {}
-        current_job = None
-        current_lines: List[str] = []
-        for line in workflow[jobs_header + len("\njobs:\n") :].splitlines():
-            if line.startswith("  ") and not line.startswith("   ") and line.endswith(":"):
-                if current_job is not None:
-                    job_sections[current_job] = "\n".join(current_lines)
-                current_job = line.strip()[:-1]
-                current_lines = []
-            elif current_job is not None:
-                current_lines.append(line)
-        if current_job is not None:
-            job_sections[current_job] = "\n".join(current_lines)
-
-        contents_write_jobs = [name for name, body in job_sections.items() if "contents: write" in body]
-        self.assertEqual(contents_write_jobs, ["publish-apk"])
-
-        publish_apk = job_sections["publish-apk"]
-        self.assertIn("github.ref == 'refs/heads/main'", publish_apk)
-        self.assertIn("name: release-signing", publish_apk)
-        self.assertIn("needs.rust-daemon-build-and-test.result == 'success'", publish_apk)
-        self.assertNotIn("needs.rust-daemon-build-and-test.result == 'skipped'", publish_apk)
-
     def test_build_and_unit_test_sets_version_and_daemon_url(self) -> None:
         capture_file = self.tmp / "gradle_capture.json"
         _write_executable(

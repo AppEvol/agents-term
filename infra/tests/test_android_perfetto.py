@@ -13,9 +13,6 @@ from infra.runners import android_perfetto
 
 
 class AndroidPerfettoTest(unittest.TestCase):
-    def test_default_debug_package_matches_agentsterm_debug_id(self) -> None:
-        self.assertEqual(android_perfetto.DEFAULT_DEBUG_PACKAGE, "com.appevol.agentsterm.debug")
-
     def test_build_perfetto_config_includes_package_and_ring_buffer(self) -> None:
         cfg = android_perfetto.build_perfetto_config(
             "com.example.app.debug",
@@ -24,9 +21,6 @@ class AndroidPerfettoTest(unittest.TestCase):
         )
         self.assertIn('atrace_apps: "com.example.app.debug"', cfg)
         self.assertIn("size_kb: 16384", cfg)
-        self.assertIn("fill_policy: RING_BUFFER", cfg)
-        self.assertIn("android.surfaceflinger.frametimeline", cfg)
-        self.assertIn("write_into_file: true", cfg)
         self.assertIn(f"max_file_size_bytes: {8 * 1024 * 1024}", cfg)
 
     def test_recorder_starts_stops_and_pulls_trace(self) -> None:

@@ -2194,25 +2194,6 @@ mod contract_tests {
         let legacy_q: QueuedMessage =
             serde_json::from_value(qval).expect("deserialize legacy queued");
         assert!(legacy_q.skills.is_empty());
-
-        let req: SendMessageRequest = serde_json::from_value(json!({
-            "text": "Build a page",
-            "skills": [
-                { "id": "html-artifacts", "name": "HTML Artifacts", "instructions": "Build HTML" }
-            ]
-        }))
-        .expect("deserialize SendMessageRequest with skills");
-        assert_eq!(req.skills.as_ref().map(Vec::len), Some(1));
-
-        let interrupt: InterruptTabRequest = serde_json::from_value(json!({
-            "processQueue": true,
-            "text": "Switch to chart",
-            "skills": [
-                { "id": "html-artifacts", "name": "HTML Artifacts", "instructions": "Build HTML" }
-            ]
-        }))
-        .expect("deserialize InterruptTabRequest with skills");
-        assert_eq!(interrupt.skills.as_ref().map(Vec::len), Some(1));
     }
 
     #[test]

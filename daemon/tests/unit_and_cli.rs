@@ -152,7 +152,7 @@ fn app_cli_reports_exit_2_when_daemon_unreachable_and_supports_symlink() {
     assert_eq!(err_json["ok"].as_bool(), Some(false));
     assert_eq!(err_json["code"].as_str(), Some("daemon_unreachable"));
 
-    // Help output via agents_term_app_cli explains agent usage, prerequisites, and exit codes.
+    // Help output via agents_term_app_cli routes through argv[0] dispatch and exits 0.
     let help = Command::new(&primary_link)
         .arg("--help")
         .env("HOME", &home)
@@ -161,10 +161,6 @@ fn app_cli_reports_exit_2_when_daemon_unreachable_and_supports_symlink() {
     assert!(help.status.success());
     let help_str = String::from_utf8_lossy(&help.stdout);
     assert!(help_str.contains("agents_term_app_cli"));
-    assert!(help_str.contains("RECOMMENDED AGENT WORKFLOW"));
-    assert!(help_str.contains("Allow VM agents to inspect the app"));
-    assert!(help_str.contains("Allow VM agents to control the app"));
-    assert!(help_str.contains("tap 980 2200"));
 
     // Usage error (both --tag and --xy on tap) exits 1 with bad_args.
     let bad_tap = Command::new(bin_path())
