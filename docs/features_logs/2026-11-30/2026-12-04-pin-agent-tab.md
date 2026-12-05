@@ -1,0 +1,5 @@
+- **Tab pinning** ([PR #375](https://github.com/AppEvol/agents-term/pull/375)):
+  - Added VM-persisted `pinned` state on `TabRecord` (`PATCH /api/tabs/:id` with `{ "pinned": true | false }`), cleared automatically when a tab is closed or revived.
+  - Added Pin / Unpin controls in the top-bar overflow menu and on each row in the Tabs Drawer, keeping direct Close available on pinned tabs.
+  - Grouped pinned tabs first in the Tabs Drawer (top) and Quick Tab Strip (left) with pin icons and a divider, plus a pin indicator in the top bar for pinned active tabs.
+  - Excluded pinned tabs from bulk **Close finished** cleanup (and hid the **Close finished** button when only pinned tabs are finished).
