@@ -315,7 +315,9 @@ jobs:
         uses: ./.github/actions/setup-android
         with:
           debug-keystore: 'true'
-          debug-keystore-base64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          # Only decode the shared debug signing key on main publishes; PR and
+          # merge-queue runs sign test builds with a throwaway generated key.
+          debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
           cache-robolectric: 'true'
           cache-ghostty-vt: 'true'
 
@@ -518,7 +520,6 @@ jobs:
         uses: ./.github/actions/setup-android
         with:
           debug-keystore: 'true'
-          debug-keystore-base64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           cache-ghostty-vt: 'true'
 
       - name: Set build version environment
@@ -682,8 +683,6 @@ jobs:
           python-version: '3.13'
 
       - name: Ensure debug.keystore exists
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: scripts/ensure-debug-keystore.sh
 
       - name: Install Android SDK components
@@ -1059,6 +1058,15 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
+      - name: Upload R8 mapping file
+        if: steps.official.outputs.official == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          retention-days: 90
+          if-no-files-found: error
+
   publish-apk:
     name: Publish Verified APK & Static Daemon Release
     runs-on: ubuntu-latest
@@ -1103,6 +1111,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: app-release-apk
+          path: dist
+
+      - name: Download R8 mapping file
+        if: needs.build-release-apk.outputs.official == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: app-release-mapping
           path: dist
 
       - name: Download static Rust daemon binaries

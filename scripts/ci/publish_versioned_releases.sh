@@ -34,6 +34,7 @@ cp dist/app-debug.apk "$VERSIONED_APK"
 
 OFFICIAL_APK="dist/AgentsTerm-release.apk"
 OFFICIAL_VERSIONED_APK="dist/AgentsTerm-${TAG}-release.apk"
+OFFICIAL_MAPPING="dist/AgentsTerm-${TAG}-mapping.txt"
 OFFICIAL_TAG_FILE="dist/official-release-tag.txt"
 OFFICIAL_ASSETS=()
 if [ "$IS_OFFICIAL" = "true" ]; then
@@ -41,9 +42,14 @@ if [ "$IS_OFFICIAL" = "true" ]; then
     echo "ERROR: ${APP_MAJOR_MINOR} is the official release series but dist/app-release.apk is missing" >&2
     exit 1
   fi
+  if [ ! -s dist/mapping.txt ]; then
+    echo "ERROR: ${APP_MAJOR_MINOR} is the official release series but dist/mapping.txt is missing or empty" >&2
+    exit 1
+  fi
   cp dist/app-release.apk "$OFFICIAL_APK"
   cp dist/app-release.apk "$OFFICIAL_VERSIONED_APK"
-  OFFICIAL_ASSETS=("$OFFICIAL_APK" "$OFFICIAL_VERSIONED_APK")
+  cp dist/mapping.txt "$OFFICIAL_MAPPING"
+  OFFICIAL_ASSETS=("$OFFICIAL_APK" "$OFFICIAL_VERSIONED_APK" "$OFFICIAL_MAPPING")
 fi
 
 ASSETS=(
