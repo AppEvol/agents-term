@@ -1,0 +1,3 @@
+- **Differentiate Official vs Debug APK side-by-side** ([#340](https://github.com/AppEvol/agents-term/issues/340)):
+  - Added `android/app/src/debug/res/` overrides so debug installs display as **AgentsTerm Debug** with an amber/gold launcher icon carrying a `DEBUG` badge (adaptive icon + legacy mipmaps), distinct from the official blue/teal **AgentsTerm** icon.
+  - Surfaced the active update channel (`Channel: Official` vs `Channel: Debug`) in the Settings **App Updates** card and propagated the configured channel through `AppUpdateController`.

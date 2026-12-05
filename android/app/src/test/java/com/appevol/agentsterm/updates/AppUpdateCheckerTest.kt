@@ -426,4 +426,30 @@ class AppUpdateCheckerTest {
         assertFalse(controller.uiState.value.updateAvailable)
         assertFalse(controller.uiState.value.isAheadOfLatestRelease)
     }
+
+    @Test
+    fun controllerExposesConfiguredChannelAndUsesItsApkFilenameForCachedRelease() = runTest {
+        val prefs =
+            FakeAppUpdatePreferences(
+                CachedAppUpdateState(
+                    latestTag = "v0.5.702-cc4da24",
+                    lastSuccessCheckMs = 1_000L,
+                ),
+            )
+        val controller =
+            AppUpdateController(
+                fetcher = FakeReleaseFetcher(mutableListOf()),
+                prefs = prefs,
+                scope = this,
+                channel = AppUpdateChannel.OFFICIAL,
+                currentVersionName = "0.5.700-1111111",
+                currentVersionCode = 700,
+            )
+
+        assertEquals(AppUpdateChannel.OFFICIAL, controller.uiState.value.channel)
+        assertEquals(
+            "https://github.com/AppEvol/agents-term/releases/download/v0.5.702-cc4da24/AgentsTerm-release.apk",
+            controller.uiState.value.latestRelease?.apkDownloadUrl,
+        )
+    }
 }
