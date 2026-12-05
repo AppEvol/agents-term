@@ -7,8 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: cleanup-merged-branches
@@ -18,13 +17,18 @@ jobs:
   delete-merged-branches:
     name: Delete merged remote branches
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
     timeout-minutes: 5
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          # Needs persisted git credentials for `git push origin :refs/heads/<branch>`.
+          persist-credentials: true
 
       - name: Delete remote branches merged into main
         env:

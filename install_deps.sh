@@ -30,10 +30,12 @@
 set -euo pipefail
 
 GRADLE_VERSION=9.3.1
+GRADLE_SHA256=b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06
 ANDROID_PLATFORM="platforms;android-36.1"
 ANDROID_BUILD_TOOLS="build-tools;36.0.0"
 ANDROID_NDK="ndk;29.0.14206865"
 ANDROID_CMDLINE_TOOLS_BUILD=13114758
+ANDROID_CMDLINE_TOOLS_SHA256=7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee
 # The image the emulator job in ci.yml runs (api-level, target, arch).
 ANDROID_EMULATOR_IMAGE="system-images;android-35;google_apis;x86_64"
 ANDROID_EMULATOR_AVD=agentsterm-api35
@@ -42,6 +44,10 @@ MIN_JDK=17
 # Robolectric needs this Java version for the unit tests. android/app/build.gradle.kts
 # asks Gradle for it as a toolchain; keep the two in step.
 UNIT_TEST_JDK=21
+# Pinned rustup-init binary (official checksums from static.rust-lang.org/rustup/archive/).
+RUSTUP_VERSION=1.29.3
+RUSTUP_INIT_SHA256_X86_64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+RUSTUP_INIT_SHA256_AARCH64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
 # Pinned Rust toolchain; keep in step with rust-toolchain.toml.
 RUST_VERSION=1.100.0
 RUST_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
@@ -307,9 +313,32 @@ as_user() {
   fi
 }
 
-fetch() { # fetch <url> <destination>
-  echo "  downloading $1"
-  curl -fsSL --retry 3 -o "$2" "$1"
+compute_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "error: neither sha256sum nor shasum found on PATH" >&2
+    exit 1
+  fi
+}
+
+fetch_verified() { # fetch_verified <url> <destination> <expected_sha256>
+  local url="$1"
+  local dest="$2"
+  local expected_sha="$3"
+  local part="${dest}.tmp.$$"
+  echo "  downloading $url"
+  curl -fsSL --retry 3 -o "$part" "$url"
+  local actual_sha
+  actual_sha="$(compute_sha256 "$part")"
+  if [ "$actual_sha" != "$expected_sha" ]; then
+    rm -f "$part"
+    echo "error: SHA-256 mismatch for $url (expected $expected_sha, got $actual_sha)" >&2
+    exit 1
+  fi
+  mv "$part" "$dest"
 }
 
 tmp="$(mktemp -d)"
@@ -328,11 +357,28 @@ if getent group docker >/dev/null && ! id -nG "$target_user" | grep -qw docker; 
   echo "  added $target_user to the docker group (takes effect at next login)"
 fi
 
-step "Rust (rustup $RUST_VERSION for $target_user)"
+step "Rust (rustup $RUSTUP_VERSION / toolchain $RUST_VERSION for $target_user)"
 if ! has rustup; then
-  fetch https://sh.rustup.rs "$tmp/rustup-init.sh"
-  chmod 755 "$tmp" "$tmp/rustup-init.sh"
-  as_user sh "$tmp/rustup-init.sh" -y --profile minimal --default-toolchain "$RUST_VERSION"
+  case "$(uname -m)" in
+    x86_64)
+      rustup_target="x86_64-unknown-linux-gnu"
+      rustup_sha256="$RUSTUP_INIT_SHA256_X86_64"
+      ;;
+    aarch64 | arm64)
+      rustup_target="aarch64-unknown-linux-gnu"
+      rustup_sha256="$RUSTUP_INIT_SHA256_AARCH64"
+      ;;
+    *)
+      echo "error: unsupported architecture for rustup-init: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+  fetch_verified \
+    "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$rustup_target/rustup-init" \
+    "$tmp/rustup-init" \
+    "$rustup_sha256"
+  chmod 755 "$tmp" "$tmp/rustup-init"
+  as_user "$tmp/rustup-init" -y --profile minimal --default-toolchain "$RUST_VERSION"
 fi
 as_user "$target_home/.cargo/bin/rustup" toolchain install "$RUST_VERSION" --profile minimal --no-self-update
 as_user "$target_home/.cargo/bin/rustup" default "$RUST_VERSION"
@@ -361,7 +407,10 @@ fi
 
 step "Gradle $GRADLE_VERSION"
 if ! gradle_ok; then
-  fetch "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" "$tmp/gradle.zip"
+  fetch_verified \
+    "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" \
+    "$tmp/gradle.zip" \
+    "$GRADLE_SHA256"
   mkdir -p /opt/gradle
   rm -rf "/opt/gradle/gradle-$GRADLE_VERSION"
   unzip -q "$tmp/gradle.zip" -d /opt/gradle
@@ -374,7 +423,10 @@ if [ ! -x "$sdkmanager" ]; then
   if [ "$(uname -m)" != x86_64 ]; then
     echo "  warning: Google ships Linux Android build-tools for x86_64 only; app builds may not work on $(uname -m)." >&2
   fi
-  fetch "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip" "$tmp/cmdline-tools.zip"
+  fetch_verified \
+    "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip" \
+    "$tmp/cmdline-tools.zip" \
+    "$ANDROID_CMDLINE_TOOLS_SHA256"
   unzip -q "$tmp/cmdline-tools.zip" -d "$tmp/android"
   mkdir -p "$android_home/cmdline-tools"
   rm -rf "$android_home/cmdline-tools/latest"

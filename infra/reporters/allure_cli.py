@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Generator, Iterable, List, Optional, Sequence, Tuple
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    fcntl = None  # type: ignore[assignment]
 
 from infra import REPO_ROOT
 from infra.reporters.junit_converter import convert_junit_xml
@@ -18,6 +25,8 @@ from infra.reporters.merger import merge_results
 ALLURE_VERSION = "3.33.0"
 MIN_NODE_MAJOR = 22
 MIN_NODE_MINOR = 18
+ALLURE_LOCK_DIR = Path(__file__).resolve().parent / "allure-cli"
+LOCK_STAMP_FILENAME = ".allure-lock.sha256"
 
 
 def parse_node_version(raw: str) -> Tuple[int, int]:
@@ -54,31 +63,74 @@ def resolve_cache_dir() -> Path:
     return base / "agentsterm-allure"
 
 
-def ensure_allure_bin(cache_dir: Optional[Path] = None) -> Path:
-    """Install pinned `allure@ALLURE_VERSION` into the local cache prefix if absent or outdated."""
+def lockfile_fingerprint(lock_dir: Path = ALLURE_LOCK_DIR) -> str:
+    """Return a deterministic SHA-256 fingerprint of the pinned Allure manifest and lockfile."""
+    package_json = lock_dir / "package.json"
+    package_lock = lock_dir / "package-lock.json"
+    if not package_json.is_file() or not package_lock.is_file():
+        raise RuntimeError(
+            f"Pinned Allure npm manifest/lockfile missing under {lock_dir} "
+            "(expected package.json and package-lock.json)."
+        )
+    digest = hashlib.sha256()
+    digest.update(f"allure@{ALLURE_VERSION}\n".encode())
+    for path in (package_json, package_lock):
+        digest.update(path.name.encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+@contextlib.contextmanager
+def _cache_lock(cache_dir: Path) -> Generator[None, None, None]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    if fcntl is None:
+        yield
+        return
+    lock_path = cache_dir / ".lock"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def ensure_allure_bin(
+    cache_dir: Optional[Path] = None,
+    lock_dir: Optional[Path] = None,
+) -> Path:
+    """Install pinned `allure@ALLURE_VERSION` from lockfile via `npm ci --ignore-scripts`."""
     target_cache = cache_dir or resolve_cache_dir()
-    version_file = target_cache / ".allure-version"
+    source_lock_dir = lock_dir or ALLURE_LOCK_DIR
+    expected_fingerprint = lockfile_fingerprint(source_lock_dir)
+    stamp_file = target_cache / LOCK_STAMP_FILENAME
     allure_bin = target_cache / "node_modules" / ".bin" / "allure"
 
-    installed_version = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else ""
-    if not (allure_bin.is_file() and os.access(allure_bin, os.X_OK) and installed_version == ALLURE_VERSION):
-        print(f"Installing allure@{ALLURE_VERSION} into {target_cache}...", file=sys.stderr)
-        target_cache.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            [
-                "npm",
-                "install",
-                "--prefix",
-                str(target_cache),
-                "--no-save",
-                "--no-audit",
-                "--no-fund",
-                f"allure@{ALLURE_VERSION}",
-            ],
-            check=True,
-            stdout=sys.stderr,
-        )
-        version_file.write_text(f"{ALLURE_VERSION}\n", encoding="utf-8")
+    with _cache_lock(target_cache):
+        installed_fingerprint = stamp_file.read_text(encoding="utf-8").strip() if stamp_file.is_file() else ""
+        if not (
+            allure_bin.is_file() and os.access(allure_bin, os.X_OK) and installed_fingerprint == expected_fingerprint
+        ):
+            print(f"Installing allure@{ALLURE_VERSION} into {target_cache} from lockfile...", file=sys.stderr)
+            shutil.copyfile(source_lock_dir / "package.json", target_cache / "package.json")
+            shutil.copyfile(source_lock_dir / "package-lock.json", target_cache / "package-lock.json")
+            subprocess.run(
+                [
+                    "npm",
+                    "ci",
+                    "--prefix",
+                    str(target_cache),
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ],
+                cwd=str(target_cache),
+                check=True,
+                stdout=sys.stderr,
+            )
+            stamp_file.write_text(f"{expected_fingerprint}\n", encoding="utf-8")
 
     return allure_bin
 

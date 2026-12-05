@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ENSURE_KEYSTORE = REPO_ROOT / "scripts" / "ensure-debug-keystore.sh"
 INSTALL_SDK = REPO_ROOT / "scripts" / "install-android-sdk.sh"
 BUILD_GHOSTTY_VT = REPO_ROOT / "scripts" / "build-libghostty-vt.sh"
+STATIC_CHECKS = REPO_ROOT / "scripts" / "static-checks.sh"
 
 
 def _write_executable(path: Path, content: str) -> None:
@@ -387,6 +388,114 @@ class LocalScriptsTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, msg=f"stdout={stdout}\nstderr={stderr}")
 
         self.assertTrue((out_dir / "host" / "libghostty_vt_jni.so").is_file())
+
+    def _seed_fake_static_checks_venv(self, cache_dir: Path) -> None:
+        script_text = STATIC_CHECKS.read_text(encoding="utf-8")
+        versions: Dict[str, str] = {}
+        for line in script_text.splitlines():
+            for key in ("RUFF_VERSION", "TY_VERSION", "VULTURE_VERSION"):
+                if line.startswith(f"{key}="):
+                    versions[key] = line.split("=", 1)[1].strip()
+        venv_bin = (
+            cache_dir
+            / f"venv-ruff{versions['RUFF_VERSION']}-ty{versions['TY_VERSION']}-vulture{versions['VULTURE_VERSION']}"
+            / "bin"
+        )
+        venv_bin.mkdir(parents=True, exist_ok=True)
+        for tool in ("ruff", "ty", "vulture"):
+            _write_executable(venv_bin / tool, "#!/usr/bin/env bash\nexit 0\n")
+
+    def test_static_checks_rejects_sha256_mismatch(self) -> None:
+        cache_dir = self.tmp / "static-checks-cache"
+        self._seed_fake_static_checks_venv(cache_dir)
+        _write_executable(
+            self.fake_bin / "curl",
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env bash
+                set -euo pipefail
+                out=""
+                while [ $# -gt 0 ]; do
+                  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+                done
+                printf 'tampered-payload' > "$out"
+                """
+            ),
+        )
+
+        proc = subprocess.run(
+            [str(STATIC_CHECKS), "--ensure-tools"],
+            env=self._base_env(STATIC_CHECKS_CACHE=str(cache_dir)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("SHA-256 mismatch", proc.stderr)
+        bin_dir = cache_dir / "bin"
+        self.assertEqual(list(bin_dir.glob("*.jar*")), [])
+
+    def test_static_checks_re_downloads_corrupted_cached_jar(self) -> None:
+        cache_dir = self.tmp / "static-checks-corrupt-cache"
+        self._seed_fake_static_checks_venv(cache_dir)
+        script_text = STATIC_CHECKS.read_text(encoding="utf-8")
+        ktfmt_version = next(
+            line.split("=", 1)[1].strip() for line in script_text.splitlines() if line.startswith("KTFMT_VERSION=")
+        )
+        bin_dir = cache_dir / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        corrupt_jar = bin_dir / f"ktfmt-{ktfmt_version}-with-dependencies.jar"
+        corrupt_jar.write_bytes(b"corrupted-cached-bytes")
+
+        curl_log = self.tmp / "curl-urls.txt"
+        _write_executable(
+            self.fake_bin / "curl",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env bash
+                printf '%s\\n' "$*" >> "{curl_log}"
+                exit 42
+                """
+            ),
+        )
+
+        proc = subprocess.run(
+            [str(STATIC_CHECKS), "--ensure-tools"],
+            env=self._base_env(STATIC_CHECKS_CACHE=str(cache_dir)),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 42)
+        self.assertIn("checksum mismatch", proc.stderr)
+        self.assertFalse(corrupt_jar.exists())
+        self.assertIn(f"ktfmt-{ktfmt_version}-with-dependencies.jar", curl_log.read_text(encoding="utf-8"))
+
+    def test_static_checks_serializes_shared_cache_with_flock(self) -> None:
+        if shutil.which("flock") is None:
+            self.skipTest("flock not installed")
+
+        cache_dir = self.tmp / "static-checks-lock-cache"
+        self._seed_fake_static_checks_venv(cache_dir)
+        _write_executable(self.fake_bin / "curl", "#!/usr/bin/env bash\nexit 42\n")
+
+        lock_path = cache_dir / ".lock"
+        with lock_path.open("w", encoding="utf-8") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            with subprocess.Popen(
+                [str(STATIC_CHECKS), "--ensure-tools"],
+                env=self._base_env(STATIC_CHECKS_CACHE=str(cache_dir)),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as proc:
+                try:
+                    time.sleep(0.2)
+                    self.assertIsNone(proc.poll(), "static-checks.sh should block while cache lock is held")
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                _stdout, _stderr = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 42)
 
 
 if __name__ == "__main__":
