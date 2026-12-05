@@ -45,7 +45,9 @@ daemon-traces/
 !.env.example
 local.properties
 *.keystore
+*.keystore.base64
 *.jks
+*.jks.base64
 *.p12
 *.pem
 *.key

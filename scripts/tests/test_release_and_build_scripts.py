@@ -311,6 +311,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
     def test_publish_official_series_attaches_release_apk_and_creates_official_alias(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(existing_tags=["latest", "v0.4.700-aaaaaaa"], existing_release_views=["latest"])
 
         proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
@@ -321,10 +322,12 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertIn("dist/AgentsTerm-debug.apk", create_call)
         self.assertIn("dist/AgentsTerm-release.apk", create_call)
         self.assertIn("dist/AgentsTerm-v0.4.702-1234567-release.apk", create_call)
+        self.assertIn("dist/AgentsTerm-v0.4.702-1234567-mapping.txt", create_call)
         self.assertIn(
             "releases/download/official/AgentsTerm-release.apk", create_call[create_call.index("--notes") + 1]
         )
         self.assertEqual((self.work / "dist" / "AgentsTerm-release.apk").read_bytes(), b"fake-release-apk")
+        self.assertTrue((self.work / "dist" / "AgentsTerm-v0.4.702-1234567-mapping.txt").is_file())
 
         official_call = next(c for c in calls if c[:3] == ["release", "create", "official"])
         self.assertEqual(official_call[3:5], ["dist/AgentsTerm-release.apk", "dist/official-release-tag.txt"])
@@ -336,10 +339,12 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         # The rolling latest alias keeps only the debug APK.
         upload_latest = next(c for c in calls if c[:3] == ["release", "upload", "latest"])
         self.assertNotIn("dist/AgentsTerm-release.apk", upload_latest)
+        self.assertNotIn("dist/AgentsTerm-v0.4.702-1234567-mapping.txt", upload_latest)
 
     def test_publish_official_series_moves_existing_official_alias(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
             existing_tags=["latest", "official", "v0.4.700-aaaaaaa"], existing_release_views=["latest", "official"]
         )
@@ -358,7 +363,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertEqual(edit[edit.index("--title") + 1], "AgentsTerm Official Release (v0.4.702-1234567)")
         self.assertIn("--latest=false", edit)
 
-    def test_publish_official_series_fails_without_release_apk(self) -> None:
+    def test_publish_official_series_fails_without_release_apk_or_mapping(self) -> None:
         _create_dist_files(self.work)
         self._install_fake_gh(existing_tags=["latest"], existing_release_views=["latest"])
 
@@ -367,9 +372,16 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertIn("dist/app-release.apk is missing", proc.stderr)
         self.assertFalse([c for c in self._read_invocations() if c[:1] == ["release"]])
 
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        proc_no_mapping = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
+        self.assertNotEqual(proc_no_mapping.returncode, 0)
+        self.assertIn("dist/mapping.txt is missing", proc_no_mapping.stderr)
+        self.assertFalse([c for c in self._read_invocations() if c[:1] == ["release"]])
+
     def test_publish_out_of_order_official_build_does_not_move_official_alias(self) -> None:
         _create_dist_files(self.work)
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
             existing_tags=["latest", "official", "v0.4.705-aaaaaaa"], existing_release_views=["latest", "official"]
         )
@@ -806,6 +818,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
             encoding="utf-8",
         )
         apk_path = self.work / "android/app/build/outputs/apk/release/app-release.apk"
+        mapping_path = self.work / "android/app/build/outputs/mapping/release/mapping.txt"
         _write_executable(
             self.fake_bin / "gradle",
             textwrap.dedent(
@@ -821,6 +834,45 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
                 with zipfile.ZipFile(apk, "w") as zf:
                     if os.environ.get("FAKE_OMIT_BASELINE_PROF") != "1":
                         zf.writestr("assets/dexopt/baseline.prof", b"compiled-profile-bytes")
+                mapping = Path({str(mapping_path)!r})
+                if os.environ.get("FAKE_OMIT_MAPPING") == "1":
+                    if mapping.exists():
+                        mapping.unlink()
+                else:
+                    mapping.parent.mkdir(parents=True, exist_ok=True)
+                    mapping.write_text("com.appevol.agentsterm.MainActivity -> a.b:\\n", encoding="utf-8")
+                """
+            ),
+        )
+        _write_executable(
+            self.fake_bin / "apksigner",
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env python3
+                import os
+                dn = "CN=Android Debug, O=Android, C=US" if os.environ.get("FAKE_DEBUG_CERT") == "1" else "CN=AgentsTerm, O=AppEvol"
+                print("Verifies")
+                print("Verified using v2 scheme (APK Signature Scheme v2): true")
+                print(f"Signer #1 certificate DN: {dn}")
+                print("Signer #1 certificate SHA-256 digest: deadbeef")
+                """
+            ),
+        )
+        _write_executable(
+            self.fake_bin / "aapt2",
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env python3
+                import os
+                debuggable = "true" if os.environ.get("FAKE_DEBUGGABLE") == "1" else "false"
+                print('N: android=http://schemas.android.com/apk/res/android (line=2)')
+                print('  E: manifest (line=2)')
+                print('    A: package="com.appevol.agentsterm" (Raw: "com.appevol.agentsterm")')
+                print('    E: application (line=19)')
+                print(f'      A: http://schemas.android.com/apk/res/android:debuggable(0x0101000f)={debuggable}')
+                print('      E: activity (line=33)')
+                print('        A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.appevol.agentsterm.MainActivity"')
+                print('        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true')
                 """
             ),
         )
@@ -836,6 +888,8 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
             KEY_PASSWORD="key",
             AGENTSTERM_BASELINE_PROFILE_DIR=str(profile_dir),
         )
+        env.pop("ANDROID_HOME", None)
+        env.pop("ANDROID_SDK_ROOT", None)
         proc = subprocess.run(
             [str(CI_SCRIPTS / "build_official_release_apk.sh")],
             cwd=self.work,
@@ -848,17 +902,27 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertEqual(len(invocations), 1)
         self.assertIn(f"-Pagentsterm.baselineProfileDir={profile_dir}", invocations[0])
         self.assertIn("Verified packaged Baseline Profile", proc.stdout)
+        self.assertIn("Verified release APK signature", proc.stdout)
+        self.assertIn("Verified hardened release manifest", proc.stdout)
+        self.assertIn("Verified R8 mapping file", proc.stdout)
 
-        # Missing assets/dexopt/baseline.prof in the built APK must fail the release build.
-        proc_missing = subprocess.run(
-            [str(CI_SCRIPTS / "build_official_release_apk.sh")],
-            cwd=self.work,
-            env={**env, "FAKE_OMIT_BASELINE_PROF": "1"},
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(proc_missing.returncode, 0)
-        self.assertIn("missing assets/dexopt/baseline.prof", proc_missing.stderr)
+        # Each failure mode must fail the release build loudly.
+        for extra_env, expected_err in (
+            ({"FAKE_OMIT_BASELINE_PROF": "1"}, "missing assets/dexopt/baseline.prof"),
+            ({"FAKE_DEBUG_CERT": "1"}, "Android Debug certificate"),
+            ({"FAKE_DEBUGGABLE": "1"}, "debuggable=true"),
+            ({"FAKE_OMIT_MAPPING": "1"}, "R8 mapping file is missing"),
+        ):
+            with self.subTest(extra_env=extra_env):
+                proc_fail = subprocess.run(
+                    [str(CI_SCRIPTS / "build_official_release_apk.sh")],
+                    cwd=self.work,
+                    env={**env, **extra_env},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(proc_fail.returncode, 0)
+                self.assertIn(expected_err, proc_fail.stderr)
 
 
 if __name__ == "__main__":

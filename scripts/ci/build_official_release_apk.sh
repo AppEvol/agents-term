@@ -33,17 +33,8 @@ echo "Building official release APK AgentsTerm ${APP_VERSION_NAME} (versionCode=
 gradle :app:assembleRelease "-Pagentsterm.baselineProfileDir=${AGENTSTERM_BASELINE_PROFILE_DIR}" --stacktrace
 
 APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
-python3 - "${APK_PATH}" <<'PY'
-import sys
-import zipfile
-
-apk_path = sys.argv[1]
-with zipfile.ZipFile(apk_path) as zf:
-    try:
-        info = zf.getinfo("assets/dexopt/baseline.prof")
-    except KeyError:
-        sys.exit(f"ERROR: {apk_path} is missing assets/dexopt/baseline.prof")
-    if info.file_size <= 0:
-        sys.exit(f"ERROR: {apk_path} has empty assets/dexopt/baseline.prof")
-    print(f"Verified packaged Baseline Profile: assets/dexopt/baseline.prof ({info.file_size} bytes)")
-PY
+MAPPING_PATH="android/app/build/outputs/mapping/release/mapping.txt"
+python3 "$(dirname "$0")/verify_release_apk.py" \
+  "${APK_PATH}" \
+  --require-baseline-profile \
+  --mapping-file "${MAPPING_PATH}"
