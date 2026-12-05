@@ -1,7 +1,7 @@
 //! Usage limits for the Antigravity harness.
 
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -22,55 +22,12 @@ fn parse_agy_access_token(parsed: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-const SECRET_SERVICE: &str = "org.freedesktop.secrets";
 const AGY_KEYRING_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Reads the secret agy keeps in the Secret Service keyring (service `gemini`,
 /// username `antigravity`). Locked items are skipped: unlocking would prompt on the VM's desktop.
 async fn read_agy_keyring_secret() -> Option<String> {
-    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as ZValue};
-
-    let conn = zbus::Connection::session().await.ok()?;
-    let reply = conn
-        .call_method(
-            Some(SECRET_SERVICE),
-            "/org/freedesktop/secrets",
-            Some("org.freedesktop.Secret.Service"),
-            "OpenSession",
-            &("plain", ZValue::from("")),
-        )
-        .await
-        .ok()?;
-    let (_, session): (OwnedValue, OwnedObjectPath) = reply.body().deserialize().ok()?;
-
-    let attributes = HashMap::from([("service", "gemini"), ("username", "antigravity")]);
-    let reply = conn
-        .call_method(
-            Some(SECRET_SERVICE),
-            "/org/freedesktop/secrets",
-            Some("org.freedesktop.Secret.Service"),
-            "SearchItems",
-            &(attributes,),
-        )
-        .await
-        .ok()?;
-    let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-        reply.body().deserialize().ok()?;
-    let item = unlocked.first()?;
-
-    let reply = conn
-        .call_method(
-            Some(SECRET_SERVICE),
-            item,
-            Some("org.freedesktop.Secret.Item"),
-            "GetSecret",
-            &(session,),
-        )
-        .await
-        .ok()?;
-    let (_, _, secret, _): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
-        reply.body().deserialize().ok()?;
-    String::from_utf8(secret).ok()
+    super::dbus::read_secret(&[("service", "gemini"), ("username", "antigravity")]).await
 }
 
 /// agy keeps its sign-in in the system keyring when one is available, and in a token file otherwise.

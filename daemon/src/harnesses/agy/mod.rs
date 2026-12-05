@@ -6,6 +6,7 @@ use super::turn::{PreparedTurn, TurnRequest};
 use super::{BoxFuture, Harness, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
+mod dbus;
 pub(crate) mod models;
 mod sign_in;
 mod turn;
