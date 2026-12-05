@@ -550,6 +550,7 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
             value: v.to_string(),
         }),
         unread: false,
+        pinned: false,
         last_message_preview: None,
         task_summary: None,
         queued_messages: Vec::new(),

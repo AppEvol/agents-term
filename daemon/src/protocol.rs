@@ -360,6 +360,8 @@ pub struct TabRecord {
     #[serde(default)]
     pub unread: bool,
     #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
     pub last_message_preview: Option<String>,
     #[serde(default)]
     pub task_summary: Option<String>,
@@ -448,6 +450,7 @@ pub struct TabPatch {
     pub session_ref: Option<Option<AgentSessionRef>>,
     pub session_usage: Option<Option<SessionUsageBaseline>>,
     pub unread: Option<bool>,
+    pub pinned: Option<bool>,
     pub last_message_preview: Option<Option<String>>,
     pub task_summary: Option<Option<String>>,
 }
@@ -748,6 +751,8 @@ pub struct UpdateTabRequest {
     pub system_prompt: PatchOption<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -1445,6 +1450,7 @@ mod contract_tests {
                 value: "sess-claude-42".to_string(),
             }),
             unread: true,
+            pinned: true,
             last_message_preview: Some("All checks passed.".to_string()),
             task_summary: Some("Add typed wire models".to_string()),
             queued_messages: vec![sample_queued_message()],
@@ -1471,6 +1477,7 @@ mod contract_tests {
             status_detail: None,
             session_ref: None,
             unread: false,
+            pinned: false,
             last_message_preview: None,
             task_summary: None,
             queued_messages: Vec::new(),
@@ -1500,6 +1507,7 @@ mod contract_tests {
                 value: "thread-99".to_string(),
             }),
             unread: false,
+            pinned: false,
             last_message_preview: Some("Done".to_string()),
             task_summary: Some("Clean up build scripts".to_string()),
             queued_messages: Vec::new(),
@@ -2006,12 +2014,14 @@ mod contract_tests {
             PatchOption::Value("Updated prompt".to_string())
         );
         assert_eq!(update_tab.status.as_deref(), Some("done"));
+        assert_eq!(update_tab.pinned, Some(true));
 
         let update_partial: UpdateTabRequest =
             serde_json::from_value(root["updateTabPartial"].clone()).expect("updateTabPartial");
         assert_eq!(update_partial.title.as_deref(), Some("Only Title"));
         assert_eq!(update_partial.model, PatchOption::Absent);
         assert_eq!(update_partial.system_prompt, PatchOption::Absent);
+        assert_eq!(update_partial.pinned, None);
 
         let update_clear: UpdateTabRequest =
             serde_json::from_value(root["updateTabClearNulls"].clone())
@@ -2019,6 +2029,7 @@ mod contract_tests {
         assert_eq!(update_clear.title, None);
         assert_eq!(update_clear.model, PatchOption::Null);
         assert_eq!(update_clear.system_prompt, PatchOption::Null);
+        assert_eq!(update_clear.pinned, None);
 
         let send_msg: SendMessageRequest =
             serde_json::from_value(root["sendMessage"].clone()).expect("sendMessage");

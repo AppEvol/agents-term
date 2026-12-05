@@ -42,7 +42,14 @@ data class WorkspaceState(
         get() = tabs.size < MAX_OPEN_TABS
 
     val activeTab: TabRecord?
-        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
+        get() = tabs.firstOrNull { it.id == selectedTabId } ?: orderedTabs.firstOrNull()
+
+    /**
+     * Canonical display order for tabs: pinned tabs first, then unpinned tabs, preserving relative
+     * order within each group.
+     */
+    val orderedTabs: List<TabRecord>
+        get() = orderTabsWithPinnedFirst(tabs)
 
     val activeMessages: List<ChatMessage>
         get() = activeTab?.let { messagesByTab[it.id] }.orEmpty()
@@ -91,6 +98,10 @@ data class WorkspaceState(
     val finishedTabIds: Set<String>
         get() = tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
 
+    /** Finished tabs eligible for bulk "Close finished" (pinned tabs are excluded). */
+    val closableFinishedTabIds: Set<String>
+        get() = tabs.filter { !it.pinned && isTabFinished(it) }.mapTo(LinkedHashSet()) { it.id }
+
     fun toChromeState(finishedTabIdsOverride: Set<String>? = null): WorkspaceChromeState =
         appTrace(AppTrace.WORKSPACE_TO_CHROME_STATE) {
             WorkspaceChromeState(
@@ -134,7 +145,14 @@ data class WorkspaceChromeState(
         get() = tabs.size < MAX_OPEN_TABS
 
     val activeTab: TabRecord?
-        get() = tabs.firstOrNull { it.id == selectedTabId } ?: tabs.firstOrNull()
+        get() = tabs.firstOrNull { it.id == selectedTabId } ?: orderedTabs.firstOrNull()
+
+    /**
+     * Canonical display order for tabs: pinned tabs first, then unpinned tabs, preserving relative
+     * order within each group.
+     */
+    val orderedTabs: List<TabRecord>
+        get() = orderTabsWithPinnedFirst(tabs)
 
     /**
      * The drawer button's badge: tabs whose latest turn ended without the user opening the result.
@@ -155,6 +173,26 @@ data class WorkspaceChromeState(
         }
 
     fun isTabFinished(tab: TabRecord): Boolean = tab.id in finishedTabIds
+
+    /** Finished tabs eligible for bulk "Close finished" (pinned tabs are excluded). */
+    val closableFinishedTabIds: Set<String>
+        get() =
+            tabs.filter { !it.pinned && it.id in finishedTabIds }.mapTo(LinkedHashSet()) { it.id }
+}
+
+/**
+ * Partitions [tabs] so pinned tabs appear before unpinned tabs while preserving relative order
+ * within each group. Returns [tabs] directly when no tab is pinned.
+ */
+fun orderTabsWithPinnedFirst(tabs: List<TabRecord>): List<TabRecord> {
+    if (tabs.size <= 1 || tabs.none { it.pinned }) return tabs
+    val pinned = ArrayList<TabRecord>(tabs.size)
+    val unpinned = ArrayList<TabRecord>(tabs.size)
+    for (tab in tabs) {
+        if (tab.pinned) pinned.add(tab) else unpinned.add(tab)
+    }
+    pinned.addAll(unpinned)
+    return pinned
 }
 
 private fun canReuseFinishedTabState(

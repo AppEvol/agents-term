@@ -631,6 +631,7 @@ data class TabRecord(
     val statusDetail: String? = null,
     val sessionRef: AgentSessionRef? = null,
     val unread: Boolean = false,
+    val pinned: Boolean = false,
     val lastMessagePreview: String? = null,
     val taskSummary: String? = null,
     val queuedMessages: List<QueuedMessage> = emptyList(),
@@ -1129,6 +1130,7 @@ data class UpdateTabRequest(
     val model: String? = null,
     val systemPrompt: String? = null,
     val status: String? = null,
+    val pinned: Boolean? = null,
 )
 
 @JsonClass(generateAdapter = true)

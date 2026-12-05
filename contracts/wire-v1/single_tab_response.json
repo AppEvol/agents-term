@@ -9,6 +9,7 @@
     "messageCount": 2,
     "model": "sonnet",
     "permissionMode": "full-access",
+    "pinned": true,
     "queuedMessages": [
       {
         "attachments": [

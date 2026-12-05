@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
@@ -199,6 +200,7 @@ internal data class WorkspaceActions(
     val onChangePermission: () -> Unit = {},
     val onChangeSystemPrompt: () -> Unit = {},
     val onChangeModel: () -> Unit = {},
+    val onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
     val onToggleTaskDone: (TabRecord, Boolean) -> Unit = { _, _ -> },
     val onDeleteTab: (String) -> Unit = {},
     val onCloseFinishedTabs: () -> Unit = {},
@@ -270,6 +272,7 @@ internal fun WorkspaceNavigationShell(
                     onSelectTab = actions.onSelectTab,
                     onNewTab = actions.onNewTab,
                     onDeleteTab = actions.onDeleteTab,
+                    onTogglePinTab = actions.onTogglePinTab,
                     onCloseFinishedTabs = actions.onCloseFinishedTabs,
                     onOpenRecentlyClosed = actions.onOpenRecentlyClosed,
                     onOpenSettings = actions.onOpenSettings,
@@ -309,6 +312,7 @@ internal fun WorkspaceNavigationShell(
                         actions.onNewTab()
                     },
                     onDeleteTab = actions.onDeleteTab,
+                    onTogglePinTab = actions.onTogglePinTab,
                     onCloseFinishedTabs = actions.onCloseFinishedTabs,
                     onOpenRecentlyClosed = {
                         scope.launch { drawerState.close() }
@@ -478,6 +482,17 @@ internal fun WorkspaceScaffold(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
+                                        if (activeTab.pinned) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription =
+                                                    stringResource(R.string.tab_pinned_indicator),
+                                                tint = titleBar.content.copy(alpha = 0.85f),
+                                                modifier =
+                                                    Modifier.size(12.dp)
+                                                        .testTag("topbar_pinned_icon"),
+                                            )
+                                        }
                                         if (activeTabFinished) {
                                             Icon(
                                                 imageVector = Icons.Rounded.CheckCircle,
@@ -650,6 +665,27 @@ internal fun WorkspaceScaffold(
                                                 actions.onToggleOverflow(false)
                                                 actions.onRenameTab()
                                             },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (activeTab.pinned) {
+                                                            R.string.action_unpin_tab
+                                                        } else {
+                                                            R.string.action_pin_tab
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            onClick = {
+                                                actions.onToggleOverflow(false)
+                                                actions.onTogglePinTab(
+                                                    activeTab,
+                                                    !activeTab.pinned,
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("menu_toggle_pin_tab"),
                                         )
                                         if (activeTab.agent != "shell") {
                                             DropdownMenuItem(
@@ -941,7 +977,7 @@ internal fun WorkspaceScaffold(
                 // Quick horizontal tab strip on compact screens when multiple tabs exist
                 if (!isExpanded && state.tabs.size > 1) {
                     QuickTabStrip(
-                        tabs = state.tabs,
+                        tabs = state.orderedTabs,
                         activeTabId = activeTab?.id,
                         finishedTabIds = finishedTabIds,
                         onSelect = actions.onSelectTab,

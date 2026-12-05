@@ -400,6 +400,23 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onChangePermission = { activeModal = WorkspaceModal.PermissionMode },
                 onChangeSystemPrompt = { activeModal = WorkspaceModal.SystemPrompt },
                 onChangeModel = openModelPickerForActiveTab,
+                onTogglePinTab = { tab, pin ->
+                    viewModel.updateTabPinned(tab.id, pin) { updated ->
+                        scope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(
+                                resources.getString(
+                                    if (pin) {
+                                        R.string.snackbar_tab_pinned
+                                    } else {
+                                        R.string.snackbar_tab_unpinned
+                                    },
+                                    updated.title,
+                                ),
+                            )
+                        }
+                    }
+                },
                 onToggleTaskDone = { tab, markDone ->
                     val nextStatus = if (markDone) "done" else "idle"
                     viewModel.updateTabStatus(tab.id, nextStatus) {

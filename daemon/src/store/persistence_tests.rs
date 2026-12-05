@@ -806,3 +806,46 @@ async fn open_tab_count_and_validate_working_dir_async_match_contracts() {
             .is_err()
     );
 }
+
+#[test]
+fn tab_pinned_persists_across_reload_and_clears_on_close_revive() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+    assert!(!store.get_tab(&tab_id).unwrap().pinned);
+
+    let pinned = store
+        .update_tab(
+            &tab_id,
+            TabPatch {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(pinned.pinned);
+
+    // Partial update preserves pinned state.
+    let renamed = store
+        .update_tab(
+            &tab_id,
+            TabPatch {
+                title: Some("Important Agent".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(renamed.pinned);
+    assert_eq!(renamed.title, "Important Agent");
+
+    store.save_now().unwrap();
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    let reloaded = reopened.get_tab(&tab_id).unwrap();
+    assert!(reloaded.pinned);
+    assert_eq!(reloaded.title, "Important Agent");
+
+    // Closing and reviving clears pinned so archived tabs return unpinned.
+    assert!(reopened.delete_tab(&tab_id).is_some());
+    let revived = reopened.revive_tab(&tab_id).unwrap();
+    assert!(!revived.pinned);
+}

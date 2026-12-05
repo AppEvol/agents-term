@@ -127,6 +127,8 @@ class WireContractTest {
         val tabs = decodeAgentsTermJson<TabsResponse>(readFixture("tabs_response.json"))
         assertEquals(2, tabs.tabs.size)
         assertEquals("tab_abc123", tabs.activeTabId)
+        assertTrue(tabs.tabs[0].pinned)
+        assertFalse(tabs.tabs[1].pinned)
         assertTrue(tabs.tabs[1].isPtyShell)
         assertEquals(1, tabs.closedTabs.size)
         assertEquals(1_699_999_600_000L, tabs.closedTabs.single().closedAt)
@@ -134,6 +136,7 @@ class WireContractTest {
         val single =
             decodeAgentsTermJson<SingleTabResponse>(readFixture("single_tab_response.json"))
         assertEquals("tab_abc123", single.tab.id)
+        assertTrue(single.tab.pinned)
         assertEquals("sess-claude-42", single.tab.sessionRef?.value)
 
         val closed =
@@ -369,6 +372,7 @@ class WireContractTest {
                         model = "opus",
                         systemPrompt = "Updated prompt",
                         status = "done",
+                        pinned = true,
                     ),
                 ),
             "updateTabPartial" to encodeAgentsTermJson(UpdateTabRequest(title = "Only Title")),
