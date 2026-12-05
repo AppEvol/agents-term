@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use crate::sys::config::config_path;
 use crate::sys::http_client::http_request;
+use crate::sys::util::percent_encode;
 
 use super::capture::expand_tilde;
 use super::{
@@ -133,8 +134,8 @@ impl Client {
     pub(super) fn artifact_html(&self, tab_id: &str, artifact_id: &str) -> Result<String, CliErr> {
         let path = format!(
             "/api/tabs/{}/artifacts/{}/content",
-            urlencoding::encode(tab_id),
-            urlencoding::encode(artifact_id)
+            percent_encode(tab_id),
+            percent_encode(artifact_id)
         );
         let resp = http_request(
             "GET",

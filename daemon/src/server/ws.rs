@@ -2,7 +2,6 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
-use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -116,7 +115,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
         }
     }
 
-    let _ = tokio::time::timeout(Duration::from_secs(2), socket.close()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Close(None))).await;
     lock_or_recover(&st.ws_clients).remove(&client_id);
     st.app_state.remove_socket(client_id);
 }
@@ -233,7 +232,7 @@ async fn handle_pty_ws(
             },
         )
         .await;
-        let _ = socket.close().await;
+        let _ = socket.send(Message::Close(None)).await;
         return;
     };
     let effective_cwd = if current_tab.cwd.trim().is_empty() {
@@ -253,7 +252,7 @@ async fn handle_pty_ws(
         Ok(s) => s,
         Err(err) => {
             let _ = send_pty_control(&mut socket, &PtyServerControl::Error { error: err }).await;
-            let _ = socket.close().await;
+            let _ = socket.send(Message::Close(None)).await;
             return;
         }
     };
@@ -266,7 +265,7 @@ async fn handle_pty_ws(
         .is_none()
     {
         st.pty.kill_and_remove(&tab_id).await;
-        let _ = socket.close().await;
+        let _ = socket.send(Message::Close(None)).await;
         return;
     }
 
@@ -324,7 +323,7 @@ async fn handle_pty_ws(
                     break;
                 }
             }
-            maybe_in = socket.next() => {
+            maybe_in = socket.recv() => {
                 match maybe_in {
                     Some(Ok(Message::Binary(bytes))) => {
                         // Raw PTY input is never logged or persisted.

@@ -5,8 +5,10 @@
 //! harness, create a module next to `agy`, `claude` and `codex` and list it in [`REGISTRY`].
 //! The shell agent is not a harness: it runs a persistent PTY and has no models or usage.
 
-use futures_util::future::BoxFuture;
 use std::path::Path;
+
+pub(crate) type BoxFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 pub(crate) mod agy;
 pub(crate) mod claude;
