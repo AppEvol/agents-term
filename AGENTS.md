@@ -41,7 +41,8 @@
   ```
 
   If `state` is still `OPEN` and `isInMergeQueue` drops to `false`, check the `merge_group` workflow run and PR timeline: if the queue run failed or hit a conflict, fix it and queue it again; if the `merge_group` run passed with no failure (GitHub's merge queue can silently drop a green entry without a `removed_from_merge_queue` event), re-queue it with `gh pr merge <pr-number>`.
-- Do not use `gh event listen` to wait for a run or a merge, even when `gh` suggests it: event subscriptions are a preview feature that is off for this account, so it fails with HTTP 403. Use `gh run watch <run-id>` for a known workflow run, and the query above or `gh pr view` to confirm the merge.
+- Do not use `gh event listen` to wait for a run or a merge, even when `gh` suggests it: event subscriptions are a preview feature that is off for this account, so it fails with HTTP 403. Use `gh run watch -i 30 <run-id>` for a known workflow run, and the query above or `gh pr view` to confirm the merge.
+- Always pass `-i 30` (or longer) to `gh run watch`. Its default 3-second interval, across several sessions watching long CI runs at once, uses up the REST API quota (5,000 requests an hour, shared by every session on this account), and then `gh run watch`, `gh run view` and `gh pr create` fail with HTTP 403 until the hour resets. GraphQL has a separate quota, so `gh api graphql` queries like the one above still work while REST is exhausted; check both with `gh api rate_limit`.
 - After the pull request is merged into `main` and the work is finished, clean up your local worktree and delete the merged local branch (e.g., `git worktree remove <worktree-path>` and `git branch -d <branch>`) so stale worktrees do not pile up.
 
 ## Testing & CI
