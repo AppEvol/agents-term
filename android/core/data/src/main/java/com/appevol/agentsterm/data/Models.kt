@@ -2,11 +2,10 @@ package com.appevol.agentsterm.data
 
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.net.URLDecoder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-val AgentsTermMoshi: Moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+val AgentsTermMoshi: Moshi = Moshi.Builder().build()
 
 inline fun <reified T> decodeAgentsTermJson(raw: String): T {
     val adapter = AgentsTermMoshi.adapter(T::class.java)

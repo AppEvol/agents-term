@@ -22,14 +22,14 @@
 }
 
 # ==============================================================================
-# Moshi (KSP codegen + KotlinJsonAdapterFactory fallback)
+# Moshi (KSP codegen)
 # ==============================================================================
 # KSP (`moshi-kotlin-codegen`) emits per-model keep rules into
 # `META-INF/proguard/moshi-*.pro` (merged by AGP via
 # `merge*GeneratedProguardFiles`) covering `@JsonClass` model names, generated
 # `*JsonAdapter(Moshi)` constructors, and synthetic default-argument
 # constructors (`kotlin.jvm.internal.DefaultConstructorMarker`).
-# `moshi.pro` and `kotlin-reflect.pro` are merged automatically from their JARs.
+# `moshi.pro` is merged automatically from the `moshi` JAR.
 
 # ==============================================================================
 # JSch (com.github.mwiede:jsch) — SSH VM bootstrap client

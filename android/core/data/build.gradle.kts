@@ -32,7 +32,7 @@ android {
 dependencies {
     implementation(project(":core-trace"))
     api(libs.kotlinx.coroutines.core)
-    api(libs.moshi.kotlin)
+    api(libs.moshi)
     implementation(libs.okhttp)
     "ksp"(libs.moshi.kotlin.codegen)
 }
