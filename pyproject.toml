@@ -49,7 +49,7 @@ paths = ["daemon/installer", "infra"]
 min_confidence = 60
 ignore_names = [
   # http.server hooks called by the standard library
-  "do_GET", "log_message",
+  "do_GET", "do_HEAD", "log_message",
   # unittest.TextTestResult hooks called by the standard library
   "startTest", "stopTest", "addSuccess", "addFailure", "addError",
   "addSkip", "addExpectedFailure", "addUnexpectedSuccess", "addSubTest",

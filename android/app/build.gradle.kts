@@ -104,6 +104,11 @@ val daemonReleaseBaseUrl =
             it.isNotBlank()
         }
         ?: "https://github.com/AppEvol/agents-term/releases/latest/download"
+val defaultAppReleasesBaseUrl = "https://github.com/AppEvol/agents-term/releases"
+val releaseE2eAppReleasesBaseUrl =
+    providers.gradleProperty("agentsterm.releaseE2eAppReleasesBaseUrl").orNull?.trim()?.takeIf {
+        it.isNotEmpty()
+    } ?: defaultAppReleasesBaseUrl
 val pinnedDaemonReleaseTagRegex =
     Regex(".*/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9a-f]{7,40}(?:-preview)?)/?$")
 val expectedDaemonReleaseTag =
@@ -223,6 +228,7 @@ android {
         // True only for the official non-debug release APK, which follows the official update
         // channel instead of every main build.
         buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "false")
+        buildConfigField("String", "APP_RELEASES_BASE_URL", "\"$defaultAppReleasesBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -286,6 +292,27 @@ android {
             matchingFallbacks += listOf("release")
             buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "true")
             buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "false")
+        }
+        // R8-minified, resource-shrunk, non-debuggable variant matching `release`
+        // (`OFFICIAL_RELEASE_BUILD=true`, no benchmark harness) but signed with the debug keystore
+        // so PR CI can verify the minified APK end-to-end without `RELEASE_KEYSTORE_BASE64`.
+        create("releaseE2e") {
+            initWith(buildTypes.getByName("release"))
+            isDebuggable = false
+            signingConfig =
+                if (resolvedDebugKeystore != null) {
+                    signingConfigs.getByName("debugConfig")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
+            matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "BENCHMARK_HARNESS_ENABLED", "false")
+            buildConfigField("boolean", "OFFICIAL_RELEASE_BUILD", "true")
+            buildConfigField(
+                "String",
+                "APP_RELEASES_BASE_URL",
+                "\"$releaseE2eAppReleasesBaseUrl\"",
+            )
         }
         // Unminified, non-debuggable variant used exclusively by `BaselineProfileGenerator` so
         // ART records unobfuscated class/method signatures that R8 can rewrite for `release` and

@@ -51,3 +51,7 @@ project(":microbenchmark").projectDir = file("android/benchmarks/micro")
 include(":macrobenchmark")
 
 project(":macrobenchmark").projectDir = file("android/benchmarks/macro")
+
+include(":release-e2e")
+
+project(":release-e2e").projectDir = file("android/release-e2e")

@@ -1,0 +1,171 @@
+"""Unit tests for infra.runners.android_release_e2e and allow_debug_signer in verify_release_apk."""
+
+from __future__ import annotations
+
+import contextlib
+import http.client
+import shutil
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from infra.ci import verify_release_apk as v
+from infra.runners import android_release_e2e as r
+
+
+class AndroidReleaseE2ERunnerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="agentsterm-release-e2e-test-"))
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_verify_r8_mapping_invariants_accepts_valid_mapping(self) -> None:
+        mapping = self.tmp / "mapping.txt"
+        lines = ["# compiler: R8\n"]
+        for kept in r.REQUIRED_KEPT_CLASSES:
+            lines.append(f"{kept} -> {kept}:\n")
+            lines.append("    1:1:void <init>() -> <init>\n")
+        for idx, obf in enumerate(r.REQUIRED_OBFUSCATED_CLASSES):
+            lines.append(f"{obf} -> a{idx}:\n")
+        mapping.write_text("".join(lines), encoding="utf-8")
+
+        self.assertEqual(r.verify_r8_mapping_invariants(mapping), [])
+
+    def test_verify_r8_mapping_invariants_flags_missing_keep_and_unobfuscated_class(self) -> None:
+        mapping = self.tmp / "mapping.txt"
+        lines = [
+            "com.appevol.agentsterm.terminal.GhosttyVtNative -> x1:\n",
+            "com.appevol.agentsterm.debug.AppStateReporter -> com.appevol.agentsterm.debug.AppStateReporter:\n",
+        ]
+        mapping.write_text("".join(lines), encoding="utf-8")
+
+        errors = r.verify_r8_mapping_invariants(
+            mapping,
+            required_kept=("com.appevol.agentsterm.terminal.GhosttyVtNative",),
+            required_obfuscated=("com.appevol.agentsterm.debug.AppStateReporter",),
+        )
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(any("GhosttyVtNative" in err for err in errors))
+        self.assertTrue(any("AppStateReporter" in err for err in errors))
+
+    def test_mock_app_update_server_serves_official_tag_and_latest_redirect(self) -> None:
+        with r.MockAppUpdateServer(port=0, official_tag="v9.8.7-abcdef0") as server:
+            base = f"http://127.0.0.1:{server.port}"
+            with urllib.request.urlopen(
+                f"{base}/releases/download/official/official-release-tag.txt",
+                timeout=5,
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.read().decode("utf-8").strip(), "v9.8.7-abcdef0")
+
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+            try:
+                conn.request("HEAD", "/releases/latest")
+                head_resp = conn.getresponse()
+                head_resp.read()
+                self.assertEqual(head_resp.status, 302)
+                self.assertEqual(head_resp.getheader("Location"), "/releases/tag/v9.8.7-abcdef0")
+            finally:
+                conn.close()
+
+            with self.assertRaises(urllib.error.HTTPError) as not_found:
+                urllib.request.urlopen(f"{base}/does-not-exist", timeout=5)
+            try:
+                self.assertEqual(not_found.exception.code, 404)
+            finally:
+                not_found.exception.close()
+
+    def test_build_gradle_helper_and_unittest_commands(self) -> None:
+        gradle_cmd = r.build_gradle_assemble_command(
+            app_version_name="0.5.99-1234567",
+            app_version_code=99,
+            update_server_port=18123,
+            extra_gradle_args=("--no-daemon",),
+        )
+        self.assertIn(":app:assembleReleaseE2e", gradle_cmd)
+        self.assertIn(":release-e2e:assembleReleaseE2e", gradle_cmd)
+        self.assertIn("-PappVersionName=0.5.99-1234567", gradle_cmd)
+        self.assertIn("-PappVersionCode=99", gradle_cmd)
+        self.assertIn(
+            "-Pagentsterm.releaseE2eAppReleasesBaseUrl=http://127.0.0.1:18123/releases",
+            gradle_cmd,
+        )
+        self.assertEqual(gradle_cmd[-1], "--no-daemon")
+
+        helper_cmd = r.build_ui_helper_command(
+            "com.appevol.agentsterm.releasee2e.ReleaseE2eUiHelperTest",
+            "bootstrapOverRealSshAndEnableAppCli",
+            extra_args={"sshPort": "2222"},
+        )
+        self.assertEqual(helper_cmd[:4], ["adb", "shell", "am", "instrument"])
+        self.assertIn(
+            "com.appevol.agentsterm.releasee2e.ReleaseE2eUiHelperTest#bootstrapOverRealSshAndEnableAppCli", helper_cmd
+        )
+        self.assertIn("2222", helper_cmd)
+        self.assertEqual(helper_cmd[-1], r.HELPER_TEST_RUNNER)
+
+        unittest_cmd = r.build_unittest_command(allure_dir=Path("allure-results/release-apk-e2e"))
+        self.assertIn("unittest", unittest_cmd)
+        self.assertIn("e2e/release-apk", unittest_cmd)
+        self.assertIn("--tag", unittest_cmd)
+        self.assertIn("release-apk-e2e", unittest_cmd)
+
+    def test_verify_signature_allow_debug_signer_is_opt_in(self) -> None:
+        debug_cert_stdout = (
+            "Verifies\n"
+            "Verified using v2 scheme (APK Signature Scheme v2): true\n"
+            "Signer #1 certificate DN: CN=Android Debug, O=Android, C=US\n"
+            "Signer #1 certificate SHA-256 digest: aabbcc\n"
+        )
+        apk = self.tmp / "app-releaseE2e.apk"
+        apk.write_bytes(b"fake")
+        fake_proc = mock.Mock(returncode=0, stdout=debug_cert_stdout, stderr="")
+        with mock.patch("infra.ci.verify_release_apk.subprocess.run", return_value=fake_proc):
+            with self.assertRaises(ValueError):
+                v.verify_signature(apk, "apksigner")
+            summary = v.verify_signature(apk, "apksigner", allow_debug_signer=True)
+            self.assertIn("CN=Android Debug", summary)
+            self.assertIn("aabbcc", summary)
+
+    def test_run_android_release_e2e_captures_diagnostics_on_suite_failure(self) -> None:
+        (self.tmp / r.DEFAULT_APP_APK).parent.mkdir(parents=True, exist_ok=True)
+        (self.tmp / r.DEFAULT_APP_APK).write_bytes(b"apk")
+        (self.tmp / r.DEFAULT_MAPPING_FILE).parent.mkdir(parents=True, exist_ok=True)
+        (self.tmp / r.DEFAULT_MAPPING_FILE).write_text("a -> b:\n", encoding="utf-8")
+        (self.tmp / r.DEFAULT_HELPER_APK).parent.mkdir(parents=True, exist_ok=True)
+        (self.tmp / r.DEFAULT_HELPER_APK).write_bytes(b"helper")
+        (self.tmp / r.DEFAULT_DAEMON_BINARY).parent.mkdir(parents=True, exist_ok=True)
+        (self.tmp / r.DEFAULT_DAEMON_BINARY).write_bytes(b"daemon")
+
+        fake_fail = mock.Mock(returncode=1)
+        with contextlib.ExitStack() as stack:
+            lock_mock = stack.enter_context(mock.patch.object(r, "acquire_file_lock"))
+            prep_mock = stack.enter_context(mock.patch.object(r, "prepare_emulator"))
+            install_mock = stack.enter_context(mock.patch.object(r, "install_release_e2e_apks"))
+            stack.enter_context(mock.patch.object(r, "safe_capture_baseline", return_value=None))
+            diag_mock = stack.enter_context(mock.patch.object(r, "capture_failure_diagnostics"))
+            perf_mock = stack.enter_context(mock.patch.object(r, "AndroidPerfettoRecorder"))
+            run_mock = stack.enter_context(
+                mock.patch("infra.runners.android_release_e2e.subprocess.run", return_value=fake_fail)
+            )
+            lock_mock.return_value.__enter__.return_value = None
+            perf_mock.return_value.__enter__.return_value = None
+            code = r.run_android_release_e2e(
+                skip_build=True,
+                record_perfetto=False,
+                update_server_port=0,
+                repo_root=self.tmp,
+            )
+
+        self.assertEqual(code, 1)
+        prep_mock.assert_called_once()
+        install_mock.assert_called_once()
+        run_mock.assert_called_once()
+        diag_mock.assert_called_once()
+        env = run_mock.call_args.kwargs["env"]
+        self.assertEqual(env["RELEASE_E2E_APK_PATH"], str((self.tmp / r.DEFAULT_APP_APK).resolve()))
+        self.assertEqual(env["RELEASE_E2E_EXPECTED_UPDATE_TAG"], r.DEFAULT_MOCK_OFFICIAL_TAG)

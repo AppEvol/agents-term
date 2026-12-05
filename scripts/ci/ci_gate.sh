@@ -28,11 +28,13 @@ require_success "daemon-change-check" "${DAEMON_CHANGE_CHECK:-}"
 if [ "${RUN_ANDROID_BUILD:-}" = "false" ]; then
   require_success_or_skipped "build-and-unit-test" "${BUILD_AND_UNIT_TEST:-}"
   require_success_or_skipped "e2e-tests" "${E2E_TESTS:-}"
+  require_success_or_skipped "release-apk-e2e" "${RELEASE_APK_E2E:-}"
   require_success_or_skipped "android-microbenchmark" "${ANDROID_MICROBENCHMARK:-}"
   require_success_or_skipped "android-macrobenchmark" "${ANDROID_MACROBENCHMARK:-}"
 else
   require_success "build-and-unit-test" "${BUILD_AND_UNIT_TEST:-}"
   require_success "e2e-tests" "${E2E_TESTS:-}"
+  require_success "release-apk-e2e" "${RELEASE_APK_E2E:-}"
   require_success "android-microbenchmark" "${ANDROID_MICROBENCHMARK:-}"
   require_success "android-macrobenchmark" "${ANDROID_MACROBENCHMARK:-}"
 fi

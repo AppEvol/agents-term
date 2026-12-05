@@ -14,9 +14,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-const val APP_RELEASES_BASE_URL = "https://github.com/AppEvol/agents-term/releases"
-const val APP_LATEST_RELEASE_URL = "$APP_RELEASES_BASE_URL/latest"
-const val APP_OFFICIAL_RELEASE_TAG_URL =
+val APP_RELEASES_BASE_URL: String = BuildConfig.APP_RELEASES_BASE_URL
+val APP_LATEST_RELEASE_URL: String = "$APP_RELEASES_BASE_URL/latest"
+val APP_OFFICIAL_RELEASE_TAG_URL: String =
     "$APP_RELEASES_BASE_URL/download/official/official-release-tag.txt"
 
 /** Which stream of GitHub releases an installed build takes its updates from. */
