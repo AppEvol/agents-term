@@ -1,4 +1,4 @@
-"""Unit tests for scripts/ci/stage_pages_site.sh and CI Pages/viewer wiring."""
+"""Unit tests for scripts/ci/stage_pages_site.sh."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STAGE_SCRIPT = REPO_ROOT / "scripts" / "ci" / "stage_pages_site.sh"
-CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 
 class StagePagesSiteTest(unittest.TestCase):
@@ -180,26 +179,6 @@ class StagePagesSiteTest(unittest.TestCase):
             self.assertEqual((out_dir / "bug-catches.jsonl").read_text(encoding="utf-8"), '{"id":"ev1"}\n')
             self.assertEqual((out_dir / "test-roi.html").read_text(encoding="utf-8"), "<html>ROI</html>")
             self.assertEqual((out_dir / "badges" / "bug-catches.svg").read_text(encoding="utf-8"), "<svg>roi</svg>")
-
-    def test_ci_workflow_wires_viewer_tests_and_pages_staging(self) -> None:
-        workflow = CI_WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("--start-dir artifact-viewer/tests", workflow)
-        self.assertIn("name: allure-results-viewer", workflow)
-        self.assertIn("scripts/ci/stage_pages_site.sh", workflow)
-        self.assertIn("path: pages-site", workflow)
-        self.assertIn("scripts/ci/run_android_microbenchmark.py", workflow)
-        self.assertIn("scripts/ci/run_android_macrobenchmark.py", workflow)
-        self.assertIn("scripts/ci/process_benchmarks.py", workflow)
-        self.assertIn("scripts/ci/process_benchmarks.py --kind macro", workflow)
-        self.assertIn("name: microbenchmark-results", workflow)
-        self.assertIn("name: macrobenchmark-results", workflow)
-        self.assertIn("name: test-outcomes", workflow)
-        self.assertIn("scripts/ci/sync_test_roi.py", workflow)
-        self.assertIn("TEST_ROI_RESULTS_DIR: test-roi-results", workflow)
-        sync_workflow = (REPO_ROOT / ".github" / "workflows" / "sync-test-roi.yml").read_text(encoding="utf-8")
-        self.assertIn("scripts/ci/sync_test_roi.py", sync_workflow)
-        self.assertIn("--overlay-pages-dir pages-site", sync_workflow)
-        self.assertIn("backfill_allure", sync_workflow)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@ import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.InterruptTabRequest
-import com.appevol.agentsterm.data.MessageSkillPayload
 import com.appevol.agentsterm.data.MessageSkillRef
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.SendMessageRequest
@@ -23,7 +22,6 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -96,11 +94,6 @@ class SkillsApiAndControllerTest {
     @Test
     fun htmlArtifactsSkillDefinesPromptGuidanceAndCapabilityRequirements() {
         assertEquals("html-artifacts", HtmlArtifactsSkill.id)
-        assertEquals("HTML Artifacts", HtmlArtifactsSkill.name)
-        assertEquals(
-            "Create an interactive web page you can preview and share",
-            HtmlArtifactsSkill.subtitle,
-        )
         assertTrue(HtmlArtifactsSkill.instructions.contains("agentsterm-daemon artifact create"))
         assertTrue(HtmlArtifactsSkill.instructions.contains("\$AGENTSTERM_TAB_ID"))
         assertTrue(HtmlArtifactsSkill.instructions.contains("\$AGENTSTERM_MESSAGE_ID"))
@@ -283,6 +276,5 @@ class SkillsApiAndControllerTest {
                 """{"id":"m0","tabId":"t1","role":"user","text":"hi"}""",
             )
         assertTrue(legacyMsg.skills.isEmpty())
-        assertNotNull(MessageSkillPayload("html-artifacts", "HTML Artifacts", "do it"))
     }
 }

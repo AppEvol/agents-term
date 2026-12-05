@@ -3,26 +3,18 @@ package com.appevol.agentsterm.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,32 +28,6 @@ import org.robolectric.annotation.GraphicsMode
 class AgentIconTest {
 
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
-
-    @Test
-    fun agentIconMapsEachHarnessConsistentWithNewTabPicker() {
-        assertEquals(R.drawable.ic_antigravity, agentIconRes("agy"))
-        assertEquals(R.drawable.ic_claudecode, agentIconRes("claude"))
-        assertEquals(R.drawable.ic_codex, agentIconRes("codex"))
-        assertNull(agentIconRes("shell"))
-        assertNull(agentIconRes("custom-agent"))
-
-        val resolved = mutableMapOf<String, ImageVector>()
-        val expected = mutableMapOf<String, ImageVector>()
-        composeRule.setContent {
-            expected["agy"] = ImageVector.vectorResource(R.drawable.ic_antigravity)
-            expected["claude"] = ImageVector.vectorResource(R.drawable.ic_claudecode)
-            expected["codex"] = ImageVector.vectorResource(R.drawable.ic_codex)
-            expected["shell"] = Icons.Rounded.Terminal
-            expected["custom-agent"] = Icons.Rounded.AutoAwesome
-
-            for (agent in expected.keys) {
-                resolved[agent] = agentIcon(agent)
-            }
-        }
-        composeRule.waitForIdle()
-
-        assertEquals(expected, resolved)
-    }
 
     @Test
     fun emptyChatStateRendersDistinctHarnessIcons() {

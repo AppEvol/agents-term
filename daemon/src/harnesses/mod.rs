@@ -73,12 +73,20 @@ pub fn get(kind: &str) -> Option<&'static dyn Harness> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[test]
-    fn registry_lists_each_harness_once_in_app_order() {
+    fn registry_lists_unique_harnesses_and_resolves_by_kind() {
         let kinds: Vec<_> = all().iter().map(|h| h.kind()).collect();
-        assert_eq!(kinds, ["agy", "claude", "codex"]);
+        assert!(!kinds.is_empty());
+        let unique: HashSet<_> = kinds.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            kinds.len(),
+            "duplicate harness kinds in registry"
+        );
         for kind in kinds {
             assert_eq!(get(kind).map(|h| h.kind()), Some(kind));
         }

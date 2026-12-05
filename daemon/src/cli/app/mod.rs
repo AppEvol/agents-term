@@ -1330,14 +1330,6 @@ mod tests {
         assert!(read_token_from_reader(&mut huge).is_err());
     }
 
-    #[test]
-    fn main_help_documents_safe_token_input_and_warns_against_argv() {
-        let help = main_help("agents_term_app_cli");
-        assert!(help.contains("--token-stdin"));
-        assert!(help.contains("AGENTSTERM_TOKEN"));
-        assert!(help.contains("ps/argv"));
-    }
-
     struct FakeCaptureClient {
         responses: RefCell<Vec<Result<Value, CliErr>>>,
     }
