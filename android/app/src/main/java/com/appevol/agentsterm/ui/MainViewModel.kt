@@ -685,15 +685,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateTabPinned(
+        tabId: String,
+        pinned: Boolean,
+        onUpdated: ((com.appevol.agentsterm.data.TabRecord) -> Unit)? = null,
+    ) {
+        debugRecorder.record("ui", "update_tab_pinned", "Updating tab=$tabId pinned=$pinned")
+        viewModelScope.launch {
+            repo.updateTab(tabId, UpdateTabRequest(pinned = pinned)).onSuccess {
+                onUpdated?.invoke(it)
+            }
+        }
+    }
+
     fun closeFinishedTabs(
         onClosed: ((List<com.appevol.agentsterm.data.TabRecord>) -> Unit)? = null,
     ) {
-        val finishedIds = state.value.finishedTabIds.toList()
+        val finishedIds = state.value.closableFinishedTabIds.toList()
         if (finishedIds.isEmpty()) return
         viewModelScope.launch {
             val archived = mutableListOf<com.appevol.agentsterm.data.TabRecord>()
             for (tabId in finishedIds) {
                 repo.deleteTab(tabId).onSuccess { closedTab ->
+                    ptySessions.remove(tabId)
+                    skills.clear(tabId)
                     if (closedTab != null) {
                         archived += closedTab
                     }

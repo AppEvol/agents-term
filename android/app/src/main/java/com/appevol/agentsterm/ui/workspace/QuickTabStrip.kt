@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,11 +42,13 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
@@ -159,7 +162,19 @@ internal fun QuickTabStrip(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                for (tab in tabs) {
+                val firstUnpinnedIndex = tabs.indexOfFirst { !it.pinned }
+                val showPinnedDivider = firstUnpinnedIndex > 0
+                for ((index, tab) in tabs.withIndex()) {
+                    if (showPinnedDivider && index == firstUnpinnedIndex) {
+                        Box(
+                            modifier =
+                                Modifier.padding(bottom = 11.dp)
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(baselineColor)
+                                    .testTag("quick_tab_pinned_divider"),
+                        )
+                    }
                     val selected = tab.id == activeTabId
                     val finished = tab.id in finishedTabIds
                     QuickTabItem(
@@ -241,6 +256,19 @@ private fun QuickTabItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (tab.pinned) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = stringResource(R.string.tab_pinned_indicator),
+                        tint =
+                            if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                            },
+                        modifier = Modifier.size(12.dp).testTag("quick_tab_pinned_icon_${tab.id}"),
+                    )
+                }
                 if (finished) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,

@@ -9,7 +9,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -17,6 +19,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -73,5 +76,83 @@ class TabDrawerHeaderUiTest {
                 assertTrue("$tag is $height tall in $candidate: its text wrapped", height < 34.dp)
             }
         }
+    }
+
+    @Test
+    fun pinnedTabsAppearFirstWithDividerAndHideCloseFinishedWhenOnlyPinnedAreDone() {
+        val unpinnedDone =
+            TabRecord(
+                id = "tab_u1",
+                title = "Unpinned",
+                agent = "claude",
+                cwd = "/home",
+                status = "done",
+            )
+        val pinnedDone =
+            TabRecord(
+                id = "tab_p1",
+                title = "Pinned",
+                agent = "agy",
+                cwd = "/home",
+                status = "done",
+                pinned = true,
+            )
+        var state by
+            mutableStateOf(
+                WorkspaceChromeState(
+                    tabs = listOf(unpinnedDone, pinnedDone),
+                    finishedTabIds = setOf("tab_p1"),
+                ),
+            )
+        val toggledPins = mutableListOf<Pair<String, Boolean>>()
+        val deletedIds = mutableListOf<String>()
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                TabDrawerContent(
+                    state = state,
+                    onSelectTab = {},
+                    onNewTab = {},
+                    onDeleteTab = { deletedIds += it },
+                    onTogglePinTab = { tab, pin -> toggledPins += tab.id to pin },
+                    onOpenSettings = {},
+                    onReconnect = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Pinned tab renders above unpinned tab with a divider between them.
+        val pinnedTop = composeRule.onNodeWithTag("drawer_tab_tab_p1").getBoundsInRoot().top
+        val unpinnedTop = composeRule.onNodeWithTag("drawer_tab_tab_u1").getBoundsInRoot().top
+        assertTrue(
+            "Expected pinned tab ($pinnedTop) above unpinned ($unpinnedTop)",
+            pinnedTop < unpinnedTop,
+        )
+        composeRule.onNodeWithTag("drawer_pinned_divider").assertIsDisplayed()
+
+        // Only a pinned tab is finished -> finished badge shows, but Close finished button is
+        // hidden.
+        composeRule.onNodeWithTag("drawer_finished_count_badge").assertIsDisplayed()
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag("drawer_close_finished_button")
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+
+        // Pin and delete controls both work directly on pinned and unpinned tabs.
+        composeRule.onNodeWithTag("pin_tab_tab_p1").performClick()
+        composeRule.onNodeWithTag("pin_tab_tab_u1").performClick()
+        composeRule.onNodeWithTag("delete_tab_tab_p1").performClick()
+        assertEquals(listOf("tab_p1" to false, "tab_u1" to true), toggledPins)
+        assertEquals(listOf("tab_p1"), deletedIds)
+
+        // Once an unpinned tab is also finished, Close finished button appears.
+        composeRule.runOnIdle {
+            state = state.copy(finishedTabIds = setOf("tab_p1", "tab_u1"))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_close_finished_button").assertIsDisplayed()
     }
 }

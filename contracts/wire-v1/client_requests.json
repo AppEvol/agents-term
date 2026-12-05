@@ -19,7 +19,8 @@
     "permissionMode": "plan",
     "model": "opus",
     "systemPrompt": "Updated prompt",
-    "status": "done"
+    "status": "done",
+    "pinned": true
   },
   "updateTabPartial": {
     "title": "Only Title"
@@ -30,7 +31,8 @@
     "permissionMode": null,
     "model": null,
     "systemPrompt": null,
-    "status": null
+    "status": null,
+    "pinned": null
   },
   "sendMessage": {
     "text": "Check this screenshot",

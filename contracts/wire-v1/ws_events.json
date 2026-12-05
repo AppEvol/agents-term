@@ -289,6 +289,7 @@
         "messageCount": 2,
         "model": "sonnet",
         "permissionMode": "full-access",
+        "pinned": true,
         "queuedMessages": [
           {
             "attachments": [
@@ -333,6 +334,7 @@
         "messageCount": 0,
         "model": null,
         "permissionMode": "full-access",
+        "pinned": false,
         "queuedMessages": [],
         "sessionRef": null,
         "shellMode": "pty",
@@ -367,6 +369,7 @@
       "messageCount": 2,
       "model": "sonnet",
       "permissionMode": "full-access",
+      "pinned": true,
       "queuedMessages": [
         {
           "attachments": [
@@ -439,6 +442,7 @@
       "messageCount": 2,
       "model": "sonnet",
       "permissionMode": "full-access",
+      "pinned": true,
       "queuedMessages": [
         {
           "attachments": [

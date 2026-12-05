@@ -1627,4 +1627,57 @@ class ModelsAndStateTest {
         )
         assertNull(com.appevol.agentsterm.data.findUsageForModel("unknown-model", parsed.items))
     }
+
+    @Test
+    fun pinnedTabsOrderFirstAndAreExcludedFromBulkCloseFinished() {
+        val t1 =
+            TabRecord(id = "t1", title = "First", agent = "agy", cwd = "/home", status = "done")
+        val t2 =
+            TabRecord(
+                id = "t2",
+                title = "Second Pinned",
+                agent = "claude",
+                cwd = "/home",
+                status = "done",
+                pinned = true,
+            )
+        val t3 =
+            TabRecord(id = "t3", title = "Third", agent = "codex", cwd = "/home", status = "idle")
+        val t4 =
+            TabRecord(
+                id = "t4",
+                title = "Fourth Pinned",
+                agent = "shell",
+                cwd = "/home",
+                status = "idle",
+                pinned = true,
+            )
+
+        val ws = WorkspaceState(tabs = listOf(t1, t2, t3, t4))
+        assertEquals(listOf("t2", "t4", "t1", "t3"), ws.orderedTabs.map { it.id })
+        assertEquals(setOf("t1", "t2"), ws.finishedTabIds)
+        assertEquals(setOf("t1"), ws.closableFinishedTabIds)
+
+        val chrome = ws.toChromeState()
+        assertEquals(listOf("t2", "t4", "t1", "t3"), chrome.orderedTabs.map { it.id })
+        assertEquals(setOf("t1", "t2"), chrome.finishedTabIds)
+        assertEquals(setOf("t1"), chrome.closableFinishedTabIds)
+
+        // Unpinning restores original relative order.
+        val afterUnpin = ws.copy(tabs = listOf(t1, t2.copy(pinned = false), t3, t4))
+        assertEquals(listOf("t4", "t1", "t2", "t3"), afterUnpin.orderedTabs.map { it.id })
+        assertEquals(setOf("t1", "t2"), afterUnpin.closableFinishedTabIds)
+
+        // Legacy TabRecord JSON without pinned defaults to false, and UpdateTabRequest omits null
+        // pinned.
+        val legacyTab =
+            decodeAgentsTermJson<TabRecord>(
+                """{"id":"t_old","title":"Legacy","agent":"agy","cwd":"/home"}""",
+            )
+        assertFalse(legacyTab.pinned)
+        assertTrue(
+            encodeAgentsTermJson(UpdateTabRequest(pinned = true)).contains("\"pinned\":true"),
+        )
+        assertFalse(encodeAgentsTermJson(UpdateTabRequest(title = "Only")).contains("pinned"))
+    }
 }

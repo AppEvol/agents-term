@@ -999,6 +999,7 @@ impl StateStore {
             status_detail: None,
             session_ref: None,
             unread: false,
+            pinned: false,
             last_message_preview: None,
             task_summary: None,
             queued_messages: Vec::new(),
@@ -1059,6 +1060,9 @@ impl StateStore {
             }
             if let Some(unread) = patch.unread {
                 tab.unread = unread;
+            }
+            if let Some(pinned) = patch.pinned {
+                tab.pinned = pinned;
             }
             if let Some(preview) = patch.last_message_preview {
                 tab.last_message_preview = preview;
@@ -1288,6 +1292,7 @@ impl StateStore {
                 tab.status_detail = None;
             }
             tab.unread = false;
+            tab.pinned = false;
             for q in tab.queued_messages.drain(..) {
                 inner.queued_skill_instructions.remove(&q.id);
             }
@@ -1329,6 +1334,7 @@ impl StateStore {
                 tab.status_detail = None;
             }
             tab.unread = false;
+            tab.pinned = false;
             for q in tab.queued_messages.drain(..) {
                 inner.queued_skill_instructions.remove(&q.id);
             }

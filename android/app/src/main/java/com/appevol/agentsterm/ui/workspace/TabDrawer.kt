@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
@@ -100,6 +102,7 @@ fun TabDrawerContent(
     onSelectTab: (String) -> Unit,
     onNewTab: () -> Unit,
     onDeleteTab: (String) -> Unit,
+    onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
     onCloseFinishedTabs: () -> Unit = {},
     onOpenRecentlyClosed: () -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -116,6 +119,7 @@ fun TabDrawerContent(
             onSelectTab = onSelectTab,
             onNewTab = onNewTab,
             onDeleteTab = onDeleteTab,
+            onTogglePinTab = onTogglePinTab,
             onCloseFinishedTabs = onCloseFinishedTabs,
             onOpenRecentlyClosed = onOpenRecentlyClosed,
             onOpenSettings = onOpenSettings,
@@ -169,6 +173,7 @@ fun TabSidebarBody(
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
     debugSharingEnabled: Boolean = false,
+    onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
     onCloseFinishedTabs: () -> Unit = {},
     onOpenRecentlyClosed: () -> Unit = {},
     onOpenAppSettings: () -> Unit = {},
@@ -314,6 +319,7 @@ fun TabSidebarBody(
         Spacer(Modifier.height(16.dp))
 
         val finishedTabIds = state.finishedTabIds
+        val closableFinishedTabIds = state.closableFinishedTabIds
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -384,47 +390,49 @@ fun TabSidebarBody(
                             )
                         }
                     }
-                    // In the retro look it is a push button; in the comic look, a red panel.
-                    Surface(
-                        shape = themedCorner(8.dp),
-                        color =
-                            when {
-                                retro -> Color.Transparent
-                                comic -> AppTheme.inks.danger
-                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                        border =
-                            BorderStroke(
-                                if (comic) 1.5.dp else 1.dp,
-                                when {
-                                    retro -> RetroButtonBorder
-                                    comic -> AppTheme.inks.ink
-                                    else -> AppTheme.colors.success.copy(alpha = 0.4f)
-                                },
-                            ),
-                        modifier =
-                            Modifier.clip(themedCorner(8.dp))
-                                .then(
-                                    if (retro) Modifier.background(RetroButtonFaceBands)
-                                    else Modifier,
-                                )
-                                .clickable(onClick = onCloseFinishedTabs)
-                                .testTag("drawer_close_finished_button"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.drawer_close_finished),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (comic) FontWeight.Bold else FontWeight.Medium,
+                    if (closableFinishedTabIds.isNotEmpty()) {
+                        // In the retro look it is a push button; in the comic look, a red panel.
+                        Surface(
+                            shape = themedCorner(8.dp),
                             color =
                                 when {
-                                    retro -> RetroInk
-                                    comic -> AppTheme.inks.panel
-                                    else -> AppTheme.colors.success
+                                    retro -> Color.Transparent
+                                    comic -> AppTheme.inks.danger
+                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
+                            border =
+                                BorderStroke(
+                                    if (comic) 1.5.dp else 1.dp,
+                                    when {
+                                        retro -> RetroButtonBorder
+                                        comic -> AppTheme.inks.ink
+                                        else -> AppTheme.colors.success.copy(alpha = 0.4f)
+                                    },
+                                ),
+                            modifier =
+                                Modifier.clip(themedCorner(8.dp))
+                                    .then(
+                                        if (retro) Modifier.background(RetroButtonFaceBands)
+                                        else Modifier,
+                                    )
+                                    .clickable(onClick = onCloseFinishedTabs)
+                                    .testTag("drawer_close_finished_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.drawer_close_finished),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (comic) FontWeight.Bold else FontWeight.Medium,
+                                color =
+                                    when {
+                                        retro -> RetroInk
+                                        comic -> AppTheme.inks.panel
+                                        else -> AppTheme.colors.success
+                                    },
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -455,16 +463,40 @@ fun TabSidebarBody(
                                 .height(DrawerRobotHeight),
                     )
                 }
+                val orderedTabs = state.orderedTabs
+                val pinnedTabs = orderedTabs.filter { it.pinned }
+                val unpinnedTabs = orderedTabs.filterNot { it.pinned }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(state.tabs, key = { it.id }) { tab ->
+                    items(pinnedTabs, key = { it.id }) { tab ->
                         DrawerTabRow(
                             tab = tab,
                             selected = tab.id == state.activeTab?.id,
                             activity = state.activityOf(tab),
                             onClick = { onSelectTab(tab.id) },
+                            onTogglePin = { onTogglePinTab(tab, false) },
+                            onDelete = { onDeleteTab(tab.id) },
+                        )
+                    }
+                    if (pinnedTabs.isNotEmpty() && unpinnedTabs.isNotEmpty()) {
+                        item(key = "drawer_pinned_divider") {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier =
+                                    Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("drawer_pinned_divider"),
+                            )
+                        }
+                    }
+                    items(unpinnedTabs, key = { it.id }) { tab ->
+                        DrawerTabRow(
+                            tab = tab,
+                            selected = tab.id == state.activeTab?.id,
+                            activity = state.activityOf(tab),
+                            onClick = { onSelectTab(tab.id) },
+                            onTogglePin = { onTogglePinTab(tab, true) },
                             onDelete = { onDeleteTab(tab.id) },
                         )
                     }
@@ -601,6 +633,7 @@ private fun DrawerTabRow(
     selected: Boolean,
     activity: TabActivity,
     onClick: () -> Unit,
+    onTogglePin: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val isFinished = activity == TabActivity.FINISHED
@@ -845,8 +878,27 @@ private fun DrawerTabRow(
                 }
             }
             IconButton(
+                onClick = onTogglePin,
+                modifier = Modifier.size(36.dp).testTag("pin_tab_${tab.id}"),
+            ) {
+                Icon(
+                    imageVector = if (tab.pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                    contentDescription =
+                        stringResource(
+                            if (tab.pinned) R.string.action_unpin_tab else R.string.action_pin_tab,
+                        ),
+                    modifier = Modifier.size(17.dp),
+                    tint =
+                        when {
+                            tab.pinned && comic && selection == null -> AppTheme.inks.accent
+                            tab.pinned -> accent
+                            else -> muted.copy(alpha = 0.65f)
+                        },
+                )
+            }
+            IconButton(
                 onClick = onDelete,
-                modifier = Modifier.testTag("delete_tab_${tab.id}"),
+                modifier = Modifier.size(36.dp).testTag("delete_tab_${tab.id}"),
             ) {
                 Icon(
                     imageVector =

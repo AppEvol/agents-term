@@ -705,6 +705,7 @@ class FakeAgentsTermDaemon(
                         systemPrompt = nextSystemPrompt,
                         status = nextStatus,
                         statusDetail = nextStatusDetail,
+                        pinned = req.pinned ?: cur.pinned,
                         updatedAt = System.currentTimeMillis(),
                     )
                 tabs[idx] = next
@@ -765,6 +766,7 @@ class FakeAgentsTermDaemon(
                     archived.copy(
                         status = "idle",
                         statusDetail = null,
+                        pinned = false,
                         closedAt = null,
                         updatedAt = System.currentTimeMillis(),
                     )
@@ -799,7 +801,7 @@ class FakeAgentsTermDaemon(
                 val removedMsgs = messagesByTab.remove(tabId)
                 if (removed != null) {
                     val now = System.currentTimeMillis()
-                    val closed = removed.copy(closedAt = now, updatedAt = now)
+                    val closed = removed.copy(pinned = false, closedAt = now, updatedAt = now)
                     closedTabs.removeAll { it.id == tabId }
                     closedTabs.add(0, closed)
                     val pruned = mutableListOf<String>()

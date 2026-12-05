@@ -421,6 +421,9 @@ pub(super) async fn patch_tab(
             });
         }
     }
+    if let Some(pinned) = req.pinned {
+        patch.pinned = Some(pinned);
+    }
 
     if let Some(updated) = st.store.update_tab(&tab_id, patch) {
         if system_prompt_changed {

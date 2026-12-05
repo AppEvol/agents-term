@@ -26,6 +26,9 @@
     <string name="action_reconnect">Reconnect</string>
     <string name="action_vm_settings">VM Connection Settings</string>
     <string name="action_rename_tab">Rename tab</string>
+    <string name="action_pin_tab">Pin tab</string>
+    <string name="action_unpin_tab">Unpin tab</string>
+    <string name="tab_pinned_indicator">Pinned</string>
     <string name="action_close_tab">Close tab</string>
     <string name="action_send">Send message</string>
     <string name="action_voice_input">Voice input</string>
@@ -299,6 +302,8 @@
     <string name="recently_closed_limit_reached">%1$d-tab limit reached. Close an open tab to revive one.</string>
     <string name="recently_closed_time_ago">Closed %1$s</string>
     <string name="snackbar_tab_closed">Closed \"%1$s\"</string>
+    <string name="snackbar_tab_pinned">Pinned \"%1$s\"</string>
+    <string name="snackbar_tab_unpinned">Unpinned \"%1$s\"</string>
     <plurals name="snackbar_tabs_closed_count">
         <item quantity="one">Closed %1$d finished tab</item>
         <item quantity="other">Closed %1$d finished tabs</item>

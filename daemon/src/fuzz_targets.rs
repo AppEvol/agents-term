@@ -97,6 +97,7 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         status_detail: None,
         session_ref,
         unread: false,
+        pinned: false,
         last_message_preview: None,
         task_summary: None,
         queued_messages: Vec::new(),

@@ -348,4 +348,62 @@ class QuickTabStripUiTest {
             .onNodeWithTag("quick_tab_indicator_tab_4", useUnmergedTree = true)
             .assertIsDisplayed()
     }
+
+    @Test
+    fun workspaceScaffoldShowsPinnedTabsLeftWithIconAndOverflowPinToggle() {
+        val tabs =
+            listOf(
+                TabRecord(id = "tab_1", title = "Unpinned", agent = "agy", cwd = "/home"),
+                TabRecord(
+                    id = "tab_2",
+                    title = "Pinned",
+                    agent = "claude",
+                    cwd = "/home",
+                    pinned = true,
+                ),
+            )
+        var showOverflow by mutableStateOf(false)
+        val toggledPins = mutableListOf<Pair<String, Boolean>>()
+
+        composeRule.setContent {
+            AgentsTermTheme(theme = AppThemeId.MIDNIGHT) {
+                WorkspaceScaffold(
+                    state =
+                        WorkspaceChromeState(
+                            config = ConnectionConfig(host = "100.71.219.26", port = 7501),
+                            connectionState = ConnectionState.CONNECTED,
+                            tabs = tabs,
+                            selectedTabId = "tab_2",
+                        ),
+                    isExpanded = false,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    uiState = WorkspaceChromeUiState(showOverflowMenu = showOverflow),
+                    actions =
+                        WorkspaceActions(
+                            onToggleOverflow = { showOverflow = it },
+                            onTogglePinTab = { tab, pin -> toggledPins += tab.id to pin },
+                        ),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val pinnedLeft = composeRule.onNodeWithTag("quick_tab_tab_2").getBoundsInRoot().left
+        val unpinnedLeft = composeRule.onNodeWithTag("quick_tab_tab_1").getBoundsInRoot().left
+        assertTrue(
+            "Expected pinned tab ($pinnedLeft) left of unpinned ($unpinnedLeft)",
+            pinnedLeft < unpinnedLeft,
+        )
+        composeRule
+            .onNodeWithTag("quick_tab_pinned_icon_tab_2", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_tab_pinned_divider").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_pinned_icon", useUnmergedTree = true).assertIsDisplayed()
+
+        // Overflow menu toggles pin state for the active tab.
+        composeRule.onNodeWithTag("overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_toggle_pin_tab").assertIsDisplayed().performClick()
+        assertEquals(listOf("tab_2" to false), toggledPins)
+    }
 }

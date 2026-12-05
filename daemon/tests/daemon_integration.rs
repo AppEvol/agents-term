@@ -5096,3 +5096,59 @@ fn issue_186_ws_emits_tab_status_and_skips_redundant_read_broadcast() {
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn patch_tab_pins_unpins_preserves_across_partial_patch_and_clears_on_close() {
+    let home = make_temp_dir("agentsterm-rs-pin-tab");
+    let daemon = TestDaemon::start(&home, None);
+    let tab_id = daemon.create_tab("claude", &home);
+
+    // New tabs start unpinned.
+    let (st, list) = daemon.api("GET", "/api/tabs", None);
+    assert_eq!(st, 200);
+    assert_eq!(list["tabs"][0]["pinned"].as_bool(), Some(false));
+
+    // Pin the tab via PATCH.
+    let (st, resp) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "pinned": true })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(resp["tab"]["pinned"].as_bool(), Some(true));
+
+    // Partial PATCH (rename only) preserves pinned=true.
+    let (st, resp) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "title": "Pinned Agent" })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(resp["tab"]["title"].as_str(), Some("Pinned Agent"));
+    assert_eq!(resp["tab"]["pinned"].as_bool(), Some(true));
+
+    // Unpin via PATCH.
+    let (st, resp) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "pinned": false })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(resp["tab"]["pinned"].as_bool(), Some(false));
+
+    // Re-pin, then close & revive: revived tab must be unpinned.
+    let (st, _) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "pinned": true })),
+    );
+    assert_eq!(st, 200);
+    let (st, _) = daemon.api("DELETE", &format!("/api/tabs/{tab_id}"), None);
+    assert_eq!(st, 200);
+    let (st, revived) = daemon.api("POST", &format!("/api/tabs/closed/{tab_id}/revive"), None);
+    assert_eq!(st, 200);
+    assert_eq!(revived["tab"]["pinned"].as_bool(), Some(false));
+
+    drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
