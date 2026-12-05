@@ -17,9 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +46,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.formatRelativeClosedTime
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -204,7 +203,7 @@ internal fun RecentlyClosedTabsContent(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.History,
+                            imageVector = AppIcons.History,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(28.dp),
@@ -336,7 +335,7 @@ private fun ClosedTabCard(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.Restore,
+                        imageVector = AppIcons.Restore,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )

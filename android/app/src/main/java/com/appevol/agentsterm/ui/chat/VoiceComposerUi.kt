@@ -16,10 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MicNone
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.inkBorder
 import com.appevol.agentsterm.ui.theme.isInkedControls
 import com.appevol.agentsterm.ui.theme.isRetroControls
@@ -91,7 +89,7 @@ internal fun ComposerMicButton(
                 .testTag("voice_input_button"),
     ) {
         Icon(
-            imageVector = Icons.Rounded.MicNone,
+            imageVector = AppIcons.MicNone,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(if (compact) 23.dp else 24.dp),
@@ -190,7 +188,7 @@ internal fun VoiceRecordingBar(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.Stop,
+                        imageVector = AppIcons.Stop,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp),
@@ -233,7 +231,7 @@ internal fun VoiceRecordingBar(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
+                        imageVector = AppIcons.ArrowUpward,
                         contentDescription = null,
                         tint = sendTint,
                         modifier = Modifier.size(22.dp),

@@ -26,16 +26,9 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -93,6 +86,7 @@ import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
 import com.appevol.agentsterm.ui.agentIcon
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalInlineTextCache
@@ -163,17 +157,17 @@ internal val LocalChatIconPainters = staticCompositionLocalOf<ChatIconPainters?>
 internal fun rememberChatIconPainters(agent: String): ChatIconPainters {
     val agentVector = agentIcon(agent)
     val agentPainter = key(agentVector) { rememberVectorPainter(agentVector) }
-    val psychology = rememberVectorPainter(Icons.Rounded.Psychology)
-    val expandMore18 = rememberVectorPainter(Icons.Rounded.ExpandMore)
-    val expandLess18 = rememberVectorPainter(Icons.Rounded.ExpandLess)
-    val expandMore16 = rememberVectorPainter(Icons.Rounded.ExpandMore)
-    val expandLess16 = rememberVectorPainter(Icons.Rounded.ExpandLess)
+    val psychology = rememberVectorPainter(AppIcons.Psychology)
+    val expandMore18 = rememberVectorPainter(AppIcons.ExpandMore)
+    val expandLess18 = rememberVectorPainter(AppIcons.ExpandLess)
+    val expandMore16 = rememberVectorPainter(AppIcons.ExpandMore)
+    val expandLess16 = rememberVectorPainter(AppIcons.ExpandLess)
     val checkCircle = rememberVectorPainter(Icons.Rounded.CheckCircle)
-    val statusErrorOutline = rememberVectorPainter(Icons.Rounded.ErrorOutline)
-    val statusShield = rememberVectorPainter(Icons.Rounded.Shield)
+    val statusErrorOutline = rememberVectorPainter(AppIcons.ErrorOutline)
+    val statusShield = rememberVectorPainter(AppIcons.Shield)
     val statusBuild = rememberVectorPainter(Icons.Rounded.Build)
-    val errorBannerOutline = rememberVectorPainter(Icons.Rounded.ErrorOutline)
-    val permissionShield = rememberVectorPainter(Icons.Rounded.Shield)
+    val errorBannerOutline = rememberVectorPainter(AppIcons.ErrorOutline)
+    val permissionShield = rememberVectorPainter(AppIcons.Shield)
     val toolStatus =
         remember(checkCircle, statusErrorOutline, statusShield, statusBuild) {
             ToolStatusIconPainters(
@@ -1793,7 +1787,7 @@ private fun ScrollToBottomFab(
             modifier = modifier.testTag("scroll_to_bottom_fab"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.ArrowDownward,
+                imageVector = AppIcons.ArrowDownward,
                 contentDescription = stringResource(R.string.scroll_to_bottom),
                 modifier = Modifier.size(18.dp),
             )
@@ -2180,7 +2174,7 @@ private fun AssistantErrorBanner(error: String) {
             Icon(
                 painter =
                     LocalChatIconPainters.current?.errorBannerOutline
-                        ?: rememberVectorPainter(Icons.Rounded.ErrorOutline),
+                        ?: rememberVectorPainter(AppIcons.ErrorOutline),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.size(18.dp),
@@ -2259,7 +2253,7 @@ private fun MessageCopyButton(
             if (copied) {
                 iconPainters?.check ?: rememberVectorPainter(Icons.Rounded.Check)
             } else {
-                iconPainters?.contentCopy ?: rememberVectorPainter(Icons.Rounded.ContentCopy)
+                iconPainters?.contentCopy ?: rememberVectorPainter(AppIcons.ContentCopy)
             }
         Icon(
             painter = painter,

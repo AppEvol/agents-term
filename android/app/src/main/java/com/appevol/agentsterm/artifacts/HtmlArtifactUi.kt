@@ -25,13 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,6 +61,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -120,7 +114,7 @@ internal fun HtmlArtifactCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Code,
+                            imageVector = AppIcons.Code,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
@@ -181,7 +175,7 @@ internal fun HtmlArtifactCard(
                     modifier = Modifier.weight(1f).testTag("artifact_open_button_${artifact.id}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.OpenInFull,
+                        imageVector = AppIcons.OpenInFull,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
@@ -359,7 +353,7 @@ internal fun HtmlArtifactViewerDialog(
                             modifier = Modifier.padding(24.dp).testTag("artifact_viewer_error"),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
+                                imageVector = AppIcons.ErrorOutline,
                                 contentDescription = null,
                                 tint = AppTheme.colors.danger,
                                 modifier = Modifier.size(36.dp),
@@ -664,7 +658,7 @@ private fun HtmlFileShareSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Description,
+                    imageVector = AppIcons.Description,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -741,7 +735,7 @@ private fun SecretGistShareSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Public,
+                    imageVector = AppIcons.Public,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -784,7 +778,7 @@ private fun SecretGistShareSection(
                         modifier = Modifier.weight(1f).testTag("artifact_share_gist_copy_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
+                            imageVector = AppIcons.ContentCopy,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -813,7 +807,7 @@ private fun SecretGistShareSection(
                         modifier = Modifier.testTag("artifact_share_gist_github_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenInBrowser,
+                            imageVector = AppIcons.OpenInBrowser,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -857,7 +851,7 @@ private fun SecretGistShareSection(
                         Text(stringResource(R.string.artifact_action_publishing_gist))
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Public,
+                            imageVector = AppIcons.Public,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )

@@ -23,19 +23,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +60,7 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MascotRobot
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -235,7 +229,7 @@ fun TabSidebarBody(
                 if (comic) {
                     // The comic look draws the VM as a little terminal.
                     Icon(
-                        imageVector = Icons.Rounded.Terminal,
+                        imageVector = AppIcons.Terminal,
                         contentDescription = null,
                         modifier = Modifier.size(26.dp),
                     )
@@ -538,7 +532,7 @@ fun TabSidebarBody(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.History,
+                    imageVector = AppIcons.History,
                     contentDescription = null,
                     tint =
                         if (state.closedTabs.isNotEmpty()) {
@@ -597,8 +591,7 @@ fun TabSidebarBody(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
-                    imageVector =
-                        if (debugSharingEnabled) Icons.Rounded.BugReport else Icons.Rounded.Tune,
+                    imageVector = if (debugSharingEnabled) AppIcons.BugReport else AppIcons.Tune,
                     contentDescription = null,
                     tint =
                         when {
@@ -882,7 +875,7 @@ private fun DrawerTabRow(
                 modifier = Modifier.size(36.dp).testTag("pin_tab_${tab.id}"),
             ) {
                 Icon(
-                    imageVector = if (tab.pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                    imageVector = if (tab.pinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
                     contentDescription =
                         stringResource(
                             if (tab.pinned) R.string.action_unpin_tab else R.string.action_pin_tab,
@@ -901,8 +894,7 @@ private fun DrawerTabRow(
                 modifier = Modifier.size(36.dp).testTag("delete_tab_${tab.id}"),
             ) {
                 Icon(
-                    imageVector =
-                        if (isFinished) Icons.Rounded.Close else Icons.Rounded.DeleteOutline,
+                    imageVector = if (isFinished) Icons.Rounded.Close else AppIcons.DeleteOutline,
                     contentDescription =
                         stringResource(
                             if (isFinished) R.string.action_close_finished_tab

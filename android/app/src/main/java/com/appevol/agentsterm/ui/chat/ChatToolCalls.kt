@@ -17,11 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Psychology
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +52,7 @@ import com.appevol.agentsterm.data.formatToolRunSummary
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.SandclockIndicator
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
@@ -93,7 +89,7 @@ internal fun ThinkingAccordionCard(
                 val iconPainters = LocalChatIconPainters.current
                 Icon(
                     painter =
-                        iconPainters?.psychology ?: rememberVectorPainter(Icons.Rounded.Psychology),
+                        iconPainters?.psychology ?: rememberVectorPainter(AppIcons.Psychology),
                     contentDescription = null,
                     tint = AppTheme.colors.accent,
                     modifier = Modifier.size(18.dp),
@@ -112,11 +108,9 @@ internal fun ThinkingAccordionCard(
                 Icon(
                     painter =
                         if (expanded) {
-                            iconPainters?.expandLess18
-                                ?: rememberVectorPainter(Icons.Rounded.ExpandLess)
+                            iconPainters?.expandLess18 ?: rememberVectorPainter(AppIcons.ExpandLess)
                         } else {
-                            iconPainters?.expandMore18
-                                ?: rememberVectorPainter(Icons.Rounded.ExpandMore)
+                            iconPainters?.expandMore18 ?: rememberVectorPainter(AppIcons.ExpandMore)
                         },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -263,7 +257,7 @@ private fun ToolCallRunHeader(
                     Icon(
                         painter =
                             iconPainters?.toolStatus?.errorOutline
-                                ?: rememberVectorPainter(Icons.Rounded.ErrorOutline),
+                                ?: rememberVectorPainter(AppIcons.ErrorOutline),
                         contentDescription = null,
                         tint = AppTheme.colors.danger,
                     )
@@ -272,7 +266,7 @@ private fun ToolCallRunHeader(
                     Icon(
                         painter =
                             iconPainters?.toolStatus?.shield
-                                ?: rememberVectorPainter(Icons.Rounded.Shield),
+                                ?: rememberVectorPainter(AppIcons.Shield),
                         contentDescription = null,
                         tint = AppTheme.colors.warning,
                     )
@@ -315,9 +309,9 @@ private fun ToolCallRunHeader(
         Icon(
             painter =
                 if (expanded) {
-                    iconPainters?.expandLess18 ?: rememberVectorPainter(Icons.Rounded.ExpandLess)
+                    iconPainters?.expandLess18 ?: rememberVectorPainter(AppIcons.ExpandLess)
                 } else {
-                    iconPainters?.expandMore18 ?: rememberVectorPainter(Icons.Rounded.ExpandMore)
+                    iconPainters?.expandMore18 ?: rememberVectorPainter(AppIcons.ExpandMore)
                 },
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
@@ -416,7 +410,7 @@ private fun ToolCallRow(
                         Icon(
                             painter =
                                 iconPainters?.toolStatus?.shield
-                                    ?: rememberVectorPainter(Icons.Rounded.Shield),
+                                    ?: rememberVectorPainter(AppIcons.Shield),
                             contentDescription = null,
                             tint = AppTheme.colors.warning,
                         )
@@ -425,7 +419,7 @@ private fun ToolCallRow(
                         Icon(
                             painter =
                                 iconPainters?.toolStatus?.errorOutline
-                                    ?: rememberVectorPainter(Icons.Rounded.ErrorOutline),
+                                    ?: rememberVectorPainter(AppIcons.ErrorOutline),
                             contentDescription = null,
                             tint = AppTheme.colors.danger,
                         )
@@ -485,11 +479,9 @@ private fun ToolCallRow(
             Icon(
                 painter =
                     if (expanded) {
-                        iconPainters?.expandLess16
-                            ?: rememberVectorPainter(Icons.Rounded.ExpandLess)
+                        iconPainters?.expandLess16 ?: rememberVectorPainter(AppIcons.ExpandLess)
                     } else {
-                        iconPainters?.expandMore16
-                            ?: rememberVectorPainter(Icons.Rounded.ExpandMore)
+                        iconPainters?.expandMore16 ?: rememberVectorPainter(AppIcons.ExpandMore)
                     },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
@@ -633,8 +625,7 @@ internal fun BlockedPermissionCard(
                 val iconPainters = LocalChatIconPainters.current
                 Icon(
                     painter =
-                        iconPainters?.permissionShield
-                            ?: rememberVectorPainter(Icons.Rounded.Shield),
+                        iconPainters?.permissionShield ?: rememberVectorPainter(AppIcons.Shield),
                     contentDescription = null,
                     tint = AppTheme.colors.warning,
                     modifier = Modifier.size(20.dp),

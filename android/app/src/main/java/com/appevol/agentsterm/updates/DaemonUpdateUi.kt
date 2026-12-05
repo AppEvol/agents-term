@@ -17,12 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SystemUpdateAlt
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -56,6 +51,7 @@ import com.appevol.agentsterm.connect.displayBreakglassRollbackCommand
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
@@ -154,7 +150,7 @@ fun DaemonUpdateStatusBanner(
 
                 errorText != null ->
                     Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
+                        imageVector = AppIcons.ErrorOutline,
                         contentDescription = null,
                         tint = contentColor,
                         modifier = Modifier.size(16.dp),
@@ -257,7 +253,7 @@ internal fun DaemonAutoRollbackBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.ErrorOutline,
+                imageVector = AppIcons.ErrorOutline,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.size(16.dp),
@@ -333,7 +329,7 @@ internal fun DaemonBreakglassRecoveryBanner(
                     modifier = Modifier.testTag("breakglass_revert_ssh_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Terminal,
+                        imageVector = AppIcons.Terminal,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
                     )
@@ -349,7 +345,7 @@ internal fun DaemonBreakglassRecoveryBanner(
                     modifier = Modifier.testTag("breakglass_copy_command_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
+                        imageVector = AppIcons.ContentCopy,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
                     )
@@ -568,7 +564,7 @@ internal fun BreakglassSshRollbackDialog(
                                     .testTag("breakglass_dialog_copy_command_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
+                                imageVector = AppIcons.ContentCopy,
                                 contentDescription =
                                     stringResource(R.string.action_copy_rollback_command),
                                 modifier = Modifier.size(16.dp),
@@ -746,7 +742,7 @@ internal fun DaemonSelfUpdateSettingsSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
+                        imageVector = AppIcons.ErrorOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.size(18.dp),
@@ -803,7 +799,7 @@ internal fun DaemonSelfUpdateSettingsSection(
                     } else {
                         Icon(
                             imageVector =
-                                if (errorText != null) Icons.Rounded.ErrorOutline
+                                if (errorText != null) AppIcons.ErrorOutline
                                 else Icons.Rounded.Warning,
                             contentDescription = null,
                             tint =
@@ -908,7 +904,7 @@ internal fun DaemonSelfUpdateSettingsSection(
             modifier = Modifier.fillMaxWidth().testTag("settings_manual_update_daemon_button"),
         ) {
             Icon(
-                imageVector = Icons.Rounded.SystemUpdateAlt,
+                imageVector = AppIcons.SystemUpdateAlt,
                 contentDescription = null,
                 modifier = Modifier.size(17.dp),
             )
@@ -931,7 +927,7 @@ internal fun DaemonSelfUpdateSettingsSection(
                 modifier = Modifier.fillMaxWidth().testTag("settings_revert_daemon_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.History,
+                    imageVector = AppIcons.History,
                     contentDescription = null,
                     modifier = Modifier.size(17.dp),
                 )
@@ -1050,7 +1046,7 @@ private fun SettingsOutdatedOrMismatchCard(
                 modifier = Modifier.fillMaxWidth().testTag("settings_update_daemon_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SystemUpdateAlt,
+                    imageVector = AppIcons.SystemUpdateAlt,
                     contentDescription = null,
                     modifier = Modifier.size(17.dp),
                 )

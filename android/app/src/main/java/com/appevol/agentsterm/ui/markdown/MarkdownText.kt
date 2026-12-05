@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ComicFontFamily
 import com.appevol.agentsterm.ui.theme.FontStyle
@@ -436,10 +434,10 @@ private fun TaskMarker(checked: Boolean, style: MarkdownStyle, lineHeight: Dp) {
     val iconPainters = LocalMarkdownIconPainters.current
     val painter =
         if (checked) {
-            iconPainters?.checkBox ?: rememberVectorPainter(Icons.Rounded.CheckBox)
+            iconPainters?.checkBox ?: rememberVectorPainter(AppIcons.CheckBox)
         } else {
             iconPainters?.checkBoxOutlineBlank
-                ?: rememberVectorPainter(Icons.Rounded.CheckBoxOutlineBlank)
+                ?: rememberVectorPainter(AppIcons.CheckBoxOutlineBlank)
         }
     Box(modifier = Modifier.height(lineHeight), contentAlignment = Alignment.Center) {
         Icon(
