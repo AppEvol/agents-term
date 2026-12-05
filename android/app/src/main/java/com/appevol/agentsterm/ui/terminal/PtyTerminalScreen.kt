@@ -25,19 +25,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,6 +79,7 @@ import com.appevol.agentsterm.terminal.TerminalFrame
 import com.appevol.agentsterm.terminal.TerminalLinkDetector
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.terminal.toChromeState
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PtyTheme
@@ -575,7 +569,7 @@ internal fun PtyTerminalContent(
                             .testTag("pty_scroll_bottom_button"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ArrowDownward,
+                        imageVector = AppIcons.ArrowDownward,
                         contentDescription = stringResource(R.string.scroll_to_bottom),
                         modifier = Modifier.size(18.dp),
                     )
@@ -747,7 +741,7 @@ private fun PtyPasteActionBar(
                         .testTag("pty_context_paste"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ContentPaste,
+                    imageVector = AppIcons.ContentPaste,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp),
@@ -878,7 +872,7 @@ private fun PtyStatusBanner(
                         modifier = Modifier.testTag("pty_restart_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.RestartAlt,
+                            imageVector = AppIcons.RestartAlt,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
@@ -971,7 +965,7 @@ private fun PtyControlToolbar(
                 onClick = { actions.onToolbarKey(GhosttyKey.ESCAPE, GhosttyMods.NONE, 0) },
             )
             PtyIconKeyCap(
-                icon = Icons.Rounded.ContentPaste,
+                icon = AppIcons.ContentPaste,
                 description = stringResource(R.string.pty_action_paste),
                 tag = "pty_key_paste",
                 onClick = actions.onPaste,
@@ -1007,7 +1001,7 @@ private fun PtyControlToolbar(
                 onClick = actions.onToggleAlt,
             )
             PtyIconKeyCap(
-                icon = Icons.Rounded.ContentCopy,
+                icon = AppIcons.ContentCopy,
                 description =
                     stringResource(
                         if (hasSelection) R.string.pty_action_copy_selection
@@ -1037,19 +1031,19 @@ private fun PtyControlToolbar(
                 onClick = { actions.onToolbarKey(GhosttyKey.PAGE_DOWN, GhosttyMods.NONE, 0) },
             )
             PtyIconKeyCap(
-                icon = Icons.Rounded.ZoomOut,
+                icon = AppIcons.ZoomOut,
                 description = stringResource(R.string.pty_action_zoom_out),
                 tag = "pty_key_zoom_out",
                 onClick = actions.onZoomOut,
             )
             PtyIconKeyCap(
-                icon = Icons.Rounded.ZoomIn,
+                icon = AppIcons.ZoomIn,
                 description = stringResource(R.string.pty_action_zoom_in),
                 tag = "pty_key_zoom_in",
                 onClick = actions.onZoomIn,
             )
             PtyIconKeyCap(
-                icon = Icons.Rounded.Keyboard,
+                icon = AppIcons.Keyboard,
                 description = stringResource(R.string.pty_action_keyboard),
                 tag = "pty_key_keyboard",
                 onClick = actions.onToggleKeyboard,

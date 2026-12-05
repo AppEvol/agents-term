@@ -28,20 +28,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -91,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AgentsTermBlue
 import com.appevol.agentsterm.ui.theme.AgentsTermEmerald
 import com.appevol.agentsterm.ui.theme.AppTheme
@@ -550,7 +540,7 @@ fun ConnectScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Hub,
+                                            imageVector = AppIcons.Hub,
                                             contentDescription = null,
                                             tint = AgentsTermEmerald,
                                             modifier = Modifier.size(15.dp),
@@ -618,14 +608,14 @@ fun ConnectScreen(
                     ) {
                         ModeTabButton(
                             selected = mode == ConnectMode.SSH_BOOTSTRAP,
-                            icon = Icons.Rounded.AutoAwesome,
+                            icon = AppIcons.AutoAwesome,
                             label = stringResource(R.string.connect_mode_ssh_bootstrap),
                             onClick = { mode = ConnectMode.SSH_BOOTSTRAP },
                             modifier = Modifier.weight(1f).testTag("mode_ssh_bootstrap"),
                         )
                         ModeTabButton(
                             selected = mode == ConnectMode.DIRECT_URI,
-                            icon = Icons.Rounded.Link,
+                            icon = AppIcons.Link,
                             label = stringResource(R.string.connect_mode_direct),
                             onClick = { mode = ConnectMode.DIRECT_URI },
                             modifier = Modifier.weight(1f).testTag("mode_direct_uri"),
@@ -654,7 +644,7 @@ fun ConnectScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = AppIcons.AutoAwesome,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp),
@@ -720,7 +710,7 @@ fun ConnectScreen(
                                 shape = themedCorner(12.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ContentPaste,
+                                    imageVector = AppIcons.ContentPaste,
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp),
                                 )
@@ -868,7 +858,7 @@ fun ConnectScreen(
                                 label = { Text(stringResource(R.string.ssh_auth_tailscale)) },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Rounded.Security,
+                                        AppIcons.Security,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -887,7 +877,7 @@ fun ConnectScreen(
                                 label = { Text(stringResource(R.string.ssh_auth_key)) },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Rounded.Key,
+                                        AppIcons.Key,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -933,8 +923,8 @@ fun ConnectScreen(
                                 IconButton(onClick = { showSshPassword = !showSshPassword }) {
                                     Icon(
                                         imageVector =
-                                            if (showSshPassword) Icons.Rounded.VisibilityOff
-                                            else Icons.Rounded.Visibility,
+                                            if (showSshPassword) AppIcons.VisibilityOff
+                                            else AppIcons.Visibility,
                                         contentDescription =
                                             stringResource(R.string.action_toggle_token),
                                     )
@@ -991,8 +981,8 @@ fun ConnectScreen(
                                 ) {
                                     Icon(
                                         imageVector =
-                                            if (showSshPassphrase) Icons.Rounded.VisibilityOff
-                                            else Icons.Rounded.Visibility,
+                                            if (showSshPassphrase) AppIcons.VisibilityOff
+                                            else AppIcons.Visibility,
                                         contentDescription =
                                             stringResource(R.string.action_toggle_passphrase),
                                     )
@@ -1037,7 +1027,7 @@ fun ConnectScreen(
                             shape = themedCorner(14.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Stop,
+                                AppIcons.Stop,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -1068,7 +1058,7 @@ fun ConnectScreen(
                             shape = themedCorner(14.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = AppIcons.AutoAwesome,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -1121,7 +1111,7 @@ fun ConnectScreen(
                                 shape = themedCorner(12.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ContentPaste,
+                                    imageVector = AppIcons.ContentPaste,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -1235,9 +1225,9 @@ fun ConnectScreen(
                                 Icon(
                                     imageVector =
                                         if (showToken) {
-                                            Icons.Rounded.VisibilityOff
+                                            AppIcons.VisibilityOff
                                         } else {
-                                            Icons.Rounded.Visibility
+                                            AppIcons.Visibility
                                         },
                                     contentDescription =
                                         stringResource(R.string.action_toggle_token),
@@ -1315,7 +1305,7 @@ fun ConnectScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Terminal,
+                                imageVector = AppIcons.Terminal,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
@@ -1490,7 +1480,7 @@ private fun BootstrapConsoleCard(
                     ) {
                         Icon(
                             imageVector =
-                                if (copiedLogs) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                if (copiedLogs) Icons.Rounded.Check else AppIcons.ContentCopy,
                             contentDescription = stringResource(R.string.ssh_copy_logs),
                             tint =
                                 if (copiedLogs) AppTheme.colors.success

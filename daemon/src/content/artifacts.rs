@@ -24,7 +24,7 @@ use crate::sys::config::{
     write_atomic_file,
 };
 use crate::sys::http_client::http_request;
-use crate::sys::util::{now_ms, rand_hex};
+use crate::sys::util::{now_ms, percent_encode, rand_hex};
 
 /// Maximum raw UTF-8 HTML payload size (2 MiB).
 pub const MAX_ARTIFACT_BYTES: usize = 2 * 1024 * 1024;
@@ -1000,7 +1000,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
         }
     };
 
-    let encoded_tab = urlencoding::encode(&tab_id);
+    let encoded_tab = percent_encode(&tab_id);
     match subcmd {
         "create" => {
             let html = match read_cli_html(file_path.as_deref(), read_stdin) {
@@ -1068,7 +1068,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
                 body["messageId"] = json!(m);
             }
 
-            let encoded_id = urlencoding::encode(artifact_id);
+            let encoded_id = percent_encode(artifact_id);
             let path = format!("/api/tabs/{encoded_tab}/artifacts/{encoded_id}");
             match conn.request("PUT", &path, Some(&body)) {
                 Ok(mut resp) => {
@@ -1109,7 +1109,7 @@ pub fn run_artifact_cli(prog: &str, args: &[String]) -> i32 {
                 emit_err("Usage: get <artifactId> [--tab <tabId>]");
                 return EXIT_USAGE;
             };
-            let encoded_id = urlencoding::encode(artifact_id);
+            let encoded_id = percent_encode(artifact_id);
             let path = format!("/api/tabs/{encoded_tab}/artifacts/{encoded_id}");
             match conn.request("GET", &path, None) {
                 Ok(mut resp) => {

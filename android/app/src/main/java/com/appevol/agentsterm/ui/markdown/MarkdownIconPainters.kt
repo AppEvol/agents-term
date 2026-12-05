@@ -2,15 +2,13 @@ package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import com.appevol.agentsterm.ui.icons.AppIcons
 
 /**
  * Shared pre-remembered vector [Painter]s for Markdown UI icons so `LazyColumn` scroll recycling
@@ -37,9 +35,9 @@ internal val LocalMarkdownIconPainters = staticCompositionLocalOf<MarkdownIconPa
 
 @Composable
 internal fun rememberMarkdownIconPainters(): MarkdownIconPainters {
-    val checkBox = rememberVectorPainter(Icons.Rounded.CheckBox)
-    val checkBoxOutlineBlank = rememberVectorPainter(Icons.Rounded.CheckBoxOutlineBlank)
-    val contentCopy = rememberVectorPainter(Icons.Rounded.ContentCopy)
+    val checkBox = rememberVectorPainter(AppIcons.CheckBox)
+    val checkBoxOutlineBlank = rememberVectorPainter(AppIcons.CheckBoxOutlineBlank)
+    val contentCopy = rememberVectorPainter(AppIcons.ContentCopy)
     val check = rememberVectorPainter(Icons.Rounded.Check)
     return remember(checkBox, checkBoxOutlineBlank, contentCopy, check) {
         MarkdownIconPainters(

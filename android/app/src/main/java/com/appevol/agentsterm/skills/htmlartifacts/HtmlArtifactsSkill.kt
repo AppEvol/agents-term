@@ -1,10 +1,9 @@
 package com.appevol.agentsterm.skills.htmlartifacts
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.skills.BuiltInSkill
+import com.appevol.agentsterm.ui.icons.AppIcons
 
 /**
  * Built-in skill #1: instructs the agent to fulfill the user's request by building a
@@ -14,7 +13,7 @@ object HtmlArtifactsSkill : BuiltInSkill {
     override val id: String = "html-artifacts"
     override val name: String = "HTML Artifacts"
     override val subtitle: String = "Create an interactive web page you can preview and share"
-    override val icon: ImageVector = Icons.Rounded.Code
+    override val icon: ImageVector = AppIcons.Code
     override val unavailableHint: String = "Update daemon to use"
 
     override fun isAvailable(serverInfo: ServerInfo?): Boolean =

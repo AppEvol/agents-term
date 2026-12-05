@@ -1,13 +1,11 @@
 package com.appevol.agentsterm.ui
 
 import androidx.annotation.DrawableRes
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.ui.icons.AppIcons
 
 @DrawableRes
 internal fun agentIconRes(agent: String): Int? =
@@ -21,6 +19,6 @@ internal fun agentIconRes(agent: String): Int? =
 @Composable
 internal fun agentIcon(agent: String): ImageVector =
     when (val drawableRes = agentIconRes(agent)) {
-        null -> if (agent == "shell") Icons.Rounded.Terminal else Icons.Rounded.AutoAwesome
+        null -> if (agent == "shell") AppIcons.Terminal else AppIcons.AutoAwesome
         else -> ImageVector.vectorResource(drawableRes)
     }

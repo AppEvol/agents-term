@@ -1,4 +1,3 @@
-use rand::RngCore;
 use regex::Regex;
 use serde_json::Value;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -51,10 +50,85 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Fills `buf` with cryptographically strong random bytes from the OS.
+///
+/// Uses `getrandom(2)` on Linux, retrying on `EINTR` and short reads, and falls back to
+/// `/dev/urandom` if `getrandom` is unavailable.
+pub fn fill_random_bytes(buf: &mut [u8]) {
+    if buf.is_empty() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut offset = 0;
+        while offset < buf.len() {
+            let remaining = &mut buf[offset..];
+            // SAFETY: `remaining` is a valid writable slice of `remaining.len()` bytes.
+            let ret = unsafe {
+                libc::getrandom(
+                    remaining.as_mut_ptr().cast::<libc::c_void>(),
+                    remaining.len(),
+                    0,
+                )
+            };
+            if ret > 0 {
+                offset += ret as usize;
+            } else if ret == 0 {
+                break;
+            } else {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                break;
+            }
+        }
+        if offset == buf.len() {
+            return;
+        }
+        fill_from_urandom(&mut buf[offset..])
+            .expect("failed to read OS randomness from getrandom or /dev/urandom");
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        fill_from_urandom(buf).expect("failed to read OS randomness from /dev/urandom");
+    }
+}
+
+fn fill_from_urandom(buf: &mut [u8]) -> std::io::Result<()> {
+    use std::io::Read;
+    let mut file = std::fs::File::open("/dev/urandom")?;
+    file.read_exact(buf)
+}
+
+/// Returns a random `u64` sourced from the OS CSPRNG.
+pub fn random_u64() -> u64 {
+    let mut bytes = [0u8; 8];
+    fill_random_bytes(&mut bytes);
+    u64::from_ne_bytes(bytes)
+}
+
 pub fn rand_hex(n_bytes: usize) -> String {
     let mut buf = vec![0u8; n_bytes];
-    rand::thread_rng().fill_bytes(&mut buf);
+    fill_random_bytes(&mut buf);
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Percent-encodes `input` per RFC 3986, leaving unreserved bytes (`A-Za-z0-9-_.~`) untouched
+/// and encoding all other UTF-8 bytes as uppercase `%XX`.
+pub fn percent_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
 }
 
 pub fn is_number(v: &Value) -> bool {
@@ -1049,5 +1123,65 @@ mod tests {
         assert!(mutex.is_poisoned());
         assert_eq!(*lock_or_recover(&mutex), 42);
         assert_eq!(*mutex.lock_recovered(), 42);
+    }
+
+    #[test]
+    fn fill_random_bytes_and_random_u64_produce_entropy() {
+        let mut empty = [];
+        fill_random_bytes(&mut empty);
+
+        let mut a = [0u8; 32];
+        let mut b = [0u8; 32];
+        fill_random_bytes(&mut a);
+        fill_random_bytes(&mut b);
+        assert_ne!(a, [0u8; 32]);
+        assert_ne!(b, [0u8; 32]);
+        assert_ne!(a, b);
+
+        // Large buffer exercises multi-chunk reads if getrandom ever returns short.
+        let mut large = vec![0u8; 4096];
+        fill_random_bytes(&mut large);
+        assert!(large.iter().any(|&byte| byte != 0));
+
+        // Direct check of the /dev/urandom fallback path.
+        let mut urandom_a = [0u8; 24];
+        let mut urandom_b = [0u8; 24];
+        fill_from_urandom(&mut urandom_a).unwrap();
+        fill_from_urandom(&mut urandom_b).unwrap();
+        assert_ne!(urandom_a, [0u8; 24]);
+        assert_ne!(urandom_a, urandom_b);
+
+        let u1 = random_u64();
+        let u2 = random_u64();
+        assert_ne!(u1, u2);
+
+        let hex = rand_hex(16);
+        assert_eq!(hex.len(), 32);
+        assert!(hex.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')));
+    }
+
+    #[test]
+    fn percent_encode_matches_rfc3986() {
+        assert_eq!(percent_encode(""), "");
+        let unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~";
+        assert_eq!(percent_encode(unreserved), unreserved);
+
+        // Spaces and reserved characters use uppercase %XX.
+        assert_eq!(percent_encode("hello world"), "hello%20world");
+        assert_eq!(
+            percent_encode("a/b?c=1&d=2#frag"),
+            "a%2Fb%3Fc%3D1%26d%3D2%23frag"
+        );
+        assert_eq!(
+            percent_encode("!$'()*+,:;=@[]%\"\\"),
+            "%21%24%27%28%29%2A%2B%2C%3A%3B%3D%40%5B%5D%25%22%5C"
+        );
+        assert_eq!(percent_encode("\0\t\r\n"), "%00%09%0D%0A");
+
+        // Multi-byte UTF-8 sequences (2, 3, and 4 bytes).
+        assert_eq!(percent_encode("café"), "caf%C3%A9");
+        assert_eq!(percent_encode("中文"), "%E4%B8%AD%E6%96%87");
+        assert_eq!(percent_encode("🚀"), "%F0%9F%9A%80");
+        assert_eq!(percent_encode("::1"), "%3A%3A1");
     }
 }

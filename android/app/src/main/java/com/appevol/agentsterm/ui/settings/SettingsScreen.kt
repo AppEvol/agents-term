@@ -28,17 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,6 +73,7 @@ import com.appevol.agentsterm.debug.DebugDumpUploadState
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.captureWindowScreenshotBase64
 import com.appevol.agentsterm.debug.shareDebugBundleFile
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -268,7 +260,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Hub,
+                                imageVector = AppIcons.Hub,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
@@ -411,7 +403,7 @@ fun SettingsScreen(
                                         .testTag("settings_copy_setup_link_button"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Link,
+                                    imageVector = AppIcons.Link,
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp),
                                 )
@@ -464,7 +456,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.BugReport,
+                                imageVector = AppIcons.BugReport,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
@@ -614,7 +606,7 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        imageVector = AppIcons.ErrorOutline,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onErrorContainer,
                                         modifier = Modifier.size(18.dp),
@@ -690,7 +682,7 @@ fun SettingsScreen(
                                 Text(stringResource(R.string.settings_debug_uploading))
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.CloudUpload,
+                                    imageVector = AppIcons.CloudUpload,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -802,7 +794,7 @@ fun SettingsScreen(
                                             Icon(
                                                 imageVector =
                                                     if (copiedPath) Icons.Rounded.Check
-                                                    else Icons.Rounded.ContentCopy,
+                                                    else AppIcons.ContentCopy,
                                                 contentDescription =
                                                     stringResource(
                                                         R.string.settings_debug_copy_path,
@@ -868,7 +860,7 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("clear_debug_buffer_button"),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    imageVector = AppIcons.DeleteSweep,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -902,8 +894,8 @@ fun SettingsScreen(
                             )
                             Icon(
                                 imageVector =
-                                    if (showRecentEvents) Icons.Rounded.ExpandLess
-                                    else Icons.Rounded.ExpandMore,
+                                    if (showRecentEvents) AppIcons.ExpandLess
+                                    else AppIcons.ExpandMore,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

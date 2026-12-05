@@ -1,12 +1,12 @@
 //! Antigravity harness.
 
-use futures_util::future::BoxFuture;
 use std::path::Path;
 
 use super::turn::{PreparedTurn, TurnRequest};
-use super::{Harness, ModelList, OutputStream};
+use super::{BoxFuture, Harness, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
 
+mod dbus;
 pub(crate) mod models;
 mod sign_in;
 mod turn;

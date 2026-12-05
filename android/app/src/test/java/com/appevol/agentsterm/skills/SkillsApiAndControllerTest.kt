@@ -1,7 +1,5 @@
 package com.appevol.agentsterm.skills
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.ChatMessage
@@ -16,6 +14,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.sync.AgentsTermApiClient
+import com.appevol.agentsterm.ui.icons.AppIcons
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -55,7 +54,7 @@ class SkillsApiAndControllerTest {
             override val id: String = id
             override val name: String = name
             override val subtitle: String = "Subtitle for $name"
-            override val icon: ImageVector = Icons.Rounded.Code
+            override val icon: ImageVector = AppIcons.Code
             override val instructions: String = "Instructions for $name"
 
             override fun isAvailable(serverInfo: ServerInfo?): Boolean = available(serverInfo)

@@ -33,20 +33,13 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DrawerState
@@ -119,6 +112,7 @@ import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownLinkHandler
@@ -484,7 +478,7 @@ internal fun WorkspaceScaffold(
                                     ) {
                                         if (activeTab.pinned) {
                                             Icon(
-                                                imageVector = Icons.Rounded.PushPin,
+                                                imageVector = AppIcons.PushPin,
                                                 contentDescription =
                                                     stringResource(R.string.tab_pinned_indicator),
                                                 tint = titleBar.content.copy(alpha = 0.85f),
@@ -555,7 +549,7 @@ internal fun WorkspaceScaffold(
                                     modifier = Modifier.testTag("top_debug_dump_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.BugReport,
+                                        imageVector = AppIcons.BugReport,
                                         contentDescription =
                                             stringResource(R.string.action_quick_debug_dump),
                                         tint = titleBar.semantic.success,
@@ -615,7 +609,7 @@ internal fun WorkspaceScaffold(
                                         DropdownMenuItem(
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.SystemUpdate,
+                                                    imageVector = AppIcons.SystemUpdate,
                                                     contentDescription = null,
                                                     tint = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(18.dp),
@@ -836,7 +830,7 @@ internal fun WorkspaceScaffold(
                         ) {
                             Icon(
                                 imageVector =
-                                    if (isAuthError) Icons.Rounded.Lock else Icons.Rounded.WifiOff,
+                                    if (isAuthError) Icons.Rounded.Lock else AppIcons.WifiOff,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -1334,7 +1328,7 @@ private fun TabTaskSummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = AppIcons.AutoAwesome,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp),
@@ -1468,7 +1462,7 @@ private fun NoTabsPlaceholder(
             modifier = Modifier.size(64.dp),
         ) {
             Icon(
-                imageVector = if (isAuthError) Icons.Rounded.Lock else Icons.Rounded.Hub,
+                imageVector = if (isAuthError) Icons.Rounded.Lock else AppIcons.Hub,
                 contentDescription = null,
                 tint =
                     if (isAuthError) {
@@ -1537,7 +1531,7 @@ private fun NoTabsPlaceholder(
                 modifier = Modifier.height(46.dp).testTag("empty_recently_closed_button"),
             ) {
                 Icon(
-                    Icons.Rounded.History,
+                    AppIcons.History,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )

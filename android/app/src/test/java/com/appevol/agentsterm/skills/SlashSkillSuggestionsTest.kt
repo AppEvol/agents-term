@@ -1,7 +1,5 @@
 package com.appevol.agentsterm.skills
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +25,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -45,7 +44,7 @@ class SlashSkillSuggestionsTest {
 
     private class FakeSkill(override val id: String, override val name: String) : BuiltInSkill {
         override val subtitle: String = "About $name"
-        override val icon: ImageVector = Icons.Rounded.Code
+        override val icon: ImageVector = AppIcons.Code
         override val instructions: String = "Do $name"
     }
 

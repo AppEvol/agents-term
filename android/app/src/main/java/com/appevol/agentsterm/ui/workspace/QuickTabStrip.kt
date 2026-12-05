@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +51,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.RetroTabBorder
 import com.appevol.agentsterm.ui.theme.RetroTabPageBorder
@@ -258,7 +258,7 @@ private fun QuickTabItem(
             ) {
                 if (tab.pinned) {
                     Icon(
-                        imageVector = Icons.Rounded.PushPin,
+                        imageVector = AppIcons.PushPin,
                         contentDescription = stringResource(R.string.tab_pinned_indicator),
                         tint =
                             if (selected) {

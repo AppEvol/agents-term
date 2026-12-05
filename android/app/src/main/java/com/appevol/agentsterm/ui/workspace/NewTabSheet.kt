@@ -23,13 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -69,6 +62,7 @@ import com.appevol.agentsterm.data.SHELL_MODE_COMMAND
 import com.appevol.agentsterm.data.SHELL_MODE_PTY
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.ui.agentIcon
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
@@ -455,7 +449,7 @@ internal fun NewTabSheetContent(
                         verticalAlignment = Alignment.Top,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Terminal,
+                            imageVector = AppIcons.Terminal,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(top = 2.dp).size(18.dp),
@@ -508,7 +502,7 @@ internal fun NewTabSheetContent(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Folder,
+                                    imageVector = AppIcons.Folder,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(14.dp),
@@ -548,7 +542,7 @@ internal fun NewTabSheetContent(
                             modifier = Modifier.testTag("parent_folder_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ArrowUpward,
+                                imageVector = AppIcons.ArrowUpward,
                                 contentDescription = stringResource(R.string.action_parent_folder),
                             )
                         }
@@ -579,7 +573,7 @@ internal fun NewTabSheetContent(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.Folder,
+                                        imageVector = AppIcons.Folder,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -767,9 +761,9 @@ internal fun NewTabSheetContent(
                                     Icon(
                                         imageVector =
                                             if (showSystemPromptEditor) {
-                                                Icons.Rounded.ExpandLess
+                                                AppIcons.ExpandLess
                                             } else {
-                                                Icons.Rounded.ExpandMore
+                                                AppIcons.ExpandMore
                                             },
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
@@ -845,7 +839,7 @@ internal fun NewTabSheetContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
+                            imageVector = AppIcons.ErrorOutline,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.size(18.dp),

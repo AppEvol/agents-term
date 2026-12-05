@@ -1,6 +1,5 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rand::RngCore;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::env;
@@ -584,7 +583,7 @@ only `agentsterm-daemon` manages files in that directory.",
 
 pub fn generate_token() -> String {
     let mut bytes = [0u8; 24];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    crate::sys::util::fill_random_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -1143,12 +1142,12 @@ pub fn build_server_info(bind_host: Option<&str>) -> crate::protocol::ServerInfo
 pub fn pairing_uri(host: &str, port: u16, token: &str) -> String {
     let mut uri = format!(
         "agentsterm://connect?host={}&port={}",
-        urlencoding::encode(host),
+        crate::sys::util::percent_encode(host),
         port
     );
     if !token.is_empty() {
         uri.push_str("&token=");
-        uri.push_str(&urlencoding::encode(token));
+        uri.push_str(&crate::sys::util::percent_encode(token));
     }
     uri
 }

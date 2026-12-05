@@ -26,11 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +63,7 @@ import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageSkillRef
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.inkBorder
 import com.appevol.agentsterm.ui.theme.isInkedControls
@@ -166,7 +164,7 @@ internal fun ComposerPlusButton(
         ) {
             if (attachments != null) {
                 ComposerPlusMenuRow(
-                    icon = Icons.Rounded.PhotoCamera,
+                    icon = AppIcons.PhotoCamera,
                     label = stringResource(R.string.composer_menu_camera),
                     onClick = {
                         menuOpen = false
@@ -179,7 +177,7 @@ internal fun ComposerPlusButton(
                     modifier = Modifier.testTag("attach_camera"),
                 )
                 ComposerPlusMenuRow(
-                    icon = Icons.Rounded.PhotoLibrary,
+                    icon = AppIcons.PhotoLibrary,
                     label = stringResource(R.string.composer_menu_photos),
                     onClick = {
                         menuOpen = false
@@ -202,7 +200,7 @@ internal fun ComposerPlusButton(
             }
             if (skills != null) {
                 ComposerPlusMenuRow(
-                    icon = Icons.Rounded.AutoFixHigh,
+                    icon = AppIcons.AutoFixHigh,
                     label = stringResource(R.string.composer_menu_skills),
                     badgeCount = skills.active.size,
                     accented = skills.active.isNotEmpty(),
@@ -589,7 +587,7 @@ private fun SkillBadgePill(
 ) {
     val builtIn = remember(ref.id) { SkillRegistry.byId(ref.id) }
     val label = ref.name.ifBlank { builtIn?.name ?: ref.id }
-    val icon = builtIn?.icon ?: Icons.Rounded.AutoFixHigh
+    val icon = builtIn?.icon ?: AppIcons.AutoFixHigh
 
     Surface(
         shape = themedCorner(12.dp),

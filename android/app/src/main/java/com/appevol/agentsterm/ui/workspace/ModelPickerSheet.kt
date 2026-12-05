@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +50,7 @@ import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.findUsageForModel
 import com.appevol.agentsterm.data.formatTimeUntilReset
 import com.appevol.agentsterm.data.formatUsagePercent
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
@@ -192,7 +191,7 @@ internal fun ModelPickerSheetContent(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.DataUsage,
+                        imageVector = AppIcons.DataUsage,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp),
                     )
@@ -557,7 +556,7 @@ private fun ModelOptionCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
+                imageVector = AppIcons.AutoAwesome,
                 contentDescription = null,
                 tint =
                     if (selected) MaterialTheme.colorScheme.primary

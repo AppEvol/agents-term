@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
@@ -86,8 +86,7 @@ internal fun CodeBlockCard(language: String, code: String) {
                         if (copied) {
                             iconPainters?.check ?: rememberVectorPainter(Icons.Rounded.Check)
                         } else {
-                            iconPainters?.contentCopy
-                                ?: rememberVectorPainter(Icons.Rounded.ContentCopy)
+                            iconPainters?.contentCopy ?: rememberVectorPainter(AppIcons.ContentCopy)
                         }
                     Icon(
                         painter = painter,

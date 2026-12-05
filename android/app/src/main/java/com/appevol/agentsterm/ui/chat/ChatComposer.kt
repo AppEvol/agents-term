@@ -38,13 +38,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,6 +99,7 @@ import com.appevol.agentsterm.skills.QueuedSkillBadges
 import com.appevol.agentsterm.skills.SlashSkillSuggestions
 import com.appevol.agentsterm.skills.matchSlashSkills
 import com.appevol.agentsterm.skills.slashSkillQuery
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ComicInkWidth
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -251,7 +246,7 @@ private fun QueuedMessagesTray(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Schedule,
+                    imageVector = AppIcons.Schedule,
                     contentDescription = null,
                     tint = AppTheme.colors.info,
                     modifier = Modifier.size(14.dp),
@@ -298,7 +293,7 @@ private fun QueuedMessagesTray(
                         )
                         if (item.attachments.isNotEmpty()) {
                             Icon(
-                                imageVector = Icons.Rounded.Image,
+                                imageVector = AppIcons.Image,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(14.dp),
@@ -647,7 +642,7 @@ internal fun ChatComposer(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        imageVector = AppIcons.AutoAwesome,
                                         contentDescription = null,
                                         tint =
                                             if (state.hasCustomModel) {
@@ -674,7 +669,7 @@ internal fun ChatComposer(
                                         modifier = Modifier.widthIn(max = 200.dp),
                                     )
                                     Icon(
-                                        imageVector = Icons.Rounded.ExpandMore,
+                                        imageVector = AppIcons.ExpandMore,
                                         contentDescription =
                                             stringResource(R.string.action_change_model),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1066,8 +1061,8 @@ internal fun ChatComposer(
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector =
-                                                    if (showStopIcon) Icons.Rounded.Stop
-                                                    else Icons.Rounded.ArrowUpward,
+                                                    if (showStopIcon) AppIcons.Stop
+                                                    else AppIcons.ArrowUpward,
                                                 contentDescription = null,
                                                 tint = iconTint,
                                                 modifier = Modifier.size(22.dp),

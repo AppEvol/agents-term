@@ -27,10 +27,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +64,7 @@ import com.appevol.agentsterm.attachments.PendingAttachment
 import com.appevol.agentsterm.attachments.PendingAttachmentState
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.themedCorner
 import java.io.File
@@ -192,7 +190,7 @@ private fun PendingAttachmentThumbnail(item: PendingAttachment, onRemove: () -> 
 
                     PendingAttachmentState.Failed ->
                         Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
+                            imageVector = AppIcons.ErrorOutline,
                             contentDescription = null,
                             tint = AppTheme.colors.danger,
                             modifier = Modifier.size(24.dp),
@@ -295,7 +293,7 @@ private fun MessageAttachmentThumbnail(
                 ThumbnailImage(loaded)
             } else {
                 Icon(
-                    imageVector = Icons.Rounded.Image,
+                    imageVector = AppIcons.Image,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(28.dp),
@@ -339,7 +337,7 @@ private fun AttachmentViewerDialog(
 
                 ViewerImage.Unavailable ->
                     Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
+                        imageVector = AppIcons.BrokenImage,
                         contentDescription = stringResource(R.string.attachment_image_unavailable),
                         tint = Color.White,
                         modifier = Modifier.size(48.dp),

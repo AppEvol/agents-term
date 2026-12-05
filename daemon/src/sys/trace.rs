@@ -327,7 +327,7 @@ pub fn start(dir: &Path) -> Result<PathBuf, StartError> {
     state.file_full = false;
     let generation = state.generation;
     let (stop, stopped) = mpsc::channel::<()>();
-    let encoder = Encoder::new(pid as i32, rand::random());
+    let encoder = Encoder::new(pid as i32, crate::sys::util::random_u64() as u32);
     let writer = std::thread::Builder::new()
         .name("trace-writer".to_string())
         .spawn(move || run_writer(file, encoder, generation, &stopped))
