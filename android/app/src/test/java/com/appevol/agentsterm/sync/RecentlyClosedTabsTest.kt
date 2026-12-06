@@ -21,6 +21,7 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
+import com.appevol.agentsterm.data.toClosedTabSummary
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.RecentlyClosedTabsContent
@@ -110,13 +111,14 @@ class RecentlyClosedTabsTest {
             }
             return DeleteTabResponse(
                 ok = true,
-                closedTab = archived,
+                closedTab = archived?.toClosedTabSummary(),
+                prunedTabIds = emptyList(),
             )
         }
 
         override suspend fun listClosedTabs(config: ConnectionConfig): ClosedTabsResponse =
             ClosedTabsResponse(
-                closedTabs = closedTabs.toList(),
+                closedTabs = closedTabs.map { it.toClosedTabSummary() },
             )
 
         override suspend fun reviveClosedTab(
@@ -183,7 +185,10 @@ class RecentlyClosedTabsTest {
                 WsServerEnvelope(
                     type = "snapshot",
                     tabs = listOf(openTab),
-                    closedTabs = listOf(sampleClosedA, sampleClosedB, expired),
+                    closedTabs =
+                        listOf(sampleClosedA, sampleClosedB, expired).map {
+                            it.toClosedTabSummary()
+                        },
                     activeTabId = openTab.id,
                 ),
             )
@@ -194,7 +199,7 @@ class RecentlyClosedTabsTest {
             WsServerEnvelope(
                 type = "tab_deleted",
                 tabId = openTab.id,
-                closedTab = archivedOpen,
+                closedTab = archivedOpen.toClosedTabSummary(),
                 prunedTabIds = listOf(sampleClosedB.id),
             )
         state = reduceWorkspaceEvent(state, deleted)
@@ -264,7 +269,7 @@ class RecentlyClosedTabsTest {
             WsServerEnvelope(
                 type = "snapshot",
                 tabs = tenOpen,
-                closedTabs = listOf(sampleClosedA),
+                closedTabs = listOf(sampleClosedA.toClosedTabSummary()),
                 activeTabId = "open_1",
             ),
         )

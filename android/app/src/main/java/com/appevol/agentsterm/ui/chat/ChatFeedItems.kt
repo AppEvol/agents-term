@@ -48,6 +48,7 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.skills.MessageSkillsRow
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots

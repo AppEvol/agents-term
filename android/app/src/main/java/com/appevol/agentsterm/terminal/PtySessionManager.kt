@@ -3,12 +3,14 @@ package com.appevol.agentsterm.terminal
 import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.PtyClientCommand
+import com.appevol.agentsterm.data.PtyServerControlMessage
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.sync.isAuthStatusCode
-import com.squareup.moshi.JsonClass
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
@@ -102,37 +104,6 @@ fun PtyTabUiState.toChromeState(): PtyTabChromeState {
         isPasswordInput = f?.cursor?.passwordInput == true,
     )
 }
-
-@JsonClass(generateAdapter = true)
-internal data class PtyServerControlMessage(
-    val type: String,
-    val sessionId: String? = null,
-    val cols: Int? = null,
-    val rows: Int? = null,
-    val baseSeq: Long? = null,
-    val nextSeq: Long? = null,
-    val replayFrom: Long? = null,
-    val truncated: Boolean = false,
-    val running: Boolean = true,
-    val exitCode: Int? = null,
-    val signal: Int? = null,
-    val seq: Long? = null,
-    val error: String? = null,
-)
-
-@JsonClass(generateAdapter = true)
-internal data class PtyResizePayload(
-    val type: String = "resize",
-    val cols: Int,
-    val rows: Int,
-)
-
-@JsonClass(generateAdapter = true)
-internal data class PtyRestartPayload(
-    val type: String = "restart",
-    val cols: Int,
-    val rows: Int,
-)
 
 data class PtyConnectRequest(
     val config: ConnectionConfig,
@@ -411,7 +382,7 @@ class PtyTabSession(
                 reconnectAttempt = 0
                 if (pendingRestart) {
                     pendingRestart = false
-                    PtyRestartPayload(cols = desiredCols, rows = desiredRows)
+                    PtyClientCommand(type = "restart", cols = desiredCols, rows = desiredRows)
                 } else {
                     null
                 }
@@ -454,7 +425,7 @@ class PtyTabSession(
         val serverRows = (msg.rows ?: desiredRows).coerceIn(MIN_ROWS, MAX_ROWS)
         val replayFrom = msg.replayFrom ?: 0L
         val sessionChanged = msg.sessionId != null && msg.sessionId != currentSessionId
-        val isColdReset = msg.truncated || currentSessionId == null || sessionChanged
+        val isColdReset = msg.truncated == true || currentSessionId == null || sessionChanged
         currentSessionId = msg.sessionId
         daemonCols = serverCols
         daemonRows = serverRows
@@ -786,7 +757,9 @@ class PtyTabSession(
         captureAndPublishFrame(action.engine, forceFull = true)
         if (action.sendToDaemon) {
             activeWebSocket?.send(
-                encodeAgentsTermJson(PtyResizePayload(cols = action.cols, rows = action.rows)),
+                encodeAgentsTermJson(
+                    PtyClientCommand(type = "resize", cols = action.cols, rows = action.rows),
+                ),
             )
         }
     }
@@ -807,7 +780,9 @@ class PtyTabSession(
                 }
             }
         if (ws != null) {
-            ws.send(encodeAgentsTermJson(PtyRestartPayload(cols = cols, rows = rows)))
+            ws.send(
+                encodeAgentsTermJson(PtyClientCommand(type = "restart", cols = cols, rows = rows)),
+            )
         } else {
             connect()
         }
@@ -1223,13 +1198,14 @@ private fun completeReadyAction(
             "tab=$tabId cols=${action.geometry.cols} rows=${action.geometry.rows} " +
                 "replayFrom=${action.replayFrom} truncated=${msg.truncated} running=${msg.running}",
     )
-    val nextConnState = if (msg.running) PtyConnectionState.CONNECTED else PtyConnectionState.EXITED
+    val running = msg.running == true
+    val nextConnState = if (running) PtyConnectionState.CONNECTED else PtyConnectionState.EXITED
     statePublisher.update {
         it.copy(
             connectionState = nextConnState,
             isReplaying = true,
-            exitCode = if (msg.running) null else msg.exitCode,
-            exitSignal = if (msg.running) null else msg.signal,
+            exitCode = if (running) null else msg.exitCode,
+            exitSignal = if (running) null else msg.signal,
             errorMessage = null,
             appliedSeq = action.seqSnapshot,
             sessionId = action.sessionId,
@@ -1257,7 +1233,7 @@ private fun completeReplayEndAction(
             )
     }
     action.resizeTarget?.let { (c, r) ->
-        socket.send(encodeAgentsTermJson(PtyResizePayload(cols = c, rows = r)))
+        socket.send(encodeAgentsTermJson(PtyClientCommand(type = "resize", cols = c, rows = r)))
     }
 }
 

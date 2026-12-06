@@ -99,7 +99,12 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatModelChipLabel
+import com.appevol.agentsterm.data.isActiveOverlay
+import com.appevol.agentsterm.data.isPtyShell
+import com.appevol.agentsterm.data.isRestarting
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveTabLatestDetail
 import com.appevol.agentsterm.data.resolveTabTaskSummary

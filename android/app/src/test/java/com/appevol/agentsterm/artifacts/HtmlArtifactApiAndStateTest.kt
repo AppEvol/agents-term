@@ -11,6 +11,7 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
+import com.appevol.agentsterm.data.supportsGistPublish
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.HttpStatusException
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +22,6 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -51,7 +51,7 @@ class HtmlArtifactApiAndStateTest {
     }
 
     @Test
-    fun serverInfoParsesArtifactCapabilitiesAndRemainsBackwardCompatible() {
+    fun serverInfoParsesArtifactCapabilitiesAndReadsADaemonWithoutThem() {
         val withArtifacts =
             decodeAgentsTermJson<ServerInfo>(
                 """
@@ -67,7 +67,6 @@ class HtmlArtifactApiAndStateTest {
                 """
                     .trimIndent(),
             )
-        assertTrue(withArtifacts.supportsArtifacts)
         assertTrue(withArtifacts.supportsGistPublish)
         assertEquals(
             ArtifactCapabilities(
@@ -80,9 +79,8 @@ class HtmlArtifactApiAndStateTest {
         )
 
         val olderDaemon = decodeAgentsTermJson<ServerInfo>("""{"version":"0.3.0"}""")
-        assertFalse(olderDaemon.supportsArtifacts)
         assertFalse(olderDaemon.supportsGistPublish)
-        assertNull(olderDaemon.artifacts)
+        assertEquals(ArtifactCapabilities(), olderDaemon.artifacts)
     }
 
     @Test

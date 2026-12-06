@@ -188,14 +188,13 @@ class AttachmentApiTest {
     }
 
     @Test
-    fun attachingIsOfferedOnlyWhenTheDaemonSupportsItAndTheTabRunsAnAgent() {
+    fun attachingIsOfferedOnlyWhenADaemonIsConnectedAndTheTabRunsAnAgent() {
         val agentTab = TabRecord(id = "t1", title = "Claude", agent = "claude", cwd = "/home")
         val shellTab = agentTab.copy(id = "t2", agent = "shell")
         val newDaemon =
             decodeAgentsTermJson<ServerInfo>(
                 """{"version":"0.3.0","attachments":{"maxBytes":8388608,"maxPerMessage":8,"mimeTypes":["image/png"]}}""",
             )
-        val oldDaemon = decodeAgentsTermJson<ServerInfo>("""{"version":"0.3.0"}""")
 
         assertEquals(
             AttachmentLimits(
@@ -208,10 +207,6 @@ class AttachmentApiTest {
         assertNull(
             "Shell tabs run commands and take no images",
             attachmentLimitsForTab(newDaemon, shellTab),
-        )
-        assertNull(
-            "An older daemon cannot store images",
-            attachmentLimitsForTab(oldDaemon, agentTab),
         )
         assertNull(attachmentLimitsForTab(null, agentTab))
         assertNull(attachmentLimitsForTab(newDaemon, null))

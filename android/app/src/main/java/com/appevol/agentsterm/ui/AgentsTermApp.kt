@@ -29,8 +29,8 @@ import com.appevol.agentsterm.connect.ConnectScreen
 import com.appevol.agentsterm.connect.ConnectScreenActions
 import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.DEFAULT_MAX_SKILLS_PER_MESSAGE
 import com.appevol.agentsterm.data.ModelSlashCommand
-import com.appevol.agentsterm.data.SkillCapabilities
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.parseModelSlashCommand
@@ -77,7 +77,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     val appTheme by viewModel.appTheme.collectAsStateWithLifecycle()
     val pendingAttachments by viewModel.attachments.pendingByTab.collectAsStateWithLifecycle()
     val activeSkillIdsByTab by viewModel.skills.activeIdsByTab.collectAsStateWithLifecycle()
-    // Null hides Camera/Photos: on shell tabs, and on daemons that predate attachments.
+    // Null hides Camera/Photos on shell tabs.
     val activeTabId = state.activeTab?.id
     val activeTabAgent = state.activeTab?.agent
     val composerAttachments =
@@ -103,8 +103,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
             if (skillsEnabledForTab(tab)) {
                 val tabId = requireNotNull(tab).id
                 val maxSkills =
-                    state.serverInfo?.skills?.maxPerMessage
-                        ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE
+                    state.serverInfo?.skills?.maxPerMessage ?: DEFAULT_MAX_SKILLS_PER_MESSAGE
                 val active =
                     SkillRegistry.resolveAll(activeSkillIdsByTab[tabId].orEmpty()).filter {
                         it.isAvailable(state.serverInfo)

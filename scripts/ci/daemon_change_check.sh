@@ -95,6 +95,12 @@ if [ -n "${BASE_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; t
   if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(contracts/|daemon/tests/.*\.rs$|rust-toolchain\.toml$|scripts/ci/(build_rust_daemon|setup_rust_toolchain)\.sh$)'; then
     DAEMON_RS_TESTS_CHANGED="true"
   fi
+  # The app's Kotlin wire models are generated from the daemon's Rust types, and
+  # a Rust test fails when the checked-in file is out of date. Run that test
+  # when the file itself changes, so a hand edit cannot slip through.
+  if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels\.kt$'; then
+    DAEMON_RS_TESTS_CHANGED="true"
+  fi
   if printf '%s\n' "${CHANGED_FILES}" | grep -qE '^(daemon/fuzz/|scripts/ci/(setup|run)_rust_fuzz\.sh$)'; then
     DAEMON_FUZZ_CHANGED="true"
   fi

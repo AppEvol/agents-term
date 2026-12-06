@@ -6,6 +6,7 @@ import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.MdListItem

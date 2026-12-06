@@ -18,9 +18,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.AttachmentLimits
-import com.appevol.agentsterm.data.MessageSkillPayload
+import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.SkillCapabilities
+import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
@@ -57,9 +57,8 @@ class SlashSkillSuggestionsTest {
         ServerInfo(
             attachments = AttachmentLimits(),
             artifacts = ArtifactCapabilities(),
-            skills = SkillCapabilities(),
+            skills = SkillsCapabilities(),
         )
-    private val legacyServerInfo = ServerInfo(attachments = null, artifacts = null, skills = null)
 
     private val agentTab =
         TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
@@ -129,9 +128,9 @@ class SlashSkillSuggestionsTest {
 
     private fun setChat(
         controller: SkillController,
-        serverInfo: ServerInfo = fullServerInfo,
+        serverInfo: ServerInfo? = fullServerInfo,
         tabProvider: () -> TabRecord = { agentTab },
-        onSend: (String, List<MessageSkillPayload>) -> Unit = { _, _ -> },
+        onSend: (String, List<MessageSkillInput>) -> Unit = { _, _ -> },
     ) {
         composeRule.setContent {
             AgentsTermTheme {
@@ -168,7 +167,7 @@ class SlashSkillSuggestionsTest {
     @Test
     fun typingSlashListsSkillsAndPickingOneAttachesItAndClearsTheQuery() {
         val controller = SkillController()
-        val sent = mutableListOf<Pair<String, List<MessageSkillPayload>>>()
+        val sent = mutableListOf<Pair<String, List<MessageSkillInput>>>()
         setChat(controller, onSend = { text, skills -> sent += text to skills })
 
         composeRule.onAllNodesWithTag("slash_skill_suggestions").assertCountEquals(0)
@@ -214,7 +213,7 @@ class SlashSkillSuggestionsTest {
     @Test
     fun textThatIsNotASkillQueryShowsNoSuggestionsAndIsSentAsTyped() {
         val controller = SkillController()
-        val sent = mutableListOf<Pair<String, List<MessageSkillPayload>>>()
+        val sent = mutableListOf<Pair<String, List<MessageSkillInput>>>()
         setChat(controller, onSend = { text, skills -> sent += text to skills })
 
         for (text in listOf("/zzz", "/home/ned", "/html build a page", "see src/main")) {
@@ -226,7 +225,7 @@ class SlashSkillSuggestionsTest {
         // An agent's own slash command passes through untouched.
         composeRule.onNodeWithTag("composer_input").performTextReplacement("/compact")
         composeRule.onNodeWithTag("send_button").performClick()
-        assertEquals(listOf("/compact" to emptyList<MessageSkillPayload>()), sent)
+        assertEquals(listOf("/compact" to emptyList<MessageSkillInput>()), sent)
     }
 
     @Test
@@ -245,9 +244,9 @@ class SlashSkillSuggestionsTest {
     }
 
     @Test
-    fun skillTheDaemonCannotRunIsListedButCannotBePicked() {
+    fun skillIsListedButCannotBePickedBeforeADaemonIsConnected() {
         val controller = SkillController()
-        setChat(controller, serverInfo = legacyServerInfo)
+        setChat(controller, serverInfo = null)
 
         composeRule.onNodeWithTag("composer_input").performTextInput("/artif")
         composeRule.onNodeWithTag("slash_skill_html-artifacts").assertIsNotEnabled().performClick()

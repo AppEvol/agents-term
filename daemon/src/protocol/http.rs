@@ -6,6 +6,7 @@ use super::{
     QueuedMessage, TabRecord, ToolCallItem,
 };
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorResponse {
@@ -30,12 +31,14 @@ impl ErrorResponse {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OkResponse {
     pub ok: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonUpdateRequest {
@@ -47,11 +50,15 @@ pub struct DaemonUpdateRequest {
     pub when_busy: Option<String>,
     #[serde(default)]
     pub force: Option<bool>,
+    // The three custom-URL fields are for the CLI and are not part of the app's wire models.
     #[serde(default)]
+    #[cfg_attr(test, schemars(skip))]
     pub release_base_url: PatchOption<Value>,
     #[serde(default, rename = "release_base_url")]
+    #[cfg_attr(test, schemars(skip))]
     pub release_base_url_snake: PatchOption<Value>,
     #[serde(default)]
+    #[cfg_attr(test, schemars(skip))]
     pub url: PatchOption<Value>,
 }
 
@@ -63,6 +70,7 @@ impl DaemonUpdateRequest {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonRollbackRequest {
@@ -70,6 +78,7 @@ pub struct DaemonRollbackRequest {
     pub when_busy: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTabRequest {
@@ -89,6 +98,7 @@ pub struct CreateTabRequest {
     pub shell_mode: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateTabRequest {
@@ -108,6 +118,7 @@ pub struct UpdateTabRequest {
     pub pinned: Option<bool>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageRequest {
@@ -121,6 +132,7 @@ pub struct SendMessageRequest {
     pub skills: Option<Vec<MessageSkillInput>>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SendMessageResponse {
@@ -141,6 +153,7 @@ pub enum SendMessageResponse {
     },
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InterruptTabRequest {
@@ -156,6 +169,7 @@ pub struct InterruptTabRequest {
     pub skills: Option<Vec<MessageSkillInput>>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendStdinRequest {
@@ -165,6 +179,7 @@ pub struct SendStdinRequest {
     pub eof: Option<bool>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabsResponse {
@@ -175,18 +190,21 @@ pub struct TabsResponse {
     pub closed_tabs: Vec<ClosedTabSummary>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClosedTabsResponse {
     pub closed_tabs: Vec<ClosedTabSummary>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SingleTabResponse {
     pub tab: TabRecord,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteTabResponse {
@@ -195,6 +213,7 @@ pub struct DeleteTabResponse {
     pub pruned_tab_ids: Vec<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviveTabResponse {
@@ -208,6 +227,7 @@ pub struct ReviveTabResponse {
     pub total_count: usize,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabMessagesResponse {
@@ -224,24 +244,28 @@ pub struct TabMessagesResponse {
     pub incremental: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallResponse {
     pub tool_call: ToolCallItem,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactsResponse {
     pub artifacts: Vec<HtmlArtifact>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SingleArtifactResponse {
     pub artifact: HtmlArtifact,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateArtifactRequest {
@@ -254,6 +278,7 @@ pub struct CreateArtifactRequest {
 }
 
 /// Body of `PUT /api/tabs/:id/artifacts/:artifactId`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateArtifactRequest {
@@ -267,6 +292,7 @@ pub struct UpdateArtifactRequest {
     pub message_id: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishArtifactGistRequest {
@@ -274,6 +300,7 @@ pub struct PublishArtifactGistRequest {
     pub force: Option<bool>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishArtifactGistResponse {
@@ -285,6 +312,7 @@ pub struct PublishArtifactGistResponse {
     pub already_published: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueActionResponse {
@@ -292,12 +320,14 @@ pub struct QueueActionResponse {
     pub tab: Option<TabRecord>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadAttachmentResponse {
     pub attachment: MessageAttachment,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FsDirectoryEntry {
@@ -305,6 +335,7 @@ pub struct FsDirectoryEntry {
     pub path: String,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FsListResponse {
@@ -316,6 +347,7 @@ pub struct FsListResponse {
     pub exists: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugDumpSummary {
@@ -324,6 +356,7 @@ pub struct DebugDumpSummary {
     pub files: Vec<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugDumpsListResponse {
@@ -331,6 +364,7 @@ pub struct DebugDumpsListResponse {
     pub dumps: Vec<DebugDumpSummary>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugDumpUploadRequest {
@@ -358,6 +392,7 @@ pub struct DebugDumpUploadRequest {
     pub screenshot_png_base64: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugDumpUploadResponse {
@@ -369,6 +404,7 @@ pub struct DebugDumpUploadResponse {
     pub files: Vec<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppCommandRequest {
@@ -380,6 +416,7 @@ pub struct AppCommandRequest {
     pub timeout_ms: Option<u64>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppClientSummary {
@@ -396,6 +433,7 @@ pub struct AppClientSummary {
     pub recording_enabled: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppStatusResponse {
@@ -408,6 +446,7 @@ pub struct AppStatusResponse {
     pub clients: Vec<AppClientSummary>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppCommandSuccessResponse {
@@ -418,6 +457,7 @@ pub struct AppCommandSuccessResponse {
     pub result: Value,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppCommandErrorResponse {
@@ -427,6 +467,7 @@ pub struct AppCommandErrorResponse {
 }
 
 /// Body of `POST /api/debug/trace`.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartTraceRequest {

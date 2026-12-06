@@ -57,6 +57,8 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabActivity
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot

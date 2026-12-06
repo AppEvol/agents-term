@@ -157,9 +157,9 @@ class AgentsTermRepositoryReconnectTest {
             return TabRecord(
                 id = "tab_created_$createTabCalls",
                 title = body.title ?: "Tab",
-                agent = body.agent,
+                agent = body.agent.orEmpty(),
                 cwd = cwd,
-                permissionMode = body.permissionMode,
+                permissionMode = body.permissionMode ?: "full-access",
                 model = body.model,
             )
         }
@@ -404,12 +404,14 @@ class AgentsTermRepositoryReconnectTest {
     fun resolveInitialDirectoryKeepsExistingEmptyFolderAndFallsBackWhenDeleted() = runTest {
         val homeListing =
             FsListResponse(
+                exists = true,
                 path = "/home/ned",
                 parent = "/home",
                 directories = listOf(FsDirectoryEntry("projects", "/home/ned/projects")),
             )
         val projectsListing =
             FsListResponse(
+                exists = true,
                 path = "/home/ned/projects",
                 parent = "/home/ned",
                 directories =
@@ -417,6 +419,7 @@ class AgentsTermRepositoryReconnectTest {
             )
         val emptyRepoListing =
             FsListResponse(
+                exists = true,
                 path = "/home/ned/projects/empty-repo",
                 parent = "/home/ned/projects",
                 directories = emptyList(),
@@ -432,6 +435,7 @@ class AgentsTermRepositoryReconnectTest {
             val listing =
                 fs[key]
                     ?: FsListResponse(
+                        exists = true,
                         path = key,
                         parent = key.substringBeforeLast('/').ifBlank { "/" },
                         directories = emptyList(),
@@ -519,12 +523,14 @@ class AgentsTermRepositoryReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val homeListing =
             FsListResponse(
+                exists = true,
                 path = "/home/test",
                 parent = "/home",
                 directories = listOf(FsDirectoryEntry("projects", "/home/test/projects")),
             )
         val projectsListing =
             FsListResponse(
+                exists = true,
                 path = "/home/test/projects",
                 parent = "/home/test",
                 directories =
@@ -532,6 +538,7 @@ class AgentsTermRepositoryReconnectTest {
             )
         val worktreeListing =
             FsListResponse(
+                exists = true,
                 path = "/home/test/projects/worktree-a",
                 parent = "/home/test/projects",
                 directories = emptyList(),
@@ -738,8 +745,8 @@ class AgentsTermRepositoryReconnectTest {
             )
         assertEquals("abc", env.requestId)
         assertEquals("logs", env.command)
-        assertEquals(5.0, env.args?.get("limit"))
-        assertEquals(listOf("http"), env.args?.get("categories"))
+        assertEquals(5.0, (env.args as Map<*, *>)["limit"])
+        assertEquals(listOf("http"), (env.args as Map<*, *>)["categories"])
     }
 
     @Test

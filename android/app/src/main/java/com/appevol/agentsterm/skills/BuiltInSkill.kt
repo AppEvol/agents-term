@@ -2,10 +2,10 @@ package com.appevol.agentsterm.skills
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.appevol.agentsterm.data.MessageSkillPayload
-import com.appevol.agentsterm.data.MessageSkillRef
+import com.appevol.agentsterm.data.DEFAULT_MAX_SKILLS_PER_MESSAGE
+import com.appevol.agentsterm.data.MessageSkill
+import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.SkillCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,22 +37,22 @@ interface BuiltInSkill {
      */
     val instructions: String
 
-    /** Hint shown when [isAvailable] returns false for the connected daemon. */
+    /** Hint shown when [isAvailable] returns false. */
     val unavailableHint: String
         get() = DEFAULT_UNAVAILABLE_HINT
 
-    /** Whether the connected daemon satisfies this skill's capability requirements. */
-    fun isAvailable(serverInfo: ServerInfo?): Boolean = serverInfo?.supportsSkills == true
+    /** Whether the skill can be used: by default, whenever a daemon is connected. */
+    fun isAvailable(serverInfo: ServerInfo?): Boolean = serverInfo != null
 
-    fun toWirePayload(): MessageSkillPayload =
-        MessageSkillPayload(
+    fun toWirePayload(): MessageSkillInput =
+        MessageSkillInput(
             id = id,
             name = name,
             instructions = instructions,
         )
 
-    fun toSkillRef(): MessageSkillRef =
-        MessageSkillRef(
+    fun toSkillRef(): MessageSkill =
+        MessageSkill(
             id = id,
             name = name,
         )
@@ -89,7 +89,7 @@ class SkillController(
     fun toggle(
         tabId: String,
         skillId: String,
-        maxPerMessage: Int = SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE,
+        maxPerMessage: Int = DEFAULT_MAX_SKILLS_PER_MESSAGE,
     ): Boolean {
         if (registry.none { it.id == skillId }) return false
         val limit = maxPerMessage.coerceAtLeast(1)
@@ -142,8 +142,7 @@ class SkillController(
         }
         val resolved = resolveIds(takenIds, serverInfo)
         val maxCount =
-            (serverInfo?.skills?.maxPerMessage ?: SkillCapabilities.DEFAULT_MAX_SKILLS_PER_MESSAGE)
-                .coerceAtLeast(1)
+            (serverInfo?.skills?.maxPerMessage ?: DEFAULT_MAX_SKILLS_PER_MESSAGE).coerceAtLeast(1)
         return resolved.take(maxCount)
     }
 
@@ -151,13 +150,13 @@ class SkillController(
     fun takeActivePayloads(
         tabId: String,
         serverInfo: ServerInfo? = null,
-    ): List<MessageSkillPayload> = takeActive(tabId, serverInfo).map { it.toWirePayload() }
+    ): List<MessageSkillInput> = takeActive(tabId, serverInfo).map { it.toWirePayload() }
 
     /** Resolves stored skill refs back into outgoing wire payloads (e.g. for retry actions). */
     fun resolveAvailablePayloads(
-        refs: List<MessageSkillRef>,
+        refs: List<MessageSkill>,
         serverInfo: ServerInfo?,
-    ): List<MessageSkillPayload> =
+    ): List<MessageSkillInput> =
         resolveIds(refs.map { it.id }, serverInfo).map { it.toWirePayload() }
 
     private fun resolveIds(ids: List<String>, serverInfo: ServerInfo?): List<BuiltInSkill> {

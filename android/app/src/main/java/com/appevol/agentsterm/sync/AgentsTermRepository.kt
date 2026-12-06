@@ -13,7 +13,7 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
-import com.appevol.agentsterm.data.MessageSkillPayload
+import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.ServerInfo
@@ -25,9 +25,11 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.applyDeletedTab
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
+import com.appevol.agentsterm.data.hasSameChromeAs
 import com.appevol.agentsterm.data.mergeArtifactLists
 import com.appevol.agentsterm.data.normalizeFsPath
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
+import com.appevol.agentsterm.data.toTabRecord
 import com.appevol.agentsterm.data.upsertArtifactInWorkspace
 import com.appevol.agentsterm.debug.AppStateRequestHandler
 import com.appevol.agentsterm.debug.DebugRecorder
@@ -335,7 +337,12 @@ private fun applyDeletedTabWithPendingFlush(
         if (state.selectedTabId == tabId) remaining.lastOrNull()?.id else state.selectedTabId
     val flushed =
         candidateSelected?.let { pendingDeltas.applyTo(state, tabId = it, consume = true) } ?: state
-    return applyDeletedTab(flushed, tabId, resp?.closedTab, resp?.prunedTabIds.orEmpty())
+    return applyDeletedTab(
+        flushed,
+        tabId,
+        resp?.closedTab?.toTabRecord(),
+        resp?.prunedTabIds.orEmpty(),
+    )
 }
 
 private fun computeReconnectDelayMs(
@@ -594,7 +601,7 @@ private fun dispatchAppStateRequest(
             handler.handleRequest(
                 requestId = requestId,
                 command = envelope.command.orEmpty(),
-                args = envelope.args.orEmpty(),
+                args = (envelope.args as? Map<*, *>).orEmpty().mapKeys { it.key.toString() },
             )
         val sent = resolveSocket()?.send(response) ?: false
         if (!sent) {
@@ -1280,7 +1287,7 @@ class AgentsTermRepository(
             toolCallDetailsCache.clearTab(tabId)
             settings.saveLastTabId(nextSelected)
             nextSelected?.let { tabMessageSync.refreshIfNeeded(it) }
-            resp.closedTab
+            resp.closedTab?.toTabRecord()
         }
             .onFailure { err ->
                 showBanner(err.message ?: "Failed to delete tab")
@@ -1293,8 +1300,9 @@ class AgentsTermRepository(
             return Result.failure(IllegalStateException("Not connected to a VM daemon"))
         return runCatchingCancellable {
             val resp = api.listClosedTabs(cfg)
-            updateState { it.copy(closedTabs = resp.closedTabs) }
-            resp.closedTabs
+            val closedTabs = resp.closedTabs.map { it.toTabRecord() }
+            updateState { it.copy(closedTabs = closedTabs) }
+            closedTabs
         }
     }
 
@@ -1328,7 +1336,7 @@ class AgentsTermRepository(
         text: String,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
-        skills: List<MessageSkillPayload> = emptyList(),
+        skills: List<MessageSkillInput> = emptyList(),
     ): Result<Unit> {
         val currentState = _state.value
         val cfg = currentState.config
@@ -1374,7 +1382,7 @@ class AgentsTermRepository(
         text: String? = null,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
-        skills: List<MessageSkillPayload> = emptyList(),
+        skills: List<MessageSkillInput> = emptyList(),
     ) {
         val cfg = _state.value.config
         debugRecorder?.record(

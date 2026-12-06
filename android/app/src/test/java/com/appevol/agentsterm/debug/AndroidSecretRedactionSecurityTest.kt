@@ -19,7 +19,7 @@ import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageSegment
-import com.appevol.agentsterm.data.MessageSkillPayload
+import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.SHELL_MODE_COMMAND
 import com.appevol.agentsterm.data.SanitizedWorkspaceSnapshot
@@ -119,7 +119,7 @@ class AndroidSecretRedactionSecurityTest {
             text: String,
             overridePermissionMode: String?,
             attachmentIds: List<String>,
-            skills: List<MessageSkillPayload>,
+            skills: List<MessageSkillInput>,
         ): SendMessageResponse {
             sentMessages += tabId to text
             return SendMessageResponse()
@@ -551,7 +551,7 @@ class AndroidSecretRedactionSecurityTest {
                     text: String,
                     overridePermissionMode: String?,
                     attachmentIds: List<String>,
-                    skills: List<MessageSkillPayload>,
+                    skills: List<MessageSkillInput>,
                 ): SendMessageResponse = SendMessageResponse()
 
                 override fun openWebSocket(
@@ -628,6 +628,7 @@ class AndroidSecretRedactionSecurityTest {
                             ok = true,
                             dumpId = "d1",
                             remoteDir = "/tmp/d1",
+                            files = emptyList(),
                         ),
                     )
                 },

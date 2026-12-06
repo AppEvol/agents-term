@@ -1,15 +1,14 @@
 package com.appevol.agentsterm.skills
 
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.InterruptTabRequest
-import com.appevol.agentsterm.data.MessageSkillRef
+import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.SkillCapabilities
+import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
@@ -84,33 +83,20 @@ class SkillsApiAndControllerTest {
             assertTrue("Skill instructions must be non-empty", trimmedInstructions.isNotEmpty())
             assertTrue(
                 "Skill instructions exceed 16 KB daemon limit",
-                skill.instructions.toByteArray(Charsets.UTF_8).size <=
-                    SkillCapabilities.DEFAULT_MAX_SKILL_INSTRUCTION_BYTES,
+                skill.instructions.toByteArray(Charsets.UTF_8).size <= 16 * 1024,
             )
         }
     }
 
     @Test
-    fun htmlArtifactsSkillDefinesPromptGuidanceAndCapabilityRequirements() {
+    fun htmlArtifactsSkillDefinesPromptGuidanceAndNeedsAConnectedDaemon() {
         assertEquals("html-artifacts", HtmlArtifactsSkill.id)
         assertTrue(HtmlArtifactsSkill.instructions.contains("agentsterm-daemon artifact create"))
         assertTrue(HtmlArtifactsSkill.instructions.contains("\$AGENTSTERM_TAB_ID"))
         assertTrue(HtmlArtifactsSkill.instructions.contains("\$AGENTSTERM_MESSAGE_ID"))
         assertTrue(HtmlArtifactsSkill.instructions.contains(".html"))
 
-        val fullDaemon =
-            ServerInfo(
-                artifacts = ArtifactCapabilities(),
-                skills = SkillCapabilities(),
-            )
-        val artifactsOnlyDaemon = ServerInfo(artifacts = ArtifactCapabilities(), skills = null)
-        val skillsOnlyDaemon = ServerInfo(artifacts = null, skills = SkillCapabilities())
-        val legacyDaemon = ServerInfo(artifacts = null, skills = null)
-
-        assertTrue(HtmlArtifactsSkill.isAvailable(fullDaemon))
-        assertFalse(HtmlArtifactsSkill.isAvailable(artifactsOnlyDaemon))
-        assertFalse(HtmlArtifactsSkill.isAvailable(skillsOnlyDaemon))
-        assertFalse(HtmlArtifactsSkill.isAvailable(legacyDaemon))
+        assertTrue(HtmlArtifactsSkill.isAvailable(ServerInfo()))
         assertFalse(HtmlArtifactsSkill.isAvailable(null))
     }
 
@@ -176,7 +162,7 @@ class SkillsApiAndControllerTest {
     fun takeActiveFiltersUnavailableSkillsAndRespectsServerCap() {
         val available = fakeSkill("ok-skill", "OK", available = { true })
         val second = fakeSkill("second-skill", "Second", available = { true })
-        val gated = fakeSkill("gated-skill", "Gated", available = { it?.supportsArtifacts == true })
+        val gated = fakeSkill("gated-skill", "Gated", available = { false })
         val controller = SkillController(registry = listOf(available, second, gated))
 
         controller.toggle("tab_1", "gated-skill")
@@ -185,8 +171,7 @@ class SkillsApiAndControllerTest {
 
         val serverInfo =
             ServerInfo(
-                artifacts = null,
-                skills = SkillCapabilities(maxPerMessage = 1, maxInstructionBytes = 16_384),
+                skills = SkillsCapabilities(maxPerMessage = 1, maxInstructionBytes = 16_384),
             )
         val taken = controller.takeActive("tab_1", serverInfo)
         assertEquals(listOf(available), taken)
@@ -242,14 +227,8 @@ class SkillsApiAndControllerTest {
                 """{"version":"0.3.0","artifacts":{"maxBytes":2097152,"maxPerTab":50},""" +
                     """"skills":{"maxPerMessage":5,"maxInstructionBytes":16384}}""",
             )
-        assertTrue(infoWithSkills.supportsSkills)
-        assertTrue(infoWithSkills.supportsArtifacts)
-        assertEquals(5, infoWithSkills.skills?.maxPerMessage)
-        assertEquals(16_384, infoWithSkills.skills?.maxInstructionBytes)
-
-        val infoWithoutSkills = decodeAgentsTermJson<ServerInfo>("""{"version":"0.3.0"}""")
-        assertFalse(infoWithoutSkills.supportsSkills)
-        assertNull(infoWithoutSkills.skills)
+        assertEquals(5, infoWithSkills.skills.maxPerMessage)
+        assertEquals(16_384, infoWithSkills.skills.maxInstructionBytes)
 
         val msg =
             decodeAgentsTermJson<ChatMessage>(
@@ -257,7 +236,7 @@ class SkillsApiAndControllerTest {
                     """"skills":[{"id":"html-artifacts","name":"HTML Artifacts"}]}""",
             )
         assertEquals(
-            listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
+            listOf(MessageSkill(id = "html-artifacts", name = "HTML Artifacts")),
             msg.skills,
         )
 
@@ -266,7 +245,7 @@ class SkillsApiAndControllerTest {
                 """{"id":"q1","text":"Make a flowchart","skills":[{"id":"html-artifacts","name":"HTML Artifacts"}]}""",
             )
         assertEquals(
-            listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
+            listOf(MessageSkill(id = "html-artifacts", name = "HTML Artifacts")),
             queued.skills,
         )
 

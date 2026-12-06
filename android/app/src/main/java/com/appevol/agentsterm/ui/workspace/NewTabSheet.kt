@@ -97,7 +97,6 @@ fun NewTabSheet(
     agents: List<AvailableAgentInfo>,
     defaultCwd: String,
     canCreateTab: Boolean,
-    ptySupported: Boolean = false,
     defaultSystemPromptForMode: (String) -> String = { mode ->
         if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
         else DEFAULT_AGENT_SYSTEM_PROMPT
@@ -131,7 +130,6 @@ fun NewTabSheet(
             throughput = throughput,
             defaultCwd = defaultCwd,
             canCreateTab = canCreateTab,
-            ptySupported = ptySupported,
             defaultSystemPromptForMode = defaultSystemPromptForMode,
             onLoadDirectories = onLoadDirectories,
             onCreate = onCreate,
@@ -148,7 +146,6 @@ internal fun NewTabSheetContent(
     agents: List<AvailableAgentInfo>,
     defaultCwd: String,
     canCreateTab: Boolean,
-    ptySupported: Boolean = false,
     defaultSystemPromptForMode: (String) -> String = { mode ->
         if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
         else DEFAULT_AGENT_SYSTEM_PROMPT
@@ -263,7 +260,7 @@ internal fun NewTabSheetContent(
                 ""
             }
         val effectiveShellMode =
-            if (selectedAgent == "shell" && ptySupported) {
+            if (selectedAgent == "shell") {
                 selectedShellMode
             } else {
                 null
@@ -391,33 +388,30 @@ internal fun NewTabSheetContent(
                 }
             }
 
-            // Shell mode selector (PTY default on capable daemons) and capability description
+            // Shell mode selector (PTY by default) and capability description
             if (selectedAgent == "shell") {
-                val effectiveShellMode = if (ptySupported) selectedShellMode else SHELL_MODE_COMMAND
-                val isPtyMode = effectiveShellMode == SHELL_MODE_PTY
-                if (ptySupported) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.new_tab_shell_mode_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                val isPtyMode = selectedShellMode == SHELL_MODE_PTY
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.new_tab_shell_mode_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemedFilterChip(
+                            selected = isPtyMode,
+                            onClick = { selectedShellMode = SHELL_MODE_PTY },
+                            label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
+                            modifier = Modifier.testTag("new_tab_shell_mode_pty"),
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ThemedFilterChip(
-                                selected = isPtyMode,
-                                onClick = { selectedShellMode = SHELL_MODE_PTY },
-                                label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
-                                modifier = Modifier.testTag("new_tab_shell_mode_pty"),
-                            )
-                            ThemedFilterChip(
-                                selected = !isPtyMode,
-                                onClick = { selectedShellMode = SHELL_MODE_COMMAND },
-                                label = {
-                                    Text(stringResource(R.string.new_tab_shell_mode_command))
-                                },
-                                modifier = Modifier.testTag("new_tab_shell_mode_command"),
-                            )
-                        }
+                        ThemedFilterChip(
+                            selected = !isPtyMode,
+                            onClick = { selectedShellMode = SHELL_MODE_COMMAND },
+                            label = {
+                                Text(stringResource(R.string.new_tab_shell_mode_command))
+                            },
+                            modifier = Modifier.testTag("new_tab_shell_mode_command"),
+                        )
                     }
                 }
                 val shellInfo = effectiveAgents.firstOrNull { it.type == "shell" }

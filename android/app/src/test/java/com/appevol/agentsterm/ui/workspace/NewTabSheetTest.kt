@@ -31,7 +31,6 @@ import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -68,7 +67,9 @@ class NewTabSheetTest {
                         agents = defaultAgents,
                         defaultCwd = "/home/ned",
                         canCreateTab = true,
-                        onLoadDirectories = { Result.success(FsListResponse(path = "/home/ned")) },
+                        onLoadDirectories = {
+                            Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                        },
                         onCreate = { _, _, _, _, _, _, _ -> },
                     )
                 }
@@ -96,7 +97,9 @@ class NewTabSheetTest {
                     agents = emptyList(),
                     defaultCwd = "/home/ned",
                     canCreateTab = true,
-                    onLoadDirectories = { Result.success(FsListResponse(path = "/home/ned")) },
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                    },
                     onCreate = { _, _, _, _, _, _, _ -> },
                 )
             }
@@ -144,6 +147,7 @@ class NewTabSheetTest {
                             parentPath ->
                                 Result.success(
                                     FsListResponse(
+                                        exists = true,
                                         path = parentPath,
                                         parent = "/home/nednguyen_google_com",
                                         directories =
@@ -154,6 +158,7 @@ class NewTabSheetTest {
                             else ->
                                 Result.success(
                                     FsListResponse(
+                                        exists = true,
                                         path = longPath,
                                         parent = parentPath,
                                         directories =
@@ -219,7 +224,9 @@ class NewTabSheetTest {
                         defaultCwd = "/home/ned/work/repo",
                         canCreateTab = true,
                         onLoadDirectories = {
-                            Result.success(FsListResponse(path = "/home/ned/work/repo"))
+                            Result.success(
+                                FsListResponse(exists = true, path = "/home/ned/work/repo"),
+                            )
                         },
                         onCreate = { _, _, _, _, _, _, _ -> },
                     )
@@ -250,7 +257,9 @@ class NewTabSheetTest {
                     agents = defaultAgents,
                     defaultCwd = "/bad/path",
                     canCreateTab = true,
-                    onLoadDirectories = { Result.success(FsListResponse(path = "/bad/path")) },
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(exists = true, path = "/bad/path"))
+                    },
                     onCreate = { _, _, _, _, _, _, _ -> },
                     createError = errorMsg,
                     isCreating = true,
@@ -272,7 +281,7 @@ class NewTabSheetTest {
     }
 
     @Test
-    fun shellModeDefaultsToPtyFirstAndAllowsCommandModeOnCapableDaemon() {
+    fun shellModeDefaultsToPtyFirstAndAllowsCommandMode() {
         var createdAgent: String? = null
         var createdShellMode: String? = null
         composeRule.setContent {
@@ -281,8 +290,9 @@ class NewTabSheetTest {
                     agents = defaultAgents,
                     defaultCwd = "/home/ned",
                     canCreateTab = true,
-                    ptySupported = true,
-                    onLoadDirectories = { Result.success(FsListResponse(path = "/home/ned")) },
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                    },
                     onCreate = { agent, _, _, _, _, _, shellMode ->
                         createdAgent = agent
                         createdShellMode = shellMode
@@ -335,37 +345,6 @@ class NewTabSheetTest {
     }
 
     @Test
-    fun olderDaemonWithoutPtyHidesShellModeSelectorAndOmitsShellMode() {
-        var createdShellMode: String? = "unset"
-        composeRule.setContent {
-            AgentsTermTheme {
-                NewTabSheetContent(
-                    agents = defaultAgents,
-                    defaultCwd = "/home/ned",
-                    canCreateTab = true,
-                    ptySupported = false,
-                    onLoadDirectories = { Result.success(FsListResponse(path = "/home/ned")) },
-                    onCreate = { _, _, _, _, _, _, shellMode ->
-                        createdShellMode = shellMode
-                    },
-                )
-            }
-        }
-
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("agent_option_shell").performClick()
-        composeRule.waitForIdle()
-
-        assertEquals(
-            0,
-            composeRule.onAllNodesWithTag("new_tab_shell_mode_pty").fetchSemanticsNodes().size,
-        )
-        composeRule.onNodeWithTag("create_tab_button").performClick()
-        composeRule.waitForIdle()
-        assertNull(createdShellMode)
-    }
-
-    @Test
     fun createTabButtonStaysVisibleInStickyFooterWhenFormExceedsViewport() {
         val viewportHeight = 420.dp
         val manyDirs =
@@ -382,6 +361,7 @@ class NewTabSheetTest {
                         onLoadDirectories = {
                             Result.success(
                                 FsListResponse(
+                                    exists = true,
                                     path = "/home/ned",
                                     parent = "/home",
                                     directories = manyDirs,
@@ -436,7 +416,7 @@ class NewTabSheetTest {
                     canCreateTab = canCreateTab,
                     isCreating = isCreating,
                     onLoadDirectories = {
-                        Result.success(FsListResponse(path = "/home/ned/repo"))
+                        Result.success(FsListResponse(exists = true, path = "/home/ned/repo"))
                     },
                     onCreate = { agent, cwd, _, title, _, _, _ ->
                         createCount += 1

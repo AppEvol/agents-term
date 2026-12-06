@@ -488,14 +488,14 @@ fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
 }
 
 fun buildDebugSummaryMarkdown(request: DebugDumpUploadRequest): String {
-    val eventCount = request.eventsNdjson.lineSequence().count { it.isNotBlank() }
+    val eventCount = request.eventsNdjson.orEmpty().lineSequence().count { it.isNotBlank() }
     return buildString {
         appendLine("# AgentsTerm Android Debug Dump (${request.dumpId})")
         appendLine()
-        appendLine("- **Captured (UTC):** ${formatIsoUtc(request.createdAt)}")
+        appendLine("- **Captured (UTC):** ${formatIsoUtc(request.createdAt ?: 0L)}")
         appendLine("- **App Version:** ${request.appVersion}")
         appendLine("- **Device:** ${request.deviceInfo}")
-        appendLine("- **Connection:** ${request.connectionSummary.ifBlank { "n/a" }}")
+        appendLine("- **Connection:** ${request.connectionSummary.orEmpty().ifBlank { "n/a" }}")
         appendLine("- **Buffered Events:** $eventCount")
         appendLine(
             "- **Crash Trace Included:** ${if (!request.lastCrash.isNullOrBlank()) "yes (`crash.txt`)" else "no"}",
