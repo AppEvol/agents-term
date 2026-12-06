@@ -1,0 +1,436 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    ChatMessage, ClosedTabSummary, HtmlArtifact, MessageAttachment, MessageSkillInput, PatchOption,
+    QueuedMessage, TabRecord, ToolCallItem,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorResponse {
+    pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+impl ErrorResponse {
+    pub fn new(error: impl Into<String>) -> Self {
+        Self {
+            error: error.into(),
+            code: None,
+        }
+    }
+
+    pub fn with_code(error: impl Into<String>, code: impl Into<String>) -> Self {
+        Self {
+            error: error.into(),
+            code: Some(code.into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OkResponse {
+    pub ok: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonUpdateRequest {
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub expected_hash: Option<String>,
+    #[serde(default)]
+    pub when_busy: Option<String>,
+    #[serde(default)]
+    pub force: Option<bool>,
+    #[serde(default)]
+    pub release_base_url: PatchOption<Value>,
+    #[serde(default, rename = "release_base_url")]
+    pub release_base_url_snake: PatchOption<Value>,
+    #[serde(default)]
+    pub url: PatchOption<Value>,
+}
+
+impl DaemonUpdateRequest {
+    pub fn has_custom_url(&self) -> bool {
+        !matches!(self.release_base_url, PatchOption::Absent)
+            || !matches!(self.release_base_url_snake, PatchOption::Absent)
+            || !matches!(self.url, PatchOption::Absent)
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonRollbackRequest {
+    #[serde(default)]
+    pub when_busy: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateTabRequest {
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub shell_mode: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateTabRequest {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub model: PatchOption<String>,
+    #[serde(default)]
+    pub system_prompt: PatchOption<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMessageRequest {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub override_permission_mode: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<String>>,
+    #[serde(default)]
+    pub skills: Option<Vec<MessageSkillInput>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SendMessageResponse {
+    Immediate {
+        #[serde(rename = "userMessage")]
+        user_message: Box<ChatMessage>,
+        #[serde(rename = "assistantMessage")]
+        assistant_message: Box<ChatMessage>,
+    },
+    Queued {
+        queued: bool,
+        #[serde(rename = "queuedMessage")]
+        queued_message: Box<QueuedMessage>,
+        tab: Box<TabRecord>,
+    },
+    NotQueued {
+        queued: bool,
+    },
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptTabRequest {
+    #[serde(default)]
+    pub process_queue: Option<bool>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub override_permission_mode: Option<String>,
+    #[serde(default)]
+    pub attachments: Option<Vec<String>>,
+    #[serde(default)]
+    pub skills: Option<Vec<MessageSkillInput>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendStdinRequest {
+    #[serde(default)]
+    pub data: Option<String>,
+    #[serde(default)]
+    pub eof: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabsResponse {
+    pub tabs: Vec<TabRecord>,
+    #[serde(default)]
+    pub active_tab_id: Option<String>,
+    #[serde(default)]
+    pub closed_tabs: Vec<ClosedTabSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedTabsResponse {
+    pub closed_tabs: Vec<ClosedTabSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingleTabResponse {
+    pub tab: TabRecord,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteTabResponse {
+    pub ok: bool,
+    pub closed_tab: Option<ClosedTabSummary>,
+    pub pruned_tab_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviveTabResponse {
+    pub tab: TabRecord,
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub artifacts: Vec<HtmlArtifact>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub total_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabMessagesResponse {
+    pub tab: TabRecord,
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub artifacts: Vec<HtmlArtifact>,
+    #[serde(default)]
+    pub has_more: bool,
+    #[serde(default)]
+    pub total_count: usize,
+    /// True when the response is an incremental delta strictly after the requested `after` ID.
+    #[serde(default)]
+    pub incremental: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallResponse {
+    pub tool_call: ToolCallItem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactsResponse {
+    pub artifacts: Vec<HtmlArtifact>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingleArtifactResponse {
+    pub artifact: HtmlArtifact,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateArtifactRequest {
+    #[serde(default)]
+    pub html: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub message_id: Option<String>,
+}
+
+/// Body of `PUT /api/tabs/:id/artifacts/:artifactId`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateArtifactRequest {
+    #[serde(default)]
+    pub html: Option<String>,
+    /// Blank or missing keeps the current title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Reply to show the updated artifact on, in addition to the message that created it.
+    #[serde(default)]
+    pub message_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishArtifactGistRequest {
+    #[serde(default)]
+    pub force: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishArtifactGistResponse {
+    pub artifact: HtmlArtifact,
+    #[serde(default)]
+    pub gist_id: Option<String>,
+    #[serde(default)]
+    pub gist_url: Option<String>,
+    pub already_published: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueActionResponse {
+    pub ok: bool,
+    pub tab: Option<TabRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadAttachmentResponse {
+    pub attachment: MessageAttachment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsDirectoryEntry {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsListResponse {
+    pub path: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub directories: Vec<FsDirectoryEntry>,
+    pub exists: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugDumpSummary {
+    pub dir_name: String,
+    pub remote_dir: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugDumpsListResponse {
+    pub root: String,
+    pub dumps: Vec<DebugDumpSummary>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugDumpUploadRequest {
+    #[serde(default)]
+    pub dump_id: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<i64>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub app_version: Option<String>,
+    #[serde(default)]
+    pub device_info: Option<String>,
+    #[serde(default)]
+    pub connection_summary: Option<String>,
+    #[serde(default)]
+    pub workspace_state_json: Option<String>,
+    #[serde(default)]
+    pub events_ndjson: Option<String>,
+    #[serde(default)]
+    pub logcat: Option<String>,
+    #[serde(default)]
+    pub last_crash: Option<String>,
+    #[serde(default)]
+    pub screenshot_png_base64: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugDumpUploadResponse {
+    pub ok: bool,
+    pub dump_id: String,
+    pub remote_dir: String,
+    #[serde(default)]
+    pub latest_symlink: Option<String>,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppCommandRequest {
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Option<Value>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppClientSummary {
+    pub client_id: String,
+    pub connected_at: i64,
+    pub hello_at: Option<i64>,
+    pub enabled: bool,
+    pub supports_reporter: bool,
+    pub app_version: Option<String>,
+    pub device: Option<String>,
+    pub commands: Vec<String>,
+    pub supports_control: bool,
+    pub control_enabled: bool,
+    pub recording_enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStatusResponse {
+    pub connected_clients: usize,
+    pub ready: bool,
+    pub reason: Option<String>,
+    pub active_client: Option<AppClientSummary>,
+    pub control_ready: bool,
+    pub control_reason: Option<String>,
+    pub clients: Vec<AppClientSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppCommandSuccessResponse {
+    pub ok: bool,
+    pub client_id: String,
+    pub command: String,
+    pub elapsed_ms: i64,
+    pub result: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppCommandErrorResponse {
+    pub ok: bool,
+    pub code: String,
+    pub error: String,
+}
+
+/// Body of `POST /api/debug/trace`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartTraceRequest {
+    /// Absolute folder for the trace file. Defaults to the daemon's `traces` folder.
+    #[serde(default)]
+    pub dir: Option<String>,
+}

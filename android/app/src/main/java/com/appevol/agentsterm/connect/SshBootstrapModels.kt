@@ -521,6 +521,46 @@ fun extractPairingUriFromOutput(output: String): Pair<String, ConnectionConfig>?
     return null
 }
 
+private val SSH_CLI_FLAGS_WITH_VALUE =
+    setOf(
+        "-b",
+        "-c",
+        "-D",
+        "-E",
+        "-e",
+        "-F",
+        "-I",
+        "-i",
+        "-J",
+        "-L",
+        "-l",
+        "-m",
+        "-O",
+        "-o",
+        "-p",
+        "-Q",
+        "-R",
+        "-S",
+        "-W",
+        "-w",
+    )
+
+private fun parseQueryParameters(query: String): Map<String, String> {
+    val params = mutableMapOf<String, String>()
+    for (part in query.split('&')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) continue
+        val k = runCatching { URLDecoder.decode(part.substring(0, eq), "UTF-8") }.getOrNull()
+        val v = runCatching { URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrNull()
+        if (k != null && v != null) {
+            params[k] = v
+        }
+    }
+    return params
+}
+
+private fun parsePortNumber(raw: String?): Int? = raw?.toIntOrNull()?.takeIf { it in 1..65535 }
+
 /** Parses an `agentsterm://ssh?...` deep link for autofilling SSH setup. */
 fun parseSshSetupUri(raw: String): SshSetupAutofill? {
     val trimmed = raw.trim()
@@ -528,29 +568,13 @@ fun parseSshSetupUri(raw: String): SshSetupAutofill? {
     val queryIdx = trimmed.indexOf('?')
     if (queryIdx < 0) return null
 
-    val query = trimmed.substring(queryIdx + 1)
-    val params = mutableMapOf<String, String>()
-    for (part in query.split('&')) {
-        val eq = part.indexOf('=')
-        if (eq > 0) {
-            val k =
-                runCatching { URLDecoder.decode(part.substring(0, eq), "UTF-8") }.getOrNull()
-                    ?: continue
-            val v =
-                runCatching { URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrNull()
-                    ?: continue
-            params[k] = v
-        }
-    }
-
+    val params = parseQueryParameters(trimmed.substring(queryIdx + 1))
     val host = cleanHost(params["host"].orEmpty())
     if (!isValidHost(host)) return null
 
     val rawUser = (params["user"] ?: params["username"])?.trim()?.takeIf { it.isNotBlank() }
     if (rawUser != null && !isValidUsername(rawUser)) return null
 
-    val sshPort = (params["sshPort"] ?: params["port"])?.toIntOrNull()?.takeIf { it in 1..65535 }
-    val daemonPort = params["daemonPort"]?.toIntOrNull()?.takeIf { it in 1..65535 }
     val rawAuth = (params["auth"] ?: params["authMethod"])?.trim()?.takeIf { it.isNotBlank() }
     val authMethod = rawAuth?.let { key ->
         SshAuthMethod.entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) }
@@ -559,9 +583,57 @@ fun parseSshSetupUri(raw: String): SshSetupAutofill? {
     return SshSetupAutofill(
         host = host,
         username = rawUser,
-        sshPort = sshPort,
-        daemonPort = daemonPort,
+        sshPort = parsePortNumber(params["sshPort"] ?: params["port"]),
+        daemonPort = parsePortNumber(params["daemonPort"]),
         authMethod = authMethod,
+    )
+}
+
+private fun extractFlagValue(tokens: List<String>, idx: Int, flag: String): Pair<String, Int>? {
+    val tok = tokens[idx]
+    return when {
+        tok == flag && idx + 1 < tokens.size -> tokens[idx + 1] to (idx + 2)
+        tok.startsWith(flag) && tok.length > flag.length -> tok.substring(flag.length) to (idx + 1)
+        else -> null
+    }
+}
+
+private fun parseSshCliTokens(tokens: List<String>): SshSetupAutofill? {
+    var sshPort: Int? = null
+    var flagUser: String? = null
+    var targetToken: String? = null
+
+    var idx = 1
+    while (idx < tokens.size) {
+        val tok = tokens[idx]
+        val portFlag = extractFlagValue(tokens, idx, "-p")
+        val userFlag = extractFlagValue(tokens, idx, "-l")
+        when {
+            portFlag != null -> {
+                sshPort = parsePortNumber(portFlag.first)
+                idx = portFlag.second
+            }
+
+            userFlag != null -> {
+                flagUser = userFlag.first.trim()
+                idx = userFlag.second
+            }
+
+            tok in SSH_CLI_FLAGS_WITH_VALUE && idx + 1 < tokens.size -> idx += 2
+            tok.startsWith("-") -> idx++
+            else -> {
+                if (targetToken == null) targetToken = tok
+                idx++
+            }
+        }
+    }
+
+    val target = targetToken ?: return null
+    val parsed = parseUserHostTarget(target, requireUserOrPort = false) ?: return null
+    val resolvedUser = parsed.username ?: flagUser?.takeIf { isValidUsername(it) }
+    return parsed.copy(
+        username = resolvedUser,
+        sshPort = sshPort ?: parsed.sshPort,
     )
 }
 
@@ -589,82 +661,7 @@ fun parseSshSetupInput(raw: String): SshSetupAutofill? {
     // CLI form: ssh [options] [user@]host
     val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
     if (tokens.isNotEmpty() && tokens.first().equals("ssh", ignoreCase = true)) {
-        var sshPort: Int? = null
-        var flagUser: String? = null
-        var targetToken: String? = null
-
-        val flagsWithValue =
-            setOf(
-                "-b",
-                "-c",
-                "-D",
-                "-E",
-                "-e",
-                "-F",
-                "-I",
-                "-i",
-                "-J",
-                "-L",
-                "-l",
-                "-m",
-                "-O",
-                "-o",
-                "-p",
-                "-Q",
-                "-R",
-                "-S",
-                "-W",
-                "-w",
-            )
-
-        var idx = 1
-        while (idx < tokens.size) {
-            val tok = tokens[idx]
-            when {
-                tok == "-p" && idx + 1 < tokens.size -> {
-                    sshPort = tokens[idx + 1].toIntOrNull()?.takeIf { it in 1..65535 }
-                    idx += 2
-                }
-
-                tok.startsWith("-p") && tok.length > 2 -> {
-                    sshPort = tok.substring(2).toIntOrNull()?.takeIf { it in 1..65535 }
-                    idx++
-                }
-
-                tok == "-l" && idx + 1 < tokens.size -> {
-                    flagUser = tokens[idx + 1].trim()
-                    idx += 2
-                }
-
-                tok.startsWith("-l") && tok.length > 2 -> {
-                    flagUser = tok.substring(2).trim()
-                    idx++
-                }
-
-                tok in flagsWithValue && idx + 1 < tokens.size -> {
-                    idx += 2
-                }
-
-                tok.startsWith("-") -> {
-                    idx++
-                }
-
-                targetToken == null -> {
-                    targetToken = tok
-                    idx++
-                }
-
-                else -> idx++
-            }
-        }
-
-        val target = targetToken ?: return null
-        val parsed = parseUserHostTarget(target, requireUserOrPort = false) ?: return null
-        val resolvedUser = parsed.username ?: flagUser?.takeIf { isValidUsername(it) }
-        return parsed.copy(
-            username = resolvedUser,
-            sshPort = sshPort ?: parsed.sshPort,
-        )
+        return parseSshCliTokens(tokens)
     }
 
     // Shorthand user@host or user@host:port

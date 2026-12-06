@@ -20,6 +20,7 @@ if [ "$PUBLISH_RELEASE" = "true" ]; then
   echo "Building release APK pinned to daemon release ${AGENTSTERM_DAEMON_RELEASE_BASE_URL}"
 fi
 
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 echo "Building AgentsTerm ${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE})"
-gradle :app:lintDebug :core-data:lintDebug :core-markdown:lintDebug :core-terminal:lintDebug :core-trace:lintDebug :microbenchmark:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :microbenchmark:assembleReleaseAndroidTest :macrobenchmark:assembleBenchmark --stacktrace
-python3 "$(dirname "$0")/../android_test_retries.py" android-unit
+gradle lintAllDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :microbenchmark:assembleReleaseAndroidTest :macrobenchmark:assembleBenchmark --stacktrace
+PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" python3 -m infra android-retries android-unit

@@ -1,4 +1,4 @@
-"""Unit tests for infra.ci.cleanup_releases and scripts/ci/cleanup_old_releases.py."""
+"""Unit tests for infra.ci.cleanup_releases and `python3 -m infra cleanup-releases`."""
 
 from __future__ import annotations
 
@@ -570,13 +570,13 @@ class CleanupReleasesUnitTest(unittest.TestCase):
         self.assertEqual(rc_err, 1)
         self.assertEqual(deleted_tags, [])
 
-    def test_thin_wrapper_help_and_missing_repo_validation(self) -> None:
-        wrapper = REPO_ROOT / "scripts" / "ci" / "cleanup_old_releases.py"
+    def test_cli_help_and_missing_repo_validation(self) -> None:
         env = dict(os.environ)
         env.pop("GITHUB_REPOSITORY", None)
         env.pop("GH_REPO", None)
         proc = subprocess.run(
-            [sys.executable, str(wrapper), "--help"],
+            [sys.executable, "-m", "infra", "cleanup-releases", "--help"],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             env=env,
@@ -587,7 +587,8 @@ class CleanupReleasesUnitTest(unittest.TestCase):
         self.assertIn("--official-retention-days", proc.stdout)
 
         proc_missing = subprocess.run(
-            [sys.executable, str(wrapper)],
+            [sys.executable, "-m", "infra", "cleanup-releases"],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             env=env,

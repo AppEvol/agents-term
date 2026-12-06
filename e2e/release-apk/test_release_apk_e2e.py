@@ -6,7 +6,7 @@ Runs against a live Android emulator running `:app:releaseE2e` (`isMinifyEnabled
 real zero-dependency Linux Docker VM (`sshd` + static Rust `agentsterm-daemon`) and a local
 mock HTTP update server.
 
-Invoked by `scripts/ci/run_android_release_e2e.py` via `scripts/native_test_retries.py unittest`.
+Invoked by `python3 -m infra android-release-e2e` via `python3 -m infra native-retries unittest`.
 """
 
 from __future__ import annotations

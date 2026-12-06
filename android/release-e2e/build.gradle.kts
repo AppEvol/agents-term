@@ -1,16 +1,9 @@
-plugins {
-    alias(libs.plugins.android.test)
-}
+plugins { id("agentsterm.android.test") }
 
 android {
     namespace = "com.appevol.agentsterm.releasee2e"
-    compileSdk { version = release(36) { minorApiLevel = 1 } }
 
-    defaultConfig {
-        minSdk = 24
-        targetSdk = 36
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
+    defaultConfig { testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
 
     buildTypes {
         // Pairs with `:app:releaseE2e` (R8-minified, resource-shrunk, non-debuggable,
@@ -25,23 +18,6 @@ android {
 
     targetProjectPath = ":app"
     experimentalProperties["android.experimental.self-instrumenting"] = true
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-
-    lint {
-        warningsAsErrors = true
-        abortOnError = true
-        disable +=
-            listOf(
-                "GradleDependency",
-                "NewerVersionAvailable",
-                "AndroidGradlePluginVersion",
-                "OldTargetApi",
-            )
-    }
 }
 
 dependencies {

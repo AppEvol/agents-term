@@ -217,16 +217,9 @@ class AndroidUiDriver(
         val clickable = config.contains(SemanticsActions.OnClick)
         val longClickable = config.contains(SemanticsActions.OnLongClick)
         val scrollable = config.contains(SemanticsActions.ScrollBy)
-        if (
-            text == null &&
-                value == null &&
-                description == null &&
-                tag == null &&
-                !clickable &&
-                !longClickable &&
-                !scrollable &&
-                !editable
-        ) {
+        val hasLabel = listOfNotNull(text, value, description, tag).isNotEmpty()
+        val isInteractive = listOf(clickable, longClickable, scrollable, editable).any { it }
+        if (!hasLabel && !isInteractive) {
             return null
         }
         return UiNode(
@@ -262,6 +255,68 @@ class AndroidUiDriver(
     private fun String?.clean(): String? =
         this?.takeIf { it.isNotBlank() }?.let { sanitizeDebugText(it).take(MAX_TEXT_CHARS) }
 
+    private data class StrokeTarget(val index: Int, val outsideWatchers: List<View>)
+
+    private fun resolveStrokeTarget(screen: Screen, startX: Float, startY: Float): StrokeTarget {
+        // Like the system: the top-most window under the finger gets the stroke, except that a
+        // modal window in front takes it even when the finger is outside (that is how tapping
+        // next to a dialog or menu dismisses it).
+        var target = 0
+        val outsideWatchers = mutableListOf<View>()
+        for (index in screen.roots.indices.reversed()) {
+            val root = screen.roots[index]
+            val flags = screen.flags(root)
+            if (flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) continue
+            if (index == 0 || screen.contains(root, startX, startY) || screen.isModal(index)) {
+                target = index
+                break
+            }
+            if (flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH != 0) {
+                outsideWatchers += root
+            }
+        }
+        return StrokeTarget(target, outsideWatchers)
+    }
+
+    private suspend fun dispatchDragMoves(
+        root: View,
+        downTime: Long,
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long,
+        holdMs: Long,
+    ) {
+        val steps = (durationMs / FRAME_MS).toInt().coerceAtLeast(2)
+        for (step in 1..steps) {
+            delay(FRAME_MS)
+            val f = step.toFloat() / steps
+            send(
+                root,
+                downTime,
+                SystemClock.uptimeMillis(),
+                MotionEvent.ACTION_MOVE,
+                startX + (endX - startX) * f,
+                startY + (endY - startY) * f,
+            )
+        }
+        // Resting on the end point brings the finger's velocity to zero: no fling.
+        var held = 0L
+        while (held < holdMs) {
+            delay(FRAME_MS)
+            held += FRAME_MS
+            send(
+                root,
+                downTime,
+                SystemClock.uptimeMillis(),
+                MotionEvent.ACTION_MOVE,
+                endX,
+                endY,
+            )
+        }
+    }
+
     override suspend fun stroke(
         x1: Int,
         y1: Int,
@@ -277,75 +332,45 @@ class AndroidUiDriver(
             val endX = screen.toScreenX(x2.toFloat())
             val endY = screen.toScreenY(y2.toFloat())
 
-            // Like the system: the top-most window under the finger gets the stroke, except that a
-            // modal window in front takes it even when the finger is outside (that is how tapping
-            // next to a dialog or menu dismisses it).
-            var target = 0
-            val outsideWatchers = mutableListOf<View>()
-            for (index in screen.roots.indices.reversed()) {
-                val root = screen.roots[index]
-                val flags = screen.flags(root)
-                if (flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) continue
-                if (index == 0 || screen.contains(root, startX, startY) || screen.isModal(index)) {
-                    target = index
-                    break
-                }
-                if (flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH != 0)
-                    outsideWatchers += root
-            }
-            val root = screen.roots[target]
-            val window = screen.window(target)
+            val hit = resolveStrokeTarget(screen, startX, startY)
+            val root = screen.roots[hit.index]
+            val window = screen.window(hit.index)
 
             val downTime = SystemClock.uptimeMillis()
-            for (watcher in outsideWatchers) {
+            for (watcher in hit.outsideWatchers) {
                 send(watcher, downTime, downTime, MotionEvent.ACTION_OUTSIDE, startX, startY)
             }
             send(root, downTime, downTime, MotionEvent.ACTION_DOWN, startX, startY)
+            var completed = false
             try {
-                val moves = startX != endX || startY != endY
-                if (moves) {
-                    val steps = (durationMs / FRAME_MS).toInt().coerceAtLeast(2)
-                    for (step in 1..steps) {
-                        delay(FRAME_MS)
-                        val f = step.toFloat() / steps
-                        send(
-                            root,
-                            downTime,
-                            SystemClock.uptimeMillis(),
-                            MotionEvent.ACTION_MOVE,
-                            startX + (endX - startX) * f,
-                            startY + (endY - startY) * f,
-                        )
-                    }
-                    // Resting on the end point brings the finger's velocity to zero: no fling.
-                    var held = 0L
-                    while (held < holdMs) {
-                        delay(FRAME_MS)
-                        held += FRAME_MS
-                        send(
-                            root,
-                            downTime,
-                            SystemClock.uptimeMillis(),
-                            MotionEvent.ACTION_MOVE,
-                            endX,
-                            endY,
-                        )
-                    }
+                if (startX != endX || startY != endY) {
+                    dispatchDragMoves(
+                        root = root,
+                        downTime = downTime,
+                        startX = startX,
+                        startY = startY,
+                        endX = endX,
+                        endY = endY,
+                        durationMs = durationMs,
+                        holdMs = holdMs,
+                    )
                 } else {
                     delay(durationMs)
                 }
                 send(root, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, endX, endY)
-            } catch (e: Throwable) {
-                // Never leave a finger down.
-                send(
-                    root,
-                    downTime,
-                    SystemClock.uptimeMillis(),
-                    MotionEvent.ACTION_CANCEL,
-                    endX,
-                    endY,
-                )
-                throw e
+                completed = true
+            } finally {
+                if (!completed) {
+                    // Never leave a finger down.
+                    send(
+                        root,
+                        downTime,
+                        SystemClock.uptimeMillis(),
+                        MotionEvent.ACTION_CANCEL,
+                        endX,
+                        endY,
+                    )
+                }
             }
             window
         }

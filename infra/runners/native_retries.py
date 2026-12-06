@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -23,13 +24,25 @@ from infra.runners.cargo_runner import (
 
 CARGO_COUNTS = re.compile(r"(\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out;")
 CARGO_SELECTOR = re.compile(r"error: (?:doc)?test failed, to rerun pass `(--(?:bin|test) [\w-]+|--lib|--doc)`")
-ALLURE_RESULTS_ENTRY = REPO_ROOT / "scripts" / "allure_results.py"
+
+
+def _pythonpath_env() -> Dict[str, str]:
+    env = dict(os.environ)
+    repo_root_str = str(REPO_ROOT)
+    parts = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if repo_root_str not in parts:
+        env["PYTHONPATH"] = os.pathsep.join([repo_root_str, *parts])
+    return env
 
 
 def run_python(cmd: List[str], folder: Path) -> int:
     complete = folder / "unittest-complete"
     complete.unlink(missing_ok=True)
-    code = subprocess.run([*cmd, "--completion-file", str(complete)], check=False).returncode
+    code = subprocess.run(
+        [*cmd, "--completion-file", str(complete)],
+        env=_pythonpath_env(),
+        check=False,
+    ).returncode
     if not complete.is_file():
         return 2
     complete.unlink()
@@ -127,7 +140,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.exit("CI result directory must be empty before the suite starts")
     if args.subcommand == "unittest":
         warn_flags = [f"-W{option}" for option in sys.warnoptions]
-        cmd = [sys.executable, *warn_flags, str(ALLURE_RESULTS_ENTRY), *raw_argv]
+        cmd = [sys.executable, *warn_flags, "-m", "infra", *raw_argv]
         code = run_python(cmd, output)
         if code != 1:
             return code

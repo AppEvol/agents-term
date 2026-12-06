@@ -223,19 +223,43 @@ private fun appendDisplayTextBlock(blocks: MutableList<AssistantDisplayBlock>, r
     }
 }
 
+private fun singlePlainTextBlockOrNull(message: ChatMessage): List<AssistantDisplayBlock>? {
+    if (message.toolCalls.isNotEmpty() || message.segments.size != 1) return null
+    val segment = message.segments[0]
+    if (segment.type != "text") return null
+    val singleText = cleanAssistantText(segment.text.orEmpty())
+    return if (singleText.isNotBlank()) listOf(AssistantDisplayBlock.TextBlock(singleText))
+    else null
+}
+
+private fun flushPendingTools(
+    pendingTools: MutableList<ToolCallItem>,
+    blocks: MutableList<AssistantDisplayBlock>,
+) {
+    if (pendingTools.isNotEmpty()) {
+        blocks.add(AssistantDisplayBlock.ToolRunBlock(pendingTools.toList()))
+        pendingTools.clear()
+    }
+}
+
+private fun appendUnseenTools(
+    toolCalls: List<ToolCallItem>,
+    seenToolIds: MutableSet<String>,
+    pendingTools: MutableList<ToolCallItem>,
+) {
+    for (tc in toolCalls) {
+        if (seenToolIds.add(tc.id)) {
+            pendingTools.add(tc)
+        }
+    }
+}
+
 fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock> {
     if (message.segments.isEmpty()) {
         return buildLegacyAssistantDisplayBlocks(message)
     }
-    if (
-        message.toolCalls.isEmpty() &&
-            message.segments.size == 1 &&
-            message.segments[0].type == "text"
-    ) {
-        val singleText = cleanAssistantText(message.segments[0].text.orEmpty())
-        if (singleText.isNotBlank()) {
-            return listOf(AssistantDisplayBlock.TextBlock(singleText))
-        }
+    singlePlainTextBlockOrNull(message)?.let {
+        return it
     }
 
     val toolById =
@@ -243,13 +267,6 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
     val seenToolIds = LinkedHashSet<String>()
     val blocks = mutableListOf<AssistantDisplayBlock>()
     val pendingTools = mutableListOf<ToolCallItem>()
-
-    fun flushTools() {
-        if (pendingTools.isNotEmpty()) {
-            blocks.add(AssistantDisplayBlock.ToolRunBlock(pendingTools.toList()))
-            pendingTools.clear()
-        }
-    }
 
     for (seg in message.segments) {
         when (seg.type) {
@@ -263,19 +280,15 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
             "text" -> {
                 val text = cleanAssistantText(seg.text.orEmpty())
                 if (text.isNotBlank()) {
-                    flushTools()
+                    flushPendingTools(pendingTools, blocks)
                     appendDisplayTextBlock(blocks, text)
                 }
             }
         }
     }
 
-    for (tc in message.toolCalls) {
-        if (seenToolIds.add(tc.id)) {
-            pendingTools.add(tc)
-        }
-    }
-    flushTools()
+    appendUnseenTools(message.toolCalls, seenToolIds, pendingTools)
+    flushPendingTools(pendingTools, blocks)
 
     if (blocks.none { it is AssistantDisplayBlock.TextBlock }) {
         val cleanMessageText = cleanAssistantText(message.text)

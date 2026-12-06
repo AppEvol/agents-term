@@ -333,30 +333,29 @@ class ReleaseE2eUiHelperTest {
         )
     }
 
-    private fun summarizeVisibleHierarchy(): String =
-        runCatching {
-                val out = ByteArrayOutputStream()
-                device.dumpWindowHierarchy(out)
-                val xml = out.toString(Charsets.UTF_8.name())
-                val resIds =
-                    Regex("""resource-id="([^"]+)"""")
-                        .findAll(xml)
-                        .map { it.groupValues[1] }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .take(30)
-                        .toList()
-                val texts =
-                    Regex("""text="([^"]+)"""")
-                        .findAll(xml)
-                        .map { it.groupValues[1] }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .take(20)
-                        .toList()
-                "Visible resource-ids: $resIds\nVisible texts: $texts"
-            }
-            .getOrElse { "Failed to dump hierarchy: ${it.message}" }
+    private fun summarizeVisibleHierarchy(): String = runCatching {
+        val out = ByteArrayOutputStream()
+        device.dumpWindowHierarchy(out)
+        val xml = out.toString(Charsets.UTF_8.name())
+        val resIds =
+            Regex("""resource-id="([^"]+)"""")
+                .findAll(xml)
+                .map { it.groupValues[1] }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(30)
+                .toList()
+        val texts =
+            Regex("""text="([^"]+)"""")
+                .findAll(xml)
+                .map { it.groupValues[1] }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(20)
+                .toList()
+        "Visible resource-ids: $resIds\nVisible texts: $texts"
+    }
+        .getOrElse { "Failed to dump hierarchy: ${it.message}" }
 
     private fun waitForObject(selector: BySelector, timeoutMs: Long): UiObject2 {
         val found = device.wait(Until.findObject(selector), timeoutMs)
@@ -387,13 +386,12 @@ class ReleaseE2eUiHelperTest {
 
     private fun performAccessibilityPaste(resId: String): Boolean {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        val roots =
-            buildList {
-                automation.rootInActiveWindow?.let(::add)
-                for (window in automation.windows) {
-                    window.root?.let(::add)
-                }
+        val roots = buildList {
+            automation.rootInActiveWindow?.let(::add)
+            for (window in automation.windows) {
+                window.root?.let(::add)
             }
+        }
         for (root in roots) {
             val matches = root.findAccessibilityNodeInfosByViewId(resId)
             for (node in matches) {

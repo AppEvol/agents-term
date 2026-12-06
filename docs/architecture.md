@@ -1,6 +1,6 @@
 # AgentsTerm Architecture
 
-This document records the core architectural principles and target filesystem layout for the AgentsTerm VM environment.
+This document records the repository layout, core architectural principles, and target filesystem layout for the AgentsTerm VM environment.
 
 > **Guiding Principle:** Specific filenames, subfolder layouts, and serialization formats below may evolve over time. What stays constant is the core goal: **consolidate all AgentsTerm-related files and data on the VM under a single folder (`$HOME/.agents-term/`), with a clear layout convention and an explicit protocol for reading, writing, and modifying them.**
 
@@ -16,6 +16,45 @@ Android App ──HTTP/WS (Tailscale)──▶ agentsterm-daemon (Rust) ──sp
 - **Android client (`android/app/`):** Connects over Tailscale to the VM daemon via REST + WebSocket using bearer token authentication. Includes an opt-in interactive PTY terminal backed by `libghostty-vt` (see [Interactive PTY Architecture](pty-architecture.md)).
 - **VM daemon (`daemon/`):** Single static Rust binary (`agentsterm-daemon`) that owns tab lifecycle, message persistence, agent process execution, interactive Linux PTY sessions, uploaded debug dumps, and the app-inspection/control bridge.
 - **VM CLI (`agents_term_app_cli`):** Symlink to `agentsterm-daemon` (dispatched via `argv[0]`) so agents running on the VM can inspect or drive the connected Android app through the daemon without duplicating binaries.
+
+---
+
+## Repository Folder Structure
+
+Top-level directories separate runtime code, cross-component contracts and formal specs, end-to-end harnesses, CI/test infrastructure, configuration, and documentation:
+
+```text
+.
+├── android/                  # Multi-module Android client (Gradle + Kotlin + Jetpack Compose)
+│   ├── app/                  # Application module (UI, ViewModels, sync repository, Robolectric/E2E tests)
+│   ├── core/                 # Reusable Kotlin/Android library modules
+│   │   ├── data/             # Domain models, streaming delta buffer, message presentation + unit tests
+│   │   ├── markdown/         # CommonMark parser and incremental streaming Markdown state + unit tests
+│   │   ├── terminal/         # PTY terminal frame model, decoder, constants, and link detection + unit tests
+│   │   └── trace/            # Lightweight Android Perfetto trace helpers + unit tests
+│   ├── benchmarks/           # Jetpack performance benchmarks
+│   │   ├── micro/            # Microbenchmarks (:microbenchmark) for core-markdown & core-data
+│   │   └── macro/            # Macrobenchmarks (:macrobenchmark) & Baseline Profile generator
+│   ├── release-e2e/          # Self-instrumenting UiAutomator helper (:release-e2e) for R8 release APK E2E
+│   └── build-logic/          # Included Gradle build for shared Android convention plugins & build tasks
+├── daemon/                   # Static Rust VM daemon (`agentsterm-daemon`), benchmarks, cargo-fuzz, & POSIX installer
+│   ├── src/                  # Modular daemon crate (`protocol/`, `runner/`, `server/`, `store/`, `pty/`, `harnesses/`, `bench_support/`, ...)
+│   ├── benches/              # Micro/stress benchmarks (`streaming_perf`, `tab_status_broadcast`, `runtime_blocking`)
+│   ├── fuzz/                 # Standalone `cargo-fuzz` libFuzzer + ASan targets and seed corpus
+│   ├── installer/            # POSIX shell installer (`install.sh`) and its Python unit tests
+│   └── tests/                # Integration (`daemon_integration/`), CLI, self-update, soak, security, & corpus replay tests
+├── contracts/                # Shared cross-language wire contracts (`wire-v1/` JSON fixtures verified by app & daemon)
+├── specs/                    # Formal verification specifications (`tla/` TLA+ models & TLC configs)
+├── e2e/                      # End-to-end test harnesses outside Android (`docker-vm/` 7-distro VM & `release-apk/` R8 E2E)
+├── infra/                    # Stdlib-only Python 3 CLI (`python3 -m infra`) for CI automation, retries, & reporting
+├── scripts/                  # Executable shell scripts, git hooks, and standalone non-infra Python helpers
+├── config/                   # Shared tool configuration (`allure/allurerc.json`, `detekt/detekt.yml`)
+├── artifact-viewer/          # Self-contained static HTML artifact viewer deployed to GitHub Pages (`/view/`)
+└── docs/                     # Architecture, testing, API, PTY, development, live-debugging, and feature logs
+```
+
+- **Why `specs/tla/` stays at the repository root next to `contracts/`:** Both `contracts/` and `specs/` express cross-component protocol truths that govern interactions between the Android client (`android/`) and the Rust VM daemon (`daemon/`). Keeping `specs/tla/` at the root alongside `contracts/` makes formal protocol invariants a first-class, language-neutral specification rather than burying them under a single client or server directory, while allowing both the standalone TLC CI job (`scripts/run-tla-checks.sh`) and Kotlin trace validation (`TabHistorySyncVerificationTest`) to reference one canonical path.
+- **Root configuration files:** Gradle build root (`build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`), `VERSION` (single source of truth for app/daemon release series), `rust-toolchain.toml`, `pyproject.toml`, `.editorconfig`, `install_deps.sh`, and `AGENTS.md`.
 
 ---
 
@@ -129,34 +168,33 @@ GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](https://githu
 
 ### Script & Infrastructure Utilities Layout (`infra/`, `scripts/`, `scripts/ci/`)
 
-- **`infra/` — Stdlib-only Python 3 package for CI automation, test runners, retries, Allure 3 reporting, and analytics:**
-  - `infra/ci/` — Core CI automation modules (`cleanup_releases.py` for pruning non-major GitHub Releases older than 48 hours, `daemon_traces.py` for staging the daemon's Perfetto traces and their one-click Perfetto UI index page into the GitHub Pages bundle, and `benchmarks.py` for parsing Jetpack Microbenchmark `*-benchmarkData.json` outputs, rendering step-summary delta tables, and maintaining rolling `benchmark-history.jsonl` trends).
+- **`infra/` — Stdlib-only Python 3 package & unified CLI (`python3 -m infra <subcommand>`) for CI automation, test runners, retries, Allure 3 reporting, and analytics:**
+  - `infra/cli.py` & `infra/__main__.py` — Single CLI entrypoint dispatching all built-in (`unittest`, `junit`, `cargo`, `merge`, `summary`, `badges`, `ci-report`, `outcomes`) and delegated (`report`, `native-retries`, `android-retries`, `android-e2e`, `android-release-e2e`, `android-microbenchmark`, `android-macrobenchmark`, `process-benchmarks`, `ci-timing`, `cleanup-releases`, `stage-daemon-traces`, `test-roi`, `verify-release-apk`) subcommands.
+  - `infra/ci/` — Core CI automation modules (`benchmarks.py` for Jetpack micro/macrobenchmark normalization & rolling history, `baseline_profile.py`, `ci_timing.py` for workflow Gantt/critical-path timing reports, `cleanup_releases.py` for pruning non-major GitHub Releases older than 48 hours, `daemon_traces.py` for staging daemon & app Perfetto traces into GitHub Pages `/traces/`, `sync_test_roi.py` for the Test ROI ledger & dashboard, and `verify_release_apk.py` for release APK signature/manifest/profile/R8 verification).
   - `infra/process.py` — Streaming subprocess execution and checkout/VM-wide `flock` serialization.
   - `infra/retry.py` — Shared isolated-retry policy (two consecutive isolated passes within five retries to recover).
-  - `infra/runners/` — Python `unittest` (`unittest_runner.py`), Rust `cargo test` (`cargo_runner.py`), native isolated-retry CI runner (`native_retries.py`), Android Gradle retry runner (`android_retries.py`), Android emulator E2E setup/execution (`android_e2e.py`), and Android Jetpack Microbenchmark execution (`android_microbenchmark.py`).
-  - `infra/reporters/` — Allure 3 JSON result model (`allure_model.py`), JUnit XML + Roborazzi golden diff converter (`junit_converter.py`), shard merger + retry folding (`merger.py`), Markdown step summaries (`markdown.py`), flakiness HTML page (`flakiness.py`), microbenchmark performance dashboard HTML page (`benchmarks_page.py`), Allure 3 CLI installer/report builder (`allure_cli.py`), and the CI report pipeline (`ci_report.py`).
-  - `infra/analytics/` — Suite/retry metric aggregation (`metrics.py`), JSONL trend history filtering/capping & per-test flakiness stats (`history.py`), and self-hosted SVG metric badges + `metrics.json` (`badges.py`).
-  - `infra/tests/` — Unit tests for `infra` and its thin `scripts/` entrypoints, executed in CI via `script-tests` and required by `ci-gate`.
-- **`scripts/` — Shared & local-development runnable entrypoints:** Reusable helpers that developers and CI both invoke directly from the repository root:
-  - `scripts/static-checks.sh` — Runs `ruff`, `ty`, `vulture`, `ktfmt`, `detekt`, `shellcheck`, and `actionlint` using pinned cached binaries.
+  - `infra/runners/` — Python `unittest` (`unittest_runner.py`), Rust `cargo test` (`cargo_runner.py`), native isolated-retry CI runner (`native_retries.py`), Android Gradle retry runner (`android_retries.py`), Android emulator E2E setup/execution (`android_e2e.py`), Android Jetpack Microbenchmark & Macrobenchmark runners (`android_microbenchmark.py`, `android_macrobenchmark.py`), Android Perfetto recording (`android_perfetto.py`), and emulator failure diagnostics (`emulator_diagnostics.py`).
+  - `infra/reporters/` — Allure 3 JSON result model (`allure_model.py`), JUnit XML + Roborazzi golden diff converter (`junit_converter.py`), shard merger + retry folding (`merger.py`), Markdown step summaries (`markdown.py`), flakiness HTML page (`flakiness.py`), benchmark & Test ROI HTML pages (`benchmarks_page.py`, `test_roi_page.py`), Allure 3 CLI installer/report builder (`allure_cli.py`, configured by `config/allure/allurerc.json`), and the CI report pipeline (`ci_report.py`).
+  - `infra/analytics/` — Suite/retry metric aggregation (`metrics.py`), JSONL trend history filtering/capping & per-test flakiness stats (`history.py`), compact per-run outcomes (`outcomes.py`), Test ROI analysis (`test_roi.py`), and self-hosted SVG metric badges + `metrics.json` (`badges.py`).
+  - `infra/tests/` — Unit tests for `infra`, executed in CI via `script-tests` and required by `ci-gate`.
+- **`scripts/` — Shared shell scripts, git hooks, and standalone non-infra Python tools:** Reusable helpers invoked directly by developers, git hooks, and CI from the repository root:
+  - `scripts/static-checks.sh` — Runs `ruff`, `ty`, `vulture`, `ktfmt`, `detekt`, `rustfmt`, `clippy`, `shellcheck`, and `actionlint` using pinned cached binaries.
+  - `scripts/run-tla-checks.sh` — Downloads/verifies pinned `tla2tools.jar` and runs exhaustive TLC checks against `specs/tla/`.
+  - `scripts/check_commit_attribution.py` — Enforces commit/PR attribution policy in git hooks and CI.
   - `scripts/daemon_build_hash.py` — Computes the 40-character `AGENTSTERM_BUILD_HASH` matching `daemon/build.rs`.
-  - `scripts/ensure-debug-keystore.sh` — Ensures `debug.keystore` exists (from `DEBUG_KEYSTORE_BASE64`, `debug.keystore.base64`, or `keytool`).
-  - `scripts/install-android-sdk.sh` — Accepts Android SDK licenses and installs the required platform and build-tools via `sdkmanager`.
-  - `scripts/allure_results.py`, `scripts/native_test_retries.py`, `scripts/android_test_retries.py`, `scripts/allure_report.py` — Thin Python entrypoints delegating to `infra` for emitting Allure 3 results, running isolated retries, and building/opening local Allure 3 HTML reports (`allure@3.33.0`, Node.js >= 22.18, `allurerc.json`).
-- **`scripts/ci/` — CI-only workflow scripts (snake_case):** Scripts tied to GitHub Actions runners, `GITHUB_OUTPUT` / `GITHUB_ENV` / `GITHUB_STEP_SUMMARY`, or GitHub Release publishing:
+  - `scripts/release_signing.py` — Stdlib + `openssl` Ed25519 keygen, signing, and verification for daemon release checksums.
+  - `scripts/ensure-debug-keystore.sh`, `scripts/install-android-sdk.sh`, `scripts/build-libghostty-vt.sh` — Local & CI Android build helpers.
+  - `scripts/install-git-hooks.sh` & `scripts/git-hooks/` — Shared `pre-commit`, `commit-msg`, and `pre-push` git hooks.
+- **`scripts/ci/` — CI-only shell workflow scripts (snake_case):** Shell scripts tied to GitHub Actions runners, `GITHUB_OUTPUT` / `GITHUB_ENV` / `GITHUB_STEP_SUMMARY`, or GitHub Release publishing:
   - `scripts/ci/daemon_change_check.sh` — On non-publishing runs (PRs, merge queue, non-`main` dispatches), verifies whether signed prebuilt `latest` daemon binaries match the current source hash; on `main` release runs, forces fresh compilation; and classifies changed files (daemon tests, installer tests, Linux VM E2E harness, docs-only PRs).
-  - `scripts/ci/setup_rust_toolchain.sh` & `scripts/ci/build_rust_daemon.sh` — Installs Rust musl targets, cross-compiles static `x86_64`/`aarch64` daemon binaries, writes `.sha256` checksums, and verifies the embedded build hash.
-  - `scripts/ci/build_and_unit_test.sh` — Computes APK version metadata and pinned `AGENTSTERM_DAEMON_RELEASE_BASE_URL` for `main` release builds, then runs Android Lint, unit tests, and debug/test APK assembly.
-  - `scripts/ci/stage_daemon_binary.sh` — Stages the downloaded `x86_64` daemon binary for the multi-distro Linux VM E2E matrix.
-  - `scripts/ci/enable_kvm.sh`, `scripts/ci/set_build_version_env.sh`, `scripts/ci/start_docker_vm.sh`, `scripts/ci/stop_docker_vm.sh`, and `scripts/ci/run_android_e2e.py` (thin entrypoint into `infra.runners.android_e2e`) — Manages runner KVM permissions, Docker E2E VM lifecycle, and Android emulator instrumented tests.
-  - `scripts/ci/run_android_microbenchmark.py` & `scripts/ci/process_benchmarks.py` — Thin entrypoints into `infra.runners.android_microbenchmark` and `infra.ci.benchmarks` that execute `:microbenchmark:connectedReleaseAndroidTest` (sources under `android/benchmarks/micro/src/androidTest/`), emit Allure 3 results, normalize Jetpack `*-benchmarkData.json` into `benchmarks.json` + rolling `benchmark-history.jsonl`, write baseline delta summaries to `$GITHUB_STEP_SUMMARY`, and stage benchmark JSON for GitHub Pages.
-  - `scripts/ci/generate_allure_report.py` — Thin entrypoint into `infra.reporters.ci_report` that merges downloaded `allure-results-*` artifacts with GitHub Actions `environment.properties` and `executor.json`, appends a per-suite Markdown summary table to `$GITHUB_STEP_SUMMARY`, and builds the single-file Allure 3 HTML report.
-  - `scripts/ci/stage_daemon_traces.py` — Thin entrypoint into `infra.ci.daemon_traces` that copies the downloaded `daemon-traces-*` artifacts into the Pages bundle under `/traces/`, carries over suites the run did not record from the published site, and writes the index page of "Open in Perfetto" links.
-  - `scripts/ci/build_official_release_apk.sh` & `scripts/ci/verify_release_apk.py` (thin entrypoint into `infra.ci.verify_release_apk`) — Builds the official signed, R8-minified release APK on `main` using the `release-signing` environment secrets and CI-generated Baseline Profile, then verifies signature scheme/certificate, non-debuggable manifest/exported activities, `assets/dexopt/baseline.prof`, and R8 `mapping.txt`.
+  - `scripts/ci/setup_rust_toolchain.sh`, `scripts/ci/build_rust_daemon.sh`, `scripts/ci/setup_rust_fuzz.sh`, `scripts/ci/run_rust_fuzz.sh` — Installs Rust toolchains/fuzzers, cross-compiles static `x86_64`/`aarch64` daemon binaries, writes `.sha256` checksums, and runs bounded libFuzzer + ASan targets.
+  - `scripts/ci/build_and_unit_test.sh` — Computes APK version metadata and pinned `AGENTSTERM_DAEMON_RELEASE_BASE_URL` for `main` release builds, runs Android Lint, debug/test/benchmark APK assembly, and `python3 -m infra android-retries android-unit`.
+  - `scripts/ci/build_official_release_apk.sh` — Builds the official signed, R8-minified release APK on `main` using the `release-signing` environment secrets and CI-generated Baseline Profile, then runs `python3 -m infra verify-release-apk`.
+  - `scripts/ci/stage_daemon_binary.sh`, `scripts/ci/enable_kvm.sh`, `scripts/ci/set_build_version_env.sh`, `scripts/ci/start_docker_vm.sh`, `scripts/ci/stop_docker_vm.sh` — Manages runner KVM permissions, build version env, and Docker E2E VM lifecycle.
+  - `scripts/ci/stage_pages_site.sh`, `scripts/ci/wait_for_run_artifact.sh`, `scripts/ci/read_version_file.sh`, `scripts/ci/read_app_major_minor.sh`, `scripts/ci/is_official_release_build.sh` — Stages the GitHub Pages bundle and reads `VERSION` release metadata.
   - `scripts/ci/ci_gate.sh` — Evaluates all required and conditionally-skipped job outcomes for the `All Required CI Checks` branch-protection gate.
   - `scripts/ci/publish_versioned_releases.sh` — Signs daemon checksums via the `main`-only `release-signing` environment, creates versioned `main` releases (`v<version>`) with debug APKs (plus official release APKs and R8 `mapping.txt` when `official_release == version`), and updates the rolling `latest` and `official` release aliases.
-  - `scripts/ci/cleanup_old_releases.py` — Thin entrypoint into `infra.ci.cleanup_releases`, invoked daily by `.github/workflows/cleanup-old-releases.yml` to delete non-major CI releases (and their git tags) older than 48 hours while preserving major/minor releases (`v0.3`, `v0.4`, ...), `latest`, and the current GitHub Latest release.
-- **`scripts/tests/` — Script unit tests:** Fast `unittest` coverage for the CI/local shell scripts, executed unconditionally alongside `infra/tests/` in CI via the `script-tests` job and hard-required by `ci-gate`.
+- **`scripts/tests/` — Script unit tests:** Fast `unittest` coverage for the CI/local shell scripts, git hooks, and standalone Python tools, executed unconditionally alongside `infra/tests/` in CI via the `script-tests` job and hard-required by `ci-gate`.
 
 For CI job topology, change-aware skipping, the docs-only fast path, isolated retry policy, Allure 3 test reporting, and local verification commands, see [Testing Guide](testing.md#ci-pipeline-gating-retries--reporting).
 

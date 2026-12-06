@@ -2,7 +2,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use agentsterm_daemon::streaming_bench_support::{
+use agentsterm_daemon::bench_support::streaming::{
     build_stream_delta_lines, run_streaming_io_window, run_turn_stream_parse, SaveSnapshotBench,
     ToolUpsertBench,
 };

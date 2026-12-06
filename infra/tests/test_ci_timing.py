@@ -1,4 +1,4 @@
-"""Unit tests for infra.ci.ci_timing and scripts/ci/ci_timing_report.py."""
+"""Unit tests for infra.ci.ci_timing and `python3 -m infra ci-timing`."""
 
 from __future__ import annotations
 
@@ -159,9 +159,10 @@ class CiTimingTest(unittest.TestCase):
             self.assertEqual(main([*args, "--run-id", "42"], run_cmd=FakeGh(RUN, JOBS, fail=True)), 1)
             self.assertEqual(main([*args, "--run-id", ""], run_cmd=FakeGh(RUN, JOBS)), 2)
 
-    def test_entrypoint_script_runs(self) -> None:
+    def test_cli_subcommand_runs(self) -> None:
         proc = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "scripts" / "ci" / "ci_timing_report.py"), "--help"],
+            [sys.executable, "-m", "infra", "ci-timing", "--help"],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             check=False,

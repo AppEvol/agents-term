@@ -45,11 +45,13 @@ python-version = "3.8"
 
 # Dead code detection.
 [tool.vulture]
-paths = ["daemon/installer", "infra"]
+paths = ["daemon/installer", "infra", "scripts", "e2e", "artifact-viewer/tests"]
 min_confidence = 60
 ignore_names = [
   # http.server hooks called by the standard library
   "do_GET", "do_HEAD", "log_message",
+  # html.parser.HTMLParser hooks called by the standard library
+  "handle_starttag", "handle_endtag", "handle_data",
   # unittest.TextTestResult hooks called by the standard library
   "startTest", "stopTest", "addSuccess", "addFailure", "addError",
   "addSkip", "addExpectedFailure", "addUnexpectedSuccess", "addSubTest",

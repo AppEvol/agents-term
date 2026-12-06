@@ -257,16 +257,17 @@ def build_ui_helper_command(
 def build_unittest_command(
     *,
     allure_dir: Path,
-    repo_root: Path = Path("."),
 ) -> List[str]:
-    """Build the ``native_test_retries.py unittest`` command for ``e2e/release-apk``."""
+    """Build the ``python3 -m infra native-retries unittest`` command for ``e2e/release-apk``."""
     # Omit --top-level-dir so unittest treats `e2e/release-apk` as the discovery root
     # (hyphenated directory names without __init__.py are not importable as packages).
     return [
         sys.executable,
         "-W",
         "error::ResourceWarning",
-        str(repo_root / "scripts/native_test_retries.py"),
+        "-m",
+        "infra",
+        "native-retries",
         "unittest",
         "--start-dir",
         "e2e/release-apk",
@@ -371,7 +372,7 @@ def run_android_release_e2e(
                     "RELEASE_E2E_TOKEN_FILE": str(token_file),
                 }
             )
-            unittest_cmd = build_unittest_command(allure_dir=resolved_allure_dir, repo_root=repo_root)
+            unittest_cmd = build_unittest_command(allure_dir=resolved_allure_dir)
             with MockAppUpdateServer(
                 port=update_server_port,
                 official_tag=mock_official_tag,

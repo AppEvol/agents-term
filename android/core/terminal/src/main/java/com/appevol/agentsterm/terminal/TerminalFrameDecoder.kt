@@ -119,6 +119,23 @@ class TerminalFrameDecoder(
         )
     }
 
+    private fun emptyRow(isWrapped: Boolean, isWrapContinuation: Boolean): TerminalRow =
+        if (!isWrapped && !isWrapContinuation) {
+            TerminalRow.EMPTY
+        } else {
+            TerminalRow(
+                cellCount = 0,
+                fgArgb = IntArray(0),
+                bgArgb = IntArray(0),
+                styleFlags = ShortArray(0),
+                wideAndFlags = ByteArray(0),
+                asciiChars = CharArray(0),
+                complexTexts = null,
+                isWrapped = isWrapped,
+                isWrapContinuation = isWrapContinuation,
+            )
+        }
+
     private fun decodeRow(
         raw: ByteArray,
         reader: BinaryReader,
@@ -128,21 +145,7 @@ class TerminalFrameDecoder(
         val isWrapped = (rowFlags and 0x01) != 0
         val isWrapContinuation = (rowFlags and 0x02) != 0
         if (cellCount == 0) {
-            return if (!isWrapped && !isWrapContinuation) {
-                TerminalRow.EMPTY
-            } else {
-                TerminalRow(
-                    cellCount = 0,
-                    fgArgb = IntArray(0),
-                    bgArgb = IntArray(0),
-                    styleFlags = ShortArray(0),
-                    wideAndFlags = ByteArray(0),
-                    asciiChars = CharArray(0),
-                    complexTexts = null,
-                    isWrapped = isWrapped,
-                    isWrapContinuation = isWrapContinuation,
-                )
-            }
+            return emptyRow(isWrapped, isWrapContinuation)
         }
 
         val fgArgb = IntArray(cellCount)
@@ -158,32 +161,28 @@ class TerminalFrameDecoder(
         for (c in 0 until cellCount) {
             fgArgb[c] = readI32At(raw, pos)
             bgArgb[c] = readI32At(raw, pos + 4)
-            styleFlags[c] = (((raw[pos + 8].toInt() and 0xFF) shl 8) or (raw[pos + 9].toInt() and 0xFF)).toShort()
+            styleFlags[c] = readU16At(raw, pos + 8).toShort()
             wideAndFlags[c] = raw[pos + 10]
             val utf8Len = raw[pos + 11].toInt() and 0xFF
             pos += 12
 
-            if (utf8Len == 1) {
-                val b = raw[pos++].toInt() and 0xFF
-                if (b in 1..127) {
-                    val ch = b.toChar()
-                    asciiChars[c] = ch
-                    if (ch == ':') hasColon = true else if (ch == '/') hasSlash = true
-                } else {
-                    val text = raw.decodeToString(startIndex = pos - 1, endIndex = pos)
-                    if (complexTexts == null) complexTexts = arrayOfNulls(cellCount)
-                    complexTexts[c] = text
-                    asciiChars[c] = TerminalRow.ASCII_COMPLEX
-                }
-            } else if (utf8Len > 1) {
+            val singleByte = if (utf8Len == 1) raw[pos].toInt() and 0xFF else 0
+            if (utf8Len == 1 && singleByte in 1..127) {
+                pos++
+                val ch = singleByte.toChar()
+                asciiChars[c] = ch
+                hasColon = hasColon || ch == ':'
+                hasSlash = hasSlash || ch == '/'
+            } else if (utf8Len > 0) {
                 val end = pos + utf8Len
                 val text = raw.decodeToString(startIndex = pos, endIndex = end)
                 pos = end
-                if (complexTexts == null) complexTexts = arrayOfNulls(cellCount)
-                complexTexts[c] = text
+                val target =
+                    complexTexts ?: arrayOfNulls<String>(cellCount).also { complexTexts = it }
+                target[c] = text
                 asciiChars[c] = TerminalRow.ASCII_COMPLEX
-                if (!hasColon && text.indexOf(':') >= 0) hasColon = true
-                if (!hasSlash && text.indexOf('/') >= 0) hasSlash = true
+                hasColon = hasColon || text.indexOf(':') >= 0
+                hasSlash = hasSlash || text.indexOf('/') >= 0
             }
         }
         reader.pos = pos
@@ -242,6 +241,9 @@ class TerminalFrameDecoder(
         fun isTitleChanged(raw: ByteArray): Boolean =
             raw.size > CURSOR_FLAGS_OFFSET &&
                 (raw[CURSOR_FLAGS_OFFSET].toInt() and TITLE_CHANGED_MASK) != 0
+
+        private fun readU16At(data: ByteArray, offset: Int): Int =
+            ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
 
         private fun readI32At(data: ByteArray, offset: Int): Int =
             ((data[offset].toInt() and 0xFF) shl 24) or

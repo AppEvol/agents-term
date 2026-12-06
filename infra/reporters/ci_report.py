@@ -57,7 +57,7 @@ def run_ci_report(env: Optional[Mapping[str, str]] = None, *, repo_root: Path = 
     raw_dir = _resolve_path(cfg.get("ALLURE_RAW_DIR") or "allure-results-raw", repo_root)
     merged_dir = _resolve_path(cfg.get("ALLURE_MERGED_DIR") or "allure-results", repo_root)
     report_dir = _resolve_path(cfg.get("ALLURE_REPORT_DIR") or "allure-report", repo_root)
-    config_file = _resolve_path(cfg.get("ALLURE_CONFIG_FILE") or "allurerc.json", repo_root)
+    config_file = _resolve_path(cfg.get("ALLURE_CONFIG_FILE") or "config/allure/allurerc.json", repo_root)
     artifact_name = cfg.get("ALLURE_ARTIFACT_NAME") or "allure-report"
     history_file = _resolve_path(cfg.get("ALLURE_HISTORY_FILE") or ".allure-history/history.jsonl", repo_root)
     history_max_entries = int(cfg.get("ALLURE_HISTORY_MAX_ENTRIES") or "30")

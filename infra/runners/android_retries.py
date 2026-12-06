@@ -21,30 +21,46 @@ from infra.retry import record_attempt, retry_case
 
 Case = Tuple[str, str]
 BUILD = Path("android/app/build")
+PROJECT_DIR_RE = re.compile(r'project\(\s*"(:[^"]+)"\s*\)\.projectDir\s*=\s*file\(\s*"([^"]+)"\s*\)')
+
+
+@dataclass(frozen=True)
+class ModuleTarget:
+    module: str
+    task: str
+    results: Path
+    report: Path
+    goldens: Optional[Path] = None
+
+    @property
+    def slug(self) -> str:
+        return self.module.lstrip(":").replace(":", "-")
 
 
 @dataclass(frozen=True)
 class Suite:
-    task: str
-    results: Path
-    report: Path
+    task_name: str
+    results_rel: str
+    report_rel: str
     parent: str
     framework: str
+    multi_module: bool = False
     vm_wide_lock: bool = False
 
 
 SUITES = {
     "android-unit": Suite(
-        ":app:testDebugUnitTest",
-        BUILD / "test-results/testDebugUnitTest",
-        BUILD / "reports/tests/testDebugUnitTest",
+        "testDebugUnitTest",
+        "build/test-results/testDebugUnitTest",
+        "build/reports/tests/testDebugUnitTest",
         "Android Unit Tests",
         "junit4",
+        multi_module=True,
     ),
     "android-e2e": Suite(
-        ":app:connectedDebugAndroidTest",
-        BUILD / "outputs/androidTest-results/connected",
-        BUILD / "reports/androidTests/connected",
+        "connectedDebugAndroidTest",
+        "build/outputs/androidTest-results/connected",
+        "build/reports/androidTests/connected",
         "Android Instrumented E2E",
         "android-junit",
         vm_wide_lock=True,
@@ -52,8 +68,45 @@ SUITES = {
 }
 
 
+def _has_unit_tests(project_dir: Path) -> bool:
+    test_dir = project_dir / "src" / "test"
+    if not test_dir.is_dir():
+        return False
+    return any(test_dir.rglob("*.kt")) or any(test_dir.rglob("*.java"))
+
+
+def _target_for(suite: Suite, module: str, project_dir: Path) -> ModuleTarget:
+    goldens = project_dir / "build/outputs/roborazzi" if suite.framework == "junit4" and module == ":app" else None
+    return ModuleTarget(
+        module=module,
+        task=f"{module}:{suite.task_name}",
+        results=project_dir / suite.results_rel,
+        report=project_dir / suite.report_rel,
+        goldens=goldens,
+    )
+
+
+def resolve_targets(tag: str, repo_root: Path = Path(".")) -> List[ModuleTarget]:
+    suite = SUITES[tag]
+    if not suite.multi_module:
+        return [_target_for(suite, ":app", Path("android/app"))]
+
+    settings_file = repo_root / "settings.gradle.kts"
+    if settings_file.is_file():
+        targets: List[ModuleTarget] = []
+        for module, rel_dir in PROJECT_DIR_RE.findall(settings_file.read_text(encoding="utf-8")):
+            project_dir = Path(rel_dir)
+            if _has_unit_tests(repo_root / project_dir):
+                targets.append(_target_for(suite, module, project_dir))
+        if targets:
+            return targets
+    return [_target_for(suite, ":app", Path("android/app"))]
+
+
 def read_cases(results: Path) -> Dict[Case, str]:
     cases: Dict[Case, str] = {}
+    if not results.is_dir():
+        return cases
     for report in sorted(results.rglob("TEST-*.xml")):
         root = ET.parse(report).getroot()
         suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
@@ -75,25 +128,49 @@ def read_cases(results: Path) -> Dict[Case, str]:
     return cases
 
 
-def validate_run(suite: Suite, log: str, code: int, cases: Dict[Case, str]) -> None:
-    failures = sum(s in ("failed", "broken") for s in cases.values())
-    if not cases or bool(code) != bool(failures):
-        raise ValueError(f"Gradle exit {code} disagrees with {len(cases)} cases and {failures} failures")
+def validate_run(
+    suite: Suite,
+    targets: Sequence[ModuleTarget],
+    log: str,
+    code: int,
+    cases_by_task: Dict[str, Dict[Case, str]],
+) -> None:
+    total_cases = sum(len(task_cases) for task_cases in cases_by_task.values())
+    failures_by_task = {
+        task: sum(status in ("failed", "broken") for status in task_cases.values())
+        for task, task_cases in cases_by_task.items()
+    }
+    total_failures = sum(failures_by_task.values())
+    if not total_cases or bool(code) != bool(total_failures):
+        raise ValueError(f"Gradle exit {code} disagrees with {total_cases} cases and {total_failures} failures")
+    missing = [target.task for target in targets if not cases_by_task.get(target.task)]
+    if missing:
+        raise ValueError(f"Missing JUnit results for tasks: {', '.join(missing)}")
+    expected_failed = [target.task for target in targets if failures_by_task.get(target.task, 0) > 0]
     if code:
-        tasks = re.findall(r"^Execution failed for task '([^']+)'\.$", log, re.MULTILINE)
-        if tasks != [suite.task] or not re.search(
-            r"^> There were failing tests\. See the report at:", log, re.MULTILINE
+        failed_in_log = re.findall(r"^Execution failed for task '([^']+)'\.$", log, re.MULTILINE)
+        notices = re.findall(r"^> There were failing tests\. See the report at:", log, re.MULTILINE)
+        if (
+            len(failed_in_log) != len(expected_failed)
+            or set(failed_in_log) != set(expected_failed)
+            or len(notices) != len(expected_failed)
         ):
             raise ValueError("Gradle failed outside test assertions")
     if suite.framework == "android-junit":
         for marker in ("Starting", "Finished"):
             counts = re.findall(rf"^{marker} (\d+) tests? on ", log, re.MULTILINE)
-            if counts != [str(len(cases))]:
-                raise ValueError(f"Emulator {marker} count {counts} disagrees with {len(cases)} JUnit cases")
+            if counts != [str(total_cases)]:
+                raise ValueError(f"Emulator {marker} count {counts} disagrees with {total_cases} JUnit cases")
     elif code:
-        counts = re.findall(r"^(\d+) tests? completed, (\d+) failed", log, re.MULTILINE)
-        if counts != [(str(len(cases)), str(failures))]:
-            raise ValueError("Gradle's completed/failed counts disagree with the JUnit cases")
+        counts = sorted(
+            (int(done), int(failed))
+            for done, failed in re.findall(r"^(\d+) tests? completed, (\d+) failed", log, re.MULTILINE)
+        )
+        expected_counts = sorted((len(cases_by_task[task]), failures_by_task[task]) for task in expected_failed)
+        if counts != expected_counts:
+            raise ValueError(
+                f"Gradle's completed/failed counts {counts} disagree with the JUnit cases {expected_counts}"
+            )
 
 
 def publish(tag: str, stage: Path, attempt: int) -> None:
@@ -119,44 +196,115 @@ def publish(tag: str, stage: Path, attempt: int) -> None:
     converted.rmdir()
 
 
-def run_gradle(tag: str, args: Sequence[str], stage: Path, selected: Optional[Case], attempt: int) -> Dict[Case, str]:
+def _clean_outputs(targets: Sequence[ModuleTarget]) -> None:
+    for target in targets:
+        for path in (target.results, target.report, target.goldens):
+            if path is not None and path.is_dir():
+                shutil.rmtree(path)
+
+
+def _archive_outputs(targets: Sequence[ModuleTarget], stage: Path) -> Dict[str, Path]:
+    results_by_task: Dict[str, Path] = {}
+    if len(targets) == 1:
+        target = targets[0]
+        if target.results.is_dir():
+            target.results.rename(stage / "results")
+        if target.report.is_dir():
+            target.report.rename(stage / "html")
+        if target.goldens is not None and target.goldens.is_dir():
+            target.goldens.rename(stage / "goldens")
+        results_by_task[target.task] = stage / "results"
+        return results_by_task
+
+    results_root = stage / "results"
+    html_root = stage / "html"
+    results_root.mkdir(parents=True, exist_ok=True)
+    html_root.mkdir(parents=True, exist_ok=True)
+    for target in targets:
+        dest_results = results_root / target.slug
+        if target.results.is_dir():
+            target.results.rename(dest_results)
+        if target.report.is_dir():
+            target.report.rename(html_root / target.slug)
+        if target.goldens is not None and target.goldens.is_dir():
+            target.goldens.rename(stage / "goldens")
+        results_by_task[target.task] = dest_results
+    return results_by_task
+
+
+def run_gradle(
+    tag: str,
+    args: Sequence[str],
+    stage: Path,
+    selected: Optional[Case],
+    attempt: int,
+    targets: Optional[Sequence[ModuleTarget]] = None,
+) -> Tuple[Dict[Case, str], Dict[Case, ModuleTarget]]:
     suite = SUITES[tag]
-    # --rerun forces only this task, including consecutive identical filters.
-    command: List[str] = ["gradle", "--console=plain", "--stacktrace", suite.task, "--rerun", *args]
+    resolved_targets = list(targets) if targets is not None else resolve_targets(tag)
+    # --rerun forces only the requested test task(s), including consecutive identical filters.
+    command: List[str] = ["gradle", "--console=plain", "--stacktrace"]
+    if len(resolved_targets) > 1:
+        command.append("--continue")
+    for target in resolved_targets:
+        command.extend([target.task, "--rerun"])
+    command.extend(args)
     if selected:
+        if len(resolved_targets) != 1:
+            raise ValueError("Isolated retry requires a single module target")
         cls, method = selected
         if tag == "android-unit":
             command.extend(["--tests", f"{cls}.{method}"])
         else:
             command.append(f"-Pandroid.testInstrumentationRunnerArguments.class={cls}#{method}")
+
     stage.mkdir(parents=True)
-    outputs = {suite.results: "results", suite.report: "html"}
-    if tag == "android-unit":
-        outputs[BUILD / "outputs/roborazzi"] = "goldens"
-    for source in outputs:
-        if source.is_dir():
-            shutil.rmtree(source)
+    _clean_outputs(resolved_targets)
 
     log_path = stage / "gradle.log"
     code, log_text = stream_command(command, log_path=log_path)
 
-    for source, name in outputs.items():
-        if source.is_dir():
-            source.rename(stage / name)
-    cases = read_cases(stage / "results")
+    results_by_task = _archive_outputs(resolved_targets, stage)
+    cases_by_task: Dict[str, Dict[Case, str]] = {}
+    cases: Dict[Case, str] = {}
+    case_targets: Dict[Case, ModuleTarget] = {}
+    for target in resolved_targets:
+        task_cases = read_cases(results_by_task[target.task])
+        cases_by_task[target.task] = task_cases
+        for case, status in task_cases.items():
+            if case in cases:
+                raise ValueError(f"Duplicate test case {case} across modules")
+            cases[case] = status
+            case_targets[case] = target
+
     if not attempt and cases:
         publish(tag, stage, attempt)
-    validate_run(suite, log_text, code, cases)
+    validate_run(suite, resolved_targets, log_text, code, cases_by_task)
     if selected and list(cases) != [selected]:
         raise ValueError(f"Requested {selected} but Gradle ran {list(cases)}")
     if attempt:
         publish(tag, stage, attempt)
-    return cases
+    return cases, case_targets
 
 
-def run_isolated(tag: str, args: Sequence[str], folder: Path, case: Case, attempt: int) -> Optional[str]:
+def run_isolated(
+    tag: str,
+    args: Sequence[str],
+    folder: Path,
+    case: Case,
+    target: ModuleTarget,
+    attempt: int,
+) -> Optional[str]:
     try:
-        return run_gradle(tag, args, folder / f"attempt-{attempt}", case, attempt)[case]
+        cases, _ = run_gradle(
+            tag,
+            args,
+            folder / f"attempt-{attempt}",
+            case,
+            attempt,
+            targets=[target],
+        )
+        return cases[case]
     except (KeyError, ValueError, ET.ParseError) as exc:
         print(f"Invalid retry for {case}: {exc}", file=sys.stderr)
         return None
@@ -179,14 +327,14 @@ def run_suite(tag: str, gradle_args: Sequence[str], folder: Path) -> bool:
         if old.is_dir():
             shutil.rmtree(old)
     try:
-        cases = run_gradle(tag, gradle_args, folder / "original", None, 0)
+        cases, case_targets = run_gradle(tag, gradle_args, folder / "original", None, 0)
     except (KeyError, ValueError, ET.ParseError) as exc:
         print(f"Incomplete original suite: {exc}", file=sys.stderr)
         return False
     passed = True
-    failures = (case for case, status in cases.items() if status in ("failed", "broken"))
-    for index, case in enumerate(failures, 1):
-        callback = partial(run_isolated, tag, gradle_args, folder / f"failure-{index}", case)
+    failures = [(case, case_targets[case]) for case, status in cases.items() if status in ("failed", "broken")]
+    for index, (case, target) in enumerate(failures, 1):
+        callback = partial(run_isolated, tag, gradle_args, folder / f"failure-{index}", case, target)
         if not retry_case(".".join(case), callback):
             passed = False
     return passed

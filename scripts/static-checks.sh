@@ -224,20 +224,19 @@ run() { # run <name> <command...>
   fi
 }
 
-kotlin_sources=(
-  android/app/src
-  android/core/data/src
-  android/core/markdown/src
-  android/core/trace/src
-  android/benchmarks/micro/src
-  android/benchmarks/macro/src
-  *.kts
-  android/app/*.kts
-  android/core/data/*.kts
-  android/core/markdown/*.kts
-  android/core/trace/*.kts
-  android/benchmarks/micro/*.kts
-  android/benchmarks/macro/*.kts
+mapfile -t kotlin_src_dirs < <(
+  find android -type d \( -name build -o -name .gradle \) -prune -o -type d -name src -print | LC_ALL=C sort
+)
+mapfile -t kotlin_scripts < <(git ls-files '*.kts' | LC_ALL=C sort)
+kotlin_sources=("${kotlin_src_dirs[@]}" "${kotlin_scripts[@]}")
+detekt_input="$(
+  IFS=,
+  printf '%s' "${kotlin_src_dirs[*]}"
+)"
+detekt_args=(
+  --input "$detekt_input"
+  --build-upon-default-config
+  --config config/detekt/detekt.yml
 )
 mapfile -t shell_scripts < <(git ls-files '*.sh')
 
@@ -255,11 +254,7 @@ run "ty (Python type checking)" "$venv/bin/ty" check --error-on-warning
 run "vulture (Python dead code)" "$venv/bin/vulture"
 run "ktfmt (Kotlin formatting, import order)" java -jar "$ktfmt" \
   --kotlinlang-style --dry-run --set-exit-if-changed "${kotlin_sources[@]}"
-run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" \
-  --input android/app/src,android/core/data/src,android/core/markdown/src,android/core/trace/src,android/benchmarks/micro/src,android/benchmarks/macro/src \
-  --build-upon-default-config \
-  --config config/detekt/detekt.yml \
-  --baseline config/detekt/baseline.xml
+run "detekt (Kotlin code smells, unused code)" java -jar "$detekt" "${detekt_args[@]}"
 run "cargo fmt (Rust formatting)" cargo fmt --manifest-path daemon/Cargo.toml --check
 run "cargo fmt (Rust fuzz formatting)" cargo fmt --manifest-path daemon/fuzz/Cargo.toml --check
 run "cargo clippy (Rust lints)" cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings

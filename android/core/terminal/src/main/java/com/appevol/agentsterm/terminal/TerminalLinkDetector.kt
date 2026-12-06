@@ -106,7 +106,8 @@ object TerminalLinkDetector {
 
         var endRow = row
         while (
-            endRow + 1 < grid.size && (grid[endRow].isWrapped || grid[endRow + 1].isWrapContinuation)
+            endRow + 1 < grid.size &&
+                (grid[endRow].isWrapped || grid[endRow + 1].isWrapContinuation)
         ) {
             endRow++
         }

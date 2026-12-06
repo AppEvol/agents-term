@@ -14,7 +14,7 @@ Our testing strategy is built around three core principles:
 
 | Layer | Scope & Primary Location | Local Command | CI Job |
 | --- | --- | --- | --- |
-| Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle :app:lintDebug` | `static-checks`, `build-and-unit-test` |
+| Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `build-and-unit-test` |
 | Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `build-and-unit-test` |
 | Wire contract tests | Shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `build-and-unit-test` |
@@ -39,21 +39,21 @@ All non-Android static checks run through a single entry point that CI also invo
 ```bash
 scripts/static-checks.sh          # check only
 scripts/static-checks.sh --fix    # apply safe automatic fixes, then check
-gradle :app:lintDebug             # Android Lint (requires ANDROID_HOME)
+gradle lintAllDebug               # Android Lint across all Android modules (requires ANDROID_HOME)
 ```
 
 `scripts/static-checks.sh` requires a JDK on `PATH` plus `uv` or `python3 -m venv`, and caches its pinned tools under `~/.cache/agentsterm-static-checks` on first use.
 
 Tools enforced:
 - **Python:** `ruff` (lint, import order, formatting), `ty` (type checking), `vulture` (dead code), configured in `pyproject.toml`.
-- **Kotlin:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). Android Lint runs separately via `gradle :app:lintDebug` (configured in `android/app/build.gradle.kts`).
+- **Kotlin:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). Android Lint runs separately via `gradle lintAllDebug` (shared rules in `android/build-logic/`).
 - **Rust:** `rustfmt` (both `daemon/` and `daemon/fuzz/`) and `clippy` (`--all-targets -- -D warnings`, pinned in `rust-toolchain.toml`).
 - **Shell & Workflows:** `shellcheck` over `git ls-files '*.sh'` (stage new shell scripts with `git add` before running) and `actionlint` over `.github/workflows/*.yml`.
 
 **Rules:**
 - Fix findings instead of silencing them.
-- Never add entries to `config/detekt/baseline.xml` or `android/app/lint-baseline.xml` — baselines only grandfather pre-existing findings and should shrink over time.
-- Suppress an individual finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`) only with a brief reason in a comment.
+- Both detekt and Android Lint baselines have been burned down to zero and deleted — never reintroduce `config/detekt/baseline.xml` or `android/app/lint-baseline.xml`.
+- Suppress an individual finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`, `tools:ignore="..."`) only with a brief reason in a comment.
 
 ---
 
@@ -61,13 +61,13 @@ Tools enforced:
 
 ```bash
 export ANDROID_HOME=/opt/android-sdk   # if not already set in your shell
-gradle :app:testDebugUnitTest
+gradle testDebugUnitTest               # runs :app and all :core-* unit test suites
 ```
 
 - **Java 21 requirement:** Robolectric requires JDK 21 for its Android SDK 36 sandbox. `android/app/build.gradle.kts` requests a Java 21 toolchain automatically for test tasks even when the default JDK is older — do not switch `JAVA_HOME` to work around a test failure.
 - **Native `libghostty-vt` JNI unit tests:** `buildGhosttyVtHostNative` compiles a host Linux shared library (`android/app/build/ghostty-vt/host/libghostty_vt_jni.so`) wired into JVM test tasks so `GhosttyVtEngineTest` exercises the real terminal engine without an emulator (see [Interactive PTY Architecture](pty-architecture.md#testing--ci-coverage)).
 - **Shared wire contracts (`contracts/wire-v1/`):** Both the Android app (`WireContractTest.kt`) and the Rust daemon validate against shared JSON fixtures under `contracts/wire-v1/` to ensure REST responses, client requests, WebSocket envelopes, and PTY control messages stay in sync. Because the app and daemon always run matching commit versions, update both sides and the shared fixtures together when changing the contract.
-- **CI note:** CI executes Android unit tests via `:app:testDebugUnitTest`, so new JVM tests for `:core-data` or `:core-markdown` code that must run in CI should live under `android/app/src/test/` unless a separate module test task is wired into `ci-gate`.
+- **CI note:** CI executes Android unit tests across `:app` and all unit-testable `:core-*` modules via `python3 -m infra android-retries android-unit`, so pure library unit tests can live directly under `android/core/<module>/src/test/`.
 
 ---
 
@@ -228,7 +228,7 @@ Because `:app:connectedDebugAndroidTest` exercises the unminified debug APK (`de
 - **Self-instrumenting UiAutomator helper (`android/release-e2e/`):** Performs OS-level interactions (`agentsterm://ssh?...` launch, real JSch SSH handshake + host-key confirm against Docker `sshd`, enabling Settings > Debug sharing + remote inspection/control, clipboard image paste via `FileProvider`, and dismissing the Android Share Sheet chooser).
 - **Host-driven `agents_term_app_cli` & runtime matrix (`e2e/release-apk/test_release_apk_e2e.py`):** Runs the real static Rust `agentsterm-daemon app` CLI against the live minified APK across `status`, `ping`, `state`, `logs`, `logcat`, `crash`, `screenshot`, `ui`, `dump`, `record status`, `artifact-preview`, and UI control (`tap`/`type`/`scroll`/`key`), covering Moshi REST/WS streaming & tool calls, `libghostty-vt` JNI PTY output & resize, image attachment upload/download, HTML artifact WebView preview & `.html` share, Official channel `official-release-tag.txt` update check (against a local mock HTTP server), daemon update/rollback parsing, and clean crash-free logcat.
 
-**Local guidance:** Avoid running the full Android instrumented E2E suite (`android-e2e`, `scripts/ci/run_android_e2e.py`, `scripts/ci/run_android_release_e2e.py`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `scripts/android_test_retries.py android-e2e` and `infra/runners/android_release_e2e.py` serialize runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
+**Local guidance:** Avoid running the full Android instrumented E2E suites (`android-e2e`, `python3 -m infra android-e2e`, `python3 -m infra android-release-e2e`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `python3 -m infra android-retries android-e2e` and `python3 -m infra android-release-e2e` serialize runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
 
 ---
 
@@ -286,7 +286,7 @@ GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/wo
 
 ### Isolated Retry Policy
 
-After a completed suite has failed test cases, CI (`infra/retry.py`, `scripts/native_test_retries.py`, `scripts/android_test_retries.py`) reruns each failed case individually on the same matrix variant:
+After a completed suite has failed test cases, CI (`infra/retry.py`, `python3 -m infra native-retries`, `python3 -m infra android-retries`) reruns each failed case individually on the same matrix variant:
 
 - **Recovery rule:** Two consecutive isolated passes within five retries recover a flaky case.
 - **Hard failures:** Missing results, incomplete suites, compilation errors, and infrastructure failures never recover and always block the job.
@@ -294,14 +294,14 @@ After a completed suite has failed test cases, CI (`infra/retry.py`, `scripts/na
 
 ### Unified Test Reporting (Allure 3)
 
-Allure 3 (`allure@3.33.0`, configured in [`allurerc.json`](../allurerc.json)) aggregates results across all Android, Rust, installer, Docker VM, and Python suites:
+Allure 3 (`allure@3.33.0`, configured in [`config/allure/allurerc.json`](../config/allure/allurerc.json)) aggregates results across all Android, Rust, installer, Docker VM, and Python suites:
 
 - `allure-report` runs with `if: always() && !cancelled()` so failing runs still generate a diagnostic single-file report (`allure-report` artifact, 30-day retention) and write a per-suite summary table to `$GITHUB_STEP_SUMMARY`.
 - On `main`, `publish-allure-pages` updates the 30-run trend history (`history.jsonl`) and deploys the live dashboard and README SVG badges to <https://appevol.github.io/agents-term/>.
 - To generate and open a local Allure 3 report (requires Node.js >= 22.18):
 
   ```bash
-  scripts/allure_report.py --open
+  python3 -m infra report --open
   ```
 
 ### CI Timing Analysis
@@ -310,7 +310,7 @@ Allure 3 (`allure@3.33.0`, configured in [`allurerc.json`](../allurerc.json)) ag
 
 ```bash
 gh run download <run-id> -n ci-timing -D /tmp/ci-timing
-python3 scripts/ci/ci_timing_report.py --run-id <run-id> --output-dir /tmp/ci-timing
+python3 -m infra ci-timing --run-id <run-id> --output-dir /tmp/ci-timing
 ```
 
 ---

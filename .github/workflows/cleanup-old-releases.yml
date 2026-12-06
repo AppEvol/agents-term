@@ -62,4 +62,4 @@ jobs:
           if [ "${DRY_RUN}" = "true" ]; then
             args+=(--dry-run)
           fi
-          python3 scripts/ci/cleanup_old_releases.py "${args[@]}"
+          python3 -m infra cleanup-releases "${args[@]}"

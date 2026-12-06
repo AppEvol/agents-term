@@ -1,4 +1,4 @@
-"""Unified CLI for Allure 3 result emission, JUnit/Cargo conversion, merging, summaries, and badges."""
+"""Unified CLI for CI automation, test runners, retries, Allure 3 reporting, and analytics."""
 
 from __future__ import annotations
 
@@ -6,20 +6,57 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, Optional, Sequence, Tuple
 
 from infra.analytics.badges import generate_badges
 from infra.analytics.outcomes import OUTCOMES_FILENAME, write_run_outcomes
+from infra.ci.benchmarks import main as benchmarks_main
+from infra.ci.ci_timing import main as ci_timing_main
+from infra.ci.cleanup_releases import main as cleanup_releases_main
+from infra.ci.daemon_traces import main as daemon_traces_main
 from infra.ci.sync_test_roi import main as sync_test_roi_main
-from infra.reporters.allure_cli import generate_report
+from infra.ci.verify_release_apk import main as verify_release_apk_main
+from infra.reporters.allure_cli import main as allure_cli_main
 from infra.reporters.allure_model import parse_key_values
-from infra.reporters.ci_report import run_ci_report
+from infra.reporters.ci_report import main as ci_report_main
 from infra.reporters.junit_converter import convert_junit_xml
 from infra.reporters.markdown import build_markdown_summary, write_summary_outputs
 from infra.reporters.merger import merge_results
-from infra.runners.android_e2e import run_android_e2e
+from infra.runners.android_e2e import main as android_e2e_main
+from infra.runners.android_macrobenchmark import main as android_macrobenchmark_main
+from infra.runners.android_microbenchmark import main as android_microbenchmark_main
+from infra.runners.android_release_e2e import main as android_release_e2e_main
+from infra.runners.android_retries import main as android_retries_main
 from infra.runners.cargo_runner import parse_cargo_test_output, run_cargo_tests
+from infra.runners.native_retries import main as native_retries_main
 from infra.runners.unittest_runner import run_unittest_suite
+
+DelegatedHandler = Callable[[Sequence[str]], int]
+
+DELEGATED_SUBCOMMANDS: Dict[str, Tuple[str, DelegatedHandler]] = {
+    "report": ("Generate (and optionally open) an Allure 3 HTML report", allure_cli_main),
+    "native-retries": ("Run Python unittest or Cargo suite with per-case isolated retries", native_retries_main),
+    "android-retries": ("Run Android Gradle unit/E2E suite with isolated retries and lock", android_retries_main),
+    "android-e2e": ("Configure ADB tunnels, record Perfetto trace, and run Android E2E", android_e2e_main),
+    "android-release-e2e": (
+        "Run R8-minified, non-debuggable Release APK E2E verification on emulator",
+        android_release_e2e_main,
+    ),
+    "android-microbenchmark": (
+        "Run Android Jetpack Microbenchmarks on emulator or device",
+        android_microbenchmark_main,
+    ),
+    "android-macrobenchmark": (
+        "Run Android Jetpack Macrobenchmarks and extract Baseline Profile",
+        android_macrobenchmark_main,
+    ),
+    "process-benchmarks": ("Parse Jetpack Micro/Macrobenchmark JSON and write CI reports", benchmarks_main),
+    "ci-timing": ("Report where a GitHub Actions CI run spent its time", ci_timing_main),
+    "cleanup-releases": ("Prune old non-major CI GitHub Releases and git tags", cleanup_releases_main),
+    "stage-daemon-traces": ("Stage daemon and Android Perfetto traces for GitHub Pages", daemon_traces_main),
+    "test-roi": ("Sync CI test outcomes and build Test ROI ledger and HTML dashboard", sync_test_roi_main),
+    "verify-release-apk": ("Verify an official signed Android release APK", verify_release_apk_main),
+}
 
 
 def _cmd_unittest(args: argparse.Namespace) -> int:
@@ -142,26 +179,8 @@ def _cmd_badges(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_report(args: argparse.Namespace) -> int:
-    try:
-        generate_report(
-            results_dirs=[Path(d) for d in args.results_dir],
-            output_dir=Path(args.output),
-            config_file=Path(args.config),
-            open_browser=args.open_report,
-        )
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    return 0
-
-
 def _cmd_ci_report(_args: argparse.Namespace) -> int:
-    return run_ci_report()
-
-
-def _cmd_android_e2e(args: argparse.Namespace) -> int:
-    return run_android_e2e(args.gradle_args)
+    return ci_report_main()
 
 
 def _cmd_outcomes(args: argparse.Namespace) -> int:
@@ -176,15 +195,11 @@ def _cmd_outcomes(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_test_roi(args: argparse.Namespace) -> int:
-    roi_args = list(args.roi_args)
-    if roi_args and roi_args[0] == "--":
-        roi_args = roi_args[1:]
-    return sync_test_roi_main(roi_args)
-
-
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Allure 3 test-result and runner CLI for AgentsTerm")
+    parser = argparse.ArgumentParser(
+        prog="python3 -m infra",
+        description="Unified CI automation, test runner, retry, and Allure 3 reporting CLI for AgentsTerm",
+    )
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
 
     p_unit = subparsers.add_parser("unittest", help="Run Python unittest discovery and emit Allure JSON")
@@ -254,19 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_badges.add_argument("--dashboard-url", default="", help="Hosted Allure 3 GitHub Pages URL")
     p_badges.set_defaults(func=_cmd_badges)
 
-    p_report = subparsers.add_parser("report", help="Generate (and optionally open) an Allure 3 HTML report")
-    p_report.add_argument("--results-dir", action="append", default=[], help="Allure results directory (repeatable)")
-    p_report.add_argument("--output", "-o", default="allure-report", help="Output directory")
-    p_report.add_argument("--config", "-c", default="allurerc.json", help="Allure 3 config file")
-    p_report.add_argument("--open", action="store_true", dest="open_report", help="Open report in browser")
-    p_report.set_defaults(func=_cmd_report)
-
     p_ci = subparsers.add_parser("ci-report", help="Run the full CI Allure 3 merge, summary, HTML, and Pages pipeline")
     p_ci.set_defaults(func=_cmd_ci_report)
-
-    p_e2e = subparsers.add_parser("android-e2e", help="Configure ADB tunnels and run connectedDebugAndroidTest")
-    p_e2e.add_argument("gradle_args", nargs=argparse.REMAINDER, help="Additional Gradle arguments")
-    p_e2e.set_defaults(func=_cmd_android_e2e)
 
     p_outcomes = subparsers.add_parser(
         "outcomes", help="Extract compact per-run outcomes.json from merged Allure results"
@@ -275,14 +279,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_outcomes.add_argument("--output", required=True, help="Output file or directory for outcomes.json")
     p_outcomes.set_defaults(func=_cmd_outcomes)
 
-    p_roi = subparsers.add_parser("test-roi", help="Sync CI test outcomes and build Test ROI ledger and HTML dashboard")
-    p_roi.add_argument("roi_args", nargs=argparse.REMAINDER, help="Arguments forwarded to sync_test_roi")
-    p_roi.set_defaults(func=_cmd_test_roi)
+    for name, (help_text, _handler) in DELEGATED_SUBCOMMANDS.items():
+        subparsers.add_parser(name, help=help_text, add_help=False)
 
     return parser
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] in DELEGATED_SUBCOMMANDS:
+        subcommand = raw[0]
+        _, handler = DELEGATED_SUBCOMMANDS[subcommand]
+        rest = raw[1:]
+        if subcommand == "test-roi" and rest and rest[0] == "--":
+            rest = rest[1:]
+        return int(handler(rest))
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw)
     return int(args.func(args))

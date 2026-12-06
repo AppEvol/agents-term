@@ -156,29 +156,30 @@ class TerminalRow(
         return true
     }
 
+    private fun findLastNonTrailingBlankIndex(): Int {
+        val ascii = asciiChars
+        var idx = cellCount - 1
+        while (idx >= 0 && (ascii[idx] == ASCII_EMPTY || ascii[idx] == ' ')) {
+            idx--
+        }
+        return idx
+    }
+
+    private fun isSpacerCell(col: Int): Boolean {
+        val wide = wideAndFlags[col].toInt() and WIDE_MASK
+        return wide == GhosttyCellWide.SPACER_TAIL || wide == GhosttyCellWide.SPACER_HEAD
+    }
+
     /** Appends this row's plain text (trailing whitespace trimmed) directly into [sb]. */
     fun appendPlainTextTo(sb: StringBuilder) {
         if (cellCount == 0) return
-        val ascii = asciiChars
-        val wideFlags = wideAndFlags
-        var lastNonEmpty = cellCount - 1
-        while (lastNonEmpty >= 0) {
-            val ch = ascii[lastNonEmpty]
-            if (ch == ASCII_EMPTY || ch == ' ') {
-                lastNonEmpty--
-            } else {
-                break
-            }
-        }
+        val lastNonEmpty = findLastNonTrailingBlankIndex()
         if (lastNonEmpty < 0) return
+        val ascii = asciiChars
         val rowStart = sb.length
         for (c in 0..lastNonEmpty) {
-            val wide = wideFlags[c].toInt() and WIDE_MASK
-            if (wide == GhosttyCellWide.SPACER_TAIL || wide == GhosttyCellWide.SPACER_HEAD) {
-                continue
-            }
-            val ch = ascii[c]
-            when (ch) {
+            if (isSpacerCell(c)) continue
+            when (val ch = ascii[c]) {
                 ASCII_EMPTY -> sb.append(' ')
                 ASCII_COMPLEX -> {
                     val text = complexTexts?.get(c)

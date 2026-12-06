@@ -14,8 +14,6 @@ from typing import Any, Dict, List, Optional
 
 from infra import REPO_ROOT
 
-ENTRY = REPO_ROOT / "scripts" / "native_test_retries.py"
-
 
 class NativeRetryTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -25,9 +23,14 @@ class NativeRetryTest(unittest.TestCase):
         self.out = self.root / "results"
 
     def run_suite(self, *arguments: str, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+        run_env = dict(os.environ if env is None else env)
+        repo_root_str = str(REPO_ROOT)
+        parts = [p for p in run_env.get("PYTHONPATH", "").split(os.pathsep) if p]
+        if repo_root_str not in parts:
+            run_env["PYTHONPATH"] = os.pathsep.join([repo_root_str, *parts])
         return subprocess.run(
-            [sys.executable, str(ENTRY), *arguments],
-            env=env,
+            [sys.executable, "-m", "infra", "native-retries", *arguments],
+            env=run_env,
             cwd=self.root,
             text=True,
             capture_output=True,

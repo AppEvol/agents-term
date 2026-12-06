@@ -175,7 +175,9 @@ class StageDaemonTracesTest(unittest.TestCase):
         proc = subprocess.run(
             [
                 sys.executable,
-                str(REPO_ROOT / "scripts" / "ci" / "stage_daemon_traces.py"),
+                "-m",
+                "infra",
+                "stage-daemon-traces",
                 "--artifacts-dir",
                 str(self.artifacts),
                 "--output-dir",
@@ -186,6 +188,7 @@ class StageDaemonTracesTest(unittest.TestCase):
                 "--recorded-at",
                 "2026-11-30T20:00:00Z",
             ],
+            cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,

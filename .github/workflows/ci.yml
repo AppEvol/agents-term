@@ -111,7 +111,7 @@ jobs:
 
       - name: Run CI and utility script unit tests
         run: >-
-          python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
+          python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir scripts/tests
           --output allure-results/scripts
           --parent-suite "CI & Utility Script Tests"
@@ -127,7 +127,7 @@ jobs:
 
       - name: Run infra unit tests
         run: >-
-          python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
+          python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir infra/tests
           --top-level-dir .
           --output allure-results/infra
@@ -144,7 +144,7 @@ jobs:
 
       - name: Run HTML artifact viewer unit tests
         run: >-
-          python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
+          python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir artifact-viewer/tests
           --top-level-dir .
           --output allure-results/viewer
@@ -234,7 +234,7 @@ jobs:
           # Every test daemon records a Perfetto trace into a folder named after its test.
           AGENTSTERM_TEST_TRACE_DIR: ${{ github.workspace }}/daemon-traces/rust-tests
         run: >-
-          python3 -W error::ResourceWarning scripts/native_test_retries.py cargo
+          python3 -W error::ResourceWarning -m infra native-retries cargo
           --cwd daemon
           --output allure-results/rust-daemon
           --parent-suite "Rust VM Daemon"
@@ -414,7 +414,7 @@ jobs:
         env:
           PYTHON_VERSION: ${{ matrix.python }}
         run: >-
-          python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
+          python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir daemon/installer
           --output allure-results/installer
           --parent-suite "Daemon Installer Tests"
@@ -486,7 +486,7 @@ jobs:
           # The VM keeps its daemon recording Perfetto traces into this folder.
           E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ matrix.vm.target }}
         run: >-
-          python3 -W error::ResourceWarning scripts/native_test_retries.py unittest
+          python3 -W error::ResourceWarning -m infra native-retries unittest
           --start-dir e2e/docker-vm
           --output allure-results/docker-vm
           --parent-suite "Linux VM E2E"
@@ -557,7 +557,7 @@ jobs:
         env:
           APP_TRACE_DIR: ${{ github.workspace }}/app-traces/android-e2e
         with:
-          script: scripts/ci/run_android_e2e.py
+          script: python3 -m infra android-e2e
 
       - name: Stop Docker E2E VM container
         if: always()
@@ -653,7 +653,7 @@ jobs:
         env:
           APP_TRACE_DIR: ${{ github.workspace }}/app-traces/release-apk-e2e
         with:
-          script: python3 -W error::ResourceWarning scripts/ci/run_android_release_e2e.py
+          script: python3 -W error::ResourceWarning -m infra android-release-e2e
 
       - name: Stop Docker E2E VM container
         if: always()
@@ -725,7 +725,7 @@ jobs:
         env:
           APP_TRACE_DIR: ${{ github.workspace }}/app-traces/microbenchmark
         with:
-          script: python3 -W error::ResourceWarning scripts/ci/run_android_microbenchmark.py
+          script: python3 -W error::ResourceWarning -m infra android-microbenchmark
 
       - name: Upload Android app Perfetto traces (Microbenchmarks)
         if: always()
@@ -739,7 +739,7 @@ jobs:
       - name: Process benchmark results and write step summary
         env:
           BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
-        run: python3 -W error::ResourceWarning scripts/ci/process_benchmarks.py
+        run: python3 -W error::ResourceWarning -m infra process-benchmarks
 
       - name: Upload microbenchmark results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -825,7 +825,7 @@ jobs:
           profile: pixel_9a
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 -W error::ResourceWarning scripts/ci/run_android_macrobenchmark.py
+          script: python3 -W error::ResourceWarning -m infra android-macrobenchmark
 
       - name: Upload Android app Perfetto traces (Macrobenchmarks)
         if: always()
@@ -847,7 +847,7 @@ jobs:
       - name: Process macrobenchmark results and write step summary
         env:
           BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
-        run: python3 -W error::ResourceWarning scripts/ci/process_benchmarks.py --kind macro
+        run: python3 -W error::ResourceWarning -m infra process-benchmarks --kind macro
 
       - name: Upload macrobenchmark results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -928,7 +928,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: scripts/ci/generate_allure_report.py
+        run: python3 -W error::ResourceWarning -m infra ci-report
 
       - name: Upload Allure 3 HTML report
         if: steps.report.outputs.has_report == 'true'
@@ -1018,7 +1018,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SERVER_URL: ${{ github.server_url }}
         run: >-
-          python3 -W error::ResourceWarning scripts/ci/sync_test_roi.py
+          python3 -W error::ResourceWarning -m infra test-roi
           --pages-url https://appevol.github.io/agents-term
           --local-outcomes test-outcomes/outcomes.json
           --output-dir test-roi-results
@@ -1045,7 +1045,7 @@ jobs:
 
       - name: Stage Perfetto traces at /traces/ (one-click links into the Perfetto UI)
         run: >-
-          python3 -W error::ResourceWarning scripts/ci/stage_daemon_traces.py
+          python3 -W error::ResourceWarning -m infra stage-daemon-traces
           --artifacts-dir perfetto-trace-artifacts
           --output-dir pages-site/traces
           --pages-url https://appevol.github.io/agents-term
@@ -1302,7 +1302,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: python3 -W error::ResourceWarning scripts/ci/ci_timing_report.py --output-dir ci-timing
+        run: python3 -W error::ResourceWarning -m infra ci-timing --output-dir ci-timing
 
       - name: Upload CI timing data
         if: always()
