@@ -167,8 +167,8 @@ Previously, all open tabs, recently closed tabs (up to 50 retained for 24 hours)
 GitHub Actions orchestration is split into three clean layers with strict ownership:
 
 1. **`.github/` — Declarative orchestration only:**
-   - [`.github/workflows/ci.yml`](https://github.com/AppEvol/agents-term/blob/main/.github/workflows/ci.yml) is a lean top-level DAG that wires reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-build.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`) and owns `daemon-change-check`, `allure-report`, `ci-gate` (`All Required CI Checks`), and `ci-timing-report`.
-   - `.github/actions/` holds reusable composite actions shared across workflows (`setup-python`, `setup-android`, `cache-cargo`, `setup-rust`, `setup-rust-fuzz`, `run-android-emulator`, `android-emulator-suite`, `deploy-pages`).
+   - [`.github/workflows/ci.yml`](https://github.com/AppEvol/agents-term/blob/main/.github/workflows/ci.yml) is a lean top-level DAG that keeps branch-protection required checks top-level (delegating their steps to composite actions) and calls reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`).
+   - `.github/actions/` holds reusable composite actions shared across workflows (`setup-python`, `setup-android`, `cache-cargo`, `setup-rust`, `setup-rust-fuzz`, `run-static-checks`, `rust-daemon-build-and-test`, `android-build-and-unit`, `run-android-emulator`, `android-emulator-suite`, `deploy-pages`).
 2. **`infra/` — Stdlib-only Python 3 package & unified CLI (`python3 -m infra <subcommand>`) organized by domain:**
    - `infra/cli.py` & `infra/__main__.py` — Single uniform CLI registry dispatching policy, release, runner, and reporting subcommands.
    - `infra/github.py`, `infra/process.py`, `infra/retry.py` — Shared GitHub Actions I/O & artifact polling (`wait-artifact`), streaming subprocess execution with `flock` serialization, and isolated-retry policy (two consecutive isolated passes within five retries to recover).

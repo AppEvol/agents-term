@@ -318,7 +318,7 @@ These run unconditionally in the `script-tests` CI job and hard-block PR merges 
 
 ## CI Pipeline, Gating, Retries, & Reporting
 
-GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-build.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
+GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
 
 ### Job Topology & Change-Aware Gating
 

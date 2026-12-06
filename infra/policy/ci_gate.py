@@ -8,17 +8,18 @@ import sys
 from typing import List, Mapping, Optional, Sequence, Tuple
 
 REQUIRED_JOBS: Tuple[Tuple[str, str], ...] = (
+    ("STATIC_CHECKS", "static-checks"),
     ("CHECKS", "checks"),
     ("DAEMON_CHANGE_CHECK", "daemon-change-check"),
 )
 
 ANDROID_JOBS: Tuple[Tuple[str, str], ...] = (
-    ("ANDROID_BUILD", "android-build"),
+    ("BUILD_AND_UNIT_TEST", "build-and-unit-test"),
+    ("E2E_TESTS", "e2e-tests"),
     ("ANDROID_EMULATOR", "android-emulator"),
 )
 
-DAEMON_RUN_FLAGS: Tuple[str, ...] = (
-    "RUN_RUST_DAEMON_BUILD",
+DAEMON_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
     "RUN_RUST_DAEMON_FUZZ",
     "RUN_DAEMON_VM_E2E",
     "RUN_INSTALLER_TESTS",
@@ -46,14 +47,19 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
     for env_var, job in REQUIRED_JOBS:
         check(job, env_var, allow_skipped=False)
 
-    # Android workflows may only be skipped when change-check determined the PR is documentation-only.
+    # Android jobs may only be skipped when change-check determined the PR is documentation-only.
     allow_android_skipped = env.get("RUN_ANDROID_BUILD", "") == "false"
     for env_var, job in ANDROID_JOBS:
         check(job, env_var, allow_skipped=allow_android_skipped)
 
-    # The daemon workflow may only be skipped when none of the four daemon run flags is true.
-    daemon_required = any(env.get(flag, "") == "true" for flag in DAEMON_RUN_FLAGS)
-    check("daemon", "DAEMON", allow_skipped=not daemon_required)
+    # Rust daemon build/tests may only be skipped when RUN_RUST_DAEMON_BUILD is not true.
+    rust_daemon_required = env.get("RUN_RUST_DAEMON_BUILD", "") == "true"
+    check("rust-daemon-build-and-test", "RUST_DAEMON", allow_skipped=not rust_daemon_required)
+
+    # The secondary daemon workflow (fuzz, installer, Docker VM E2E) may only be skipped when
+    # none of its three run flags is true.
+    daemon_workflow_required = any(env.get(flag, "") == "true" for flag in DAEMON_WORKFLOW_RUN_FLAGS)
+    check("daemon", "DAEMON", allow_skipped=not daemon_workflow_required)
 
     check("allure-report", "ALLURE_REPORT", allow_skipped=False)
 

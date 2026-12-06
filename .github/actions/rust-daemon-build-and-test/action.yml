@@ -1,0 +1,70 @@
+name: Rust daemon build and test
+description: >-
+  Run Rust daemon formatting, Clippy, unit/integration tests with Allure and
+  Perfetto trace uploads, and optional static Linux musl release binary builds.
+
+inputs:
+  binary-changed:
+    description: Set to 'true' to compile and upload static x86_64 and aarch64 musl binaries.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: ./.github/actions/setup-python
+
+    - name: Set up Rust toolchain and Cargo cache
+      uses: ./.github/actions/setup-rust
+      with:
+        key-prefix: cargo
+
+    - name: Check formatting and Clippy
+      shell: bash
+      working-directory: daemon
+      run: |
+        cargo fmt --check
+        cargo clippy --all-targets -- -D warnings
+
+    - name: Run Rust daemon unit and integration tests
+      shell: bash
+      env:
+        # Every test daemon records a Perfetto trace into a folder named after its test.
+        AGENTSTERM_TEST_TRACE_DIR: ${{ github.workspace }}/daemon-traces/rust-tests
+      run: >-
+        python3 -W error::ResourceWarning -m infra native-retries cargo
+        --cwd daemon
+        --output allure-results/rust-daemon
+        --parent-suite "Rust VM Daemon"
+        --tag rust-daemon
+        -- cargo test --no-fail-fast -- --show-output
+
+    - name: Upload daemon Perfetto traces (Rust integration tests)
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: daemon-traces-rust-tests
+        path: daemon-traces/
+        if-no-files-found: ignore
+        retention-days: 7
+
+    - name: Upload Allure results (Rust daemon)
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: allure-results-rust-daemon
+        path: allure-results/rust-daemon/
+        if-no-files-found: ignore
+
+    - name: Build static musl release binaries (x86_64 and aarch64)
+      if: inputs.binary-changed == 'true'
+      shell: bash
+      run: python3 -W error::ResourceWarning -m infra build-daemon
+
+    - name: Upload static Rust daemon binaries
+      if: inputs.binary-changed == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: daemon-binaries
+        path: dist-daemon/
+        if-no-files-found: error

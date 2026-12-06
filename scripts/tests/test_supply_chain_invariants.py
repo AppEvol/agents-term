@@ -184,6 +184,21 @@ class SupplyChainInvariantsTest(unittest.TestCase):
         for digest in static_hashes:
             self.assertRegex(digest, SHA256_RE)
 
+    def test_branch_protection_required_checks_stay_top_level_in_ci_yml(self) -> None:
+        ci_text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
+        # main branch protection requires these exact unprefixed check names; moving any
+        # of them inside a reusable workflow would add a `<caller> / ` prefix and block merges.
+        required_check_names = (
+            "Static Checks (lint, formatting, import order, dead code)",
+            "Daemon Change Check (reuse verified binaries when unchanged)",
+            "Rust VM Daemon (format, clippy, tests, static musl binaries)",
+            "Build APK & Unit Tests",
+            "End-to-End Android Instrumented Tests",
+            "All Required CI Checks",
+        )
+        for name in required_check_names:
+            self.assertIn(f"    name: {name}\n", ci_text)
+
 
 if __name__ == "__main__":
     unittest.main()

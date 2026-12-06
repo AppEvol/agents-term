@@ -26,13 +26,31 @@ permissions:
   contents: read
 
 jobs:
+  # Top-level jobs whose display names are required by main branch protection stay
+  # here (delegating their steps to composite actions) so GitHub reports their
+  # exact unprefixed check names.
+  static-checks:
+    name: Static Checks (lint, formatting, import order, dead code)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run static checks
+        uses: ./.github/actions/run-static-checks
+        with:
+          event-name: ${{ github.event_name }}
+          pr-base-sha: ${{ github.event.pull_request.base.sha }}
+          merge-group-base-sha: ${{ github.event.merge_group.base_sha }}
+          push-before-sha: ${{ github.event.before }}
+
   checks:
     uses: ./.github/workflows/_checks.yml
-    with:
-      event_name: ${{ github.event_name }}
-      pr_base_sha: ${{ github.event.pull_request.base.sha }}
-      merge_group_base_sha: ${{ github.event.merge_group.base_sha }}
-      push_before_sha: ${{ github.event.before }}
 
   daemon-change-check:
     name: Daemon Change Check (reuse verified binaries when unchanged)
@@ -77,43 +95,106 @@ jobs:
           path: dist-daemon/
           if-no-files-found: error
 
+  rust-daemon-build-and-test:
+    name: Rust VM Daemon (format, clippy, tests, static musl binaries)
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check]
+    if: needs.daemon-change-check.outputs.run_rust_daemon_build == 'true'
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Rust daemon checks, tests, and static musl build
+        uses: ./.github/actions/rust-daemon-build-and-test
+        with:
+          binary-changed: ${{ needs.daemon-change-check.outputs.binary_changed }}
+
   daemon:
-    needs: [daemon-change-check]
-    if: >-
-      needs.daemon-change-check.outputs.run_rust_daemon_build == 'true' ||
-      needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true' ||
-      needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' ||
-      needs.daemon-change-check.outputs.run_installer_tests == 'true'
-    uses: ./.github/workflows/_daemon.yml
-    with:
-      binary_changed: ${{ needs.daemon-change-check.outputs.binary_changed == 'true' }}
-      run_rust_daemon_build: ${{ needs.daemon-change-check.outputs.run_rust_daemon_build == 'true' }}
-      run_rust_daemon_fuzz: ${{ needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true' }}
-      run_daemon_vm_e2e: ${{ needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' }}
-      run_installer_tests: ${{ needs.daemon-change-check.outputs.run_installer_tests == 'true' }}
-
-  android-build:
-    needs: [daemon-change-check]
-    if: needs.daemon-change-check.outputs.run_android_build == 'true'
-    uses: ./.github/workflows/_android-build.yml
-    with:
-      publish_release: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    secrets: inherit
-
-  android-emulator:
-    needs: [daemon-change-check, android-build, daemon]
+    needs: [daemon-change-check, rust-daemon-build-and-test]
     if: >-
       always() &&
       !cancelled() &&
       needs.daemon-change-check.result == 'success' &&
-      needs.android-build.result == 'success' &&
-      (needs.daemon.result == 'success' || needs.daemon.result == 'skipped')
+      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped') &&
+      (needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true' ||
+       needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' ||
+       needs.daemon-change-check.outputs.run_installer_tests == 'true')
+    uses: ./.github/workflows/_daemon.yml
+    with:
+      run_rust_daemon_fuzz: ${{ needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true' }}
+      run_daemon_vm_e2e: ${{ needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' }}
+      run_installer_tests: ${{ needs.daemon-change-check.outputs.run_installer_tests == 'true' }}
+
+  build-and-unit-test:
+    name: Build APK & Unit Tests
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check]
+    if: needs.daemon-change-check.outputs.run_android_build == 'true'
+    # Cold libghostty-vt cache rebuilds (whenever scripts/build-libghostty-vt.sh
+    # changes) compile 4 Zig static targets (~18 min) before lint + unit tests.
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android Lint, unit tests and build debug & test APKs
+        uses: ./.github/actions/android-build-and-unit
+        with:
+          publish-release: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+          debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
+
+  e2e-tests:
+    name: End-to-End Android Instrumented Tests
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check, build-and-unit-test, rust-daemon-build-and-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.daemon-change-check.result == 'success' &&
+      needs.build-and-unit-test.result == 'success' &&
+      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android E2E suite
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: android-e2e
+          allure-suite: android-e2e
+          script: python3 -m infra android-e2e
+          with-docker-vm: 'true'
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          set-build-version-env: 'true'
+          extra-report-artifact-name: e2e-android-test-report
+          extra-report-path: android/app/build/ci-test-attempts/android-e2e/
+
+  android-emulator:
+    needs: [daemon-change-check, build-and-unit-test, rust-daemon-build-and-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.daemon-change-check.result == 'success' &&
+      needs.build-and-unit-test.result == 'success' &&
+      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
     uses: ./.github/workflows/_android-emulator.yml
 
   allure-report:
     name: Allure 3 Test Report
     runs-on: ubuntu-latest
-    needs: [checks, daemon-change-check, daemon, android-build, android-emulator]
+    needs: [checks, daemon-change-check, rust-daemon-build-and-test, daemon, build-and-unit-test, e2e-tests, android-emulator]
     if: always() && !cancelled()
     timeout-minutes: 10
     outputs:
@@ -198,7 +279,16 @@ jobs:
   ci-gate:
     name: All Required CI Checks
     runs-on: ubuntu-latest
-    needs: [checks, daemon-change-check, daemon, android-build, android-emulator, allure-report]
+    needs:
+      - static-checks
+      - checks
+      - daemon-change-check
+      - rust-daemon-build-and-test
+      - daemon
+      - build-and-unit-test
+      - e2e-tests
+      - android-emulator
+      - allure-report
     if: always()
     timeout-minutes: 5
 
@@ -213,10 +303,13 @@ jobs:
 
       - name: Verify all CI checks passed
         env:
+          STATIC_CHECKS: ${{ needs.static-checks.result }}
           CHECKS: ${{ needs.checks.result }}
           DAEMON_CHANGE_CHECK: ${{ needs.daemon-change-check.result }}
+          RUST_DAEMON: ${{ needs.rust-daemon-build-and-test.result }}
           DAEMON: ${{ needs.daemon.result }}
-          ANDROID_BUILD: ${{ needs.android-build.result }}
+          BUILD_AND_UNIT_TEST: ${{ needs.build-and-unit-test.result }}
+          E2E_TESTS: ${{ needs.e2e-tests.result }}
           ANDROID_EMULATOR: ${{ needs.android-emulator.result }}
           ALLURE_REPORT: ${{ needs.allure-report.result }}
           RUN_ANDROID_BUILD: ${{ needs.daemon-change-check.outputs.run_android_build }}
@@ -243,7 +336,19 @@ jobs:
   ci-timing-report:
     name: CI Timing Report (where the time went)
     runs-on: ubuntu-latest
-    needs: [checks, daemon-change-check, daemon, android-build, android-emulator, allure-report, publish-pages, ci-gate, release]
+    needs:
+      - static-checks
+      - checks
+      - daemon-change-check
+      - rust-daemon-build-and-test
+      - daemon
+      - build-and-unit-test
+      - e2e-tests
+      - android-emulator
+      - allure-report
+      - publish-pages
+      - ci-gate
+      - release
     if: always()
     permissions:
       contents: read

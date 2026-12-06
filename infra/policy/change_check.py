@@ -30,7 +30,8 @@ DAEMON_BINARY_NAMES = (
 
 DAEMON_RS_TESTS_RE = re.compile(
     r"^(contracts/|daemon/tests/.*\.rs$|rust-toolchain\.toml$|"
-    r"infra/release/build_daemon\.py$|\.github/actions/setup-rust/|\.github/workflows/_daemon\.yml$)"
+    r"infra/release/build_daemon\.py$|\.github/actions/(setup-rust|rust-daemon-build-and-test)/|"
+    r"\.github/workflows/_daemon\.yml$)"
 )
 WIRE_MODELS_RE = re.compile(r"^android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels\.kt$")
 DAEMON_FUZZ_RE = re.compile(r"^(daemon/fuzz/|\.github/actions/setup-rust-fuzz/|infra/runners/rust_fuzz\.py$)")

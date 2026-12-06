@@ -22,10 +22,13 @@ from infra.policy import change_check, ci_gate
 EXPECTED_HASH = "a" * 40
 
 ALL_GREEN_GATE_ENV: Dict[str, str] = {
+    "STATIC_CHECKS": "success",
     "CHECKS": "success",
     "DAEMON_CHANGE_CHECK": "success",
+    "RUST_DAEMON": "success",
     "DAEMON": "success",
-    "ANDROID_BUILD": "success",
+    "BUILD_AND_UNIT_TEST": "success",
+    "E2E_TESTS": "success",
     "ANDROID_EMULATOR": "success",
     "ALLURE_REPORT": "success",
     "RUN_ANDROID_BUILD": "true",
@@ -65,6 +68,7 @@ class CiGateTest(unittest.TestCase):
 
     def test_daemon_skipped_passes_when_all_daemon_flags_false(self) -> None:
         rc, stderr = self._run_gate(
+            RUST_DAEMON="skipped",
             DAEMON="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
@@ -73,14 +77,18 @@ class CiGateTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0, msg=stderr)
 
-    def test_daemon_skipped_rejected_when_any_daemon_flag_true(self) -> None:
+    def test_rust_daemon_skipped_rejected_when_build_flag_true(self) -> None:
+        rc, stderr = self._run_gate(RUST_DAEMON="skipped", RUN_RUST_DAEMON_BUILD="true")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL: rust-daemon-build-and-test = skipped (expected success)", stderr)
+
+    def test_daemon_skipped_rejected_when_any_daemon_workflow_flag_true(self) -> None:
         all_false = {
-            "RUN_RUST_DAEMON_BUILD": "false",
             "RUN_RUST_DAEMON_FUZZ": "false",
             "RUN_DAEMON_VM_E2E": "false",
             "RUN_INSTALLER_TESTS": "false",
         }
-        for flag in ci_gate.DAEMON_RUN_FLAGS:
+        for flag in ci_gate.DAEMON_WORKFLOW_RUN_FLAGS:
             with self.subTest(flag=flag):
                 rc, stderr = self._run_gate(DAEMON="skipped", **{**all_false, flag: "true"})
                 self.assertEqual(rc, 1)
@@ -89,8 +97,10 @@ class CiGateTest(unittest.TestCase):
     def test_docs_only_allows_skipped_android_and_daemon_jobs(self) -> None:
         rc, stderr = self._run_gate(
             RUN_ANDROID_BUILD="false",
-            ANDROID_BUILD="skipped",
+            BUILD_AND_UNIT_TEST="skipped",
+            E2E_TESTS="skipped",
             ANDROID_EMULATOR="skipped",
+            RUST_DAEMON="skipped",
             DAEMON="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
@@ -101,14 +111,14 @@ class CiGateTest(unittest.TestCase):
 
     def test_non_docs_rejects_skipped_android_jobs(self) -> None:
         for run_flag in ("true", ""):
-            for var, job in (("ANDROID_BUILD", "android-build"), ("ANDROID_EMULATOR", "android-emulator")):
+            for var, job in ci_gate.ANDROID_JOBS:
                 with self.subTest(run_flag=run_flag, job=job):
                     rc, stderr = self._run_gate(RUN_ANDROID_BUILD=run_flag, **{var: "skipped"})
                     self.assertEqual(rc, 1)
                     self.assertIn(f"FAIL: {job} = skipped (expected success)", stderr)
 
     def test_docs_only_still_rejects_failed_android_jobs(self) -> None:
-        for var, job in (("ANDROID_BUILD", "android-build"), ("ANDROID_EMULATOR", "android-emulator")):
+        for var, job in ci_gate.ANDROID_JOBS:
             for bad_state in ("failure", "cancelled", ""):
                 with self.subTest(job=job, bad_state=bad_state):
                     rc, stderr = self._run_gate(RUN_ANDROID_BUILD="false", **{var: bad_state})
@@ -117,6 +127,7 @@ class CiGateTest(unittest.TestCase):
 
     def test_required_jobs_must_succeed(self) -> None:
         for var, job in (
+            ("STATIC_CHECKS", "static-checks"),
             ("CHECKS", "checks"),
             ("DAEMON_CHANGE_CHECK", "daemon-change-check"),
             ("ALLURE_REPORT", "allure-report"),
