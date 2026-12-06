@@ -14,21 +14,21 @@ Our testing strategy is built around three core principles:
 
 | Layer | Scope & Primary Location | Local Command | CI Job |
 | --- | --- | --- | --- |
-| Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `build-and-unit-test` |
-| Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `build-and-unit-test` |
-| Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `build-and-unit-test`, `rust-daemon-build-and-test` |
-| Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `build-and-unit-test` |
-| Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `build-and-unit-test`, `rust-daemon-build-and-test` |
-| TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `build-and-unit-test` |
+| Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `android-build-and-unit` |
+| Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `android-build-and-unit` |
+| Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `android-build-and-unit`, `rust-daemon-build-and-test` |
+| Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `android-build-and-unit` |
+| Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
+| TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `android-build-and-unit` |
 | Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon`) | `#[cfg(test)]` path-scoped failpoints (`daemon/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon/Cargo.toml crash_tests` & `cargo test --manifest-path daemon/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
-| Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `build-and-unit-test` |
+| Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `android-build-and-unit` |
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon/src/`, `daemon/tests/`) and POSIX `install.sh` tests (`daemon/installer/test_install.py`) | `cargo test --manifest-path daemon/Cargo.toml` & `python3 -m unittest discover -s daemon/installer` | `rust-daemon-build-and-test`, `installer-tests` |
-| Multi-distro Docker VM E2E | Headless daemon install/runtime matrix across 7 Linux distros (`e2e/docker-vm/`) | `python3 -W error::ResourceWarning -m unittest discover -s e2e/docker-vm -v` | `docker-vm-e2e` |
-| Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`android/app/src/androidTest/`) | Rely on CI; target single tests locally only when debugging | `e2e-tests` |
+| Multi-distro Docker VM E2E | Headless daemon install/runtime matrix across 7 Linux distros (`e2e/docker-vm/`) | `python3 -W error::ResourceWarning -m unittest discover -s e2e/docker-vm -v` | `linux-vm-e2e` |
+| Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`android/app/src/androidTest/`) | Rely on CI; target single tests locally only when debugging | `android-e2e` |
 | Release APK E2E (R8-minified, non-debuggable) | Host-driven Python + UiAutomator + real Docker VM & `agents_term_app_cli` against `:app:releaseE2e` (`e2e/release-apk/`, `android/release-e2e/`) | Rely on CI (emulator + Docker VM job) | `release-apk-e2e` |
 | Jetpack Microbenchmarks & Macrobenchmarks | `core-markdown`/`core-data` latency & allocations (`android/benchmarks/micro/src/androidTest/`), cold startup/scrolling/PTY/Baseline Profile (`android/benchmarks/macro/src/main/`) | Rely on CI (emulator/device benchmark jobs) | `android-microbenchmark`, `android-macrobenchmark` |
-| CI, infra & viewer Python tests | Unit tests for `scripts/`, `infra/`, and `artifact-viewer/` | `python3 -W error::ResourceWarning -m unittest discover -s scripts/tests -v` (and `infra/tests`, `artifact-viewer/tests`) | `script-tests` |
+| CI, infra & viewer Python tests | Unit tests for `scripts/`, `infra/`, and `artifact-viewer/` | `python3 -W error::ResourceWarning -m unittest discover -s scripts/tests -v` (and `infra/tests`, `artifact-viewer/tests`) | `python-tooling-tests` |
 
 ---
 
@@ -291,7 +291,7 @@ Every CI run captures Perfetto traces (7-day artifact retention, uploaded even o
 | --- | --- | --- |
 | `daemon-traces-rust-tests` | `daemon/tests/` | Test helpers pass `serve --trace-dir` (set `AGENTSTERM_TEST_TRACE_DIR=<dir>` locally). |
 | `daemon-traces-docker-vm-<target>` | `e2e/docker-vm/` (per distro) | VM polls `agentsterm-daemon trace start` every 2s so restarted daemons re-attach (set `E2E_TRACE_DIR=<dir>` locally). |
-| `daemon-traces-android-e2e` | Real-VM daemon in `e2e-tests` | Same as the Linux VM suite. |
+| `daemon-traces-android-e2e` | Real-VM daemon in `android-e2e` | Same as the Linux VM suite. |
 | `daemon-traces-release-apk-e2e` | Real-VM daemon in `release-apk-e2e` | Same as the Linux VM suite. |
 | `app-traces-android-e2e` | `:app:connectedDebugAndroidTest` | `adb shell perfetto` 24 MB ring buffer around the E2E suite. |
 | `app-traces-release-apk-e2e` | `e2e/release-apk/` (`:app:releaseE2e`) | `adb shell perfetto` 24 MB ring buffer around the Release APK E2E suite. |
@@ -312,18 +312,18 @@ python3 -W error::ResourceWarning -m unittest discover -s infra/tests -t . -v
 python3 -W error::ResourceWarning -m unittest discover -s artifact-viewer/tests -t . -v
 ```
 
-These run unconditionally in the `script-tests` CI job and hard-block PR merges via `ci-gate`.
+These run unconditionally in the `python-tooling-tests` CI job and hard-block PR merges via `ci-gate`.
 
 ---
 
 ## CI Pipeline, Gating, Retries, & Reporting
 
-GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
+GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_verification-and-tooling.yml`, `_daemon.yml`, `_android-release-and-benchmarks.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
 
 ### Job Topology & Change-Aware Gating
 
-1. **Always-run jobs:** `checks` (`static-checks`, `tla-verification`, `script-tests`), `daemon-change-check`, and `allure-report` run on every PR, `merge_group`, push to `main`, and manual dispatch.
-2. **Change-aware daemon jobs:** On PRs and `merge_group` runs, `daemon-change-check` (`python3 -m infra change-check`) checks whether the signed `latest` GitHub Release daemon binaries already match `scripts/daemon_build_hash.py`. When unchanged, it reuses them and skips `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `docker-vm-e2e` unless their test paths, fuzzing files, or shared test runners changed (or `force_daemon_tests` is enabled). Pushes to `main` always compile fresh daemon binaries.
+1. **Always-run jobs:** `static-checks`, `verification-and-tooling` (`tla-verification`, `python-tooling-tests`), `change-check`, and `allure-report` run on every PR, `merge_group`, push to `main`, and manual dispatch.
+2. **Change-aware daemon jobs:** On PRs and `merge_group` runs, `change-check` (`python3 -m infra change-check`) checks whether the signed `latest` GitHub Release daemon binaries already match `scripts/daemon_build_hash.py`. When unchanged, it reuses them and skips `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `linux-vm-e2e` unless their test paths, fuzzing files, or shared test runners changed (or `force_daemon_tests` is enabled). Pushes to `main` always compile fresh daemon binaries.
 3. **Documentation-only fast path:** PRs (and their `merge_group` runs) that modify only `docs/` and top-level `*.md` files — **excluding** `docs/live-debugging.md` and `docs/agents_debugging_tips.md`, which `daemon/build.rs` embeds in the daemon binary — skip Android builds, unit tests, emulator E2E, and benchmark jobs. Keep documentation updates in their own PR to take this fast path.
 4. **Hard merge gate (`ci-gate` / `All Required CI Checks`):** Runs `python3 -m infra ci-gate` (`infra/policy/ci_gate.py`) to require that every applicable workflow succeeded and optional workflows were only skipped when permitted.
 
@@ -340,7 +340,7 @@ After a completed suite has failed test cases, CI (`infra/retry.py`, `python3 -m
 Allure 3 (`allure@3.33.0`, configured in [`config/allure/allurerc.json`](../config/allure/allurerc.json)) aggregates results across all Android, Rust, installer, Docker VM, and Python suites:
 
 - `allure-report` runs with `if: always() && !cancelled()` so failing runs still generate a diagnostic single-file report (`allure-report` artifact, 30-day retention) and write a per-suite summary table to `$GITHUB_STEP_SUMMARY`.
-- On `main`, `publish-allure-pages` updates the 30-run trend history (`history.jsonl`) and deploys the live dashboard and README SVG badges to <https://appevol.github.io/agents-term/>.
+- On `main`, `publish-pages` updates the 30-run trend history (`history.jsonl`) and deploys the live dashboard and README SVG badges to <https://appevol.github.io/agents-term/>.
 - To generate and open a local Allure 3 report (requires Node.js >= 22.18):
 
   ```bash

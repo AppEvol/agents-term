@@ -197,7 +197,7 @@ Keep a backup of the keystore and its passwords outside GitHub. Android only ins
 
 ### Release Signing Key (`release-signing` Environment)
 
-The `publish-apk` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `python3 -m infra publish-releases` (`infra/release/publish.py`) verifies that the private key derives the exact public key committed in `daemon/src/release_signing.pub` (and mirrored in `daemon/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
+The `publish-release` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `python3 -m infra publish-releases` (`infra/release/publish.py`) verifies that the private key derives the exact public key committed in `daemon/src/release_signing.pub` (and mirrored in `daemon/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
 
 To generate or rotate the signing keypair:
 

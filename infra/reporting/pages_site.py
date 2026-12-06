@@ -45,7 +45,7 @@ def stage_pages_site(
     allure_report_dir: Path,
     viewer_dir: Path,
     pages_out_dir: Path,
-    benchmark_results_dir: Optional[Path] = None,
+    microbenchmark_results_dir: Optional[Path] = None,
     macrobenchmark_results_dir: Optional[Path] = None,
     test_roi_results_dir: Optional[Path] = None,
 ) -> Path:
@@ -74,7 +74,7 @@ def stage_pages_site(
     shutil.copy2(viewer_index, view_dir / "index.html")
 
     _copy_optional_suite_artifacts(
-        benchmark_results_dir,
+        microbenchmark_results_dir,
         pages_out_dir,
         required_file="benchmarks.json",
         optional_files=("benchmark-history.jsonl", "benchmarks.html"),
@@ -126,9 +126,9 @@ def build_parser(env: Optional[Mapping[str, str]] = None) -> argparse.ArgumentPa
         help="HTML artifact viewer directory containing index.html (default: $VIEWER_DIR or artifact-viewer).",
     )
     parser.add_argument(
-        "--benchmark-results-dir",
-        default=source_env.get("BENCHMARK_RESULTS_DIR") or "",
-        help="Optional microbenchmark output directory (default: $BENCHMARK_RESULTS_DIR).",
+        "--microbenchmark-results-dir",
+        default=source_env.get("MICROBENCHMARK_RESULTS_DIR") or "",
+        help="Optional microbenchmark output directory (default: $MICROBENCHMARK_RESULTS_DIR).",
     )
     parser.add_argument(
         "--macrobenchmark-results-dir",
@@ -155,7 +155,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             allure_report_dir=Path(args.allure_report_dir),
             viewer_dir=Path(args.viewer_dir),
             pages_out_dir=Path(args.pages_out_dir),
-            benchmark_results_dir=Path(args.benchmark_results_dir) if args.benchmark_results_dir else None,
+            microbenchmark_results_dir=(
+                Path(args.microbenchmark_results_dir) if args.microbenchmark_results_dir else None
+            ),
             macrobenchmark_results_dir=(
                 Path(args.macrobenchmark_results_dir) if args.macrobenchmark_results_dir else None
             ),

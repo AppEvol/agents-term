@@ -1,4 +1,4 @@
-name: Publish GitHub Pages
+name: GitHub Pages
 
 on:
   workflow_call:
@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  publish-allure-pages:
-    name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
+  publish-pages:
+    name: Publish (Allure 3, Benchmarks, Test ROI, Traces, Viewer)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,7 +51,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: microbenchmark-results
-          path: benchmark-results
+          path: microbenchmark-results
 
       - name: Download macrobenchmark results
         if: inputs.download_macrobenchmarks
@@ -85,7 +85,7 @@ jobs:
 
       - name: Stage GitHub Pages site (Allure 3 at /, benchmarks, Test ROI, and HTML Artifact Viewer at /view/)
         env:
-          BENCHMARK_RESULTS_DIR: benchmark-results
+          MICROBENCHMARK_RESULTS_DIR: microbenchmark-results
           MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
           TEST_ROI_RESULTS_DIR: test-roi-results
         run: python3 -W error::ResourceWarning -m infra stage-pages-site
@@ -104,7 +104,7 @@ jobs:
 
       - name: Stage Perfetto traces at /traces/ (one-click links into the Perfetto UI)
         run: >-
-          python3 -W error::ResourceWarning -m infra stage-daemon-traces
+          python3 -W error::ResourceWarning -m infra stage-perfetto-traces
           --artifacts-dir perfetto-trace-artifacts
           --output-dir pages-site/traces
           --pages-url https://appevol.github.io/agents-term

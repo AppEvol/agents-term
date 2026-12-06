@@ -26,7 +26,7 @@ from infra.reporting.history import filter_valid_jsonl_lines
 
 SCHEMA_VERSION = 1
 DEFAULT_INPUT_DIR = "android/benchmarks/micro/build/outputs/connected_android_test_additional_output"
-DEFAULT_OUTPUT_DIR = "benchmark-results"
+DEFAULT_OUTPUT_DIR = "microbenchmark-results"
 DEFAULT_MACRO_INPUT_DIR = "android/benchmarks/macro/build/outputs/connected_android_test_additional_output"
 DEFAULT_MACRO_OUTPUT_DIR = "macrobenchmark-results"
 DEFAULT_HISTORY_MAX_ENTRIES = 30

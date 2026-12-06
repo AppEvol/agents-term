@@ -24,7 +24,7 @@ from infra.reporting.ci_timing import (
 RUN = {
     "id": 42,
     "run_attempt": 2,
-    "name": "Android CI",
+    "name": "AgentsTerm CI",
     "event": "pull_request",
     "head_branch": "feature",
     "head_sha": "abc123",

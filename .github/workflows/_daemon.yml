@@ -1,4 +1,4 @@
-name: Daemon
+name: Rust VM Daemon Suites
 
 on:
   workflow_call:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   rust-daemon-fuzz:
-    name: Rust VM Daemon Fuzzing (libFuzzer + ASan)
+    name: Fuzzing (libFuzzer + ASan)
     runs-on: ubuntu-latest
     if: inputs.run_rust_daemon_fuzz
     timeout-minutes: 15
@@ -51,7 +51,7 @@ jobs:
           retention-days: 14
 
   installer-tests:
-    name: Daemon Installer Tests (Python ${{ matrix.python }})
+    name: Installer Tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     if: inputs.run_installer_tests
     timeout-minutes: 10
@@ -71,7 +71,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Test the POSIX installer for the Rust daemon
+      - name: Test the POSIX installer for the Rust VM daemon
         env:
           PYTHON_VERSION: ${{ matrix.python }}
         run: >-
@@ -92,8 +92,8 @@ jobs:
           path: allure-results/installer/
           if-no-files-found: ignore
 
-  docker-vm-e2e:
-    name: Rust Daemon Linux VM E2E (${{ matrix.vm.label }})
+  linux-vm-e2e:
+    name: Linux VM E2E (${{ matrix.vm.label }})
     runs-on: ubuntu-latest
     if: inputs.run_daemon_vm_e2e
     timeout-minutes: 15
@@ -122,7 +122,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download static Rust daemon binary
+      - name: Download static Rust VM daemon binary
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: daemon-binaries
@@ -138,7 +138,7 @@ jobs:
       - name: Set up Python
         uses: ./.github/actions/setup-python
 
-      - name: Run headless Rust daemon E2E suite on ${{ matrix.vm.target }}
+      - name: Run headless Rust VM daemon E2E suite on ${{ matrix.vm.target }}
         env:
           E2E_VM_TARGET: ${{ matrix.vm.target }}
           VM_LABEL: ${{ matrix.vm.label }}

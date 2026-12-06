@@ -1,6 +1,6 @@
 # AgentsTerm
 
-[![Android CI](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml)
+[![AgentsTerm CI](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AppEvol/agents-term/actions/workflows/ci.yml)
 [![Tests](https://appevol.github.io/agents-term/badges/tests.svg)](https://appevol.github.io/agents-term/)
 [![Recovered on Retry](https://appevol.github.io/agents-term/badges/recovered.svg)](https://appevol.github.io/agents-term/flakiness.html)
 [![Bug Catches](https://appevol.github.io/agents-term/badges/bug-catches.svg)](https://appevol.github.io/agents-term/test-roi.html)
