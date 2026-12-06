@@ -1,0 +1,717 @@
+#!/usr/bin/env python3
+"""Host-driven E2E verification suite for the R8-minified, non-debuggable release APK.
+
+Runs against a live Android emulator running `:app:releaseE2e` (`isMinifyEnabled=true`,
+`isShrinkResources=true`, `isDebuggable=false`, `OFFICIAL_RELEASE_BUILD=true`) paired with a
+real zero-dependency Linux Docker VM (`sshd` + static Rust `agentsterm-daemon`) and a local
+mock HTTP update server.
+
+Invoked by `scripts/ci/run_android_release_e2e.py` via `scripts/native_test_retries.py unittest`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from infra.ci.verify_release_apk import verify_release_apk
+from infra.runners.android_release_e2e import (
+    DEFAULT_APP_APK,
+    DEFAULT_CONTAINER_NAME,
+    DEFAULT_DAEMON_BINARY,
+    DEFAULT_DAEMON_PORT,
+    DEFAULT_MAPPING_FILE,
+    DEFAULT_MOCK_OFFICIAL_TAG,
+    DEFAULT_SSH_PORT,
+    TARGET_APP_PACKAGE,
+    build_ui_helper_command,
+    verify_r8_mapping_invariants,
+)
+
+HELPER_TEST_CLASS = "com.appevol.agentsterm.releasee2e.ReleaseE2eUiHelperTest"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+FATAL_LOGCAT_MARKERS: Tuple[str, ...] = (
+    "FATAL EXCEPTION",
+    "UnsatisfiedLinkError",
+    "ClassNotFoundException",
+    "NoSuchMethodError",
+    "JsonDataException",
+    "Cannot serialize Kotlin type",
+)
+_STAGED_IMAGE_BYTES_RE = re.compile(r"stagedImageBytes=(\d+)")
+
+
+def _env_path(key: str, default: Path) -> Path:
+    raw = os.environ.get(key, "").strip()
+    return Path(raw) if raw else default
+
+
+def _env_int(key: str, default: int) -> int:
+    raw = os.environ.get(key, "").strip()
+    return int(raw) if raw else default
+
+
+class ReleaseApkE2ETest(unittest.TestCase):
+    """End-to-end verification of the R8-minified non-debuggable APK and `agents_term_app_cli`."""
+
+    apk_path: Path
+    mapping_path: Path
+    daemon_binary: Path
+    container_name: str
+    ssh_port: int
+    daemon_port: int
+    expected_update_tag: str
+    token_file: Optional[Path]
+    _cached_token: Optional[str] = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.apk_path = _env_path("RELEASE_E2E_APK_PATH", DEFAULT_APP_APK)
+        cls.mapping_path = _env_path("RELEASE_E2E_MAPPING_PATH", DEFAULT_MAPPING_FILE)
+        cls.daemon_binary = _env_path("RELEASE_E2E_DAEMON_BINARY", DEFAULT_DAEMON_BINARY)
+        cls.container_name = os.environ.get("RELEASE_E2E_CONTAINER_NAME", DEFAULT_CONTAINER_NAME)
+        cls.ssh_port = _env_int("RELEASE_E2E_SSH_PORT", DEFAULT_SSH_PORT)
+        cls.daemon_port = _env_int("RELEASE_E2E_DAEMON_PORT", DEFAULT_DAEMON_PORT)
+        cls.expected_update_tag = os.environ.get("RELEASE_E2E_EXPECTED_UPDATE_TAG", DEFAULT_MOCK_OFFICIAL_TAG)
+        raw_token_file = os.environ.get("RELEASE_E2E_TOKEN_FILE", "").strip()
+        cls.token_file = Path(raw_token_file) if raw_token_file else None
+        cls._cached_token = None
+
+    # ------------------------------------------------------------------
+    # Helpers: ADB, Docker VM, UiAutomator helper, and agents_term_app_cli
+    # ------------------------------------------------------------------
+
+    def _run_cmd(
+        self,
+        cmd: List[str],
+        *,
+        stdin_text: Optional[str] = None,
+        timeout: int = 60,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        proc = subprocess.run(
+            cmd,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if check and proc.returncode != 0:
+            self.fail(
+                f"Command failed (exit {proc.returncode}): {' '.join(cmd)}\n"
+                f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+            )
+        return proc
+
+    def _adb(self, *args: str, timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return self._run_cmd(["adb", *args], timeout=timeout, check=check)
+
+    def _docker_exec(
+        self,
+        command: str,
+        *,
+        user: str = "vmuser",
+        timeout: int = 30,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        return self._run_cmd(
+            ["docker", "exec", "-u", user, self.container_name, "sh", "-lc", command],
+            timeout=timeout,
+            check=check,
+        )
+
+    def _run_ui_helper(self, method: str, extra_args: Optional[Dict[str, str]] = None, *, timeout: int = 180) -> str:
+        cmd = build_ui_helper_command(HELPER_TEST_CLASS, method, extra_args=extra_args)
+        proc = self._run_cmd(cmd, timeout=timeout, check=False)
+        combined = f"{proc.stdout}\n{proc.stderr}"
+        if proc.returncode != 0 or "OK (1 test)" not in combined:
+            self.fail(f"UiAutomator helper {method} failed (exit {proc.returncode}):\n{combined}")
+        return proc.stdout
+
+    def _read_daemon_token(self) -> str:
+        cached = type(self)._cached_token
+        if cached:
+            return cached
+        if self.token_file is not None and self.token_file.is_file():
+            tok = self.token_file.read_text(encoding="utf-8").strip()
+            if tok:
+                type(self)._cached_token = tok
+                return tok
+        proc = self._docker_exec("cat /home/vmuser/.agents-term/config.json", check=False)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return ""
+        cfg = json.loads(proc.stdout)
+        tok = str(cfg.get("token", "")).strip()
+        if tok:
+            type(self)._cached_token = tok
+            if self.token_file is not None:
+                fd = os.open(str(self.token_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(tok)
+        return tok
+
+    def _app_cli_raw(
+        self,
+        *args: str,
+        timeout: int = 45,
+        token: Optional[str] = None,
+    ) -> subprocess.CompletedProcess[str]:
+        tok = token if token is not None else self._read_daemon_token()
+        self.assertTrue(tok, "Daemon bearer token is not available yet")
+        cmd = [
+            str(self.daemon_binary),
+            "app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(self.daemon_port),
+            "--token-stdin",
+            *args,
+        ]
+        return self._run_cmd(cmd, stdin_text=f"{tok}\n", timeout=timeout, check=False)
+
+    def _app_cli_json(
+        self,
+        *args: str,
+        expect_exit: int = 0,
+        timeout: int = 45,
+    ) -> Dict[str, Any]:
+        proc = self._app_cli_raw(*args, timeout=timeout)
+        if proc.returncode != expect_exit:
+            self.fail(
+                f"agents_term_app_cli {' '.join(args)} returned exit {proc.returncode} (expected {expect_exit})\n"
+                f"stdout={proc.stdout}\nstderr={proc.stderr}"
+            )
+        raw = proc.stdout.strip() if expect_exit == 0 else (proc.stderr.strip() or proc.stdout.strip())
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            self.fail(f"Non-JSON output from agents_term_app_cli {' '.join(args)}: {raw!r} ({exc})")
+        self.assertIsInstance(parsed, dict)
+        return parsed
+
+    def _daemon_api(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Tuple[int, Any]:
+        tok = self._read_daemon_token()
+        self.assertTrue(tok, "Daemon bearer token is not available yet")
+        url = f"http://127.0.0.1:{self.daemon_port}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Authorization": f"Bearer {tok}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, json.loads(raw) if raw else None
+        except urllib.error.HTTPError as err:
+            try:
+                raw = err.read().decode("utf-8")
+            finally:
+                err.close()
+            try:
+                return err.code, json.loads(raw) if raw else None
+            except json.JSONDecodeError:
+                return err.code, raw
+
+    def _wait_until(
+        self,
+        description: str,
+        predicate: Callable[[], Any],
+        *,
+        timeout: float = 30.0,
+        interval: float = 0.4,
+    ) -> Any:
+        deadline = time.monotonic() + timeout
+        last_exc: Optional[BaseException] = None
+        while time.monotonic() < deadline:
+            try:
+                val = predicate()
+                if val:
+                    return val
+            except Exception as exc:  # noqa: BLE001 - polling transient UI/network state
+                last_exc = exc
+            time.sleep(interval)
+        detail = f" (last error: {last_exc})" if last_exc is not None else ""
+        raise AssertionError(f"Timed out after {timeout:.1f}s waiting for {description}{detail}")
+
+    def _ui_nodes(self, *, tag: Optional[str] = None, text: Optional[str] = None) -> List[Dict[str, Any]]:
+        args: List[str] = ["ui"]
+        if tag is not None:
+            args.extend(["--tag", tag])
+        if text is not None:
+            args.extend(["--text", text])
+        resp = self._app_cli_json(*args)
+        self.assertTrue(resp.get("ok"), resp)
+        return list(resp["result"]["nodes"])
+
+    def _wait_for_tag(self, tag: str, *, timeout: float = 20.0) -> Dict[str, Any]:
+        return self._wait_until(
+            f"UI node tag={tag!r}",
+            lambda: (self._ui_nodes(tag=tag) or [None])[0],
+            timeout=timeout,
+        )
+
+    def _wait_for_tag_gone(self, tag: str, *, timeout: float = 20.0) -> None:
+        self._wait_until(
+            f"UI node tag={tag!r} to disappear",
+            lambda: len(self._ui_nodes(tag=tag)) == 0,
+            timeout=timeout,
+        )
+
+    def _scroll_to_tag(self, tag: str, *, direction: str = "down", max_scrolls: int = 8) -> Dict[str, Any]:
+        last_node: Optional[Dict[str, Any]] = None
+        for _ in range(max_scrolls + 1):
+            resp = self._app_cli_json("ui", "--tag", tag)
+            self.assertTrue(resp.get("ok"), resp)
+            result = resp["result"]
+            screen_height = int(result.get("height", 0) or 0)
+            nodes = list(result.get("nodes", []))
+            if nodes:
+                node = nodes[0]
+                last_node = node
+                bounds = node.get("bounds") or [0, 0, 0, 0]
+                height_px = int(bounds[3]) - int(bounds[1]) if len(bounds) == 4 else 0
+                center_y = int((node.get("center") or [0, 0])[1])
+                in_safe_band = screen_height <= 0 or (height_px >= 16 and 96 <= center_y <= max(96, screen_height - 64))
+                if in_safe_band:
+                    return node
+            self._app_cli_json("scroll", direction)
+        if last_node is not None:
+            return last_node
+        raise AssertionError(f"Could not find UI tag {tag!r} after {max_scrolls} '{direction}' scrolls")
+
+    def _bootstrap_over_real_ssh(self) -> Dict[str, Any]:
+        self._run_ui_helper(
+            "bootstrapOverRealSshAndEnableAppCli",
+            extra_args={
+                "sshHost": "127.0.0.1",
+                "sshPort": str(self.ssh_port),
+                "sshUser": "vmuser",
+                "sshPass": "agentsterm-e2e-pass",
+                "daemonPort": str(self.daemon_port),
+            },
+        )
+        self._wait_until("daemon config.json token in Docker VM", self._read_daemon_token, timeout=20.0)
+
+        def _ready() -> Optional[Dict[str, Any]]:
+            proc = self._app_cli_raw("status")
+            if proc.returncode != 0:
+                return None
+            data = json.loads(proc.stdout)
+            if data.get("ready") and data.get("controlReady"):
+                return data
+            return None
+
+        return self._wait_until("agents_term_app_cli ready + controlReady", _ready, timeout=30.0)
+
+    def _ensure_ready_on_workspace(self) -> Dict[str, Any]:
+        tok = self._read_daemon_token()
+        if tok:
+            proc = self._app_cli_raw("status", token=tok)
+            if proc.returncode == 0:
+                data = json.loads(proc.stdout)
+                if data.get("ready") and data.get("controlReady"):
+                    state = self._app_cli_json("state")
+                    screen = state["result"]["ui"].get("screen", "")
+                    if screen == "settings":
+                        self._app_cli_json("tap", "--tag", "settings_back_button")
+                        self._wait_for_tag("top_new_tab_button")
+                    return data
+        return self._bootstrap_over_real_ssh()
+
+    def _create_tab(self, agent: str, title: str, *, shell_mode: str = "pty") -> str:
+        if self._ui_nodes(tag="empty_new_tab_button"):
+            self._app_cli_json("tap", "--tag", "empty_new_tab_button")
+        else:
+            self._app_cli_json("tap", "--tag", "top_new_tab_button")
+        self._wait_for_tag(f"agent_option_{agent}")
+        self._app_cli_json("tap", "--tag", f"agent_option_{agent}")
+        if agent == "shell":
+            mode_tag = "new_tab_shell_mode_pty" if shell_mode == "pty" else "new_tab_shell_mode_command"
+            self._scroll_to_tag(mode_tag)
+            self._app_cli_json("tap", "--tag", mode_tag)
+        self._scroll_to_tag("new_tab_name_input")
+        self._app_cli_json("type", "--tag", "new_tab_name_input", "--replace", title)
+        if not self._ui_nodes(tag="create_tab_button"):
+            self._app_cli_json("key", "back")
+        self._wait_for_tag("create_tab_button")
+        self._app_cli_json("tap", "--tag", "create_tab_button")
+        self._wait_for_tag_gone("create_tab_button")
+
+        def _selected_tab_id() -> Optional[str]:
+            ws = self._app_cli_json("state")["result"]["workspace"]
+            selected = ws.get("selectedTabId")
+            for tab in ws.get("tabs", []):
+                if tab.get("id") == selected and tab.get("title") == title:
+                    return str(selected)
+            return None
+
+        return str(self._wait_until(f"new tab {title!r} selected", _selected_tab_id, timeout=20.0))
+
+    # ------------------------------------------------------------------
+    # Test Cases (ordered so the full suite runs once without re-bootstrapping,
+    # while every case remains self-healing if retried in isolation)
+    # ------------------------------------------------------------------
+
+    def test_01_apk_packaging_non_debuggable_and_r8_minified(self) -> None:
+        """Verify `android:debuggable=false`, R8 obfuscation + keep rules, JNI libs, and on-device flags."""
+        summary = verify_release_apk(
+            self.apk_path,
+            expected_package=TARGET_APP_PACKAGE,
+            allow_debug_signer=True,
+            mapping_file=self.mapping_path,
+        )
+        self.assertTrue(any("debuggable=false" in line for line in summary), summary)
+
+        mapping_errors = verify_r8_mapping_invariants(self.mapping_path)
+        self.assertEqual(mapping_errors, [], "\n".join(mapping_errors))
+
+        with zipfile.ZipFile(self.apk_path) as zf:
+            entries = set(zf.namelist())
+        self.assertIn("lib/x86_64/libghostty_vt_jni.so", entries)
+        self.assertIn("lib/arm64-v8a/libghostty_vt_jni.so", entries)
+
+        dumpsys = self._adb("shell", "dumpsys", "package", TARGET_APP_PACKAGE).stdout
+        pkg_flags = [line for line in dumpsys.splitlines() if "pkgFlags=[" in line]
+        self.assertTrue(pkg_flags, f"Expected pkgFlags in dumpsys package {TARGET_APP_PACKAGE}")
+        for line in pkg_flags:
+            self.assertNotIn("DEBUGGABLE", line, f"Installed APK must not be debuggable: {line}")
+
+    def test_02_real_ssh_bootstrap_jsch_handshake_and_app_cli_ready(self) -> None:
+        """Run real JSch SSH handshake + host-key confirm + remote daemon bootstrap on minified APK."""
+        status = self._bootstrap_over_real_ssh()
+        self.assertTrue(status.get("ready"), status)
+        self.assertTrue(status.get("controlReady"), status)
+        app_version = str((status.get("activeClient") or {}).get("appVersion", ""))
+        self.assertIn("debug=false", app_version, f"Expected non-debug build in appVersion: {status!r}")
+
+        token = self._read_daemon_token()
+        state_json = json.dumps(self._app_cli_json("state"))
+        logs_json = json.dumps(self._app_cli_json("logs", "--limit", "50"))
+        self.assertNotIn(token, state_json, "Bearer token leaked in app state output")
+        self.assertNotIn(token, logs_json, "Bearer token leaked in app logs output")
+
+    def test_03_app_cli_inspection_screenshot_dump_and_recording_gate(self) -> None:
+        """Exercise all read/diagnostic `agents_term_app_cli` commands against the minified APK."""
+        self._ensure_ready_on_workspace()
+
+        ping = self._app_cli_json("ping")
+        self.assertTrue(ping["result"]["pong"], ping)
+        self.assertIn("debug=false", str(ping["result"].get("appVersion", "")))
+
+        state = self._app_cli_json("state")
+        self.assertEqual(state["result"]["workspace"]["connectionState"], "CONNECTED")
+        self.assertEqual(state["result"]["ui"]["screen"], "workspace")
+
+        logs = self._app_cli_json("logs", "--limit", "25")
+        self.assertGreater(logs["result"]["returnedCount"], 0, logs)
+        self.assertIsInstance(logs["result"]["events"], list)
+
+        logcat = self._app_cli_json("logcat", "--lines", "120")
+        self.assertTrue(str(logcat["result"].get("text", "")).strip(), "Expected non-empty app logcat")
+
+        crash = self._app_cli_json("crash")
+        self.assertFalse(crash["result"]["hasCrash"], crash)
+
+        ui_json = self._app_cli_json("ui")
+        self.assertGreater(ui_json["result"]["nodeCount"], 0, ui_json)
+        tags = {node.get("tag") for node in ui_json["result"]["nodes"] if node.get("tag")}
+        self.assertIn("top_new_tab_button", tags)
+        self.assertIn("overflow_menu_button", tags)
+
+        brief_proc = self._app_cli_raw("ui", "--brief")
+        self.assertEqual(brief_proc.returncode, 0, brief_proc.stderr)
+        self.assertIn("top_new_tab_button", brief_proc.stdout)
+
+        with tempfile.TemporaryDirectory(prefix="release-e2e-shot-") as tmp_dir:
+            shot_path = Path(tmp_dir) / "workspace.png"
+            shot_resp = self._app_cli_json("screenshot", "-o", str(shot_path))
+            self.assertTrue(shot_resp.get("ok"), shot_resp)
+            self.assertTrue(shot_path.is_file(), "Screenshot file was not written")
+            raw_png = shot_path.read_bytes()
+            self.assertTrue(raw_png.startswith(PNG_MAGIC), "Screenshot is not a valid PNG")
+            self.assertGreater(len(raw_png), 1024, "Screenshot PNG unexpectedly tiny")
+
+        dump_resp = self._app_cli_json("dump", "--note", "release-apk-e2e", timeout=60)
+        self.assertTrue(dump_resp.get("ok"), dump_resp)
+        remote_dir = str(dump_resp["result"].get("remoteDir", ""))
+        self.assertTrue(remote_dir, dump_resp)
+        check_files = self._docker_exec(
+            f'test -s "{remote_dir}/summary.md" && test -s "{remote_dir}/state.json" '
+            f'&& test -s "{remote_dir}/events.ndjson" && test -s "{remote_dir}/screenshot.png"'
+        )
+        self.assertEqual(check_files.returncode, 0)
+
+        rec_err = self._app_cli_json("record", "status", expect_exit=3)
+        self.assertEqual(rec_err.get("code"), "recording_disabled", rec_err)
+
+    def test_04_moshi_rest_ws_claude_chat_streaming_tool_calls_and_scroll(self) -> None:
+        """Verify Moshi REST/WS chat streaming, tool calls, usage stats, and UI scroll via app CLI."""
+        self._ensure_ready_on_workspace()
+        tab_id = self._create_tab("claude", "Release Claude")
+        self._wait_for_tag("composer_input")
+
+        self._app_cli_json("type", "--tag", "composer_input", "--replace", "Verify release R8 streaming")
+        self._wait_for_tag("send_button", timeout=10.0)
+        self._app_cli_json("tap", "--tag", "send_button")
+
+        def _assistant_done() -> Optional[Dict[str, Any]]:
+            ws = self._app_cli_json("state")["result"]["workspace"]
+            if ws.get("selectedTabId") != tab_id:
+                return None
+            for msg in ws.get("activeTabMessages", []):
+                if (
+                    msg.get("role") == "assistant"
+                    and not msg.get("streaming")
+                    and "Claude reply [sess=claude-sess-e2e-1" in msg.get("text", "")
+                ):
+                    return msg
+            return None
+
+        reply_msg = self._wait_until("Claude streaming reply complete", _assistant_done, timeout=30.0)
+        tool_calls = reply_msg.get("toolCalls") or []
+        self.assertTrue(any(tc.get("name") == "Bash" for tc in tool_calls), reply_msg)
+        usage = reply_msg.get("usage") or {}
+        self.assertEqual(usage.get("inputTokens"), 10, reply_msg)
+        self.assertEqual(usage.get("outputTokens"), 20, reply_msg)
+
+        ws = self._app_cli_json("state")["result"]["workspace"]
+        tab_rec = next((t for t in ws.get("tabs", []) if t.get("id") == tab_id), None)
+        assert tab_rec is not None, f"Expected tab {tab_id} in workspace state"
+        self.assertEqual(tab_rec.get("taskSummary"), "Docker E2E Claude Task", tab_rec)
+
+        scroll_down = self._app_cli_json("scroll", "down", "--tag", "chat_message_list")
+        self.assertTrue(scroll_down.get("ok"), scroll_down)
+        scroll_up = self._app_cli_json("scroll", "up", "--tag", "chat_message_list")
+        self.assertTrue(scroll_up.get("ok"), scroll_up)
+
+    def test_05_ghostty_jni_pty_terminal_command_output_and_resize(self) -> None:
+        """Verify libghostty-vt JNI PTY rendering, shell input/output, toolbar keys, and resize."""
+        self._ensure_ready_on_workspace()
+        self._create_tab("shell", "Release PTY", shell_mode="pty")
+
+        self._wait_for_tag("pty_terminal_canvas", timeout=20.0)
+        self._wait_for_tag("pty_control_toolbar", timeout=10.0)
+        self._wait_for_tag("pty_key_tab", timeout=10.0)
+        self._wait_for_tag("pty_key_ctrl_c", timeout=10.0)
+        self._wait_for_tag("pty_key_esc", timeout=10.0)
+
+        def _canvas_text() -> str:
+            nodes = self._ui_nodes(tag="pty_terminal_canvas")
+            return str(nodes[0].get("text", "")) if nodes else ""
+
+        self._wait_until(
+            "initial PTY prompt rendered by libghostty-vt", lambda: bool(_canvas_text().strip()), timeout=20.0
+        )
+
+        self._app_cli_json("tap", "--tag", "pty_terminal_canvas")
+        time.sleep(0.3)
+        self._adb("shell", "input", "text", "echo%sGHOSTTY_R8_OK_77")
+        self._adb("shell", "input", "keyevent", "66")
+        self._wait_until(
+            "GHOSTTY_R8_OK_77 on Ghostty canvas",
+            lambda: "GHOSTTY_R8_OK_77" in _canvas_text(),
+            timeout=20.0,
+        )
+
+        self._adb("shell", "input", "text", "stty%ssize")
+        self._adb("shell", "input", "keyevent", "66")
+        self._wait_until(
+            "stty size non-zero rows/cols output",
+            lambda: bool(re.search(r"\b[1-9]\d*\s+[1-9]\d*\b", _canvas_text())),
+            timeout=15.0,
+        )
+
+        self._app_cli_json("tap", "--tag", "pty_key_ctrl_c")
+
+    def test_06_image_attachment_upload_agent_read_and_viewer_download(self) -> None:
+        """Verify clipboard image paste, upload to VM, fake claude read, and full-screen download."""
+        self._ensure_ready_on_workspace()
+        tab_id = self._create_tab("claude", "Release Images")
+        self._wait_for_tag("composer_plus_button")
+
+        helper_out = self._run_ui_helper("pasteClipboardImageIntoComposer")
+        match = _STAGED_IMAGE_BYTES_RE.search(helper_out)
+        assert match is not None, f"Expected stagedImageBytes in helper output:\n{helper_out}"
+        expected_bytes = int(match.group(1))
+        self.assertGreater(expected_bytes, 0)
+
+        self._app_cli_json("type", "--tag", "composer_input", "--replace", "Inspect attached release screenshot")
+        self._wait_for_tag("send_button", timeout=10.0)
+        self._app_cli_json("tap", "--tag", "send_button")
+
+        expected_marker = f".png:{expected_bytes}"
+
+        def _reply_saw_image() -> Optional[str]:
+            ws = self._app_cli_json("state")["result"]["workspace"]
+            if ws.get("selectedTabId") != tab_id:
+                return None
+            for msg in ws.get("activeTabMessages", []):
+                if msg.get("role") == "assistant" and not msg.get("streaming"):
+                    text = str(msg.get("text", ""))
+                    if expected_marker in text:
+                        return text
+            return None
+
+        reply_text = str(self._wait_until(f"Claude reply containing {expected_marker}", _reply_saw_image, timeout=30.0))
+        self.assertNotIn("image-unreadable", reply_text)
+        self.assertNotIn("image-outside-add-dir", reply_text)
+
+        self._scroll_to_tag("message_attachments", direction="up", max_scrolls=4)
+        self._wait_until("Sent image 1 of 1 node", lambda: bool(self._ui_nodes(text="Sent image 1 of 1")), timeout=15.0)
+        self._app_cli_json("tap", "--text", "Sent image 1 of 1")
+        self._wait_for_tag("attachment_viewer", timeout=15.0)
+        self._wait_for_tag("attachment_viewer_image", timeout=30.0)
+        self._app_cli_json("tap", "--tag", "attachment_viewer_close")
+        self._wait_for_tag_gone("attachment_viewer", timeout=10.0)
+
+    def test_07_html_artifact_preview_viewer_and_file_share(self) -> None:
+        """Verify HTML artifact creation, offscreen `artifact-preview`, viewer WebView, and `.html` share."""
+        self._ensure_ready_on_workspace()
+        tab_id = self._create_tab("claude", "Release Artifacts")
+        self._wait_for_tag("composer_input")
+
+        sample_html = (
+            "<!doctype html><html><head><meta charset='utf-8'><title>Release R8 Artifact</title></head>"
+            "<body style='margin:0;padding:24px;background:#102030;color:#fff;font-family:sans-serif'>"
+            "<h1>Release Artifact Ready</h1>"
+            "<script>console.log('artifact-r8-ok');</script>"
+            "</body></html>"
+        )
+        status, created = self._daemon_api(
+            "POST",
+            f"/api/tabs/{tab_id}/artifacts",
+            {"title": "Release R8 Artifact", "html": sample_html},
+        )
+        self.assertIn(status, (200, 201), f"Artifact create failed: HTTP {status} {created}")
+        artifact_id = str(created["artifact"]["id"])
+
+        with tempfile.TemporaryDirectory(prefix="release-e2e-artifact-") as tmp_dir:
+            preview_path = Path(tmp_dir) / "artifact-preview.png"
+            preview = self._app_cli_json(
+                "artifact-preview",
+                "--tab",
+                tab_id,
+                artifact_id,
+                "-o",
+                str(preview_path),
+                timeout=60,
+            )
+            self.assertTrue(preview.get("ok"), preview)
+            result = preview["result"]
+            self.assertTrue(result.get("pageLoaded"), preview)
+            viewport = result.get("viewport") or {}
+            self.assertGreater(viewport.get("width", 0), 0, preview)
+            console_lines = result.get("console") or []
+            self.assertTrue(any("artifact-r8-ok" in line for line in console_lines), preview)
+            self.assertTrue(preview_path.is_file(), "Artifact preview PNG was not saved")
+            self.assertTrue(preview_path.read_bytes().startswith(PNG_MAGIC))
+
+        open_tag = f"artifact_open_button_{artifact_id}"
+        self._wait_for_tag(open_tag, timeout=20.0)
+        self._app_cli_json("tap", "--tag", open_tag)
+        self._wait_for_tag("artifact_viewer_dialog", timeout=15.0)
+        self._wait_for_tag("artifact_viewer_webview", timeout=20.0)
+
+        self._app_cli_json("tap", "--tag", "artifact_viewer_share")
+        self._wait_for_tag("artifact_share_sheet", timeout=15.0)
+        self._scroll_to_tag("artifact_share_file_button", max_scrolls=4)
+        self._app_cli_json("tap", "--tag", "artifact_share_file_button")
+        self._run_ui_helper("verifyAndDismissSystemShareChooser")
+
+        if self._ui_nodes(tag="artifact_viewer_close"):
+            self._app_cli_json("tap", "--tag", "artifact_viewer_close")
+            self._wait_for_tag_gone("artifact_viewer_dialog", timeout=10.0)
+
+    def test_08_official_update_check_daemon_update_status_and_clean_logcat(self) -> None:
+        """Verify Official channel `official-release-tag.txt` check, daemon update/rollback parsing, and clean logcat."""
+        self._ensure_ready_on_workspace()
+
+        self._app_cli_json("tap", "--tag", "overflow_menu_button")
+        self._wait_for_tag("menu_app_settings")
+        self._app_cli_json("tap", "--tag", "menu_app_settings")
+        self._wait_for_tag("settings_back_button")
+
+        version_node = self._scroll_to_tag("settings_version_summary", max_scrolls=4)
+        self.assertTrue(str(version_node.get("text", "")).strip(), version_node)
+
+        # Verify daemon update status endpoint & Moshi round-trip via Settings manual update button.
+        manual_update_btn = self._scroll_to_tag("settings_manual_update_daemon_button", max_scrolls=6)
+        self.assertTrue(manual_update_btn.get("enabled", True), manual_update_btn)
+        self._app_cli_json("tap", "--tag", "settings_manual_update_daemon_button")
+
+        def _saw_daemon_update_http() -> bool:
+            events = self._app_cli_json("logs", "--category", "http", "--limit", "100")["result"]["events"]
+            details = [str(ev.get("detail", "")) for ev in events]
+            has_get = any("GET /api/daemon/update -> 200" in d for d in details)
+            has_post = any("POST /api/daemon/update ->" in d for d in details)
+            return has_get and has_post
+
+        self._wait_until("GET and POST /api/daemon/update HTTP events", _saw_daemon_update_http, timeout=20.0)
+
+        # Also verify daemon rollback endpoint JSON contract cleanly (no .prev binary -> structured 400/404/409).
+        rb_status, rb_body = self._daemon_api("POST", "/api/daemon/rollback", {"whenBusy": "force"})
+        self.assertIn(rb_status, (200, 400, 404, 409), f"Unexpected rollback status {rb_status}: {rb_body}")
+        self.assertIsInstance(rb_body, dict, rb_body)
+
+        # Verify Official channel in-app update check against local mock `official-release-tag.txt`.
+        # UpdateChannelBadge puts `testTag("settings_app_update_channel")` on the outer Surface,
+        # while the "Official" label sits on its child Text node.
+        self._scroll_to_tag("settings_app_update_channel", max_scrolls=6)
+        self._wait_until(
+            "Official update channel badge text",
+            lambda: bool(self._ui_nodes(text="Official")),
+            timeout=10.0,
+        )
+
+        self._scroll_to_tag("settings_app_update_check_button", max_scrolls=4)
+        self._app_cli_json("tap", "--tag", "settings_app_update_check_button")
+
+        def _update_available_visible() -> bool:
+            nodes = self._ui_nodes(tag="settings_app_update_status")
+            if not nodes:
+                return False
+            return self.expected_update_tag in str(nodes[0].get("text", ""))
+
+        self._wait_until(
+            f"settings_app_update_status containing {self.expected_update_tag!r}",
+            _update_available_visible,
+            timeout=20.0,
+        )
+        self._scroll_to_tag("settings_app_update_download_button", max_scrolls=4)
+
+        # Verify remote screen recording toggle unlocks `record status` cleanly.
+        self._scroll_to_tag("debug_remote_recording_switch", max_scrolls=8)
+        self._app_cli_json("tap", "--tag", "debug_remote_recording_switch")
+        rec_status = self._wait_until(
+            "record status idle after enabling remote recording",
+            lambda: json.loads(p.stdout) if (p := self._app_cli_raw("record", "status")).returncode == 0 else None,
+            timeout=15.0,
+        )
+        self.assertEqual(rec_status["result"]["state"], "idle", rec_status)
+        self._app_cli_json("tap", "--tag", "debug_remote_recording_switch")
+
+        # Return to Workspace and verify zero crashes or R8 reflection/JNI errors in logcat.
+        self._app_cli_json("tap", "--tag", "settings_back_button")
+        self._wait_for_tag("top_new_tab_button")
+
+        crash = self._app_cli_json("crash")
+        self.assertFalse(crash["result"]["hasCrash"], crash)
+        logcat_text = str(self._app_cli_json("logcat", "--lines", "400")["result"].get("text", ""))
+        for marker in FATAL_LOGCAT_MARKERS:
+            self.assertNotIn(marker, logcat_text, f"Found {marker!r} in minified app logcat")
+
+
+if __name__ == "__main__":
+    unittest.main()

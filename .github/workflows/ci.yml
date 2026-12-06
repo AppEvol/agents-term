@@ -607,6 +607,94 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  release-apk-e2e:
+    name: Release APK E2E (R8-Minified, Non-Debuggable)
+    runs-on: ubuntu-latest
+    needs: [daemon-change-check, build-and-unit-test, rust-daemon-build-and-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.daemon-change-check.result == 'success' &&
+      needs.build-and-unit-test.result == 'success' &&
+      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download static Rust daemon binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: daemon-binaries
+          path: dist-daemon
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up JDK, Android SDK, Gradle and build caches
+        uses: ./.github/actions/setup-android
+        with:
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+
+      - name: Start zero-dependency Docker E2E VM container
+        id: docker_vm
+        env:
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/release-apk-e2e
+        run: scripts/ci/start_docker_vm.sh
+
+      - name: Run Release APK E2E tests on Android Emulator (R8-minified, non-debuggable)
+        uses: ./.github/actions/run-android-emulator
+        env:
+          APP_TRACE_DIR: ${{ github.workspace }}/app-traces/release-apk-e2e
+        with:
+          script: python3 -W error::ResourceWarning scripts/ci/run_android_release_e2e.py
+
+      - name: Stop Docker E2E VM container
+        if: always()
+        env:
+          SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/release-apk-e2e
+        run: scripts/ci/stop_docker_vm.sh
+
+      - name: Upload Android app Perfetto traces (Release APK E2E)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-traces-release-apk-e2e
+          path: app-traces/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload daemon Perfetto traces (Release APK E2E)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daemon-traces-release-apk-e2e
+          path: daemon-traces/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Allure results (Release APK E2E)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: allure-results-release-apk-e2e
+          path: allure-results/release-apk-e2e/
+          if-no-files-found: ignore
+
+      - name: Upload emulator diagnostics (Release APK E2E)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emulator-diagnostics-release-apk-e2e
+          path: emulator-diagnostics/release-apk-e2e/
+          retention-days: 7
+          if-no-files-found: ignore
+
   android-microbenchmark:
     name: Android Microbenchmarks
     runs-on: ubuntu-latest
@@ -795,6 +883,7 @@ jobs:
       - installer-tests
       - docker-vm-e2e
       - e2e-tests
+      - release-apk-e2e
       - android-microbenchmark
       - android-macrobenchmark
     if: always() && !cancelled()
@@ -996,6 +1085,7 @@ jobs:
       - installer-tests
       - docker-vm-e2e
       - e2e-tests
+      - release-apk-e2e
       - android-microbenchmark
       - android-macrobenchmark
       - allure-report
@@ -1020,6 +1110,7 @@ jobs:
           INSTALLER_TESTS: ${{ needs.installer-tests.result }}
           DOCKER_VM_E2E: ${{ needs.docker-vm-e2e.result }}
           E2E_TESTS: ${{ needs.e2e-tests.result }}
+          RELEASE_APK_E2E: ${{ needs.release-apk-e2e.result }}
           ANDROID_MICROBENCHMARK: ${{ needs.android-microbenchmark.result }}
           ANDROID_MACROBENCHMARK: ${{ needs.android-macrobenchmark.result }}
           ALLURE_REPORT: ${{ needs.allure-report.result }}
@@ -1098,7 +1189,7 @@ jobs:
   publish-apk:
     name: Publish Verified APK & Static Daemon Release
     runs-on: ubuntu-latest
-    needs: [static-checks, tla-verification, script-tests, daemon-change-check, rust-daemon-build-and-test, rust-daemon-fuzz, build-and-unit-test, build-release-apk, e2e-tests, android-microbenchmark, android-macrobenchmark, installer-tests, docker-vm-e2e, allure-report]
+    needs: [static-checks, tla-verification, script-tests, daemon-change-check, rust-daemon-build-and-test, rust-daemon-fuzz, build-and-unit-test, build-release-apk, e2e-tests, release-apk-e2e, android-microbenchmark, android-macrobenchmark, installer-tests, docker-vm-e2e, allure-report]
     if: >-
       always() &&
       !cancelled() &&
@@ -1113,6 +1204,7 @@ jobs:
       needs.installer-tests.result == 'success' &&
       needs.docker-vm-e2e.result == 'success' &&
       needs.e2e-tests.result == 'success' &&
+      needs.release-apk-e2e.result == 'success' &&
       needs.android-microbenchmark.result == 'success' &&
       needs.android-macrobenchmark.result == 'success' &&
       needs.allure-report.result == 'success' &&
@@ -1182,6 +1274,7 @@ jobs:
       - installer-tests
       - docker-vm-e2e
       - e2e-tests
+      - release-apk-e2e
       - android-microbenchmark
       - allure-report
       - publish-allure-pages
