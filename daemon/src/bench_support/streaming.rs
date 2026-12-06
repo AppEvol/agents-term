@@ -83,6 +83,7 @@ fn make_populated_message(
         model: Some("claude-sonnet-4-6".to_string()),
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     }
 }
 

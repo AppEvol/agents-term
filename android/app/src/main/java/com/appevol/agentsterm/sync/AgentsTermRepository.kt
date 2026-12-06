@@ -1726,7 +1726,10 @@ internal constructor(
             updateState { cur ->
                 val withTab = if (updated != null) applyReplacedTab(cur, updated) else cur
                 if (mutationId != null) {
-                    markPendingOutgoingConfirmedOrReconcile(withTab, tabId, mutationId)
+                    // Interrupt with prompt targets the queue tray; once the daemon accepts it,
+                    // the prompt is either already in updated.queuedMessages (processQueue=false)
+                    // or drained into a turn (processQueue=true), so clear the pending queue row.
+                    removePendingOutgoing(withTab, tabId, mutationId)
                 } else {
                     withTab
                 }

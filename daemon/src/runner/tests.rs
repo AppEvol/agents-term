@@ -68,6 +68,7 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
         model: Some("claude-test".to_string()),
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     };
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg));
@@ -136,6 +137,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         model: Some("sonnet".to_string()),
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     };
 
     // Turn 1: fresh Claude session, cumulative cost $0.01.
@@ -1107,6 +1109,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
             assistant_message,
         } => {
             assert_eq!(user_message.client_mutation_id.as_deref(), Some("comb-1"));
+            assert_eq!(user_message.merged_client_mutation_ids, vec!["comb-2"]);
             (user_message.id, assistant_message.id)
         }
         other => panic!("expected Immediate after drain, got {other:?}"),

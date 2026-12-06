@@ -114,6 +114,11 @@ data class ChatMessage(
      */
     val signInCommand: String? = null,
     val clientMutationId: String? = null,
+    /**
+     * Additional client mutation IDs when multiple queued prompts were combined into one user
+     * message.
+     */
+    val mergedClientMutationIds: List<String> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)

@@ -145,6 +145,7 @@ fn fuzz_assistant_message() -> Arc<Mutex<ChatMessage>> {
         model: None,
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     }))
 }
 

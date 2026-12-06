@@ -1,5 +1,8 @@
 package com.appevol.agentsterm.ui.chat
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
@@ -315,5 +318,58 @@ class ChatQueueUiTest {
         assertEquals(listOf("mut-q-fail"), retried)
         composeRule.onNodeWithTag("dismiss_pending_queued_mut-q-fail").performClick()
         assertEquals(listOf("mut-q-fail"), dismissed)
+    }
+
+    @Test
+    fun queuedTrayDisappearsOncePendingQueuedItemClearsAfterCombinedDrain() {
+        var tab by
+            mutableStateOf(
+                workingTab.copy(
+                    queuedMessages =
+                        listOf(
+                            QueuedMessage(
+                                id = "q_1",
+                                text = "First queued follow-up",
+                                clientMutationId = "mut-q-1",
+                            ),
+                        ),
+                ),
+            )
+        var pending by
+            mutableStateOf(
+                listOf(
+                    PendingOutgoingMessage(
+                        clientMutationId = "mut-q-2",
+                        tabId = "tab_1",
+                        text = "Final urgent follow-up",
+                        target = OutgoingTarget.QUEUE,
+                        isInterruptWithPrompt = true,
+                        processQueue = true,
+                        deliveryState = OutgoingDeliveryState.SENDING,
+                    ),
+                ),
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = tab,
+                    messages = emptyList(),
+                    pendingOutgoing = pending,
+                    isLoading = false,
+                    isConnected = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("queued_messages_tray").assertIsDisplayed()
+        composeRule.onNodeWithText("Queued (2)").assertIsDisplayed()
+
+        // After combined interrupt drain completes, both queuedMessages and pendingOutgoing clear.
+        tab = tab.copy(queuedMessages = emptyList())
+        pending = emptyList()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("queued_messages_tray").assertDoesNotExist()
     }
 }

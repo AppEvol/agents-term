@@ -76,7 +76,16 @@ impl AgentRunner {
         if !skills.is_empty() {
             user_message.skills = skill_summaries(skills);
         }
-        user_message.client_mutation_id = mutation_ids.first().cloned();
+        let mut distinct_muts: Vec<String> = Vec::with_capacity(mutation_ids.len());
+        for id in mutation_ids {
+            if !distinct_muts.iter().any(|existing| existing == id) {
+                distinct_muts.push(id.clone());
+            }
+        }
+        user_message.client_mutation_id = distinct_muts.first().cloned();
+        if distinct_muts.len() > 1 {
+            user_message.merged_client_mutation_ids = distinct_muts[1..].to_vec();
+        }
         let mut assistant_message =
             Self::new_message(&tab_id, "assistant", "", "streaming", now + 1);
         if agent != "shell" {

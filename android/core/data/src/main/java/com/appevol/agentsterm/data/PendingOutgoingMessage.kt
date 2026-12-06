@@ -67,29 +67,36 @@ data class PendingOutgoingMessage(
         )
 }
 
+private fun collectConfirmedMutationIds(
+    serverMessages: List<ChatMessage>,
+    serverQueued: List<QueuedMessage>,
+): Set<String> {
+    val confirmed = HashSet<String>(serverQueued.size + 4)
+    for (q in serverQueued) {
+        q.clientMutationId?.takeIf { it.isNotBlank() }?.let(confirmed::add)
+    }
+    for (msg in serverMessages) {
+        msg.clientMutationId?.takeIf { it.isNotBlank() }?.let(confirmed::add)
+        for (mergedId in msg.mergedClientMutationIds) {
+            if (mergedId.isNotBlank()) confirmed.add(mergedId)
+        }
+    }
+    return confirmed
+}
+
 fun reconcilePendingOutgoingForTab(
     pending: List<PendingOutgoingMessage>,
     serverMessages: List<ChatMessage>,
     serverQueued: List<QueuedMessage>,
 ): List<PendingOutgoingMessage> {
     if (pending.isEmpty()) return pending
-    val confirmedMutationIds = HashSet<String>(serverQueued.size + 4)
-    for (q in serverQueued) {
-        q.clientMutationId?.takeIf { it.isNotBlank() }?.let(confirmedMutationIds::add)
-    }
-    var needsMessageIdCheck = false
-    for (p in pending) {
-        if (p.serverMessageId != null) {
-            needsMessageIdCheck = true
-            break
-        }
-    }
+    val confirmedMutationIds = collectConfirmedMutationIds(serverMessages, serverQueued)
     val confirmedMessageIds =
-        if (needsMessageIdCheck) HashSet<String>(serverMessages.size) else null
-    for (msg in serverMessages) {
-        msg.clientMutationId?.takeIf { it.isNotBlank() }?.let(confirmedMutationIds::add)
-        confirmedMessageIds?.add(msg.id)
-    }
+        if (pending.any { it.serverMessageId != null }) {
+            serverMessages.mapTo(HashSet(serverMessages.size)) { it.id }
+        } else {
+            null
+        }
     var changed = false
     val remaining = ArrayList<PendingOutgoingMessage>(pending.size)
     for (item in pending) {
@@ -126,13 +133,18 @@ fun reconcilePendingOutgoingOnMessage(
 ): Map<String, List<PendingOutgoingMessage>> {
     val existing = pendingByTab[tabId] ?: return pendingByTab
     val mutId = message.clientMutationId?.takeIf { it.isNotBlank() }
+    val mergedMutIds = message.mergedClientMutationIds
     val msgId = message.id
-    val hasMatch = existing.any {
-        (mutId != null && it.clientMutationId == mutId) || it.serverMessageId == msgId
+    val hasMatch = existing.any { pending ->
+        (mutId != null && pending.clientMutationId == mutId) ||
+            (mergedMutIds.isNotEmpty() && pending.clientMutationId in mergedMutIds) ||
+            pending.serverMessageId == msgId
     }
     if (!hasMatch) return pendingByTab
-    val remaining = existing.filterNot {
-        (mutId != null && it.clientMutationId == mutId) || it.serverMessageId == msgId
+    val remaining = existing.filterNot { pending ->
+        (mutId != null && pending.clientMutationId == mutId) ||
+            (mergedMutIds.isNotEmpty() && pending.clientMutationId in mergedMutIds) ||
+            pending.serverMessageId == msgId
     }
     return if (remaining.isEmpty()) pendingByTab - tabId else pendingByTab + (tabId to remaining)
 }
@@ -209,6 +221,7 @@ fun markPendingOutgoingConfirmedOrReconcile(
     val alreadyInServer =
         serverMsgs.any {
             it.clientMutationId == clientMutationId ||
+                clientMutationId in it.mergedClientMutationIds ||
                 (serverMessageId != null && it.id == serverMessageId)
         } || serverQueued.any { it.clientMutationId == clientMutationId }
     if (alreadyInServer) {

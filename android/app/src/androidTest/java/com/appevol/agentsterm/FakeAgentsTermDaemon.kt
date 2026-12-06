@@ -1276,6 +1276,8 @@ class FakeAgentsTermDaemon(
                     createdAt = now,
                     updatedAt = now,
                     clientMutationId = allMutIds.firstOrNull(),
+                    mergedClientMutationIds =
+                        if (allMutIds.size > 1) allMutIds.drop(1) else emptyList(),
                 )
             val assistantMsg =
                 ChatMessage(

@@ -53,6 +53,7 @@ fn sample_msg(id: &str, text: &str) -> ChatMessage {
         model: None,
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     }
 }
 
@@ -279,6 +280,7 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
         model: None,
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     };
     store.add_message(&tab_id, msg);
 
@@ -900,10 +902,16 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
     let mut u1 = sample_msg("u1", "hello");
     u1.role = "user".to_string();
     u1.client_mutation_id = Some("mut-turn-1".to_string());
+    u1.merged_client_mutation_ids = vec!["mut-turn-merged-2".to_string()];
     let a1 = sample_msg("a1", "world");
     store.add_message(&tab_id, u1.clone());
     store.add_message(&tab_id, a1.clone());
-    store.record_turn_mutations(&tab_id, &["mut-turn-1".to_string()], &u1.id, &a1.id);
+    store.record_turn_mutations(
+        &tab_id,
+        &["mut-turn-1".to_string(), "mut-turn-merged-2".to_string()],
+        &u1.id,
+        &a1.id,
+    );
 
     let (_, q1) = store
         .enqueue_message(&tab_id, "queued prompt", None, &[], &[], Some("mut-q-1"))
@@ -912,21 +920,28 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
 
     store.save_now().unwrap();
 
-    // Reload from disk (simulating daemon restart) and verify dedup table is rebuilt.
+    // Reload from disk (simulating daemon restart) and verify dedup table is rebuilt,
+    // including additional merged mutation IDs from combined queued prompts.
     let reopened = StateStore::open(home.files(), write_atomic_file);
-    match reopened.resolve_mutation_send_response(&tab_id, "mut-turn-1") {
-        Some(crate::protocol::SendMessageResponse::Immediate {
-            user_message,
-            assistant_message,
-        }) => {
-            assert_eq!(user_message.id, "u1");
-            assert_eq!(assistant_message.id, "a1");
-            assert_eq!(
-                user_message.client_mutation_id.as_deref(),
-                Some("mut-turn-1")
-            );
+    for expected_mut in ["mut-turn-1", "mut-turn-merged-2"] {
+        match reopened.resolve_mutation_send_response(&tab_id, expected_mut) {
+            Some(crate::protocol::SendMessageResponse::Immediate {
+                user_message,
+                assistant_message,
+            }) => {
+                assert_eq!(user_message.id, "u1");
+                assert_eq!(assistant_message.id, "a1");
+                assert_eq!(
+                    user_message.client_mutation_id.as_deref(),
+                    Some("mut-turn-1")
+                );
+                assert_eq!(
+                    user_message.merged_client_mutation_ids,
+                    vec!["mut-turn-merged-2"]
+                );
+            }
+            other => panic!("expected rebuilt Immediate outcome for {expected_mut}, got {other:?}"),
         }
-        other => panic!("expected rebuilt Immediate outcome, got {other:?}"),
     }
     match reopened.resolve_mutation_send_response(&tab_id, "mut-q-1") {
         Some(crate::protocol::SendMessageResponse::Queued {

@@ -381,6 +381,9 @@ pub struct ChatMessage {
     pub sign_in_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_mutation_id: Option<String>,
+    /// Additional client mutation IDs when multiple queued prompts were combined into one user message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged_client_mutation_ids: Vec<String>,
 }
 
 impl ChatMessage {

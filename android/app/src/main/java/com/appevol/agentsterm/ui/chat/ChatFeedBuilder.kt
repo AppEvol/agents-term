@@ -110,6 +110,9 @@ private fun appendPendingOutgoingFeedItems(
     for (msg in messages) {
         seenMessageIds.add(msg.id)
         msg.clientMutationId?.takeIf { it.isNotBlank() }?.let { seenMutationIds.add(it) }
+        for (mergedId in msg.mergedClientMutationIds) {
+            if (mergedId.isNotBlank()) seenMutationIds.add(mergedId)
+        }
     }
     for (pending in pendingFeedMessages) {
         if (pending.clientMutationId in seenMutationIds) continue

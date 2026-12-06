@@ -337,6 +337,7 @@ fn sample_user_message() -> ChatMessage {
         model: None,
         sign_in_command: None,
         client_mutation_id: Some("550e8400-e29b-41d4-a716-446655440000".to_string()),
+        merged_client_mutation_ids: Vec::new(),
     }
 }
 
@@ -380,6 +381,7 @@ fn sample_assistant_message() -> ChatMessage {
         model: Some("sonnet".to_string()),
         sign_in_command: None,
         client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     }
 }
 

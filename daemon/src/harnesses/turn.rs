@@ -622,6 +622,7 @@ impl TestTurnEnv {
             model: None,
             sign_in_command: None,
             client_mutation_id: None,
+            merged_client_mutation_ids: Vec::new(),
         };
         store.add_message(&tab_id, msg.clone());
         let runner = Runner::new(store, Arc::new(|_| {}));

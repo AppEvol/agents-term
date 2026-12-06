@@ -573,4 +573,181 @@ class OptimisticSendReconciliationTest {
         runCurrent()
         assertTrue(repo.activePendingOutgoing.value.isEmpty())
     }
+
+    @Test
+    fun interruptWithPromptProcessQueueCombinedWithExistingQueuedClearsPendingImmediately() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val api = ControlledApiClient()
+            val queuedFirst =
+                QueuedMessage(
+                    id = "q_1",
+                    text = "First queued follow-up",
+                    clientMutationId = "mut-q-1",
+                )
+            val workingTab =
+                TabRecord(
+                    id = "t1",
+                    title = "Tab",
+                    agent = "claude",
+                    cwd = "/work",
+                    status = "working",
+                    queuedMessages = listOf(queuedFirst),
+                )
+            val (repo, sock) = bootstrapRepo(api, dispatcher, tab = workingTab)
+
+            // Long-press send with draft triggers interrupt(processQueue = true, text = ...)
+            val gate = CompletableDeferred<Result<TabRecord?>>()
+            api.pendingInterruptGates.addLast(gate)
+            val job =
+                launch(dispatcher) {
+                    repo.interruptTab(
+                        tabId = "t1",
+                        processQueue = true,
+                        text = "Final urgent follow-up",
+                    )
+                }
+            runCurrent()
+
+            val pending = repo.activePendingOutgoing.value.single()
+            assertEquals(OutgoingTarget.QUEUE, pending.target)
+            val mut2 = pending.clientMutationId
+
+            // Daemon drains & combines mut-q-1 + mut2 into a single user message (carrying
+            // clientMutationId = mut-q-1 and mergedClientMutationIds = [mut2]) and empties the
+            // queue.
+            val drainedTab = workingTab.copy(queuedMessages = emptyList())
+            sock.emitEvent(
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = "t1",
+                    seq = 1L,
+                    message =
+                        ChatMessage(
+                            id = "m_combined",
+                            tabId = "t1",
+                            role = "user",
+                            text = "First queued follow-up\n\nFinal urgent follow-up",
+                            clientMutationId = "mut-q-1",
+                            mergedClientMutationIds = listOf(mut2),
+                        ),
+                ),
+            )
+            // Reconciled immediately on message_created via mergedClientMutationIds!
+            assertTrue(repo.activePendingOutgoing.value.isEmpty())
+
+            // Even if HTTP finishes before WS (or without mergedClientMutationIds), HTTP 200 OK
+            // clears the QUEUE-target pending item atomically with updated tab.
+            gate.complete(Result.success(drainedTab))
+            job.join()
+            runCurrent()
+            assertTrue(repo.activePendingOutgoing.value.isEmpty())
+            assertTrue(repo.state.value.activeTab!!.queuedMessages.isEmpty())
+        }
+
+    @Test
+    fun interruptWithPromptHttpSuccessClearsPendingEvenBeforeWsMessageCreated() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = ControlledApiClient()
+        val queuedFirst =
+            QueuedMessage(
+                id = "q_1",
+                text = "First queued follow-up",
+                clientMutationId = "mut-q-1",
+            )
+        val workingTab =
+            TabRecord(
+                id = "t1",
+                title = "Tab",
+                agent = "claude",
+                cwd = "/work",
+                status = "working",
+                queuedMessages = listOf(queuedFirst),
+            )
+        val (repo, _) = bootstrapRepo(api, dispatcher, tab = workingTab)
+
+        val gate = CompletableDeferred<Result<TabRecord?>>()
+        api.pendingInterruptGates.addLast(gate)
+        val job =
+            launch(dispatcher) {
+                repo.interruptTab(
+                    tabId = "t1",
+                    processQueue = true,
+                    text = "Final urgent follow-up",
+                )
+            }
+        runCurrent()
+        assertEquals(1, repo.activePendingOutgoing.value.size)
+
+        // HTTP 200 returns drained tab before WS message_created arrives.
+        gate.complete(Result.success(workingTab.copy(queuedMessages = emptyList())))
+        job.join()
+        runCurrent()
+
+        assertTrue(repo.activePendingOutgoing.value.isEmpty())
+        assertTrue(repo.state.value.activeTab!!.queuedMessages.isEmpty())
+    }
+
+    @Test
+    fun failedQueuedSendAutoHealsWhenTabSyncDeliversCombinedMessageWithMergedMutationId() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val api = ControlledApiClient()
+            val workingTab =
+                TabRecord(
+                    id = "t1",
+                    title = "Tab",
+                    agent = "claude",
+                    cwd = "/work",
+                    status = "working",
+                    queuedMessages =
+                        listOf(
+                            QueuedMessage(
+                                id = "q_1",
+                                text = "First queued",
+                                clientMutationId = "mut-q-1",
+                            ),
+                        ),
+                )
+            val (repo, sock) = bootstrapRepo(api, dispatcher, tab = workingTab)
+
+            // Second queued send's HTTP response drops after server actually accepted and merged
+            // it.
+            val failGate = CompletableDeferred<Result<SendMessageResponse>>()
+            api.pendingSendGates.addLast(failGate)
+            val job = launch(dispatcher) { repo.sendMessage("t1", "Second queued") }
+            runCurrent()
+            val mut2 = repo.activePendingOutgoing.value.single().clientMutationId
+            failGate.complete(Result.failure(IOException("timeout")))
+            job.join()
+            runCurrent()
+            assertEquals(
+                OutgoingDeliveryState.FAILED,
+                repo.activePendingOutgoing.value.single().deliveryState,
+            )
+
+            // Reconnect tab_sync delivers combined message with mergedClientMutationIds = [mut2].
+            sock.emitEvent(
+                WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = "t1",
+                    mode = "full",
+                    tab = workingTab.copy(status = "idle", queuedMessages = emptyList()),
+                    messages =
+                        listOf(
+                            ChatMessage(
+                                id = "m_combined",
+                                tabId = "t1",
+                                role = "user",
+                                text = "First queued\n\nSecond queued",
+                                clientMutationId = "mut-q-1",
+                                mergedClientMutationIds = listOf(mut2),
+                            ),
+                        ),
+                    seq = 1L,
+                    streamEpoch = "ep-1",
+                ),
+            )
+            assertTrue(repo.activePendingOutgoing.value.isEmpty())
+        }
 }

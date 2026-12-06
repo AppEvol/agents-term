@@ -167,21 +167,30 @@ impl TabMutationDedup {
             if msg.role != "user" {
                 continue;
             }
-            let Some(mut_id) = trim_non_empty(msg.client_mutation_id.as_deref()) else {
+            let mut_ids: Vec<String> = msg
+                .client_mutation_id
+                .as_deref()
+                .into_iter()
+                .chain(msg.merged_client_mutation_ids.iter().map(String::as_str))
+                .filter_map(|id| trim_non_empty(Some(id)))
+                .collect();
+            if mut_ids.is_empty() {
                 continue;
-            };
+            }
             if let Some(assistant) = msgs[idx + 1..]
                 .iter()
                 .take_while(|m| m.role != "user")
                 .find(|m| m.role == "assistant")
             {
-                dedup.record(
-                    mut_id,
-                    MutationOutcome::Turn {
-                        user_message_id: msg.id.clone(),
-                        assistant_message_id: assistant.id.clone(),
-                    },
-                );
+                for mut_id in mut_ids {
+                    dedup.record(
+                        mut_id,
+                        MutationOutcome::Turn {
+                            user_message_id: msg.id.clone(),
+                            assistant_message_id: assistant.id.clone(),
+                        },
+                    );
+                }
             }
         }
         for q in queued {
