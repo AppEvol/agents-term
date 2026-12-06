@@ -75,7 +75,7 @@ data class SshBootstrapConfig(
     val passphrase: String = "",
     val daemonPort: Int = 7501,
     val approvedHostFingerprint: String? = null,
-    val isTailscaleVpnActive: Boolean = true,
+    val isTailscaleVpnActive: Boolean = false,
 ) {
     val isValid: Boolean
         get() =

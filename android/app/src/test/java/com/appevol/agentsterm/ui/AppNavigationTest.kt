@@ -5,6 +5,7 @@ import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.updates.buildAutoBreakglassRollbackConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -66,6 +67,7 @@ class AppNavigationTest {
         assertEquals("ned", built?.username)
         assertEquals(SshAuthMethod.TAILSCALE_SSH, built?.authMethod)
         assertEquals(7501, built?.daemonPort)
+        assertFalse(built!!.isTailscaleVpnActive)
 
         // Falls back to sshProfile.daemonPort when connection port is out of range.
         val fallbackPort =

@@ -58,6 +58,22 @@ private const val DEFAULT_RECONNECT_MAX_DELAY_MS = 15_000L
 private const val DEFAULT_DELTA_FLUSH_INTERVAL_MS = 60L
 private const val FOREGROUND_CONNECT_GRACE_MS = 2_000L
 
+private fun persistConnectionConfig(
+    settings: ConnectionSettings,
+    config: ConnectionConfig,
+    debugRecorder: DebugRecorder?,
+) {
+    if (!settings.saveConnectionChecked(config)) {
+        debugRecorder?.record(
+            category = "storage",
+            event = "token_encrypt_failed",
+            detail =
+                "Connected to ${config.host}:${config.port}, but AndroidKeyStore failed " +
+                    "to encrypt the pairing token; credential was not persisted.",
+        )
+    }
+}
+
 data class ResolvedDirectoryListing(
     val listing: FsListResponse,
     val fellBackToHome: Boolean,
@@ -807,7 +823,7 @@ class AgentsTermRepository(
     suspend fun testAndConnect(config: ConnectionConfig): Result<ServerInfo> =
         runCatchingCancellable {
             val info = api.getInfo(config)
-            settings.saveConnection(config)
+            persistConnectionConfig(settings, config, debugRecorder)
             val savedLastCwd = settings.loadLastCwd(config.host)
             updateState {
                 it.copy(

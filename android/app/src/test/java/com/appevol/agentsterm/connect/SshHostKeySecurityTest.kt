@@ -168,7 +168,12 @@ class SshHostKeySecurityTest {
             assertFalse("Expected non-Tailscale host: '$host'", isTailscaleHost(host))
         }
 
-        // Silent TOFU requires both a Tailscale host AND an active Tailscale VPN.
+        // Silent TOFU requires both a Tailscale host AND an active Tailscale VPN, and fails closed
+        // by default.
+        assertFalse(shouldAllowSilentTofu("100.71.219.26"))
+        assertFalse(
+            SshBootstrapConfig(host = "100.71.219.26", username = "ned").isTailscaleVpnActive,
+        )
         assertTrue(shouldAllowSilentTofu("100.71.219.26", isTailscaleVpnActive = true))
         assertTrue(shouldAllowSilentTofu("dev-vm.tail1234.ts.net", isTailscaleVpnActive = true))
         assertFalse(shouldAllowSilentTofu("100.71.219.26", isTailscaleVpnActive = false))
@@ -246,6 +251,23 @@ class SshHostKeySecurityTest {
         )
         assertNull(settings.getTrustedHostFingerprint("100.71.219.26", 22))
         assertNotNull(inactiveVpnTracker.unknownHostKey)
+
+        // 4. Default SshBootstrapConfig (without explicit isTailscaleVpnActive) fails closed.
+        val defaultConfigTracker = SshBootstrapClient.HostKeyTracker()
+        val defaultConfigRepo =
+            client.createHostKeyRepository(
+                host = "100.71.219.26",
+                config = SshBootstrapConfig(host = "100.71.219.26", username = "ned"),
+                tracker = defaultConfigTracker,
+                onHostFingerprint = {},
+                onLog = {},
+            )
+        assertEquals(
+            HostKeyRepository.NOT_INCLUDED,
+            defaultConfigRepo.check("100.71.219.26", keyBytes),
+        )
+        assertNull(settings.getTrustedHostFingerprint("100.71.219.26", 22))
+        assertNotNull(defaultConfigTracker.unknownHostKey)
     }
 
     @Test
@@ -590,6 +612,49 @@ class SshHostKeySecurityTest {
         composeRule.onNodeWithTag("auth_tailscale_ssh").performScrollTo().performClick()
         composeRule.onNodeWithTag("auth_password").performScrollTo().performClick()
         assertEquals("", editableTextOf("ssh_password_input"))
+    }
+
+    @Test
+    fun connectScreenFailsClosedWhenTailscaleStatusIsNullDuringSettleWindow() {
+        var tailscaleStatus by mutableStateOf<TailscaleStatus?>(null)
+        val startedConfigs = mutableListOf<SshBootstrapConfig>()
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ConnectScreen(
+                    state =
+                        ConnectScreenState(
+                            initialConfig = ConnectionConfig("", 7501, ""),
+                            sshProfile =
+                                SshProfile(
+                                    host = "100.71.219.26",
+                                    username = "ned",
+                                    authMethod = SshAuthMethod.TAILSCALE_SSH,
+                                ),
+                        ),
+                    actions =
+                        ConnectScreenActions(
+                            onStartSshBootstrap = { startedConfigs += it },
+                        ),
+                    tailscaleStatus = tailscaleStatus,
+                )
+            }
+        }
+
+        // Before Tailscale detection settles (null), silent TOFU must fail closed.
+        composeRule.onNodeWithTag("ssh_bootstrap_button").performScrollTo().performClick()
+        assertEquals(1, startedConfigs.size)
+        assertFalse(
+            "Unsettled null TailscaleStatus must set isTailscaleVpnActive=false",
+            startedConfigs.last().isTailscaleVpnActive,
+        )
+
+        // Once TailscaleStatus.Active is confirmed, isTailscaleVpnActive becomes true.
+        tailscaleStatus = TailscaleStatus.Active("100.80.14.113")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ssh_bootstrap_button").performScrollTo().performClick()
+        assertEquals(2, startedConfigs.size)
+        assertTrue(startedConfigs.last().isTailscaleVpnActive)
     }
 
     private fun editableTextOf(tag: String): String =

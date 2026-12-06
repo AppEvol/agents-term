@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /** Verifies the strict sandbox and isolation policy for the in-app HTML artifact WebView. */
@@ -430,6 +431,126 @@ class ArtifactWebViewPolicyTest {
                 ),
             )
             assertEquals(listOf("https://example.com/docs"), openedExternal)
+        } finally {
+            webView.destroy()
+        }
+    }
+
+    @Test
+    fun sandboxCspBlocksWebSocketsWhilePreservingInlineScriptsStylesAndMedia() {
+        val directives =
+            ArtifactWebViewPolicy.SANDBOX_CSP.split(';')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .associate { entry ->
+                    val tokens = entry.split(Regex("\\s+"))
+                    tokens.first() to tokens.drop(1)
+                }
+
+        assertEquals(listOf("'none'"), directives["default-src"])
+        assertEquals(listOf("'none'"), directives["frame-src"])
+        assertEquals(listOf("'none'"), directives["object-src"])
+        assertEquals(listOf("'none'"), directives["base-uri"])
+
+        // connect-src must block ws://, wss://, http://, and wildcards while permitting
+        // https/data/blob.
+        val connectSrc = directives["connect-src"].orEmpty()
+        assertTrue("connect-src should allow public https:", "https:" in connectSrc)
+        assertTrue("connect-src should allow data:", "data:" in connectSrc)
+        assertTrue("connect-src should allow blob:", "blob:" in connectSrc)
+        assertFalse("connect-src must block ws:", "ws:" in connectSrc)
+        assertFalse("connect-src must block wss:", "wss:" in connectSrc)
+        assertFalse("connect-src must block http:", "http:" in connectSrc)
+        assertFalse("connect-src must not allow wildcard *", "*" in connectSrc)
+
+        // Inline HTML/CSS/JS/Canvas/SVG artifacts must keep working.
+        val scriptSrc = directives["script-src"].orEmpty()
+        assertTrue("'unsafe-inline'" in scriptSrc)
+        assertTrue("https:" in scriptSrc)
+        assertFalse("'unsafe-eval'" in scriptSrc)
+        assertFalse("http:" in scriptSrc)
+
+        val styleSrc = directives["style-src"].orEmpty()
+        assertTrue("'unsafe-inline'" in styleSrc)
+        assertTrue("https:" in styleSrc)
+        assertTrue("data:" in styleSrc)
+
+        val imgSrc = directives["img-src"].orEmpty()
+        assertTrue("https:" in imgSrc)
+        assertTrue("data:" in imgSrc)
+        assertTrue("blob:" in imgSrc)
+    }
+
+    @Test
+    fun injectSandboxCspPlacesMetaBeforeExecutableMarkupAndPreservesDoctype() {
+        val cspMeta =
+            """<meta http-equiv="Content-Security-Policy" content="${ArtifactWebViewPolicy.SANDBOX_CSP}">"""
+
+        // 1. Standard HTML5 document: injected inside <head> after <!DOCTYPE html>.
+        val fullDoc =
+            "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<style>body{margin:0}</style></head><body>Hi</body></html>"
+        val injectedFull = ArtifactWebViewPolicy.injectSandboxCsp(fullDoc)
+        assertTrue(injectedFull.startsWith("<!DOCTYPE html>"))
+        assertTrue(injectedFull.indexOf("<head>") < injectedFull.indexOf(cspMeta))
+        assertTrue(injectedFull.indexOf(cspMeta) < injectedFull.indexOf("<style>"))
+
+        // 2. Bare fragment without <head>: injected before <script>.
+        val fragment = "<script>new WebSocket('ws://127.0.0.1:7501/ws')</script><h1>Hi</h1>"
+        val injectedFragment = ArtifactWebViewPolicy.injectSandboxCsp(fragment)
+        assertTrue(injectedFragment.startsWith(cspMeta))
+
+        // 3. Adversarial comment smuggling (<!-- <head> -->, <!-->, unclosed <!--): never injected
+        // inside a comment and always placed before <script>.
+        val commentCases =
+            listOf(
+                "<!-- <head> --><script>new WebSocket('ws://100.64.0.1:7501')</script>",
+                "<!DOCTYPE html><!-- <head> --><script>new WebSocket('ws://127.0.0.1:7501')</script>",
+                "<!DOCTYPE html><!--><script>new WebSocket('ws://127.0.0.1:7501')</script>--><html><head></head>",
+                "<!-- unclosed <head><script>new WebSocket('ws://127.0.0.1:7501')</script>",
+                "<!DOCTYPE html><script>new WebSocket('ws://127.0.0.1:7501')</script><html><head></head></html>",
+                "<!DOCTYPE html><html a=\"><script>new WebSocket('ws://127.0.0.1:7501')</script>\"><head></head>",
+            )
+        for (html in commentCases) {
+            val injected = ArtifactWebViewPolicy.injectSandboxCsp(html)
+            val cspIdx = injected.indexOf(cspMeta)
+            val scriptIdx = injected.indexOf("<script>")
+            assertTrue("CSP meta missing for: $html", cspIdx >= 0)
+            assertTrue("CSP meta must precede <script> for: $html", cspIdx < scriptIdx)
+            if (html.startsWith("<!DOCTYPE html>")) {
+                assertTrue(
+                    "Standards-mode doctype must remain first for: $html",
+                    injected.startsWith("<!DOCTYPE html>"),
+                )
+            }
+            val commentIdx = injected.indexOf("<!--")
+            if (commentIdx >= 0) {
+                assertTrue("CSP meta must not be inside comment for: $html", cspIdx < commentIdx)
+            }
+        }
+
+        // 4. UTF-8 BOM + doctype preserved.
+        val withBom = "\uFEFF<!doctype html><html><head><title>T</title></head></html>"
+        val injectedBom = ArtifactWebViewPolicy.injectSandboxCsp(withBom)
+        assertTrue(injectedBom.startsWith("\uFEFF<!doctype html>"))
+        assertTrue(injectedBom.indexOf(cspMeta) < injectedBom.indexOf("<title>"))
+    }
+
+    @Test
+    fun loadIsolatedHtmlPassesOpaqueBaseUrlAndInjectedCspToWebView() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val webView = WebView(context)
+        try {
+            val rawHtml =
+                "<!DOCTYPE html><html><head><title>Demo</title></head><body>Ok</body></html>"
+            ArtifactWebViewPolicy.loadIsolatedHtml(webView, rawHtml)
+            val load = Shadows.shadowOf(webView).lastLoadDataWithBaseURL
+            assertNotNull(load)
+            assertNull("Must use opaque baseUrl", load.baseUrl)
+            assertEquals("text/html", load.mimeType)
+            assertEquals("UTF-8", load.encoding)
+            assertTrue(load.data.contains("Content-Security-Policy"))
+            assertTrue(load.data.contains("connect-src https: data: blob:"))
+            assertTrue(load.data.indexOf("Content-Security-Policy") < load.data.indexOf("<title>"))
         } finally {
             webView.destroy()
         }

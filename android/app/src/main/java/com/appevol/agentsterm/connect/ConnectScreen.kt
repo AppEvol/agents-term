@@ -119,7 +119,7 @@ import kotlinx.coroutines.delay
 
 /** Live Tailscale status of this phone; null until the first reading arrives. */
 @Composable
-private fun rememberTailscaleStatus(): TailscaleStatus? {
+internal fun rememberTailscaleStatus(): TailscaleStatus? {
     val context = LocalContext.current.applicationContext
     return produceState<TailscaleStatus?>(initialValue = null, context) {
             tailscaleStatusFlow(context).collect { value = it }
@@ -353,7 +353,7 @@ fun ConnectScreen(
             privateKey = if (sshAuthMethod == SshAuthMethod.PRIVATE_KEY) sshPrivateKey else "",
             passphrase = if (sshAuthMethod == SshAuthMethod.PRIVATE_KEY) sshPassphrase else "",
             daemonPort = dPort,
-            isTailscaleVpnActive = tailscaleStatus !is TailscaleStatus.NotDetected,
+            isTailscaleVpnActive = tailscaleStatus is TailscaleStatus.Active,
         )
     }
 

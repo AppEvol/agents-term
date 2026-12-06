@@ -52,7 +52,11 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIntent(intent)
+        val launchedFromHistory =
+            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !launchedFromHistory) {
+            handleIntent(intent)
+        }
         setContent {
             val theme by viewModel.appTheme.collectAsStateWithLifecycle()
             AgentsTermTheme(theme = theme) {
@@ -128,6 +132,7 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
@@ -154,6 +159,8 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
     private fun handleIntent(intent: Intent?) {
         val data = intent?.dataString ?: return
         if (data.startsWith("agentsterm://", ignoreCase = true)) {
+            intent.data = null
+            setIntent(intent)
             viewModel.handleIncomingPairingUri(data)
         }
     }

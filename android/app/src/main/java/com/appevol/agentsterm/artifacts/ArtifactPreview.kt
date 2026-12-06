@@ -175,6 +175,7 @@ class AndroidArtifactPreviewRenderer(
                     )
                 } finally {
                     runCatching { dialog?.dismiss() }
+                    runCatching { (webView?.parent as? ViewGroup)?.removeView(webView) }
                     runCatching { webView?.destroy() }
                 }
             }

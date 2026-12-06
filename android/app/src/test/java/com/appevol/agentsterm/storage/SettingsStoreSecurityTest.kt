@@ -1,12 +1,16 @@
 package com.appevol.agentsterm.storage
 
 import android.content.Context
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Base64
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.debug.DebugSharingSettings
+import java.security.InvalidKeyException
+import java.security.ProviderException
+import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import org.junit.Assert.assertEquals
@@ -30,10 +34,12 @@ class SettingsStoreSecurityTest {
     private class TestKeyProvider(
         var key: SecretKey? = newAes256Key(),
         var failFirstKeyLookup: Boolean = false,
+        var transientException: RuntimeException? = null,
     ) : SecretKeyProvider {
         var deleteCount: Int = 0
 
         override fun getKey(createIfMissing: Boolean): SecretKey? {
+            transientException?.let { throw it }
             if (failFirstKeyLookup) {
                 failFirstKeyLookup = false
                 return null
@@ -206,8 +212,113 @@ class SettingsStoreSecurityTest {
             context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
 
         store.saveConnection(ConnectionConfig(host = "100.80.1.2", port = 7501, token = "secret"))
+        assertTrue(store.lastTokenSaveFailed)
+        assertFalse(
+            store.saveConnectionChecked(
+                ConnectionConfig(host = "100.80.1.2", port = 7501, token = "secret"),
+            ),
+        )
+        assertTrue(store.lastTokenSaveFailed)
         assertFalse(localPrefs.contains("vm_token"))
         assertEquals("", store.loadConnection().token)
+    }
+
+    @Test
+    fun transientKeystoreErrorsPreserveStoredTokenAndRecoverOnNextLoad() {
+        val provider = TestKeyProvider()
+        var injectedDecryptError: Throwable? = null
+        val cipher =
+            AesGcmTokenCipher(provider) { key, iv, encryptedBytes ->
+                injectedDecryptError?.let { throw it }
+                val jca = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                jca.init(
+                    javax.crypto.Cipher.DECRYPT_MODE,
+                    key,
+                    javax.crypto.spec.GCMParameterSpec(128, iv),
+                )
+                jca.updateAAD("agentsterm:vm_token:v1".toByteArray(Charsets.UTF_8))
+                jca.doFinal(encryptedBytes)
+            }
+        val store = SettingsStore(context, tokenCipher = cipher)
+        val localPrefs =
+            context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+
+        assertTrue(
+            store.saveConnectionChecked(
+                ConnectionConfig(host = "100.80.1.2", port = 7501, token = "survives-hiccup"),
+            ),
+        )
+        assertFalse(store.lastTokenSaveFailed)
+        val savedCiphertext = requireNotNull(localPrefs.getString("vm_token", null))
+
+        // 1. Transient ProviderException during key lookup preserves stored ciphertext.
+        provider.transientException = ProviderException("Keystore backend temporarily busy")
+        assertEquals("", store.loadConnection().token)
+        assertEquals(savedCiphertext, localPrefs.getString("vm_token", null))
+        assertEquals(0, provider.deleteCount)
+
+        // Recovers cleanly once Keystore is healthy again.
+        provider.transientException = null
+        assertEquals("survives-hiccup", store.loadConnection().token)
+
+        // 2. Transient ProviderException / RuntimeException during Cipher decryption preserves
+        // stored ciphertext and does not delete the key.
+        for (transientErr in
+            listOf(
+                ProviderException("Keymaster IPC timeout"),
+                IllegalStateException("Binder transaction failed"),
+            )) {
+            injectedDecryptError = transientErr
+            assertEquals("", store.loadConnection().token)
+            assertEquals(savedCiphertext, localPrefs.getString("vm_token", null))
+            assertEquals(0, provider.deleteCount)
+        }
+
+        // Recovers cleanly once Cipher errors stop.
+        injectedDecryptError = null
+        assertEquals("survives-hiccup", store.loadConnection().token)
+    }
+
+    @Test
+    fun permanentKeyAndCiphertextInvalidationExceptionsClearStoredToken() {
+        val localPrefs =
+            context.getSharedPreferences(SettingsStore.LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
+
+        val permanentCases =
+            listOf(
+                Triple("AEADBadTagException", AEADBadTagException("tag mismatch"), false),
+                Triple(
+                    "KeyPermanentlyInvalidatedException",
+                    KeyPermanentlyInvalidatedException(),
+                    true,
+                ),
+                Triple("InvalidKeyException", InvalidKeyException("bad key"), true),
+                Triple("IllegalArgumentException", IllegalArgumentException("bad input"), false),
+            )
+
+        for ((label, failure, expectsKeyDelete) in permanentCases) {
+            val provider = TestKeyProvider()
+            val seedCipher = AesGcmTokenCipher(provider)
+            val encrypted = requireNotNull(seedCipher.encrypt("tok-$label"))
+            localPrefs.edit(commit = true) {
+                putString("vm_host", "100.80.1.2")
+                putInt("vm_port", 7501)
+                putString("vm_token", encrypted)
+            }
+
+            val failingCipher = AesGcmTokenCipher(provider) { _, _, _ -> throw failure }
+            val store = SettingsStore(context, tokenCipher = failingCipher)
+            assertEquals("$label must fail closed", "", store.loadConnection().token)
+            assertFalse(
+                "$label must permanently clear vm_token",
+                localPrefs.contains("vm_token"),
+            )
+            assertEquals(
+                "$label deleteKey expectation mismatch",
+                if (expectsKeyDelete) 1 else 0,
+                provider.deleteCount,
+            )
+        }
     }
 
     @Test
