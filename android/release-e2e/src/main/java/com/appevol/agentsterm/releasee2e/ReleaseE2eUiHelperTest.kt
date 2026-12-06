@@ -156,8 +156,16 @@ class ReleaseE2eUiHelperTest {
                 setPackage(targetPackage)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
+        dismissSystemErrorDialogs()
         InstrumentationRegistry.getInstrumentation().context.startActivity(intent)
-        val launched = device.wait(Until.hasObject(By.pkg(targetPackage).depth(0)), LAUNCH_WAIT_MS)
+        var launched =
+            device.wait(Until.hasObject(By.pkg(targetPackage).depth(0)), LAUNCH_WAIT_MS / 2)
+        if (!launched) {
+            // The dialog can also appear while the app is starting.
+            dismissSystemErrorDialogs()
+            launched =
+                device.wait(Until.hasObject(By.pkg(targetPackage).depth(0)), LAUNCH_WAIT_MS / 2)
+        }
         if (!launched) {
             throw AssertionError(
                 "Target package $targetPackage did not launch within ${LAUNCH_WAIT_MS}ms.\n" +
@@ -165,6 +173,22 @@ class ReleaseE2eUiHelperTest {
             )
         }
         waitForObject(By.res("ssh_host_input"), LAUNCH_WAIT_MS)
+    }
+
+    /**
+     * Closes a system "isn't responding" or "keeps stopping" dialog. The emulator shares the CI
+     * runner's CPU with the Gradle build that runs before this suite, so the launcher can stop
+     * responding and leave its dialog up. `hide_error_dialogs` does not remove a dialog that is
+     * already showing, and while it is up the app launches underneath it, invisible to UiAutomator.
+     */
+    private fun dismissSystemErrorDialogs() {
+        device.executeShellCommand("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+        val button =
+            device.findObject(By.res("android:id/aerr_wait"))
+                ?: device.findObject(By.res("android:id/aerr_close"))
+                ?: return
+        runCatching { button.click() }
+        SystemClock.sleep(SETTLE_MS)
     }
 
     private fun submitSshBootstrap(sshPass: String) {
