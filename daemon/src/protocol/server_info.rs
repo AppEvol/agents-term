@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::default_true;
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelOption {
@@ -13,6 +14,7 @@ pub struct AgentModelOption {
     pub is_default: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableAgentInfo {
@@ -33,6 +35,7 @@ pub struct AvailableAgentInfo {
     pub models: Vec<AgentModelOption>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelsResponse {
@@ -43,6 +46,7 @@ pub struct AgentModelsResponse {
     pub models: Vec<AgentModelOption>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsageItem {
@@ -62,6 +66,7 @@ pub struct AgentUsageItem {
     pub model_prefixes: Vec<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsageResponse {
@@ -76,8 +81,9 @@ pub struct AgentUsageResponse {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct AttachmentLimits {
     pub max_bytes: u64,
     pub max_per_message: usize,
@@ -85,8 +91,9 @@ pub struct AttachmentLimits {
     pub mime_types: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ArtifactCapabilities {
     pub max_bytes: u64,
     pub max_per_tab: usize,
@@ -96,13 +103,15 @@ pub struct ArtifactCapabilities {
     pub gist_publish_available: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SkillsCapabilities {
     pub max_per_message: usize,
     pub max_instruction_bytes: usize,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSkill {
@@ -111,6 +120,7 @@ pub struct MessageSkill {
     pub name: String,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSkillInput {
@@ -119,6 +129,7 @@ pub struct MessageSkillInput {
     pub instructions: String,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HtmlArtifact {
@@ -146,8 +157,9 @@ pub struct HtmlArtifact {
     pub gist_url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct PtyCapabilities {
     pub version: u32,
     pub max_cols: u16,
@@ -155,8 +167,9 @@ pub struct PtyCapabilities {
     pub buffer_bytes: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct DaemonSelfUpdateInfo {
     pub supported: bool,
     pub rollback_available: bool,
@@ -166,8 +179,11 @@ pub struct DaemonSelfUpdateInfo {
     pub last_error: Option<String>,
 }
 
+/// Progress of a daemon self-update. Like [`ServerInfo`], every field is optional when read,
+/// because the app follows the update of an older daemon with it.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct DaemonUpdateStatus {
     pub state: String,
     #[serde(default)]
@@ -192,8 +208,15 @@ pub struct DaemonUpdateStatus {
     pub updated_at: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// What the daemon reports about itself when the app connects.
+///
+/// Every field here and in the capability structs it holds is optional when read
+/// (`#[serde(default)]` on the struct). The app reads the `ServerInfo` of an older daemon to
+/// find out that it is older and offer the update, so a field added later must not make that
+/// older daemon's `ServerInfo` unreadable.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ServerInfo {
     pub version: String,
     pub protocol_version: u32,
@@ -213,4 +236,24 @@ pub struct ServerInfo {
     pub skills: SkillsCapabilities,
     pub pty: PtyCapabilities,
     pub self_update: DaemonSelfUpdateInfo,
+}
+
+impl Default for DaemonUpdateStatus {
+    fn default() -> Self {
+        Self {
+            state: "idle".to_string(),
+            target_version: None,
+            target_build_hash: None,
+            current_build_hash: String::new(),
+            active_tab_ids: Vec::new(),
+            active_turns_count: 0,
+            when_busy: None,
+            detail: None,
+            error: None,
+            rollback_available: false,
+            previous_build_hash: None,
+            last_error: None,
+            updated_at: 0,
+        }
+    }
 }

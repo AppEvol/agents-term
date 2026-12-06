@@ -36,6 +36,9 @@ import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.effectiveActiveTurnCount
+import com.appevol.agentsterm.data.isPendingRestart
+import com.appevol.agentsterm.data.isRestarting
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient

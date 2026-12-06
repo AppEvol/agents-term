@@ -12,6 +12,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.toClosedTabSummary
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.terminal.PtyConnectRequest
 import com.appevol.agentsterm.terminal.PtyConnectionState
@@ -160,7 +161,11 @@ class ResourceLeakSoakTest {
                     status = "closed",
                     closedAt = System.currentTimeMillis(),
                 )
-            return DeleteTabResponse(ok = true, closedTab = closed, prunedTabIds = emptyList())
+            return DeleteTabResponse(
+                ok = true,
+                closedTab = closed.toClosedTabSummary(),
+                prunedTabIds = emptyList(),
+            )
         }
 
         override suspend fun getToolCallDetails(
@@ -339,7 +344,7 @@ class ResourceLeakSoakTest {
                     WsServerEnvelope(
                         type = "tab_deleted",
                         tabId = tabId,
-                        closedTab = tab.copy(status = "closed", closedAt = i * 1_000L),
+                        closedTab = tab.copy(closedAt = i * 1_000L).toClosedTabSummary(),
                     ),
                 )
             }

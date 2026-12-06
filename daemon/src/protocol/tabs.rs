@@ -5,6 +5,7 @@ use super::{
     default_true, HtmlArtifact, MessageSkill,
 };
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageAttachment {
@@ -19,6 +20,7 @@ pub struct MessageAttachment {
     pub path: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionRef {
@@ -26,6 +28,7 @@ pub struct AgentSessionRef {
     pub value: String,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
@@ -43,6 +46,7 @@ pub struct QueuedMessage {
 
 /// Persisted cumulative usage counters for harnesses whose CLI reports session-cumulative
 /// totals across resumed turns (e.g. Codex token counters, Claude `total_cost_usd`).
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsageBaseline {
@@ -66,6 +70,7 @@ pub struct SessionUsageBaseline {
     pub valid: bool,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TabRecord {
@@ -106,7 +111,9 @@ pub struct TabRecord {
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<i64>,
+    // Daemon bookkeeping the app does not read, so it is left out of the app's wire models.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(skip))]
     pub session_usage: Option<SessionUsageBaseline>,
     /// Exact number of messages stored for this tab (derived from message storage).
     #[serde(default)]
@@ -116,6 +123,7 @@ pub struct TabRecord {
     pub last_message_id: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClosedTabSummary {
@@ -188,6 +196,7 @@ pub struct TabPatch {
     pub task_summary: Option<Option<String>>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallItem {
@@ -251,6 +260,7 @@ impl ToolCallItem {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeniedAction {
@@ -268,6 +278,7 @@ pub struct DeniedAction {
 ///   (cache read + cache creation where reported separately).
 /// - `cost_usd` is strictly the cost of this message/turn; `session_cost_usd` is the running
 ///   session total when reported by the harness.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageStats {
@@ -287,6 +298,7 @@ pub struct UsageStats {
     pub duration_ms: Option<i64>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSegment {
@@ -316,6 +328,7 @@ impl MessageSegment {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -375,6 +388,7 @@ impl ChatMessage {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelThroughput {

@@ -5,6 +5,7 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache

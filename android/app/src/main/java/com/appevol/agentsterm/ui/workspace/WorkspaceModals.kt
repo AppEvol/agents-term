@@ -36,10 +36,12 @@ import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
 import com.appevol.agentsterm.data.resolvePreferredNewTabCwd
+import com.appevol.agentsterm.data.supportsGistPublish
 import com.appevol.agentsterm.debug.DebugSharingSettings
 import com.appevol.agentsterm.debug.shareDebugBundleFile
 import com.appevol.agentsterm.ui.MainViewModel
@@ -112,7 +114,6 @@ internal fun WorkspaceModalHost(
                 throughput = state.throughput,
                 agents = state.serverInfo?.agents.orEmpty(),
                 canCreateTab = state.canCreateTab,
-                ptySupported = state.serverInfo?.supportsPtyShell == true,
                 createError = createTabError,
                 isCreating = isCreatingTab,
                 defaultCwd =

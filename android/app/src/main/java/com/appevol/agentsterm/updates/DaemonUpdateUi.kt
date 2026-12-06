@@ -63,6 +63,12 @@ import com.appevol.agentsterm.connect.rememberTailscaleStatus
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.effectiveActiveTurnCount
+import com.appevol.agentsterm.data.isActiveOverlay
+import com.appevol.agentsterm.data.isCheckingOrApplying
+import com.appevol.agentsterm.data.isError
+import com.appevol.agentsterm.data.isPendingRestart
+import com.appevol.agentsterm.data.isRestarting
 import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.ui.SecureWindowEffect
 import com.appevol.agentsterm.ui.credentialDialogSecurePolicy

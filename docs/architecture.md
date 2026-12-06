@@ -43,7 +43,7 @@ Top-level directories separate runtime code, cross-component contracts and forma
 │   ├── fuzz/                 # Standalone `cargo-fuzz` libFuzzer + ASan targets and seed corpus
 │   ├── installer/            # POSIX shell installer (`install.sh`) and its Python unit tests
 │   └── tests/                # Integration (`daemon_integration/`), CLI, self-update, soak, security, & corpus replay tests
-├── contracts/                # Shared cross-language wire contracts (`wire-v1/` JSON fixtures verified by app & daemon)
+├── contracts/                # Shared cross-language wire contracts (`wire-v1/` JSON fixtures generated from the daemon's Rust types, verified by app & daemon)
 ├── specs/                    # Formal verification specifications (`tla/` TLA+ models & TLC configs)
 ├── e2e/                      # End-to-end test harnesses outside Android (`docker-vm/` 7-distro VM & `release-apk/` R8 E2E)
 ├── infra/                    # Stdlib-only Python 3 CLI (`python3 -m infra`) for CI automation, retries, & reporting

@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme

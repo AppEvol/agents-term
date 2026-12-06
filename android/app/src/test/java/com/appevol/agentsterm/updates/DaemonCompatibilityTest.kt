@@ -40,7 +40,6 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -72,7 +71,7 @@ class DaemonCompatibilityTest {
             decodeAgentsTermJson<ServerInfo>(
                 """{"version":"0.3.0","commit":"9988776655","hostname":"old-vm"}""",
             )
-        assertNull(legacy.protocolVersion)
+        assertEquals(0, legacy.protocolVersion)
         assertEquals("v0.3.0 (9988776)", legacy.displayVersionLabel())
     }
 
@@ -219,7 +218,7 @@ class DaemonCompatibilityTest {
                     serverInfo =
                         ServerInfo(
                             version = "0.3.0",
-                            protocolVersion = null,
+                            protocolVersion = 0,
                             commit = "1234567abcdef",
                             hostname = "dev-vm",
                         ),
@@ -269,7 +268,7 @@ class DaemonCompatibilityTest {
                     serverInfo =
                         ServerInfo(
                             version = "0.3.0",
-                            protocolVersion = null,
+                            protocolVersion = 0,
                             commit = "old1234567",
                             hostname = "dev-vm",
                         ),

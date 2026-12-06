@@ -356,11 +356,6 @@ class DataModelsAndStateTest {
         assertEquals("/", normalizeFsPath("///"))
         assertEquals("/home/ned/projects", normalizeFsPath(" /home/ned/projects/ "))
 
-        val legacyFs =
-            decodeAgentsTermJson<FsListResponse>(
-                """{"path":"/home/ned","parent":"/home","directories":[]}""",
-            )
-        assertNull(legacyFs.exists)
         val explicitFs =
             decodeAgentsTermJson<FsListResponse>(
                 """{"path":"/home/ned/gone","parent":"/home/ned","directories":[],"exists":false}""",
@@ -1025,7 +1020,7 @@ class DataModelsAndStateTest {
                 """
                     .trimIndent(),
             )
-        assertTrue(queuedResp.queued)
+        assertEquals(true, queuedResp.queued)
         assertNull(queuedResp.userMessage)
         assertEquals("q_1", queuedResp.queuedMessage?.id)
         assertEquals(listOf("Follow up"), queuedResp.tab?.queuedMessages?.map { it.text })

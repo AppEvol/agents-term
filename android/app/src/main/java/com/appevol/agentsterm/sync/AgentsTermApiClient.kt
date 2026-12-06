@@ -17,7 +17,7 @@ import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageAttachment
-import com.appevol.agentsterm.data.MessageSkillPayload
+import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
@@ -286,7 +286,7 @@ open class AgentsTermApiClient(
 
     open suspend fun rollbackDaemon(
         config: ConnectionConfig,
-        body: DaemonRollbackRequest = DaemonRollbackRequest(),
+        body: DaemonRollbackRequest = DaemonRollbackRequest(whenBusy = "force"),
     ): DaemonUpdateStatus {
         val json = encodeAgentsTermJson(body)
         val req =
@@ -451,7 +451,7 @@ open class AgentsTermApiClient(
         text: String,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
-        skills: List<MessageSkillPayload> = emptyList(),
+        skills: List<MessageSkillInput> = emptyList(),
     ): SendMessageResponse {
         val json =
             encodeAgentsTermJson(
@@ -685,7 +685,7 @@ open class AgentsTermApiClient(
         text: String? = null,
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
-        skills: List<MessageSkillPayload> = emptyList(),
+        skills: List<MessageSkillInput> = emptyList(),
     ): TabRecord? {
         val json =
             encodeAgentsTermJson(

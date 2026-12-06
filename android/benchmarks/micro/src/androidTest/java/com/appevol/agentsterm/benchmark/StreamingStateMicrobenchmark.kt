@@ -20,6 +20,7 @@ import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.data.hasSameChromeAs
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

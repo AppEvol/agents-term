@@ -9,6 +9,7 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.hasServerHistory
 import com.appevol.agentsterm.data.reconcileUpdatedMessageSegments
 import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException

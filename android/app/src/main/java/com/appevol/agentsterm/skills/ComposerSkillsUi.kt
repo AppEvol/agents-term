@@ -59,8 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
-import com.appevol.agentsterm.data.AttachmentLimits
-import com.appevol.agentsterm.data.MessageSkillRef
+import com.appevol.agentsterm.data.DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE
+import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -93,8 +93,7 @@ internal fun ComposerPlusButton(
     var captureUri by rememberSaveable { mutableStateOf<String?>(null) }
 
     val maxPickItems =
-        (attachments?.limits?.maxPerMessage ?: AttachmentLimits.DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE)
-            .coerceAtLeast(2)
+        (attachments?.limits?.maxPerMessage ?: DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE).coerceAtLeast(2)
     val photoPicker =
         rememberLauncherForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxPickItems),
@@ -541,7 +540,7 @@ private fun ActiveSkillChip(
 @Composable
 internal fun MessageSkillsRow(
     messageId: String,
-    skills: List<MessageSkillRef>,
+    skills: List<MessageSkill>,
     modifier: Modifier = Modifier,
 ) {
     FlowRow(
@@ -563,7 +562,7 @@ internal fun MessageSkillsRow(
 @Composable
 internal fun QueuedSkillBadges(
     queuedId: String,
-    skills: List<MessageSkillRef>,
+    skills: List<MessageSkill>,
     modifier: Modifier = Modifier,
 ) {
     FlowRow(
@@ -582,7 +581,7 @@ internal fun QueuedSkillBadges(
 
 @Composable
 private fun SkillBadgePill(
-    ref: MessageSkillRef,
+    ref: MessageSkill,
     modifier: Modifier = Modifier,
 ) {
     val builtIn = remember(ref.id) { SkillRegistry.byId(ref.id) }

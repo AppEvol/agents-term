@@ -1,0 +1,4 @@
+- **Kotlin wire models generated from the daemon's Rust types** ([#391](https://github.com/AppEvol/agents-term/issues/391)):
+  - The app's wire models (`WireModels.kt`) are now generated from `daemon/src/protocol/`, replacing about 50 hand-written classes in `Models.kt`. One command regenerates them and the JSON fixtures, and a daemon test fails in CI when they are out of date.
+  - Removed the checks for daemons that predate attachments, HTML artifacts, skills and PTY tabs: `ServerInfo` capabilities are no longer nullable, and the New Tab sheet always offers the terminal shell mode.
+  - No change to the JSON the app and daemon exchange.

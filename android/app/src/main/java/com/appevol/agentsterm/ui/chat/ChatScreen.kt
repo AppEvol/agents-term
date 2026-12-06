@@ -52,6 +52,9 @@ import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.folderName
+import com.appevol.agentsterm.data.hasServerHistory
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState

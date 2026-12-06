@@ -1,7 +1,6 @@
 package com.appevol.agentsterm.skills.htmlartifacts
 
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.skills.BuiltInSkill
 import com.appevol.agentsterm.ui.icons.AppIcons
 
@@ -14,11 +13,6 @@ object HtmlArtifactsSkill : BuiltInSkill {
     override val name: String = "HTML Artifacts"
     override val subtitle: String = "Create an interactive web page you can preview and share"
     override val icon: ImageVector = AppIcons.Code
-    override val unavailableHint: String = "Update daemon to use"
-
-    override fun isAvailable(serverInfo: ServerInfo?): Boolean =
-        serverInfo?.supportsSkills == true && serverInfo.supportsArtifacts
-
     override val instructions: String =
         """
         The user enabled the HTML Artifacts skill for this message. Fulfill their request by building

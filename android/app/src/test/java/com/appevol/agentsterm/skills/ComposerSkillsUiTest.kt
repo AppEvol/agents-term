@@ -23,11 +23,11 @@ import androidx.compose.ui.test.performTextInput
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ChatMessage
-import com.appevol.agentsterm.data.MessageSkillPayload
-import com.appevol.agentsterm.data.MessageSkillRef
+import com.appevol.agentsterm.data.MessageSkill
+import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ServerInfo
-import com.appevol.agentsterm.data.SkillCapabilities
+import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
@@ -52,14 +52,7 @@ class ComposerSkillsUiTest {
         ServerInfo(
             attachments = AttachmentLimits(),
             artifacts = ArtifactCapabilities(),
-            skills = SkillCapabilities(),
-        )
-
-    private val legacyServerInfo =
-        ServerInfo(
-            attachments = null,
-            artifacts = null,
-            skills = null,
+            skills = SkillsCapabilities(),
         )
 
     private val agentTab1 =
@@ -156,7 +149,7 @@ class ComposerSkillsUiTest {
     }
 
     @Test
-    fun skillsSheetDisablesHtmlArtifactsWithUpdateHintOnOlderDaemon() {
+    fun skillsSheetDisablesSkillsWithHintBeforeADaemonIsConnected() {
         val controller = SkillController()
         composeRule.setContent {
             AgentsTermTheme {
@@ -171,8 +164,8 @@ class ComposerSkillsUiTest {
                             allSkills = SkillRegistry.all,
                             active =
                                 SkillRegistry.resolveAll(activeByTab[agentTab1.id].orEmpty())
-                                    .filter { it.isAvailable(legacyServerInfo) },
-                            serverInfo = legacyServerInfo,
+                                    .filter { it.isAvailable(null) },
+                            serverInfo = null,
                             onToggle = { controller.toggle(agentTab1.id, it) },
                             onRemove = { controller.remove(agentTab1.id, it) },
                         ),
@@ -263,8 +256,8 @@ class ComposerSkillsUiTest {
     private fun setStatefulSkillsChat(
         controller: SkillController,
         currentTabProvider: () -> TabRecord,
-        onSend: (String, List<MessageSkillPayload>) -> Unit = { _, _ -> },
-        onInterrupt: (String?, List<MessageSkillPayload>) -> Unit = { _, _ -> },
+        onSend: (String, List<MessageSkillInput>) -> Unit = { _, _ -> },
+        onInterrupt: (String?, List<MessageSkillInput>) -> Unit = { _, _ -> },
     ) {
         composeRule.setContent {
             AgentsTermTheme {
@@ -310,8 +303,8 @@ class ComposerSkillsUiTest {
     fun sendingAndInterruptingAutoClearActiveSkillsForNextMessageOnly() {
         val controller = SkillController()
         var currentTab by mutableStateOf(agentTab1)
-        val sentPayloads = mutableListOf<Pair<String, List<MessageSkillPayload>>>()
-        val interruptPayloads = mutableListOf<Pair<String?, List<MessageSkillPayload>>>()
+        val sentPayloads = mutableListOf<Pair<String, List<MessageSkillInput>>>()
+        val interruptPayloads = mutableListOf<Pair<String?, List<MessageSkillInput>>>()
 
         setStatefulSkillsChat(
             controller = controller,
@@ -343,7 +336,7 @@ class ComposerSkillsUiTest {
         // Next message has NO skill attached
         composeRule.onNodeWithTag("composer_input").performTextInput("Follow-up question")
         composeRule.onNodeWithTag("send_button").performClick()
-        assertEquals("Follow-up question" to emptyList<MessageSkillPayload>(), sentPayloads[1])
+        assertEquals("Follow-up question" to emptyList<MessageSkillInput>(), sentPayloads[1])
 
         // Interrupt-send while working also attaches and clears the skill
         currentTab = agentTab1.copy(status = "working")
@@ -355,7 +348,7 @@ class ComposerSkillsUiTest {
             .performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.waitForIdle()
         val expectedInterrupt =
-            listOf<Pair<String?, List<MessageSkillPayload>>>(
+            listOf<Pair<String?, List<MessageSkillInput>>>(
                 "Urgent dashboard" to listOf(HtmlArtifactsSkill.toWirePayload()),
             )
         assertEquals(expectedInterrupt, interruptPayloads)
@@ -366,7 +359,7 @@ class ComposerSkillsUiTest {
     fun switchingTabsPreservesPendingSkillChipsIndependently() {
         val controller = SkillController()
         var currentTab by mutableStateOf(agentTab1)
-        val sentPayloads = mutableListOf<Pair<String, List<MessageSkillPayload>>>()
+        val sentPayloads = mutableListOf<Pair<String, List<MessageSkillInput>>>()
 
         setStatefulSkillsChat(
             controller = controller,
@@ -384,7 +377,7 @@ class ComposerSkillsUiTest {
         composeRule.onAllNodesWithTag("active_skill_chip_html-artifacts").assertCountEquals(0)
         composeRule.onNodeWithTag("composer_input").performTextInput("Hello from tab 2")
         composeRule.onNodeWithTag("send_button").performClick()
-        assertEquals(listOf("Hello from tab 2" to emptyList<MessageSkillPayload>()), sentPayloads)
+        assertEquals(listOf("Hello from tab 2" to emptyList<MessageSkillInput>()), sentPayloads)
 
         // Switch back to tab_1: chip is still intact
         currentTab = agentTab1
@@ -401,8 +394,7 @@ class ComposerSkillsUiTest {
                     tabId = agentTab1.id,
                     role = "user",
                     text = "Build a budget calculator",
-                    skills =
-                        listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
+                    skills = listOf(MessageSkill(id = "html-artifacts", name = "HTML Artifacts")),
                 ),
                 ChatMessage(
                     id = "m_plain",
@@ -416,8 +408,7 @@ class ComposerSkillsUiTest {
                 QueuedMessage(
                     id = "q_skill",
                     text = "Build an SVG editor",
-                    skills =
-                        listOf(MessageSkillRef(id = "html-artifacts", name = "HTML Artifacts")),
+                    skills = listOf(MessageSkill(id = "html-artifacts", name = "HTML Artifacts")),
                 ),
                 QueuedMessage(
                     id = "q_plain",

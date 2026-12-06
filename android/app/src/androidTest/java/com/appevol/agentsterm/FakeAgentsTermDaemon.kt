@@ -5,6 +5,8 @@ import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageItem
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.ArtifactCapabilities
+import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ClosedTabsResponse
@@ -25,6 +27,7 @@ import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MAX_CLOSED_TABS
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.PtyCapabilities
 import com.appevol.agentsterm.data.QueueActionResponse
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ReviveTabResponse
@@ -32,6 +35,7 @@ import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SingleTabResponse
+import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabsResponse
@@ -42,6 +46,7 @@ import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.data.toClosedTabSummary
 import com.appevol.agentsterm.updates.EXPECTED_DAEMON_PROTOCOL_VERSION
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -207,7 +212,7 @@ class FakeAgentsTermDaemon(
     private var serverInfo =
         ServerInfo(
             version = "0.3.0-e2e",
-            protocolVersion = protocolVersion,
+            protocolVersion = protocolVersion ?: 0,
             commit = initialBuildHash.take(7),
             buildHash = initialBuildHash,
             runtime = "rust",
@@ -216,7 +221,21 @@ class FakeAgentsTermDaemon(
             defaultCwd = "/home/ci",
             defaultSystemPrompt = DEFAULT_AGENT_SYSTEM_PROMPT,
             defaultSystemPromptFullAccess = DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT,
-            selfUpdate = initialSelfUpdate,
+            selfUpdate = initialSelfUpdate ?: DaemonSelfUpdateInfo(),
+            attachments =
+                AttachmentLimits(
+                    maxBytes = 8L * 1024 * 1024,
+                    maxPerMessage = 8,
+                    mimeTypes = listOf("image/png", "image/jpeg"),
+                ),
+            artifacts =
+                ArtifactCapabilities(
+                    maxBytes = 2L * 1024 * 1024,
+                    maxPerTab = 50,
+                    mimeTypes = listOf("text/html"),
+                ),
+            skills = SkillsCapabilities(maxPerMessage = 5, maxInstructionBytes = 16 * 1024),
+            pty = PtyCapabilities(version = 1, maxCols = 512, maxRows = 256, bufferBytes = 2097152),
             agents =
                 listOf(
                     AvailableAgentInfo(
@@ -341,6 +360,7 @@ class FakeAgentsTermDaemon(
         mutableMapOf(
             "/home/ci" to
                 FsListResponse(
+                    exists = true,
                     path = "/home/ci",
                     parent = "/home",
                     directories =
@@ -351,6 +371,7 @@ class FakeAgentsTermDaemon(
                 ),
             "/home/ci/projects" to
                 FsListResponse(
+                    exists = true,
                     path = "/home/ci/projects",
                     parent = "/home/ci",
                     directories =
@@ -360,12 +381,14 @@ class FakeAgentsTermDaemon(
                 ),
             "/home/ci/projects/agents-term" to
                 FsListResponse(
+                    exists = true,
                     path = "/home/ci/projects/agents-term",
                     parent = "/home/ci/projects",
                     directories = emptyList(),
                 ),
             "/home" to
                 FsListResponse(
+                    exists = true,
                     path = "/home",
                     parent = "/",
                     directories =
@@ -485,7 +508,7 @@ class FakeAgentsTermDaemon(
         val resp =
             DebugDumpUploadResponse(
                 ok = true,
-                dumpId = req.dumpId,
+                dumpId = req.dumpId.orEmpty(),
                 remoteDir = remoteDir,
                 latestSymlink = "/home/ci/.agents-term/debug-dumps/latest",
                 files = listOf("summary.md", "meta.json", "state.json", "events.ndjson"),
@@ -550,9 +573,9 @@ class FakeAgentsTermDaemon(
             TabRecord(
                 id = id,
                 title = req.title?.ifBlank { null } ?: "$defaultLabel · $folder",
-                agent = req.agent,
+                agent = req.agent.orEmpty(),
                 cwd = cwd,
-                permissionMode = req.permissionMode,
+                permissionMode = req.permissionMode ?: "full-access",
                 model = req.model?.trim()?.ifEmpty { null },
                 systemPrompt =
                     if (req.agent == "shell") null else req.systemPrompt?.trim()?.ifEmpty { null },
@@ -649,7 +672,7 @@ class FakeAgentsTermDaemon(
                                     type = "snapshot",
                                     server = serverInfo,
                                     tabs = tabs.map(::withMessageMetaLocked),
-                                    closedTabs = closedTabs.toList(),
+                                    closedTabs = closedTabs.map { it.toClosedTabSummary() },
                                     activeTabId = tabs.firstOrNull()?.id,
                                     ts = System.currentTimeMillis(),
                                 )
@@ -752,6 +775,7 @@ class FakeAgentsTermDaemon(
                                 label = "5-hour session",
                                 subtitle = "All models",
                                 remainingPercent = 82.0,
+                                usedPercent = 18.0,
                                 resetsAtMs = now + 7_200_000L,
                             ),
                         ),
@@ -762,7 +786,10 @@ class FakeAgentsTermDaemon(
     private fun handleClosedTabsRoute(method: String, path: String): MockResponse? {
         if (path == "/api/tabs/closed") {
             if (method != "GET") return jsonResponse(405, """{"error":"Method not allowed"}""")
-            val resp = synchronized(lock) { ClosedTabsResponse(closedTabs = closedTabs.toList()) }
+            val resp =
+                synchronized(lock) {
+                    ClosedTabsResponse(closedTabs = closedTabs.map { it.toClosedTabSummary() })
+                }
             return jsonResponse(200, encodeAgentsTermJson(resp))
         }
         val reviveMatch =
@@ -840,14 +867,18 @@ class FakeAgentsTermDaemon(
             WsServerEnvelope(
                 type = "tab_deleted",
                 tabId = tabId,
-                closedTab = archived,
+                closedTab = archived?.toClosedTabSummary(),
                 prunedTabIds = prunedIds,
             ),
         )
         return jsonResponse(
             200,
             encodeAgentsTermJson(
-                DeleteTabResponse(ok = true, closedTab = archived, prunedTabIds = prunedIds),
+                DeleteTabResponse(
+                    ok = true,
+                    closedTab = archived?.toClosedTabSummary(),
+                    prunedTabIds = prunedIds,
+                ),
             ),
         )
     }
@@ -988,7 +1019,7 @@ class FakeAgentsTermDaemon(
                     val item =
                         QueuedMessage(
                             id = "q_${msgCounter.incrementAndGet()}",
-                            text = req.text.trim(),
+                            text = req.text.orEmpty().trim(),
                             overridePermissionMode = req.overridePermissionMode,
                             createdAt = now,
                         )
@@ -1017,7 +1048,7 @@ class FakeAgentsTermDaemon(
         val started =
             startTurnInternal(
                 tabId = tabId,
-                promptText = req.text,
+                promptText = req.text.orEmpty(),
             ) ?: return jsonResponse(404, """{"error":"Tab not found"}""")
 
         executor.submit {
@@ -1451,7 +1482,7 @@ class FakeAgentsTermDaemon(
                     } else {
                         cur.queuedMessages
                     }
-                if (req.processQueue && allQueued.isNotEmpty()) {
+                if (req.processQueue == true && allQueued.isNotEmpty()) {
                     val combined = allQueued.joinToString("\n\n") { it.text }
                     val override = allQueued.mapNotNull { it.overridePermissionMode }.lastOrNull()
                     tabs[idx] =

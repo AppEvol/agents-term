@@ -259,7 +259,12 @@ fun reduceWorkspaceEvent(
             "tab_status" -> reduceTabStatusEvent(state, event)
             "tab_deleted" ->
                 event.tabId?.let { id ->
-                    applyDeletedTab(state, id, event.closedTab, event.prunedTabIds)
+                    applyDeletedTab(
+                        state,
+                        id,
+                        event.closedTab?.toTabRecord(),
+                        event.prunedTabIds.orEmpty(),
+                    )
                 } ?: state
             "message_created" -> reduceMessageCreatedEvent(state, event)
             "message_delta" -> reduceMessageDeltaEvent(state, event)
@@ -318,7 +323,7 @@ private fun reduceSnapshotEvent(
         serverInfo = nextServer,
         throughput = event.throughput.orEmpty(),
         tabs = incomingTabs,
-        closedTabs = event.closedTabs.orEmpty(),
+        closedTabs = event.closedTabs.orEmpty().map { it.toTabRecord() },
         selectedTabId = nextSelected,
         messagesByTab = nextMessages,
         artifactsByTab = nextArtifacts,

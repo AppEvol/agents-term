@@ -552,6 +552,7 @@ class WorkspaceFeaturesE2ETest {
                             label = "5-hour session",
                             subtitle = "All models",
                             remainingPercent = 76.0,
+                            usedPercent = 24.0,
                             resetsAtMs = now + 3_600_000L,
                         ),
                         AgentUsageItem(
@@ -559,6 +560,7 @@ class WorkspaceFeaturesE2ETest {
                             label = "Weekly allowance",
                             subtitle = "Opus & Sonnet",
                             remainingPercent = 42.0,
+                            usedPercent = 58.0,
                             resetsAtMs = now + 86_400_000L,
                         ),
                     ),

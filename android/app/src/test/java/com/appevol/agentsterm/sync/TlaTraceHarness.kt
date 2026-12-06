@@ -253,7 +253,7 @@ internal class TabSyncVerificationHarness(
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
 
         override suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse =
-            DeleteTabResponse(ok = true)
+            DeleteTabResponse(ok = true, prunedTabIds = emptyList())
 
         override fun openWebSocket(
             config: ConnectionConfig,

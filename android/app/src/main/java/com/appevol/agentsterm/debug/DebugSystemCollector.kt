@@ -227,7 +227,8 @@ suspend fun exportDebugBundleZip(
             ?.drop(9)
             ?.forEach { runCatching { it.delete() } }
 
-        val safeId = request.dumpId.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "dump" }
+        val safeId =
+            request.dumpId.orEmpty().replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "dump" }
         val zipFile = File(dir, "agentsterm-debug-$safeId.zip")
 
         ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
@@ -238,8 +239,8 @@ suspend fun exportDebugBundleZip(
             }
 
             addTextEntry("summary.md", buildDebugSummaryMarkdown(request))
-            addTextEntry("state.json", request.workspaceStateJson)
-            addTextEntry("events.ndjson", request.eventsNdjson)
+            addTextEntry("state.json", request.workspaceStateJson.orEmpty())
+            addTextEntry("events.ndjson", request.eventsNdjson.orEmpty())
             val logcat = request.logcat
             if (!logcat.isNullOrBlank()) {
                 addTextEntry("logcat.txt", logcat)

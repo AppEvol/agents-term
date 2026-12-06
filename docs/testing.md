@@ -16,7 +16,7 @@ Our testing strategy is built around three core principles:
 | --- | --- | --- | --- |
 | Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `build-and-unit-test` |
 | Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `build-and-unit-test` |
-| Wire contract tests | Shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml` | `build-and-unit-test`, `rust-daemon-build-and-test` |
+| Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `build-and-unit-test` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `build-and-unit-test` |
@@ -57,6 +57,49 @@ Tools enforced:
 
 ---
 
+## Wire Contract
+
+The Rust types in `daemon/src/protocol/` are the single definition of the JSON the app and the daemon exchange (REST bodies, WebSocket events, PTY control messages). Two sets of files are generated from them and checked in:
+
+| Generated file | What it is | Read by |
+| --- | --- | --- |
+| `android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels.kt` | The app's Moshi data classes, one per Rust wire type | The Android app |
+| `contracts/wire-v1/*.json` (except `client_requests.json`) | One sample of each message as the daemon serializes it | `WireContractTest.kt`, which checks that the app decodes them |
+
+**Changing a wire type.** Edit the Rust struct or enum, then regenerate both sets of files with one command from the repository root and commit the result:
+
+```bash
+UPDATE_CONTRACT_FIXTURES=1 cargo test --manifest-path daemon/Cargo.toml protocol::
+```
+
+Never edit `WireModels.kt` by hand. If a new type is not picked up, add it to `register_app_wire_types` in `daemon/src/protocol/kotlin_codegen.rs`, which lists the types the app uses. `contracts/wire-v1/client_requests.json` holds the requests the app sends and is written by hand: `WireContractTest.kt` checks that the app encodes exactly those, and the daemon's tests check that it accepts them.
+
+**How a Rust field becomes a Kotlin property.**
+
+| Rust | Kotlin |
+| --- | --- |
+| A field serde requires | A property with no default, so the caller must pass it |
+| `#[serde(default)]` on a field | The same default value |
+| `#[serde(default)]` on a struct | Every property gets its `Default` value |
+| `Option<T>` | `T?`, default `null` |
+| `i64`, `u64` | `Long` |
+| `i32`, `u32`, `u16`, `usize` | `Int` |
+| `serde_json::Value` | `Any?` |
+| An enum whose variants are JSON objects (`WsServerEvent`, `PtyServerControl`, `PtyClientCommand`, `SendMessageResponse`) | One class with every variant's fields. A field is non-null only when every variant requires it (the `type` tag) |
+| `#[cfg_attr(test, schemars(skip))]` on a field | Left out (for fields the app does not use) |
+
+Doc comments on Rust types and fields are copied to the Kotlin classes. What the app computes from a wire model (for example `TabRecord.agentLabel`) is an extension in `WireModelExtensions.kt`, because the generated classes hold only the fields.
+
+**What keeps the files in sync in CI.**
+
+- The daemon test `protocol::kotlin_codegen::kotlin_wire_models_match_the_rust_wire_types` regenerates `WireModels.kt` in memory and fails when the checked-in file differs. The fixture tests in `daemon/src/protocol/contract_tests.rs` do the same for the JSON fixtures. Both run in the `rust-daemon-build-and-test` job.
+- That job runs whenever the daemon's sources change, and also whenever `WireModels.kt` or anything under `contracts/` changes (`scripts/ci/daemon_change_check.sh`), so a hand edit of a generated file fails CI even in a pull request that touches nothing else.
+- `scripts/static-checks.sh` runs ktfmt over `WireModels.kt` like any other Kotlin file. The generator writes ktfmt's format, so the file must not be reformatted by hand.
+
+**The one compatibility rule.** The app and the daemon run matching versions, with one exception: right after an app update, the app talks to the previous daemon just long enough to update it. For that it reads the older daemon's `ServerInfo` and `DaemonUpdateStatus`, so both structs (and the capability structs inside `ServerInfo`) carry `#[serde(default)]` on the struct, which makes every generated Kotlin property optional. Keep it that way when adding fields to them. A field added to any other type the WebSocket `snapshot` carries (`TabRecord`, `ClosedTabSummary`, `ModelThroughput`) should also get `#[serde(default)]`, or the app cannot read an older daemon's snapshot and cannot offer the update.
+
+---
+
 ## Android Unit, Compose UI, & Wire Contract Tests
 
 ```bash
@@ -66,7 +109,7 @@ gradle testDebugUnitTest               # runs :app and all :core-* unit test sui
 
 - **Java 21 requirement:** Robolectric requires JDK 21 for its Android SDK 36 sandbox. `android/app/build.gradle.kts` requests a Java 21 toolchain automatically for test tasks even when the default JDK is older — do not switch `JAVA_HOME` to work around a test failure.
 - **Native `libghostty-vt` JNI unit tests:** `buildGhosttyVtHostNative` compiles a host Linux shared library (`android/app/build/ghostty-vt/host/libghostty_vt_jni.so`) wired into JVM test tasks so `GhosttyVtEngineTest` exercises the real terminal engine without an emulator (see [Interactive PTY Architecture](pty-architecture.md#testing--ci-coverage)).
-- **Shared wire contracts (`contracts/wire-v1/`):** Both the Android app (`WireContractTest.kt`) and the Rust daemon validate against shared JSON fixtures under `contracts/wire-v1/` to ensure REST responses, client requests, WebSocket envelopes, and PTY control messages stay in sync. Because the app and daemon always run matching commit versions, update both sides and the shared fixtures together when changing the contract.
+- **Shared wire contracts:** the app's Kotlin wire models are generated from the daemon's Rust types, and both sides validate against shared JSON fixtures. See [Wire Contract](#wire-contract) below.
 - **CI note:** CI executes Android unit tests across `:app` and all unit-testable `:core-*` modules via `python3 -m infra android-retries android-unit`, so pure library unit tests can live directly under `android/core/<module>/src/test/`.
 
 ---

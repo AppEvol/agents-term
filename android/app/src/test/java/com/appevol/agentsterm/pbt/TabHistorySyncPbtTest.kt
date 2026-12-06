@@ -177,7 +177,7 @@ class TabHistorySyncPbtTest {
 
         override suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse {
             deleteServerTab(tabId)
-            return DeleteTabResponse(ok = true)
+            return DeleteTabResponse(ok = true, prunedTabIds = emptyList())
         }
 
         override fun openWebSocket(

@@ -15,7 +15,9 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
-import com.appevol.agentsterm.data.MessageSkillPayload
+import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.PtyClientCommand
+import com.appevol.agentsterm.data.PtyServerControlMessage
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
@@ -33,10 +35,12 @@ import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.effectiveActiveTurnCount
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.terminal.PtyResizePayload
-import com.appevol.agentsterm.terminal.PtyRestartPayload
-import com.appevol.agentsterm.terminal.PtyServerControlMessage
+import com.appevol.agentsterm.data.isPendingRestart
+import com.appevol.agentsterm.data.isPtyShell
+import com.appevol.agentsterm.data.supportsGistPublish
+import com.appevol.agentsterm.data.supportsSelfUpdate
 import com.squareup.moshi.Types
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -49,8 +53,10 @@ import org.junit.Test
 /**
  * Bidirectional Rust <-> Kotlin wire-contract tests against `contracts/wire-v1/`.
  *
- * Rust unit tests (`daemon/src/protocol.rs`) verify that Rust serializes the server fixtures and
- * deserializes `client_requests.json`. These tests verify the Kotlin/Moshi half.
+ * The Kotlin models are generated from the Rust wire types (see "Wire Contract" in
+ * `docs/testing.md`). Rust unit tests (`daemon/src/protocol/contract_tests.rs`) verify that Rust
+ * serializes the server fixtures and deserializes `client_requests.json`. These tests verify the
+ * Kotlin/Moshi half.
  */
 class WireContractTest {
     private val mapAdapter =
@@ -93,10 +99,7 @@ class WireContractTest {
         assertEquals(2, info.protocolVersion)
         assertEquals("rust", info.runtime)
         assertEquals(2, info.agents.size)
-        assertTrue(info.supportsPtyShell)
         assertTrue(info.supportsSelfUpdate)
-        assertTrue(info.supportsArtifacts)
-        assertTrue(info.supportsSkills)
         assertEquals(5, info.skills?.maxPerMessage)
         assertEquals(16_384, info.skills?.maxInstructionBytes)
         assertTrue(info.supportsGistPublish)
@@ -211,7 +214,7 @@ class WireContractTest {
             decodeAgentsTermJson<SendMessageResponse>(
                 readFixture("send_message_immediate_response.json"),
             )
-        assertFalse(immediate.queued)
+        assertNull(immediate.queued)
         assertEquals("msg_u1", immediate.userMessage?.id)
         assertEquals("msg_a1", immediate.assistantMessage?.id)
 
@@ -219,7 +222,7 @@ class WireContractTest {
             decodeAgentsTermJson<SendMessageResponse>(
                 readFixture("send_message_queued_response.json"),
             )
-        assertTrue(queued.queued)
+        assertEquals(true, queued.queued)
         assertEquals("q_001", queued.queuedMessage?.id)
         assertEquals("html-artifacts", queued.queuedMessage?.skills?.single()?.id)
         assertEquals("tab_abc123", queued.tab?.id)
@@ -320,7 +323,7 @@ class WireContractTest {
         assertEquals("pty_sess_1", ready.sessionId)
         assertEquals(120, ready.cols)
         assertEquals(512L, ready.nextSeq)
-        assertTrue(ready.running)
+        assertEquals(true, ready.running)
 
         val replayEnd =
             decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["replay_end"]))
@@ -426,13 +429,15 @@ class WireContractTest {
                         screenshotPngBase64 = "iVBORw0KGgo=",
                     ),
                 ),
-            "ptyResize" to encodeAgentsTermJson(PtyResizePayload(cols = 120, rows = 40)),
-            "ptyRestart" to encodeAgentsTermJson(PtyRestartPayload(cols = 100, rows = 30)),
+            "ptyResize" to
+                encodeAgentsTermJson(PtyClientCommand(type = "resize", cols = 120, rows = 40)),
+            "ptyRestart" to
+                encodeAgentsTermJson(PtyClientCommand(type = "restart", cols = 100, rows = 30)),
         )
 
     private fun skillsClientRequests(): Map<String, String> {
         val sampleSkill =
-            MessageSkillPayload(
+            MessageSkillInput(
                 id = "html-artifacts",
                 name = "HTML Artifacts",
                 instructions =

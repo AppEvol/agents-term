@@ -65,8 +65,8 @@ data class DaemonCompatibilityInfo(
 
 fun ServerInfo.shortCommitOrHash(): String? {
     val raw =
-        commit?.trim()?.takeIf { it.isNotEmpty() }
-            ?: buildHash?.trim()?.takeIf { it.isNotEmpty() }
+        commit.trim().takeIf { it.isNotEmpty() }
+            ?: buildHash.trim().takeIf { it.isNotEmpty() }
             ?: return null
     return raw.take(SHORT_COMMIT_LENGTH)
 }
@@ -90,9 +90,9 @@ fun ServerInfo.daemonIdentityKey(host: String, port: Int): String =
     listOf(
             "$host:$port",
             version.trim(),
-            (protocolVersion ?: 0).toString(),
+            protocolVersion.toString(),
             shortCommitOrHash().orEmpty(),
-            buildHash?.trim().orEmpty(),
+            buildHash.trim(),
         )
         .joinToString("|")
 
@@ -131,8 +131,8 @@ fun evaluateDaemonCompatibility(
         )
     }
 
-    val reportedProtocol = serverInfo.protocolVersion ?: 0
-    val cleanDaemonHash = serverInfo.buildHash?.trim()?.takeIf { it.isNotEmpty() }
+    val reportedProtocol = serverInfo.protocolVersion
+    val cleanDaemonHash = serverInfo.buildHash.trim().takeIf { it.isNotEmpty() }
     val status =
         when {
             reportedProtocol < expectedProtocolVersion -> DaemonCompatibilityStatus.OUTDATED
@@ -157,9 +157,9 @@ fun evaluateDaemonCompatibility(
         daemonBuildHash = cleanDaemonHash,
         expectedBuildHash = cleanExpectedHash,
         expectedReleaseTag = cleanExpectedTag,
-        rollbackAvailable = selfUpdate?.rollbackAvailable == true,
-        previousBuildHash = selfUpdate?.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() },
-        lastAutoRollbackError = selfUpdate?.lastError?.trim()?.takeIf { it.isNotEmpty() },
+        rollbackAvailable = selfUpdate.rollbackAvailable,
+        previousBuildHash = selfUpdate.previousBuildHash?.trim()?.takeIf { it.isNotEmpty() },
+        lastAutoRollbackError = selfUpdate.lastError?.trim()?.takeIf { it.isNotEmpty() },
     )
 }
 
