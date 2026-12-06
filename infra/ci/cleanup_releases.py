@@ -4,11 +4,13 @@ Keeps:
 - Major/minor milestone releases (e.g., ``v0.3``, ``v0.4``, ``0.3``, ``v1.0``, ``v1.0.0``)
 - The rolling ``latest`` alias release (reused by PR CI daemon binary caching)
 - The rolling ``official`` alias release (the official app's update channel)
+- The release tag pinned by ``official/official-release-tag.txt`` (protects rolled-back targets)
 - The newest official release build of each ``<major>.<minor>`` series (a release
   that carries ``AgentsTerm-release.apk``)
+- All other official release builds within the official retention window (default: 30 days)
 - The current GitHub Latest release (keeps ``/releases/latest`` redirects valid)
 - Draft releases (never auto-deleted)
-- Releases published within the configured retention window (default: 48 hours)
+- Non-official releases published within the configured retention window (default: 48 hours)
 
 Everything else is deleted along with its git tag (unless ``--keep-tags`` is set).
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -27,9 +30,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_RETENTION_HOURS = 48.0
+DEFAULT_OFFICIAL_RETENTION_DAYS = 30.0
+OFFICIAL_RETENTION_DAYS_ENV = "OFFICIAL_RETENTION_DAYS"
 ROLLING_LATEST_TAG = "latest"
 ROLLING_OFFICIAL_TAG = "official"
 OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
+OFFICIAL_TAG_ASSET_NAME = "official-release-tag.txt"
 VERSIONED_RELEASE_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
 MAJOR_RELEASE_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.0)?$")
 
@@ -180,20 +186,32 @@ def _format_hours(hours: float) -> str:
     return f"{hours:.1f}h"
 
 
+def _format_days(days: float) -> str:
+    if days == int(days):
+        return f"{int(days)}d"
+    return f"{days:.1f}d"
+
+
 def plan_release_cleanup(
     releases: Sequence[ReleaseRecord],
     *,
     now: datetime,
     retention_hours: float = DEFAULT_RETENTION_HOURS,
+    official_retention_days: float = DEFAULT_OFFICIAL_RETENTION_DAYS,
     latest_release_id: Optional[int] = None,
     latest_release_tag: Optional[str] = None,
+    official_release_tag: Optional[str] = None,
 ) -> CleanupPlan:
     """Classify each release as ``keep`` or ``delete`` according to retention policy."""
-    if retention_hours < 0:
-        raise ValueError(f"retention_hours must be >= 0, got {retention_hours}")
+    if not math.isfinite(retention_hours) or retention_hours < 0:
+        raise ValueError(f"retention_hours must be finite and >= 0, got {retention_hours}")
+    if not math.isfinite(official_retention_days) or official_retention_days < 0:
+        raise ValueError(f"official_retention_days must be finite and >= 0, got {official_retention_days}")
     utc_now = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
     retention_delta = timedelta(hours=retention_hours)
+    official_retention_delta = timedelta(days=official_retention_days)
     normalized_latest_tag = (latest_release_tag or "").strip()
+    normalized_official_tag = (official_release_tag or "").strip()
 
     official_tags = newest_official_release_tags(releases)
 
@@ -209,6 +227,9 @@ def plan_release_cleanup(
             continue
         if release.tag_name == ROLLING_OFFICIAL_TAG:
             kept.append(CleanupDecision(release=release, reason="rolling official alias"))
+            continue
+        if normalized_official_tag and release.tag_name == normalized_official_tag:
+            kept.append(CleanupDecision(release=release, reason="pinned by official/official-release-tag.txt"))
             continue
         if release.tag_name in official_tags:
             kept.append(CleanupDecision(release=release, reason="newest official release build of its series"))
@@ -231,6 +252,26 @@ def plan_release_cleanup(
             continue
 
         age = utc_now - timestamp
+        if release.has_official_apk and official_retention_delta >= retention_delta:
+            if age < official_retention_delta:
+                kept.append(
+                    CleanupDecision(
+                        release=release,
+                        reason=f"within {_format_days(official_retention_days)} official retention window",
+                    )
+                )
+                continue
+
+            age_days = age.total_seconds() / 86400.0
+            window_label = _format_days(official_retention_days)
+            to_delete.append(
+                CleanupDecision(
+                    release=release,
+                    reason=f"official release published {age_days:.1f}d ago (> {window_label})",
+                )
+            )
+            continue
+
         if age < retention_delta:
             kept.append(
                 CleanupDecision(
@@ -296,6 +337,46 @@ def fetch_latest_release(repo: str, *, run_cmd: CommandRunner = _default_run_com
     return parse_release_record(raw)
 
 
+def fetch_official_release_tag(
+    repo: str,
+    *,
+    run_cmd: CommandRunner = _default_run_command,
+) -> Optional[str]:
+    """Read the pinned release tag from ``official/official-release-tag.txt``.
+
+    Returns ``None`` when the ``official`` release or its ``official-release-tag.txt``
+    asset does not exist. Raises ``RuntimeError`` on unexpected errors so cleanup fails
+    safe instead of deleting an unverifiable pinned target.
+    """
+    proc = run_cmd(
+        [
+            "gh",
+            "release",
+            "download",
+            ROLLING_OFFICIAL_TAG,
+            "--repo",
+            repo,
+            "--pattern",
+            OFFICIAL_TAG_ASSET_NAME,
+            "--output",
+            "-",
+        ]
+    )
+    if proc.returncode != 0:
+        combined = f"{proc.stderr or ''}\n{proc.stdout or ''}"
+        lower = combined.lower()
+        if "404" in lower or "not found" in lower or "no assets" in lower:
+            return None
+        raise RuntimeError(
+            f"Failed to fetch {ROLLING_OFFICIAL_TAG}/{OFFICIAL_TAG_ASSET_NAME} for {repo}: {combined.strip()}"
+        )
+    for line in (proc.stdout or "").splitlines():
+        tag = line.strip()
+        if tag:
+            return tag
+    return None
+
+
 def delete_release_via_gh(
     repo: str,
     tag_name: str,
@@ -352,12 +433,14 @@ def build_summary_markdown(
     dry_run: bool,
     retention_hours: float,
     cleanup_tag: bool,
+    official_retention_days: float = DEFAULT_OFFICIAL_RETENTION_DAYS,
 ) -> str:
     """Render a concise Markdown summary suitable for ``$GITHUB_STEP_SUMMARY``."""
     mode = "Dry run" if dry_run else "Applied"
     lines = [
         f"### Old Release Cleanup ({mode})",
         f"- **Retention window:** {_format_hours(retention_hours)}",
+        f"- **Official release retention window:** {_format_days(official_retention_days)}",
         f"- **Cleanup git tags:** `{'true' if cleanup_tag else 'false'}`",
         f"- **Releases kept:** {len(plan.kept)}",
     ]
@@ -404,7 +487,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--retention-hours",
         type=float,
         default=DEFAULT_RETENTION_HOURS,
-        help="Keep non-major releases published within this many hours (default: 48).",
+        help="Keep non-major debug releases published within this many hours (default: 48).",
+    )
+    parser.add_argument(
+        "--official-retention-days",
+        type=float,
+        default=None,
+        help=(
+            "Keep older official releases (carrying AgentsTerm-release.apk) published within this "
+            f"many days (default: {int(DEFAULT_OFFICIAL_RETENTION_DAYS)}, or ${OFFICIAL_RETENTION_DAYS_ENV})."
+        ),
     )
     parser.add_argument(
         "--keep-tags",
@@ -437,8 +529,28 @@ def main(
     if not repo:
         print("ERROR: --repo or GITHUB_REPOSITORY is required.", file=sys.stderr)
         return 2
-    if args.retention_hours < 0:
+    if not math.isfinite(args.retention_hours) or args.retention_hours < 0:
         print("ERROR: --retention-hours must be >= 0.", file=sys.stderr)
+        return 2
+
+    if args.official_retention_days is not None:
+        official_retention_days = args.official_retention_days
+    else:
+        raw_official_days = os.environ.get(OFFICIAL_RETENTION_DAYS_ENV, "").strip()
+        if raw_official_days:
+            try:
+                official_retention_days = float(raw_official_days)
+            except ValueError:
+                print(
+                    f"ERROR: {OFFICIAL_RETENTION_DAYS_ENV} must be a number, got {raw_official_days!r}.",
+                    file=sys.stderr,
+                )
+                return 2
+        else:
+            official_retention_days = DEFAULT_OFFICIAL_RETENTION_DAYS
+
+    if not math.isfinite(official_retention_days) or official_retention_days < 0:
+        print("ERROR: --official-retention-days must be >= 0.", file=sys.stderr)
         return 2
 
     cleanup_tag = not args.keep_tags
@@ -447,6 +559,8 @@ def main(
     try:
         releases = fetch_releases(repo, run_cmd=run_cmd)
         latest = fetch_latest_release(repo, run_cmd=run_cmd)
+        has_official_release = any(r.tag_name == ROLLING_OFFICIAL_TAG and not r.draft for r in releases)
+        official_release_tag = fetch_official_release_tag(repo, run_cmd=run_cmd) if has_official_release else None
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -455,8 +569,10 @@ def main(
         releases,
         now=current_time,
         retention_hours=args.retention_hours,
+        official_retention_days=official_retention_days,
         latest_release_id=latest.release_id if latest else None,
         latest_release_tag=latest.tag_name if latest else None,
+        official_release_tag=official_release_tag,
     )
 
     for decision in plan.kept:
@@ -492,6 +608,7 @@ def main(
             result,
             dry_run=args.dry_run,
             retention_hours=args.retention_hours,
+            official_retention_days=official_retention_days,
             cleanup_tag=cleanup_tag,
         )
         summary_path = Path(args.summary_file)
