@@ -430,187 +430,205 @@ class FakeAgentsTermDaemon(
             return jsonResponse(401, """{"error":"Invalid bearer token"}""")
         }
 
-        if (path == "/ws") {
-            return handleWebSocketUpgrade()
+        return handleCoreRoute(method, path, request)
+            ?: handleAgentModelsRoute(method, path)
+            ?: handleAgentUsageRoute(method, path)
+            ?: handleTabsCollectionRoute(method, path, request)
+            ?: handleClosedTabsRoute(method, path)
+            ?: handleToolCallRoute(method, path)
+            ?: handleTabSubResourceRoute(method, path, request)
+            ?: jsonResponse(404, """{"error":"Unknown endpoint $method $path"}""")
+    }
+
+    private fun handleCoreRoute(
+        method: String,
+        path: String,
+        request: RecordedRequest,
+    ): MockResponse? =
+        when {
+            path == "/ws" -> handleWebSocketUpgrade()
+            method == "GET" && path == "/api/info" ->
+                jsonResponse(200, encodeAgentsTermJson(serverInfo))
+            path == "/api/daemon/update" -> handleDaemonUpdateRoute(method, request)
+            method == "POST" && path == "/api/daemon/rollback" ->
+                handleDaemonRollback(request.body.readUtf8())
+            method == "GET" && path == "/api/fs" -> handleFsListRoute(request)
+            method == "POST" && path == "/api/debug/dumps" -> handleDebugDumpUpload(request)
+            else -> null
         }
 
-        if (method == "GET" && path == "/api/info") {
-            return jsonResponse(200, encodeAgentsTermJson(serverInfo))
+    private fun handleDaemonUpdateRoute(method: String, request: RecordedRequest): MockResponse =
+        when (method) {
+            "GET" -> jsonResponse(200, encodeAgentsTermJson(currentUpdateStatus))
+            "POST" -> handleStartDaemonUpdate(request.body.readUtf8())
+            "DELETE" -> handleCancelDaemonUpdate()
+            else -> jsonResponse(405, """{"error":"Method not allowed"}""")
         }
 
-        if (path == "/api/daemon/update") {
+    private fun handleFsListRoute(request: RecordedRequest): MockResponse {
+        val requestedPath = request.requestUrl?.queryParameter("path") ?: serverInfo.defaultCwd
+        val listing =
+            synchronized(lock) { fsListings[requestedPath] }
+                ?: FsListResponse(
+                    path = requestedPath,
+                    parent = requestedPath.trimEnd('/').substringBeforeLast('/').ifBlank { "/" },
+                    directories = emptyList(),
+                    exists = false,
+                )
+        return jsonResponse(200, encodeAgentsTermJson(listing))
+    }
+
+    private fun handleDebugDumpUpload(request: RecordedRequest): MockResponse {
+        val req = decodeAgentsTermJson<DebugDumpUploadRequest>(request.body.readUtf8())
+        uploadedDebugDumps.add(req)
+        val remoteDir = "/home/ci/.agents-term/debug-dumps/20261124_${req.dumpId}"
+        val resp =
+            DebugDumpUploadResponse(
+                ok = true,
+                dumpId = req.dumpId,
+                remoteDir = remoteDir,
+                latestSymlink = "/home/ci/.agents-term/debug-dumps/latest",
+                files = listOf("summary.md", "meta.json", "state.json", "events.ndjson"),
+            )
+        return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleAgentModelsRoute(method: String, path: String): MockResponse? {
+        val agentModelsMatch =
+            Regex("^/api/agents/([^/]+)/models$").matchEntire(path) ?: return null
+        if (method != "GET") return null
+        val agentType = agentModelsMatch.groupValues[1]
+        val found = serverInfo.agents.firstOrNull { it.type == agentType }
+        val resp =
+            AgentModelsResponse(
+                agent = agentType,
+                defaultModel = found?.defaultModel,
+                models = found?.models.orEmpty(),
+            )
+        return jsonResponse(200, encodeAgentsTermJson(resp))
+    }
+
+    private fun handleTabsCollectionRoute(
+        method: String,
+        path: String,
+        request: RecordedRequest,
+    ): MockResponse? {
+        if (path != "/api/tabs") return null
+        return when (method) {
+            "GET" -> {
+                val response =
+                    synchronized(lock) {
+                        TabsResponse(
+                            tabs = tabs.map(::withMessageMetaLocked),
+                            activeTabId = tabs.firstOrNull()?.id,
+                        )
+                    }
+                jsonResponse(200, encodeAgentsTermJson(response))
+            }
+
+            "POST" -> handleCreateTab(request.body.readUtf8())
+
+            else -> null
+        }
+    }
+
+    private fun handleCreateTab(body: String): MockResponse {
+        val req = decodeAgentsTermJson<CreateTabRequest>(body)
+        val id = "tab_${tabCounter.incrementAndGet()}"
+        val cwd = req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
+        val folder = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
+        val defaultLabel =
+            when (req.agent) {
+                "agy" -> "Antigravity"
+                "claude" -> "Claude"
+                "codex" -> "Codex"
+                "shell" -> "Shell"
+                else -> req.agent
+            }
+        val now = System.currentTimeMillis()
+        val tab =
+            TabRecord(
+                id = id,
+                title = req.title?.ifBlank { null } ?: "$defaultLabel · $folder",
+                agent = req.agent,
+                cwd = cwd,
+                permissionMode = req.permissionMode,
+                model = req.model?.trim()?.ifEmpty { null },
+                systemPrompt =
+                    if (req.agent == "shell") null else req.systemPrompt?.trim()?.ifEmpty { null },
+                status = "idle",
+                createdAt = now,
+                updatedAt = now,
+            )
+        synchronized(lock) {
+            tabs.add(tab)
+            messagesByTab[id] = mutableListOf()
+        }
+        broadcast(WsServerEnvelope(type = "tab_created", tab = tab))
+        return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(tab)))
+    }
+
+    private fun handleToolCallRoute(method: String, path: String): MockResponse? {
+        val toolMatch =
+            Regex("^/api/tabs/([^/]+)/messages/([^/]+)/tools/([^/]+)$").matchEntire(path)
+                ?: return null
+        return if (method == "GET") {
+            handleGetToolCallDetails(
+                tabId = toolMatch.groupValues[1],
+                messageId = toolMatch.groupValues[2],
+                toolCallId = toolMatch.groupValues[3],
+            )
+        } else {
+            jsonResponse(405, """{"error":"Method not allowed"}""")
+        }
+    }
+
+    private fun handleTabSubResourceRoute(
+        method: String,
+        path: String,
+        request: RecordedRequest,
+    ): MockResponse? {
+        val tabSubMatch =
+            Regex("^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue)(?:/([^/]+))?)?$")
+                .matchEntire(path) ?: return null
+        val tabId = tabSubMatch.groupValues[1]
+        val subResource = tabSubMatch.groupValues[2]
+        val itemId = tabSubMatch.groupValues[3]
+
+        if (subResource.isEmpty()) {
             return when (method) {
-                "GET" -> jsonResponse(200, encodeAgentsTermJson(currentUpdateStatus))
-                "POST" -> handleStartDaemonUpdate(request.body.readUtf8())
-                "DELETE" -> handleCancelDaemonUpdate()
+                "PATCH" -> handleUpdateTab(tabId, request.body.readUtf8())
+                "DELETE" -> handleDeleteTab(tabId)
                 else -> jsonResponse(405, """{"error":"Method not allowed"}""")
             }
         }
 
-        if (method == "POST" && path == "/api/daemon/rollback") {
-            return handleDaemonRollback(request.body.readUtf8())
+        return when (subResource) {
+            "messages" -> handleTabMessagesRoute(method, tabId, request)
+            "queue" -> handleTabQueueRoute(method, tabId, itemId)
+            "interrupt" -> handleInterrupt(tabId, request.body.readUtf8())
+            "read" -> handleMarkRead(tabId)
+            else -> jsonResponse(404, """{"error":"Not found"}""")
         }
-
-        val agentModelsMatch = Regex("^/api/agents/([^/]+)/models$").matchEntire(path)
-        if (method == "GET" && agentModelsMatch != null) {
-            val agentType = agentModelsMatch.groupValues[1]
-            val found = serverInfo.agents.firstOrNull { it.type == agentType }
-            val resp =
-                AgentModelsResponse(
-                    agent = agentType,
-                    defaultModel = found?.defaultModel,
-                    models = found?.models.orEmpty(),
-                )
-            return jsonResponse(200, encodeAgentsTermJson(resp))
-        }
-
-        handleAgentUsageRoute(method, path)?.let {
-            return it
-        }
-
-        if (method == "GET" && path == "/api/fs") {
-            val requestedPath = request.requestUrl?.queryParameter("path") ?: serverInfo.defaultCwd
-            val listing =
-                synchronized(lock) {
-                    fsListings[requestedPath]
-                }
-                    ?: FsListResponse(
-                        path = requestedPath,
-                        parent =
-                            requestedPath.trimEnd('/').substringBeforeLast('/').ifBlank { "/" },
-                        directories = emptyList(),
-                        exists = false,
-                    )
-            return jsonResponse(200, encodeAgentsTermJson(listing))
-        }
-
-        if (method == "POST" && path == "/api/debug/dumps") {
-            val req = decodeAgentsTermJson<DebugDumpUploadRequest>(request.body.readUtf8())
-            uploadedDebugDumps.add(req)
-            val remoteDir = "/home/ci/.agents-term/debug-dumps/20261124_${req.dumpId}"
-            val resp =
-                DebugDumpUploadResponse(
-                    ok = true,
-                    dumpId = req.dumpId,
-                    remoteDir = remoteDir,
-                    latestSymlink = "/home/ci/.agents-term/debug-dumps/latest",
-                    files = listOf("summary.md", "meta.json", "state.json", "events.ndjson"),
-                )
-            return jsonResponse(200, encodeAgentsTermJson(resp))
-        }
-
-        if (method == "GET" && path == "/api/tabs") {
-            val response =
-                synchronized(lock) {
-                    TabsResponse(
-                        tabs = tabs.map(::withMessageMetaLocked),
-                        activeTabId = tabs.firstOrNull()?.id,
-                    )
-                }
-            return jsonResponse(200, encodeAgentsTermJson(response))
-        }
-
-        if (method == "POST" && path == "/api/tabs") {
-            val req = decodeAgentsTermJson<CreateTabRequest>(request.body.readUtf8())
-            val id = "tab_${tabCounter.incrementAndGet()}"
-            val cwd = req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
-            val folder = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
-            val defaultLabel =
-                when (req.agent) {
-                    "agy" -> "Antigravity"
-                    "claude" -> "Claude"
-                    "codex" -> "Codex"
-                    "shell" -> "Shell"
-                    else -> req.agent
-                }
-            val now = System.currentTimeMillis()
-            val tab =
-                TabRecord(
-                    id = id,
-                    title = req.title?.ifBlank { null } ?: "$defaultLabel · $folder",
-                    agent = req.agent,
-                    cwd = cwd,
-                    permissionMode = req.permissionMode,
-                    model = req.model?.trim()?.ifEmpty { null },
-                    systemPrompt =
-                        if (req.agent == "shell") null
-                        else req.systemPrompt?.trim()?.ifEmpty { null },
-                    status = "idle",
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            synchronized(lock) {
-                tabs.add(tab)
-                messagesByTab[id] = mutableListOf()
-            }
-            broadcast(WsServerEnvelope(type = "tab_created", tab = tab))
-            return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(tab)))
-        }
-
-        handleClosedTabsRoute(method, path)?.let {
-            return it
-        }
-
-        val toolMatch =
-            Regex("^/api/tabs/([^/]+)/messages/([^/]+)/tools/([^/]+)$").matchEntire(path)
-        if (toolMatch != null) {
-            return if (method == "GET") {
-                handleGetToolCallDetails(
-                    tabId = toolMatch.groupValues[1],
-                    messageId = toolMatch.groupValues[2],
-                    toolCallId = toolMatch.groupValues[3],
-                )
-            } else {
-                jsonResponse(405, """{"error":"Method not allowed"}""")
-            }
-        }
-
-        val tabSubMatch =
-            Regex("^/api/tabs/([^/]+)(?:/(messages|interrupt|read|queue)(?:/([^/]+))?)?$")
-                .matchEntire(path)
-        if (tabSubMatch != null) {
-            val tabId = tabSubMatch.groupValues[1]
-            val subResource = tabSubMatch.groupValues[2]
-            val itemId = tabSubMatch.groupValues[3]
-
-            if (subResource.isEmpty()) {
-                return when (method) {
-                    "PATCH" -> handleUpdateTab(tabId, request.body.readUtf8())
-                    "DELETE" -> handleDeleteTab(tabId)
-                    else -> jsonResponse(405, """{"error":"Method not allowed"}""")
-                }
-            }
-
-            return when (subResource) {
-                "messages" ->
-                    when (method) {
-                        "GET" -> handleGetMessages(tabId, request)
-                        "POST" -> handleSendMessage(tabId, request.body.readUtf8())
-                        else -> jsonResponse(405, """{"error":"Method not allowed"}""")
-                    }
-
-                "queue" ->
-                    when (method) {
-                        "DELETE" ->
-                            if (itemId.isNotEmpty()) {
-                                handleRemoveQueuedMessage(tabId, itemId)
-                            } else {
-                                jsonResponse(404, """{"error":"Not found"}""")
-                            }
-
-                        else -> jsonResponse(405, """{"error":"Method not allowed"}""")
-                    }
-
-                "interrupt" -> handleInterrupt(tabId, request.body.readUtf8())
-
-                "read" -> handleMarkRead(tabId)
-
-                else -> jsonResponse(404, """{"error":"Not found"}""")
-            }
-        }
-
-        return jsonResponse(404, """{"error":"Unknown endpoint $method $path"}""")
     }
+
+    private fun handleTabMessagesRoute(
+        method: String,
+        tabId: String,
+        request: RecordedRequest,
+    ): MockResponse =
+        when (method) {
+            "GET" -> handleGetMessages(tabId, request)
+            "POST" -> handleSendMessage(tabId, request.body.readUtf8())
+            else -> jsonResponse(405, """{"error":"Method not allowed"}""")
+        }
+
+    private fun handleTabQueueRoute(method: String, tabId: String, itemId: String): MockResponse =
+        when {
+            method != "DELETE" -> jsonResponse(405, """{"error":"Method not allowed"}""")
+            itemId.isNotEmpty() -> handleRemoveQueuedMessage(tabId, itemId)
+            else -> jsonResponse(404, """{"error":"Not found"}""")
+        }
 
     private fun isAuthorized(request: RecordedRequest): Boolean {
         if (token.isBlank()) return true
@@ -996,7 +1014,7 @@ class FakeAgentsTermDaemon(
             )
         }
 
-        val (workingTab, userMsg, assistantMsg, effectivePrompt) =
+        val started =
             startTurnInternal(
                 tabId = tabId,
                 promptText = req.text,
@@ -1004,10 +1022,10 @@ class FakeAgentsTermDaemon(
 
         executor.submit {
             emitTurnEvents(
-                tab = workingTab,
-                userMsg = userMsg,
-                assistantMsg = assistantMsg,
-                prompt = effectivePrompt,
+                tab = started.tab,
+                userMsg = started.userMsg,
+                assistantMsg = started.assistantMsg,
+                prompt = started.effectivePrompt,
                 overridePermissionMode = req.overridePermissionMode,
             )
         }
@@ -1015,7 +1033,10 @@ class FakeAgentsTermDaemon(
         return jsonResponse(
             200,
             encodeAgentsTermJson(
-                SendMessageResponse(userMessage = userMsg, assistantMessage = assistantMsg),
+                SendMessageResponse(
+                    userMessage = started.userMsg,
+                    assistantMessage = started.assistantMsg,
+                ),
             ),
         )
     }

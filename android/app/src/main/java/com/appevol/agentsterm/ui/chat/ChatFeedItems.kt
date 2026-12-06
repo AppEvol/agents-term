@@ -1,0 +1,590 @@
+package com.appevol.agentsterm.ui.chat
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.appevol.agentsterm.R
+import com.appevol.agentsterm.artifacts.HtmlArtifactCard
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.skills.MessageSkillsRow
+import com.appevol.agentsterm.ui.ThinkingRobotIndicator
+import com.appevol.agentsterm.ui.WorkingPulseDots
+import com.appevol.agentsterm.ui.agentIcon
+import com.appevol.agentsterm.ui.icons.AppIcons
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownIconPainters
+import com.appevol.agentsterm.ui.markdown.MarkdownStyle
+import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunk
+import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockHeader
+import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownBlock
+import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownListItem
+import com.appevol.agentsterm.ui.markdown.VirtualizedMarkdownTableRow
+import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.solid
+import com.appevol.agentsterm.ui.theme.themedCorner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+
+@Composable
+internal fun ScrollToBottomFab(
+    autoScroll: ChatAutoScrollState,
+    modifier: Modifier = Modifier,
+) {
+    if (autoScroll.showScrollToBottom) {
+        SmallFloatingActionButton(
+            onClick = autoScroll::scrollToBottom,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = modifier.testTag("scroll_to_bottom_fab"),
+        ) {
+            Icon(
+                imageVector = AppIcons.ArrowDownward,
+                contentDescription = stringResource(R.string.scroll_to_bottom),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EmptyChatState(
+    tab: TabRecord,
+    onPickPrompt: (String) -> Unit,
+) {
+    val suggestions =
+        remember(tab.agent) {
+            if (tab.agent == "shell") {
+                listOf("git status", "ls -la", "git log -n 5 --oneline")
+            } else {
+                listOf(
+                    "Summarize git status and recent commits",
+                    "Explain the architecture of this repo",
+                    "Run the test suite and report any issues",
+                )
+            }
+        }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+            modifier = Modifier.size(60.dp),
+        ) {
+            Icon(
+                imageVector = agentIcon(tab.agent),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(16.dp).testTag("empty_chat_agent_icon"),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = tab.agentLabel,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = tab.cwd,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = MonoFontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(22.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (prompt in suggestions) {
+                AssistChip(
+                    onClick = { onPickPrompt(prompt) },
+                    label = {
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily =
+                                if (tab.agent == "shell") MonoFontFamily
+                                else MaterialTheme.typography.bodySmall.fontFamily,
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserMessageBubble(message: ChatMessage) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (message.skills.isNotEmpty()) {
+            MessageSkillsRow(
+                messageId = message.id,
+                skills = message.skills,
+                modifier = Modifier.widthIn(max = 320.dp),
+            )
+        }
+        if (message.attachments.isNotEmpty()) {
+            MessageAttachmentsRow(
+                tabId = message.tabId,
+                attachments = message.attachments,
+                modifier = Modifier.widthIn(max = 320.dp),
+            )
+        }
+        // A message can be images only, in which case there is no text bubble to draw.
+        if (message.text.isNotBlank() || message.attachments.isEmpty()) {
+            Surface(
+                shape = themedCorner(20.dp, 20.dp, 6.dp, 20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.widthIn(max = 320.dp),
+            ) {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                )
+            }
+        }
+        if (message.text.isNotBlank()) {
+            MessageCopyButton(message.text, stringResource(R.string.action_copy_command))
+        }
+    }
+}
+
+@Composable
+internal fun ChatFeedItemContent(
+    item: ChatFeedItem,
+    markdownStyle: MarkdownStyle,
+    actions: ChatWorkspaceActions,
+    activeStatusDetailFlow: StateFlow<String?>? = null,
+) {
+    when (item) {
+        is ChatFeedItem.MarkdownBlock ->
+            VirtualizedMarkdownBlock(
+                block = item.block,
+                isFirst = item.isFirstInSegment,
+                style = markdownStyle,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+        is ChatFeedItem.MarkdownListItem ->
+            VirtualizedMarkdownListItem(
+                item = item.item,
+                ordered = item.ordered,
+                number = item.number,
+                maxNumber = item.maxNumber,
+                tight = item.tight,
+                style = markdownStyle,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+        is ChatFeedItem.MarkdownTableRow ->
+            VirtualizedMarkdownTableRow(
+                spec = item.spec,
+                style = markdownStyle,
+            )
+
+        is ChatFeedItem.CodeBlockHeader ->
+            DisableSelection {
+                VirtualizedCodeBlockHeader(
+                    language = item.language,
+                    fullCode = item.fullCode,
+                )
+            }
+
+        is ChatFeedItem.CodeBlockChunk ->
+            VirtualizedCodeBlockChunk(
+                spec = item.spec,
+            )
+
+        is ChatFeedItem.UserMessage -> DisableSelection { UserMessageBubble(item.message) }
+
+        is ChatFeedItem.AssistantHeader ->
+            DisableSelection {
+                AssistantMessageHeader(
+                    agent = item.agent,
+                    agentLabel = item.agentLabel,
+                    rate = item.rate,
+                    isStreaming = item.isStreaming,
+                )
+            }
+
+        is ChatFeedItem.AssistantThinking ->
+            DisableSelection {
+                ThinkingAccordionCard(
+                    thinking = item.thinking,
+                    isStreaming = item.isStreaming,
+                )
+            }
+
+        is ChatFeedItem.ToolRun ->
+            DisableSelection {
+                ToolCallRunCard(
+                    tabId = item.tabId,
+                    messageId = item.messageId,
+                    toolCalls = item.toolCalls,
+                    isLive = item.isLive,
+                    onLoadToolDetails = actions.onLoadToolDetails,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+        is ChatFeedItem.StreamingActivity ->
+            DisableSelection {
+                AssistantStreamingActivity(
+                    fallbackStatusDetail = item.statusDetail,
+                    activeStatusDetailFlow = activeStatusDetailFlow,
+                )
+            }
+
+        is ChatFeedItem.EmptyAssistantResponse ->
+            DisableSelection {
+                Text(
+                    text = stringResource(R.string.assistant_empty_response),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+        is ChatFeedItem.BlockedPermissions ->
+            DisableSelection {
+                BlockedPermissionCard(
+                    agent = item.agent,
+                    deniedActions = item.deniedActions,
+                    deniedUnderFullAccess = item.deniedUnderFullAccess,
+                    canRetryWithFullAccess = item.canRetryWithFullAccess,
+                    onRetryFullAccess = actions.onRetryFullAccess,
+                )
+            }
+
+        is ChatFeedItem.SignInRequired ->
+            DisableSelection {
+                SignInRequiredCard(
+                    agentName = item.agentLabel,
+                    command = item.command,
+                    canAct = item.canAct,
+                    onSignIn = actions.onSignIn,
+                    onRetry = actions.onRetryLastPrompt,
+                )
+            }
+
+        is ChatFeedItem.AssistantError ->
+            DisableSelection {
+                AssistantErrorBanner(error = item.error)
+            }
+
+        is ChatFeedItem.AssistantInterrupted ->
+            DisableSelection {
+                Text(
+                    text = stringResource(R.string.status_interrupted),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AppTheme.colors.warning,
+                )
+            }
+
+        is ChatFeedItem.AssistantFooter ->
+            DisableSelection {
+                AssistantMessageFooter(
+                    messageId = item.messageId,
+                    text = item.text,
+                    usageSummary = item.usageSummary,
+                    exitCode = item.exitCode,
+                )
+            }
+
+        is ChatFeedItem.ArtifactCard ->
+            DisableSelection {
+                HtmlArtifactCard(
+                    artifact = item.artifact,
+                    onOpen = { actions.onOpenArtifact(item.artifact) },
+                    onShare = { actions.onShareArtifact(item.artifact) },
+                )
+            }
+    }
+}
+
+@Composable
+private fun AssistantMessageHeader(
+    agent: String,
+    agentLabel: String,
+    rate: String?,
+    isStreaming: Boolean,
+) {
+    val agentPainter =
+        LocalChatIconPainters.current?.agent ?: rememberVectorPainter(agentIcon(agent))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier.size(26.dp),
+        ) {
+            Icon(
+                painter = agentPainter,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(5.dp).testTag("assistant_header_agent_icon"),
+            )
+        }
+        Text(
+            text = agentLabel,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (isStreaming) {
+            Surface(
+                shape = themedCorner(10.dp),
+                color = AppTheme.colors.info.copy(alpha = 0.14f),
+                modifier = Modifier.testTag("streaming_working_badge"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    WorkingPulseDots(
+                        color = AppTheme.colors.info,
+                        dotSize = 4.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.status_working_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppTheme.colors.info,
+                    )
+                }
+            }
+            if (rate != null) {
+                Text(
+                    text = rate,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantStreamingActivity(
+    fallbackStatusDetail: String?,
+    activeStatusDetailFlow: StateFlow<String?>? = null,
+) {
+    val statusDetail =
+        if (activeStatusDetailFlow != null) {
+            activeStatusDetailFlow.collectAsStateWithLifecycle().value
+        } else {
+            fallbackStatusDetail
+        }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(vertical = 2.dp).testTag("streaming_activity_indicator"),
+    ) {
+        ThinkingRobotIndicator(
+            color = AppTheme.colors.info,
+            modifier = Modifier.size(width = 34.dp, height = 20.dp),
+        )
+        Text(
+            text =
+                statusDetail?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.status_working_fallback),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AssistantErrorBanner(error: String) {
+    Surface(
+        shape = themedCorner(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painter =
+                    LocalChatIconPainters.current?.errorBannerOutline
+                        ?: rememberVectorPainter(AppIcons.ErrorOutline),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessageFooter(
+    messageId: String,
+    text: String,
+    usageSummary: String?,
+    exitCode: Int? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (exitCode != null) {
+                ShellExitCodeBadge(
+                    messageId = messageId,
+                    exitCode = exitCode,
+                )
+            }
+            if (usageSummary != null) {
+                Text(
+                    text = usageSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = MonoFontFamily,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                )
+            } else if (exitCode == null) {
+                Spacer(Modifier.width(1.dp))
+            }
+        }
+        if (text.isNotBlank()) {
+            MessageCopyButton(text, stringResource(R.string.action_copy_message))
+        }
+    }
+}
+
+@Composable
+private fun MessageCopyButton(
+    text: String,
+    contentDescription: String,
+) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    if (copied) {
+        LaunchedEffect(Unit) {
+            delay(1800)
+            copied = false
+        }
+    }
+
+    IconButton(
+        onClick = {
+            clipboard.setText(AnnotatedString(text))
+            copied = true
+        },
+    ) {
+        val iconPainters = LocalMarkdownIconPainters.current
+        val painter =
+            if (copied) {
+                iconPainters?.check ?: rememberVectorPainter(Icons.Rounded.Check)
+            } else {
+                iconPainters?.contentCopy ?: rememberVectorPainter(AppIcons.ContentCopy)
+            }
+        Icon(
+            painter = painter,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(16.dp),
+            tint =
+                if (copied) AppTheme.colors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ShellExitCodeBadge(
+    messageId: String,
+    exitCode: Int,
+) {
+    val isSuccess = exitCode == 0
+    val tint = if (isSuccess) AppTheme.colors.success else MaterialTheme.colorScheme.error
+    val containerColor =
+        if (isSuccess) {
+            AppTheme.colors.success.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.errorContainer
+        }
+    Surface(
+        shape = themedCorner(8.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+        modifier =
+            Modifier.semantics(mergeDescendants = true) {}.testTag("shell_exit_code_$messageId"),
+    ) {
+        Text(
+            text = stringResource(R.string.shell_exit_code, exitCode),
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}

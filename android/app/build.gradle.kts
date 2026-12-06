@@ -208,10 +208,6 @@ android {
             }
         }
     }
-    lint {
-        // Findings that predate the check. Fix them rather than adding to this file.
-        baseline = file("lint-baseline.xml")
-    }
     packaging {
         resources {
             excludes +=

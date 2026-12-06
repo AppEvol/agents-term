@@ -922,6 +922,7 @@ class AgentsTermE2ETest {
             } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
                 throw AssertionError(
                     "Timed out waiting for $what. On screen: ${nodes().map { it["tag"] ?: it["text"] }}",
+                    e,
                 )
             }
         }

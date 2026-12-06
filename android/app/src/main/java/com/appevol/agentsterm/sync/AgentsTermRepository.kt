@@ -644,6 +644,50 @@ private suspend fun resolveAndPersistInitialDirectories(
     return outcome.map { it.listing }
 }
 
+private fun isHostChanged(prevConfig: ConnectionConfig, nextConfig: ConnectionConfig): Boolean =
+    prevConfig.host.isNotBlank() &&
+        (prevConfig.host != nextConfig.host || prevConfig.port != nextConfig.port)
+
+private fun applyEnvelopeAndDispatchEffects(
+    envelope: WsServerEnvelope,
+    lastSavedTabId: String?,
+    pendingDeltas: PendingDeltaBuffer,
+    tabMessageSync: TabMessageSyncTracker,
+    toolCallDetailsCache: ToolCallDetailsCache,
+    stateStore: WorkspaceStateStore,
+    withSocketLockIfCurrent: (() -> Unit) -> Unit,
+    onSnapshot: () -> Unit,
+): String? {
+    var transition: EnvelopeTransition? = null
+    var activeUnsyncedNeedsRecovery = false
+    withSocketLockIfCurrent {
+        val existedBefore = hasMessageInTab(stateStore.value, envelope)
+        stateStore.update { current ->
+            applyWorkspaceEnvelope(current, pendingDeltas, envelope, lastSavedTabId)
+                .also { transition = it }
+                .nextState
+        }
+        activeUnsyncedNeedsRecovery =
+            tabMessageSync.onEnvelopeAppliedLocked(
+                envelope = envelope,
+                existedBefore = existedBefore,
+                selectedAfter = transition?.selectedAfter,
+            )
+    }
+    val applied = transition ?: return null
+    tabMessageSync.dispatchEnvelopeEffects(
+        envelope = envelope,
+        selectedBefore = applied.selectedBefore,
+        selectedAfter = applied.selectedAfter,
+        activeUnsyncedNeedsRecovery = activeUnsyncedNeedsRecovery,
+        onSnapshot = onSnapshot,
+        toolCallDetailsCache = toolCallDetailsCache,
+    )
+    // The daemon flags a tab unread whenever its turn ends, including the tab on
+    // screen. Return it so the caller clears it before the user switches away.
+    return applied.unreadVisibleTabId
+}
+
 class AgentsTermRepository(
     private val api: AgentsTermApiClient,
     private val settings: ConnectionSettings,
@@ -892,29 +936,25 @@ class AgentsTermRepository(
         }
     }
 
-    private fun openSocketNow(
+    private fun prepareSocketGeneration(
         config: ConnectionConfig,
-        expectedGeneration: Long? = null,
-    ) {
+        expectedGeneration: Long?,
+    ): Long? {
         val previousSocket: WebSocket?
         val generation: Long
         synchronized(socketLock) {
-            if (!shouldStayConnected) return
+            if (!shouldStayConnected) return null
             if (
                 expectedGeneration != null &&
                     (expectedGeneration != socketGeneration || !isInForeground)
-            )
-                return
+            ) {
+                return null
+            }
             reconnectJob?.cancel()
             reconnectJob = null
             pendingDeltas.clear()
-            val prevConfig = _state.value.config
-            val hostChanged =
-                prevConfig.host.isNotBlank() &&
-                    (prevConfig.host != config.host || prevConfig.port != config.port)
-            if (hostChanged) {
-                toolCallDetailsCache.clearAll()
-            }
+            val hostChanged = isHostChanged(_state.value.config, config)
+            if (hostChanged) toolCallDetailsCache.clearAll()
             tabMessageSync.onSocketResetLocked(clearCachedSync = hostChanged)
             generation = ++socketGeneration
             lastConnectAttemptMs = clockMs()
@@ -923,111 +963,107 @@ class AgentsTermRepository(
             updateState { applyConnectingState(it, config, hostChanged, settings) }
         }
         previousSocket?.cancel()
+        return generation
+    }
 
-        val lastSavedTabId = settings.loadLastTabId()
-        val socketClosed = AtomicBoolean(false)
-        val newSocket =
-            api.openWebSocket(
-                config = config,
-                onOpen = {
-                    synchronized(socketLock) {
-                        if (generation != socketGeneration || !shouldStayConnected)
-                            return@openWebSocket
-                        reconnectAttempt = 0
-                        reconnectJob?.cancel()
-                        reconnectJob = null
-                        updateState {
-                            it.copy(
-                                connectionState = ConnectionState.CONNECTED,
-                                connectionError = null,
-                            )
-                        }
-                    }
-                },
-                onEvent = { envelope ->
-                    if (envelope.type == APP_STATE_REQUEST_TYPE) {
-                        handleAppStateRequest(envelope, generation)
-                        return@openWebSocket
-                    }
-                    if (envelope.type == "message_delta") {
-                        handleMessageDelta(envelope, generation)
-                        return@openWebSocket
-                    }
-                    var transition: EnvelopeTransition? = null
-                    var activeUnsyncedNeedsRecovery = false
-                    synchronized(socketLock) {
-                        if (generation == socketGeneration && shouldStayConnected) {
-                            val existedBefore = hasMessageInTab(_state.value, envelope)
-                            updateState { current ->
-                                applyWorkspaceEnvelope(
-                                        current,
-                                        pendingDeltas,
-                                        envelope,
-                                        lastSavedTabId,
-                                    )
-                                    .also { transition = it }
-                                    .nextState
-                            }
-                            activeUnsyncedNeedsRecovery =
-                                tabMessageSync.onEnvelopeAppliedLocked(
-                                    envelope = envelope,
-                                    existedBefore = existedBefore,
-                                    selectedAfter = transition?.selectedAfter,
-                                )
-                        }
-                    }
-                    val applied = transition ?: return@openWebSocket
-                    tabMessageSync.dispatchEnvelopeEffects(
+    private fun handleSocketOpened(generation: Long) {
+        synchronized(socketLock) {
+            if (generation != socketGeneration || !shouldStayConnected) return
+            reconnectAttempt = 0
+            reconnectJob?.cancel()
+            reconnectJob = null
+            updateState {
+                it.copy(connectionState = ConnectionState.CONNECTED, connectionError = null)
+            }
+        }
+    }
+
+    private fun handleSocketEnvelope(
+        config: ConnectionConfig,
+        generation: Long,
+        lastSavedTabId: String?,
+        envelope: WsServerEnvelope,
+    ) {
+        when (envelope.type) {
+            APP_STATE_REQUEST_TYPE -> handleAppStateRequest(envelope, generation)
+            "message_delta" -> handleMessageDelta(envelope, generation)
+            else ->
+                applyEnvelopeAndDispatchEffects(
                         envelope = envelope,
-                        selectedBefore = applied.selectedBefore,
-                        selectedAfter = applied.selectedAfter,
-                        activeUnsyncedNeedsRecovery = activeUnsyncedNeedsRecovery,
-                        onSnapshot = ::sendAppHello,
+                        lastSavedTabId = lastSavedTabId,
+                        pendingDeltas = pendingDeltas,
+                        tabMessageSync = tabMessageSync,
                         toolCallDetailsCache = toolCallDetailsCache,
-                    )
-                    // The daemon flags a tab unread whenever its turn ends, including the tab on
-                    // screen. Clear it here, or it shows up as unread once the user switches away.
-                    applied.unreadVisibleTabId?.let { markTabRead(config, it) }
-                },
-                onClosed = { reason, httpStatusCode ->
-                    if (!socketClosed.compareAndSet(false, true)) return@openWebSocket
-                    val shouldReconnect =
-                        synchronized(socketLock) {
-                            if (generation != socketGeneration) return@openWebSocket
-                            webSocket = null
-                            val isAuthFailure = isAuthStatusCode(httpStatusCode)
-                            val stayConnected = shouldStayConnected
-                            updateState {
-                                applySocketClosed(
-                                    state = it,
-                                    stayConnected = stayConnected,
-                                    isAuthFailure = isAuthFailure,
-                                    isInForeground = isInForeground,
-                                    reason = reason,
-                                )
+                        stateStore = _state,
+                        withSocketLockIfCurrent = { block ->
+                            synchronized(socketLock) {
+                                if (generation == socketGeneration && shouldStayConnected) block()
                             }
-                            stayConnected && !isAuthFailure && isInForeground
-                        }
-                    if (shouldReconnect) {
-                        scheduleReconnect(config, expectedGeneration = generation)
-                    }
-                },
-            )
+                        },
+                        onSnapshot = ::sendAppHello,
+                    )
+                    ?.let { markTabRead(config, it) }
+        }
+    }
 
+    private fun handleSocketClosed(
+        config: ConnectionConfig,
+        generation: Long,
+        socketClosed: AtomicBoolean,
+        reason: String?,
+        httpStatusCode: Int?,
+    ) {
+        if (!socketClosed.compareAndSet(false, true)) return
+        val shouldReconnect =
+            synchronized(socketLock) {
+                if (generation != socketGeneration) return
+                webSocket = null
+                val isAuthFailure = isAuthStatusCode(httpStatusCode)
+                val stayConnected = shouldStayConnected
+                updateState {
+                    applySocketClosed(it, stayConnected, isAuthFailure, isInForeground, reason)
+                }
+                stayConnected && !isAuthFailure && isInForeground
+            }
+        if (shouldReconnect) scheduleReconnect(config, expectedGeneration = generation)
+    }
+
+    private fun attachSocketOrCancel(
+        generation: Long,
+        socketClosed: AtomicBoolean,
+        newSocket: WebSocket,
+    ) {
         val superseded =
             synchronized(socketLock) {
                 if (generation != socketGeneration || !shouldStayConnected) {
                     true
                 } else {
-                    if (!socketClosed.get()) {
-                        webSocket = newSocket
-                    }
+                    if (!socketClosed.get()) webSocket = newSocket
                     false
                 }
             }
-        if (superseded) {
-            newSocket.cancel()
-        }
+        if (superseded) newSocket.cancel()
+    }
+
+    private fun openSocketNow(
+        config: ConnectionConfig,
+        expectedGeneration: Long? = null,
+    ) {
+        val generation = prepareSocketGeneration(config, expectedGeneration) ?: return
+        val lastSavedTabId = settings.loadLastTabId()
+        val socketClosed = AtomicBoolean(false)
+        val newSocket =
+            api.openWebSocket(
+                config = config,
+                onOpen = { handleSocketOpened(generation) },
+                onEvent = { envelope ->
+                    handleSocketEnvelope(config, generation, lastSavedTabId, envelope)
+                },
+                onClosed = { reason, httpStatusCode ->
+                    handleSocketClosed(config, generation, socketClosed, reason, httpStatusCode)
+                },
+            )
+        attachSocketOrCancel(generation, socketClosed, newSocket)
     }
 
     /** Sends the current `app_hello` (e.g. after the user toggles remote inspection). */

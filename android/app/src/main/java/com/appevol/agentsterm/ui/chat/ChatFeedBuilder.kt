@@ -1,0 +1,625 @@
+package com.appevol.agentsterm.ui.chat
+
+import com.appevol.agentsterm.data.AssistantDisplayBlock
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.UsageStats
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
+import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
+import com.appevol.agentsterm.ui.markdown.MdBlock
+import com.appevol.agentsterm.ui.markdown.VirtualizedCodeBlockChunkSpec
+import com.appevol.agentsterm.ui.markdown.VirtualizedTableRowSpec
+import com.appevol.agentsterm.ui.markdown.splitCodeBlockIntoChunks
+import java.util.Locale
+
+internal fun MutableList<ChatFeedItem>.addAllDirect(items: List<ChatFeedItem>) {
+    for (i in items.indices) {
+        add(items[i])
+    }
+}
+
+internal fun buildChatFeedItems(
+    tab: TabRecord,
+    messages: List<ChatMessage>,
+    tabArtifacts: List<HtmlArtifact>,
+    throughput: Map<String, String>,
+    markdownCache: ChatMarkdownCache,
+): List<ChatFeedItem> =
+    appTrace(AppTrace.CHAT_FEED_BUILD_ITEMS) {
+        if (messages.isEmpty() && tabArtifacts.isEmpty()) return@appTrace emptyList()
+        markdownCache.prepareFrame(messages)
+        val feedCache = markdownCache.feedItemCache
+        val items = ArrayList<ChatFeedItem>(messages.size * 4 + tabArtifacts.size)
+        val emittedArtifactIds = if (tabArtifacts.isEmpty()) null else HashSet<String>()
+        messages.forEachIndexed { msgIndex, msg ->
+            val addMessageGap = msgIndex > 0
+            if (msg.role == "user") {
+                items.appendCachedUserFeedItem(msg, addMessageGap, feedCache)
+            } else {
+                if (emittedArtifactIds != null) {
+                    msg.artifacts.forEach { emittedArtifactIds.add(it.id) }
+                }
+                items.appendAssistantFeedItems(
+                    tab = tab,
+                    message = msg,
+                    addMessageGap = addMessageGap,
+                    isLatestMessage = msgIndex == messages.lastIndex,
+                    throughput = throughput,
+                    markdownCache = markdownCache,
+                )
+            }
+        }
+        if (emittedArtifactIds != null) {
+            for (artifact in tabArtifacts) {
+                if (emittedArtifactIds.add(artifact.id)) {
+                    items.add(
+                        ChatFeedItem.ArtifactCard(
+                            key = "tab_artifact:${artifact.id}",
+                            artifact = artifact,
+                            addMessageGap = items.isNotEmpty(),
+                        ),
+                    )
+                }
+            }
+        }
+        items
+    }
+
+private fun MutableList<ChatFeedItem>.appendCachedUserFeedItem(
+    msg: ChatMessage,
+    addMessageGap: Boolean,
+    feedCache: ChatFeedItemCache,
+) {
+    val cached = feedCache.getUserItems(msg, addMessageGap)
+    if (cached != null) {
+        addAllDirect(cached)
+        return
+    }
+    val built =
+        listOf(
+            ChatFeedItem.UserMessage(
+                key = "${msg.id}:user",
+                addMessageGap = addMessageGap,
+                message = msg,
+            ),
+        )
+    feedCache.putUserItems(msg, addMessageGap, built)
+    addAllDirect(built)
+}
+
+private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
+    tab: TabRecord,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    throughput: Map<String, String>,
+    markdownCache: ChatMarkdownCache,
+) {
+    val isStreaming = message.status == "streaming"
+    val rate = if (throughput.isEmpty()) null else message.model?.let { throughput[it] }
+    val feedCache = markdownCache.feedItemCache
+    if (isStreaming) {
+        appendStreamingAssistantFeedItems(
+            tab = tab,
+            message = message,
+            addMessageGap = addMessageGap,
+            isLatestMessage = isLatestMessage,
+            rate = rate,
+            markdownCache = markdownCache,
+            streamingFeed = feedCache.streamingFeedFor(message.id),
+        )
+        return
+    }
+    val hasActionableBanner =
+        message.deniedActions.isNotEmpty() || !message.signInCommand.isNullOrBlank()
+    val canAct = hasActionableBanner && isLatestMessage && tab.status != "working"
+    val effectivePermissionMode =
+        if (message.deniedActions.isNotEmpty()) {
+            message.permissionMode ?: tab.permissionMode
+        } else {
+            null
+        }
+    val parseVersion =
+        if (markdownCache.isMessagePreparedComplete(message)) {
+            ChatFeedItemCache.SETTLED_PARSE_VERSION
+        } else {
+            markdownCache.commitVersion
+        }
+    val cached =
+        feedCache.getAssistantItems(
+            message = message,
+            tab = tab,
+            addMessageGap = addMessageGap,
+            rate = rate,
+            canAct = canAct,
+            effectivePermissionMode = effectivePermissionMode,
+            parseVersion = parseVersion,
+        )
+    if (cached != null) {
+        addAllDirect(cached)
+        return
+    }
+    val built = ArrayList<ChatFeedItem>(4)
+    built.buildStaticAssistantFeedItems(
+        tab = tab,
+        message = message,
+        addMessageGap = addMessageGap,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+        markdownCache = markdownCache,
+    )
+    feedCache.putAssistantItems(
+        message = message,
+        tab = tab,
+        addMessageGap = addMessageGap,
+        rate = rate,
+        canAct = canAct,
+        effectivePermissionMode = effectivePermissionMode,
+        parseVersion = parseVersion,
+        items = built,
+    )
+    addAllDirect(built)
+}
+
+private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
+    tab: TabRecord,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    rate: String?,
+    markdownCache: ChatMarkdownCache,
+    streamingFeed: StreamingMessageFeed,
+) {
+    add(streamingFeed.headerFor(message.id, addMessageGap, tab, rate))
+    val thinking = message.thinking
+    if (!thinking.isNullOrBlank()) {
+        add(streamingFeed.thinkingFor(message.id, thinking))
+    } else {
+        streamingFeed.clearThinking()
+    }
+    val displayBlocks = markdownCache.displayBlocksFor(message)
+    if (displayBlocks.isNotEmpty()) {
+        appendStreamingDisplayBlocks(this, message, displayBlocks, markdownCache, streamingFeed)
+    } else {
+        streamingFeed.clearDisplayBlocks()
+        if (thinking.isNullOrBlank() && message.artifacts.isEmpty()) {
+            add(streamingFeed.streamingActivityFor(message.id, tab.statusDetail))
+        } else {
+            streamingFeed.clearStreamingActivity()
+        }
+    }
+    val artifactItems = streamingFeed.artifactsFor(message.id, message.artifacts)
+    if (artifactItems.isNotEmpty()) {
+        addAllDirect(artifactItems)
+    }
+    appendAssistantStatusAndFooter(
+        items = this,
+        tab = tab,
+        message = message,
+        isStreaming = true,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+    )
+}
+
+private fun appendStreamingDisplayBlocks(
+    items: MutableList<ChatFeedItem>,
+    message: ChatMessage,
+    displayBlocks: List<AssistantDisplayBlock>,
+    markdownCache: ChatMarkdownCache,
+    streamingFeed: StreamingMessageFeed,
+) {
+    streamingFeed.prepareDisplayBlockSlots(displayBlocks.size)
+    displayBlocks.forEachIndexed { blockIndex, block ->
+        val isLastBlock = blockIndex == displayBlocks.lastIndex
+        when (block) {
+            is AssistantDisplayBlock.TextBlock -> {
+                val mdBlocks =
+                    markdownCache.textBlocksFor(
+                        message = message,
+                        blockIndex = blockIndex,
+                        markdown = block.text,
+                        isStreaming = isLastBlock,
+                        maxSyncChars = 0,
+                    )
+                streamingFeed
+                    .textBlockCacheAt(blockIndex)
+                    .appendFor(items, message.id, blockIndex, mdBlocks)
+            }
+
+            is AssistantDisplayBlock.ToolRunBlock -> {
+                items.add(
+                    streamingFeed.toolRunFor(
+                        tabId = message.tabId,
+                        messageId = message.id,
+                        blockIndex = blockIndex,
+                        toolCalls = block.toolCalls,
+                        isLive = isLastBlock,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
+    tab: TabRecord,
+    message: ChatMessage,
+    addMessageGap: Boolean,
+    isLatestMessage: Boolean,
+    rate: String?,
+    markdownCache: ChatMarkdownCache,
+) {
+    add(
+        ChatFeedItem.AssistantHeader(
+            key = "${message.id}:header",
+            addMessageGap = addMessageGap,
+            isStreaming = false,
+            agent = tab.agent,
+            agentLabel = tab.agentLabel,
+            rate = null,
+        ),
+    )
+    val thinking = message.thinking
+    if (!thinking.isNullOrBlank()) {
+        add(
+            ChatFeedItem.AssistantThinking(
+                key = "${message.id}:thinking",
+                thinking = thinking,
+                isStreaming = false,
+            ),
+        )
+    }
+    val displayBlocks = markdownCache.displayBlocksFor(message)
+    if (displayBlocks.isNotEmpty()) {
+        appendAssistantDisplayBlocks(this, message, displayBlocks, markdownCache)
+    } else if (
+        thinking.isNullOrBlank() && message.artifacts.isEmpty() && isEmptyAssistantResponse(message)
+    ) {
+        add(ChatFeedItem.EmptyAssistantResponse(key = "${message.id}:empty"))
+    }
+    for (artifact in message.artifacts) {
+        add(
+            ChatFeedItem.ArtifactCard(
+                key = "${message.id}:artifact:${artifact.id}",
+                artifact = artifact,
+            ),
+        )
+    }
+    appendAssistantStatusAndFooter(
+        items = this,
+        tab = tab,
+        message = message,
+        isStreaming = false,
+        isLatestMessage = isLatestMessage,
+        rate = rate,
+    )
+}
+
+private fun isEmptyAssistantResponse(message: ChatMessage): Boolean {
+    if (message.status != "complete") return false
+    return message.error.isNullOrBlank() &&
+        message.deniedActions.isEmpty() &&
+        message.artifacts.isEmpty() &&
+        message.exitCode == null
+}
+
+internal fun shouldShowAssistantErrorBanner(message: ChatMessage): Boolean {
+    val error = message.error?.trim().orEmpty()
+    if (error.isEmpty()) return false
+    val exitCode = message.exitCode
+    if (exitCode != null && exitCode != 0 && error == "Exited with code $exitCode") {
+        return false
+    }
+    return true
+}
+
+/** Adds how the turn ended, if not normally: a sign-in card, an error, or an interruption. */
+private fun appendAssistantOutcome(
+    items: MutableList<ChatFeedItem>,
+    tab: TabRecord,
+    message: ChatMessage,
+    isStreaming: Boolean,
+    isLatestMessage: Boolean,
+) {
+    val signInCommand = message.signInCommand?.trim()?.takeIf { it.isNotEmpty() }
+    if (signInCommand != null) {
+        items.add(
+            ChatFeedItem.SignInRequired(
+                key = "${message.id}:sign_in",
+                agentLabel = tab.agentLabel,
+                command = signInCommand,
+                canAct = isLatestMessage && !isStreaming && tab.status != "working",
+            ),
+        )
+    } else if (shouldShowAssistantErrorBanner(message)) {
+        items.add(ChatFeedItem.AssistantError(key = "${message.id}:error", error = message.error!!))
+    } else if (message.status == "interrupted") {
+        items.add(ChatFeedItem.AssistantInterrupted(key = "${message.id}:interrupted"))
+    }
+}
+
+private fun appendAssistantStatusAndFooter(
+    items: MutableList<ChatFeedItem>,
+    tab: TabRecord,
+    message: ChatMessage,
+    isStreaming: Boolean,
+    isLatestMessage: Boolean,
+    rate: String?,
+) {
+    if (message.deniedActions.isNotEmpty()) {
+        val effectivePermissionMode = message.permissionMode ?: tab.permissionMode
+        val deniedUnderFullAccess = effectivePermissionMode == "full-access"
+        val canRetryWithFullAccess =
+            !deniedUnderFullAccess && isLatestMessage && !isStreaming && tab.status != "working"
+        items.add(
+            ChatFeedItem.BlockedPermissions(
+                key = "${message.id}:denied",
+                agent = tab.agent,
+                deniedActions = message.deniedActions,
+                deniedUnderFullAccess = deniedUnderFullAccess,
+                canRetryWithFullAccess = canRetryWithFullAccess,
+            ),
+        )
+    }
+    appendAssistantOutcome(items, tab, message, isStreaming, isLatestMessage)
+    if (!isStreaming) {
+        val baseUsageSummary = formatUsage(message.usage)
+        val hasFooterContent =
+            message.text.isNotBlank() || baseUsageSummary != null || message.exitCode != null
+        if (hasFooterContent) {
+            val nonEmptyRate = rate?.ifEmpty { null }
+            val usageSummary =
+                when {
+                    baseUsageSummary != null && nonEmptyRate != null ->
+                        "$baseUsageSummary · $nonEmptyRate"
+                    baseUsageSummary != null -> baseUsageSummary
+                    else -> nonEmptyRate
+                }
+            items.add(
+                ChatFeedItem.AssistantFooter(
+                    key = "${message.id}:footer",
+                    messageId = message.id,
+                    text = message.text,
+                    usageSummary = usageSummary,
+                    exitCode = message.exitCode,
+                ),
+            )
+        }
+    }
+}
+
+private fun appendAssistantDisplayBlocks(
+    items: MutableList<ChatFeedItem>,
+    message: ChatMessage,
+    displayBlocks: List<AssistantDisplayBlock>,
+    markdownCache: ChatMarkdownCache,
+) {
+    displayBlocks.forEachIndexed { blockIndex, block ->
+        when (block) {
+            is AssistantDisplayBlock.TextBlock -> {
+                val mdBlocks =
+                    markdownCache.textBlocksFor(
+                        message = message,
+                        blockIndex = blockIndex,
+                        markdown = block.text,
+                        isStreaming = false,
+                        maxSyncChars = 0,
+                    )
+                mdBlocks.forEachIndexed { mdIndex, mdBlock ->
+                    appendMdBlockFeedItems(
+                        items = items,
+                        blockKeyPrefix = "${message.id}:text:$blockIndex:md:$mdIndex",
+                        mdBlock = mdBlock,
+                        isFirstInSegment = mdIndex == 0,
+                    )
+                }
+            }
+
+            is AssistantDisplayBlock.ToolRunBlock -> {
+                // One item for a run of any length, keyed by its first call, so the card grows in
+                // place when a second call joins instead of being swapped.
+                items.add(
+                    ChatFeedItem.ToolRun(
+                        key = "${message.id}:tool:${block.toolCalls.first().id}",
+                        tabId = message.tabId,
+                        messageId = message.id,
+                        toolCalls = block.toolCalls,
+                        isLive = false,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+internal fun buildMdBlockFeedItems(
+    blockKeyPrefix: String,
+    mdBlock: MdBlock,
+    isFirstInSegment: Boolean,
+): List<ChatFeedItem> {
+    val out = ArrayList<ChatFeedItem>(4)
+    appendMdBlockFeedItems(out, blockKeyPrefix, mdBlock, isFirstInSegment)
+    return out
+}
+
+private fun appendMdBlockFeedItems(
+    items: MutableList<ChatFeedItem>,
+    blockKeyPrefix: String,
+    mdBlock: MdBlock,
+    isFirstInSegment: Boolean,
+) {
+    when {
+        mdBlock is MdBlock.ItemList -> {
+            val maxNumber = mdBlock.start + mdBlock.items.size - 1
+            mdBlock.items.forEachIndexed { itemIndex, listItem ->
+                items.add(
+                    ChatFeedItem.MarkdownListItem(
+                        key = "$blockKeyPrefix:li:$itemIndex",
+                        item = listItem,
+                        ordered = mdBlock.ordered,
+                        number = mdBlock.start + itemIndex,
+                        maxNumber = maxNumber,
+                        tight = mdBlock.tight,
+                        isFirstInList = itemIndex == 0,
+                    ),
+                )
+            }
+        }
+
+        mdBlock is MdBlock.Table && mdBlock.header.cells.isNotEmpty() -> {
+            appendMarkdownTableItems(items, blockKeyPrefix, mdBlock)
+        }
+
+        mdBlock is MdBlock.CodeBlock -> {
+            appendCodeBlockItems(items, blockKeyPrefix, mdBlock, isFirstInSegment)
+        }
+
+        else -> {
+            items.add(
+                ChatFeedItem.MarkdownBlock(
+                    key = blockKeyPrefix,
+                    block = mdBlock,
+                    isFirstInSegment = isFirstInSegment,
+                ),
+            )
+        }
+    }
+}
+
+private fun appendMarkdownTableItems(
+    items: MutableList<ChatFeedItem>,
+    blockKeyPrefix: String,
+    table: MdBlock.Table,
+) {
+    val bodyRows = table.rows
+    items.add(
+        ChatFeedItem.MarkdownTableRow(
+            key = "$blockKeyPrefix:tr:0",
+            spec =
+                VirtualizedTableRowSpec(
+                    table = table,
+                    row = table.header,
+                    tableScrollKey = blockKeyPrefix,
+                    isHeader = true,
+                    isFirstRow = true,
+                    isLastRow = bodyRows.isEmpty(),
+                ),
+        ),
+    )
+    bodyRows.forEachIndexed { rowIndex, row ->
+        items.add(
+            ChatFeedItem.MarkdownTableRow(
+                key = "$blockKeyPrefix:tr:${rowIndex + 1}",
+                spec =
+                    VirtualizedTableRowSpec(
+                        table = table,
+                        row = row,
+                        tableScrollKey = blockKeyPrefix,
+                        isHeader = false,
+                        isFirstRow = false,
+                        isLastRow = rowIndex == bodyRows.lastIndex,
+                    ),
+            ),
+        )
+    }
+}
+
+private fun appendCodeBlockItems(
+    items: MutableList<ChatFeedItem>,
+    blockKeyPrefix: String,
+    codeBlock: MdBlock.CodeBlock,
+    isFirstInSegment: Boolean,
+) {
+    val split = splitCodeBlockIntoChunks(codeBlock.code)
+    if (split == null) {
+        items.add(
+            ChatFeedItem.MarkdownBlock(
+                key = blockKeyPrefix,
+                block = codeBlock,
+                isFirstInSegment = isFirstInSegment,
+            ),
+        )
+        return
+    }
+    items.add(
+        ChatFeedItem.CodeBlockHeader(
+            key = "$blockKeyPrefix:code:hdr",
+            language = codeBlock.language,
+            fullCode = codeBlock.code,
+        ),
+    )
+    val chunks = split.chunks
+    chunks.forEachIndexed { chunkIndex, chunkText ->
+        items.add(
+            ChatFeedItem.CodeBlockChunk(
+                key = "$blockKeyPrefix:code:$chunkIndex",
+                spec =
+                    VirtualizedCodeBlockChunkSpec(
+                        text = chunkText,
+                        longestLine = split.longestLine,
+                        blockScrollKey = blockKeyPrefix,
+                        isFirstChunk = chunkIndex == 0,
+                        isLastChunk = chunkIndex == chunks.lastIndex,
+                    ),
+            ),
+        )
+    }
+}
+
+internal fun formatCompactTokenCount(tokens: Long): String =
+    when {
+        tokens <= 0L -> "0"
+        tokens < 1_000L -> tokens.toString()
+        tokens < 10_000L -> {
+            val tenths = (tokens + 50L) / 100L
+            if (tenths >= 100L || tenths % 10L == 0L) {
+                "${tenths / 10L}k"
+            } else {
+                "${tenths / 10L}.${tenths % 10L}k"
+            }
+        }
+        tokens < 1_000_000L -> {
+            val thousands = (tokens + 500L) / 1_000L
+            if (thousands >= 1_000L) "1M" else "${thousands}k"
+        }
+        else -> {
+            val tenthsM = (tokens + 50_000L) / 100_000L
+            if (tenthsM % 10L == 0L) {
+                "${tenthsM / 10L}M"
+            } else {
+                "${tenthsM / 10L}.${tenthsM % 10L}M"
+            }
+        }
+    }
+
+internal fun formatUsage(usage: UsageStats?): String? {
+    if (usage == null) return null
+    val parts = mutableListOf<String>()
+    val cachedTok = usage.cachedInputTokens?.takeIf { it > 0L }
+    if (usage.inputTokens != null || cachedTok != null || usage.outputTokens != null) {
+        val inTok = usage.inputTokens ?: 0L
+        val outTok = usage.outputTokens ?: 0L
+        val inputPart =
+            if (cachedTok != null) {
+                "$inTok in + ${formatCompactTokenCount(cachedTok)} cached"
+            } else {
+                "$inTok in"
+            }
+        parts.add("$inputPart · $outTok out")
+    }
+    val costUsd = usage.costUsd
+    val sessionCostUsd = usage.sessionCostUsd
+    if (costUsd != null && costUsd > 0.0) {
+        parts.add(String.format(Locale.US, "$%.4f", costUsd))
+    } else if (sessionCostUsd != null && sessionCostUsd > 0.0) {
+        parts.add(String.format(Locale.US, "$%.4f total", sessionCostUsd))
+    }
+    val durationMs = usage.durationMs
+    if (durationMs != null && durationMs > 0L) {
+        parts.add(formatDuration(durationMs))
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}

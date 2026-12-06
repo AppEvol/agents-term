@@ -116,7 +116,10 @@ class AppStateReporter(
                 throw e
             } catch (e: AppStateCommandException) {
                 Result.failure(e)
-            } catch (e: Throwable) {
+            } catch (
+                // Intentional catch-all RPC boundary: report any command failure back to the VM
+                // agent as a JSON error response rather than crashing the WebSocket listener.
+                @Suppress("TooGenericExceptionCaught") e: Throwable,) {
                 Result.failure(
                     AppStateCommandException(
                         "${e::class.java.simpleName}: ${e.message ?: "no message"}",

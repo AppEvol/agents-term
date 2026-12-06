@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <!-- Tailscale encrypts traffic end-to-end via WireGuard; permit HTTP/WS inside the tailnet -->
-    <base-config cleartextTrafficPermitted="true" />
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- Tailscale encrypts traffic end-to-end via WireGuard; cleartext HTTP/WS inside the tailnet is intentional -->
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
 </network-security-config>

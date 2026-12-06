@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Base64
 import android.view.PixelCopy
+import android.view.Window
 import android.view.WindowManager
 import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
@@ -21,9 +22,6 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.resume
@@ -31,58 +29,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-
-/**
- * Persists uncaught Java/Kotlin exceptions into internal app storage so the next launch can attach
- * the crash stack trace to a VM debug dump.
- */
-object CrashLogStore {
-    private val installed = AtomicBoolean(false)
-
-    private fun crashFile(context: Context): File {
-        val dir = File(context.filesDir, "debug")
-        if (!dir.exists()) dir.mkdirs()
-        return File(dir, "last_crash.txt")
-    }
-
-    fun install(context: Context) {
-        if (!installed.compareAndSet(false, true)) return
-        val appContext = context.applicationContext
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            runCatching {
-                val sw = StringWriter()
-                throwable.printStackTrace(PrintWriter(sw))
-                val content = buildString {
-                    appendLine("Timestamp: ${formatIsoUtc(System.currentTimeMillis())}")
-                    appendLine("Thread: ${thread.name} (id=${thread.id})")
-                    appendLine()
-                    append(sanitizeDebugText(sw.toString()))
-                }
-                crashFile(appContext).writeText(content, Charsets.UTF_8)
-            }
-            previous?.uncaughtException(thread, throwable)
-        }
-    }
-
-    fun readLastCrash(context: Context): String? {
-        val f = crashFile(context)
-        if (!f.exists()) return null
-        return runCatching { f.readText(Charsets.UTF_8).takeIf { it.isNotBlank() } }.getOrNull()
-    }
-
-    fun hasLastCrash(context: Context): Boolean {
-        val f = crashFile(context)
-        return f.exists() && f.length() > 0L
-    }
-
-    fun clearLastCrash(context: Context) {
-        runCatching {
-            val f = crashFile(context)
-            if (f.exists()) f.delete()
-        }
-    }
-}
 
 fun buildDeviceInfoSummary(): String =
     "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
@@ -147,6 +93,54 @@ private fun drawOverlayWindows(activity: Activity, canvas: Canvas) {
     }
 }
 
+private suspend fun copyWindowWithPixelCopy(window: Window, target: Bitmap): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    return withTimeoutOrNull(2_000L) {
+        suspendCancellableCoroutine { cont ->
+            try {
+                PixelCopy.request(
+                    window,
+                    target,
+                    { result ->
+                        if (cont.isActive) {
+                            cont.resume(result == PixelCopy.SUCCESS)
+                        }
+                    },
+                    Handler(Looper.getMainLooper()),
+                )
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+    } ?: false
+}
+
+private fun encodeScreenshotBase64(rawBitmap: Bitmap): String? {
+    val maxWidth = SCREENSHOT_MAX_WIDTH
+    val finalBitmap =
+        if (rawBitmap.width > maxWidth) {
+            val scaledHeight =
+                (rawBitmap.height.toFloat() * maxWidth / rawBitmap.width).toInt().coerceAtLeast(1)
+            rawBitmap.scale(maxWidth, scaledHeight).also { rawBitmap.recycle() }
+        } else {
+            rawBitmap
+        }
+
+    return try {
+        val out = ByteArrayOutputStream()
+        finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
+        val bytes = out.toByteArray()
+        // Guard against unexpectedly huge bitmaps (> 4 MB raw PNG)
+        if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) {
+            null
+        } else {
+            Base64.encodeToString(bytes, Base64.NO_WRAP)
+        }
+    } finally {
+        finalBitmap.recycle()
+    }
+}
+
 /**
  * Captures the app (the Activity window plus any dialog, sheet or menu on top of it) as a
  * downscaled Base64 PNG for visual glitch inspection. Returns null safely if no Activity is
@@ -156,35 +150,11 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
     if (activity == null || activity.isFinishing || activity.isDestroyed) return null
     val window = activity.window ?: return null
     val decorView = window.decorView
-    val width = decorView.width
-    val height = decorView.height
-    if (width <= 0 || height <= 0) return null
+    if (decorView.width <= 0 || decorView.height <= 0) return null
 
     return runCatching {
-        val rawBitmap = createBitmap(width, height)
-        val copied =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                withTimeoutOrNull(2_000L) {
-                    suspendCancellableCoroutine { cont ->
-                        try {
-                            PixelCopy.request(
-                                window,
-                                rawBitmap,
-                                { result ->
-                                    if (cont.isActive) {
-                                        cont.resume(result == PixelCopy.SUCCESS)
-                                    }
-                                },
-                                Handler(Looper.getMainLooper()),
-                            )
-                        } catch (_: Throwable) {
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    }
-                } ?: false
-            } else {
-                false
-            }
+        val rawBitmap = createBitmap(decorView.width, decorView.height)
+        val copied = copyWindowWithPixelCopy(window, rawBitmap)
 
         withContext(Dispatchers.Main) {
             val canvas = Canvas(rawBitmap)
@@ -193,33 +163,7 @@ suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
             runCatching { drawOverlayWindows(activity, canvas) }
         }
 
-        withContext(Dispatchers.Default) {
-            val maxWidth = SCREENSHOT_MAX_WIDTH
-            val finalBitmap =
-                if (rawBitmap.width > maxWidth) {
-                    val scaledHeight =
-                        (rawBitmap.height.toFloat() * maxWidth / rawBitmap.width)
-                            .toInt()
-                            .coerceAtLeast(1)
-                    rawBitmap.scale(maxWidth, scaledHeight).also { rawBitmap.recycle() }
-                } else {
-                    rawBitmap
-                }
-
-            try {
-                val out = ByteArrayOutputStream()
-                finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
-                val bytes = out.toByteArray()
-                // Guard against unexpectedly huge bitmaps (> 4 MB raw PNG)
-                if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) {
-                    null
-                } else {
-                    Base64.encodeToString(bytes, Base64.NO_WRAP)
-                }
-            } finally {
-                finalBitmap.recycle()
-            }
-        }
+        withContext(Dispatchers.Default) { encodeScreenshotBase64(rawBitmap) }
     }
         .getOrNull()
 }

@@ -83,20 +83,36 @@ data class UiNode(
         put("window", window)
         put("bounds", listOf(left, top, right, bottom))
         put("center", listOf(centerX, centerY))
-        text?.let { put("text", it) }
-        value?.let { put("value", it) }
-        description?.let { put("description", it) }
-        tag?.let { put("tag", it) }
-        role?.let { put("role", it) }
-        if (clickable) put("clickable", true)
-        if (longClickable) put("longClickable", true)
-        if (scrollable) put("scrollable", true)
-        if (editable) put("editable", true)
-        if (focused) put("focused", true)
+        putNonNullEntries(
+            "text" to text,
+            "value" to value,
+            "description" to description,
+            "tag" to tag,
+            "role" to role,
+            "selected" to selected,
+            "toggle" to toggle,
+        )
+        putTrueFlags(
+            "clickable" to clickable,
+            "longClickable" to longClickable,
+            "scrollable" to scrollable,
+            "editable" to editable,
+            "focused" to focused,
+            "password" to password,
+        )
         if (!enabled) put("enabled", false)
-        selected?.let { put("selected", it) }
-        toggle?.let { put("toggle", it) }
-        if (password) put("password", true)
+    }
+
+    private fun MutableMap<String, Any?>.putNonNullEntries(vararg entries: Pair<String, Any?>) {
+        for ((key, entryValue) in entries) {
+            if (entryValue != null) put(key, entryValue)
+        }
+    }
+
+    private fun MutableMap<String, Any?>.putTrueFlags(vararg flags: Pair<String, Boolean>) {
+        for ((key, isSet) in flags) {
+            if (isSet) put(key, true)
+        }
     }
 }
 
@@ -288,6 +304,8 @@ class AppUiController(
         }
     }
 
+    private data class StrokeSegment(val x1: Int, val y1: Int, val x2: Int, val y2: Int)
+
     private suspend fun swipe(args: Map<String, Any?>): Map<String, Any?> {
         val snap = driver.snapshot()
         val coords =
@@ -297,16 +315,24 @@ class AppUiController(
                         "swipe needs x1, y1, x2 and y2 (screenshot pixels).",
                     )
             }
-        val (x1, y1, x2, y2) = coords
-        requireOnScreen(snap, x1, y1)
-        requireOnScreen(snap, x2, y2)
+        val segment = StrokeSegment(coords[0], coords[1], coords[2], coords[3])
+        requireOnScreen(snap, segment.x1, segment.y1)
+        requireOnScreen(snap, segment.x2, segment.y2)
         val durationMs = args.longArg("durationMs", DEFAULT_SWIPE_MS).coerceIn(50L, 10_000L)
         val holdMs = args.longArg("holdMs", 0L).coerceIn(0L, 5_000L)
-        val window = driver.stroke(x1, y1, x2, y2, durationMs = durationMs, holdMs = holdMs)
+        val window =
+            driver.stroke(
+                segment.x1,
+                segment.y1,
+                segment.x2,
+                segment.y2,
+                durationMs = durationMs,
+                holdMs = holdMs,
+            )
         return mapOf(
             "action" to "swipe",
-            "from" to listOf(x1, y1),
-            "to" to listOf(x2, y2),
+            "from" to listOf(segment.x1, segment.y1),
+            "to" to listOf(segment.x2, segment.y2),
             "durationMs" to durationMs,
             "holdMs" to holdMs,
             "window" to window.toMap(),
@@ -341,23 +367,54 @@ class AppUiController(
         val cy = (topEdge + bottom) / 2
         val dx = ((right - left) * amount / 2).roundToInt()
         val dy = ((bottom - topEdge) * amount / 2).roundToInt()
-        val (x1, y1, x2, y2) =
+        val segment =
             when (direction) {
-                "down" -> listOf(cx, cy + dy, cx, cy - dy)
-                "up" -> listOf(cx, cy - dy, cx, cy + dy)
-                "right" -> listOf(cx + dx, cy, cx - dx, cy)
-                else -> listOf(cx - dx, cy, cx + dx, cy)
+                "down" -> StrokeSegment(cx, cy + dy, cx, cy - dy)
+                "up" -> StrokeSegment(cx, cy - dy, cx, cy + dy)
+                "right" -> StrokeSegment(cx + dx, cy, cx - dx, cy)
+                else -> StrokeSegment(cx - dx, cy, cx + dx, cy)
             }
         val window =
-            driver.stroke(x1, y1, x2, y2, durationMs = SCROLL_DRAG_MS, holdMs = SCROLL_HOLD_MS)
+            driver.stroke(
+                segment.x1,
+                segment.y1,
+                segment.x2,
+                segment.y2,
+                durationMs = SCROLL_DRAG_MS,
+                holdMs = SCROLL_HOLD_MS,
+            )
         return buildMap {
             put("action", "scroll")
             put("direction", direction)
-            put("from", listOf(x1, y1))
-            put("to", listOf(x2, y2))
+            put("from", listOf(segment.x1, segment.y1))
+            put("to", listOf(segment.x2, segment.y2))
             put("window", window.toMap())
             container?.let { put("node", it.toMap()) }
         }
+    }
+
+    private fun resolveTypeTarget(snap: UiSnapshot, selector: UiSelector?): UiNode {
+        val node =
+            if (selector != null) {
+                selector.find(snap)
+            } else {
+                snap.nodes.firstOrNull { it.editable && it.focused }
+                    ?: snap.nodes.filter { it.editable }.singleOrNull()
+                    ?: throw AppStateCommandException(
+                        "No text field has focus. Tap one first, or name it with tag or field.",
+                    )
+            }
+        validateEditableNode(node, selector)
+        return node
+    }
+
+    private fun validateEditableNode(node: UiNode, selector: UiSelector?) {
+        if (!node.editable) {
+            throw AppStateCommandException(
+                "The element matching ${selector?.describe()} is not a text field.",
+            )
+        }
+        if (!node.enabled) throw AppStateCommandException("That text field is disabled.")
     }
 
     private suspend fun type(args: Map<String, Any?>): Map<String, Any?> {
@@ -376,22 +433,7 @@ class AppUiController(
                     "index" to args["index"],
                 ),
             )
-        val node =
-            if (selector != null) {
-                selector.find(snap)
-            } else {
-                snap.nodes.firstOrNull { it.editable && it.focused }
-                    ?: snap.nodes.filter { it.editable }.singleOrNull()
-                    ?: throw AppStateCommandException(
-                        "No text field has focus. Tap one first, or name it with tag or field.",
-                    )
-            }
-        if (!node.editable) {
-            throw AppStateCommandException(
-                "The element matching ${selector?.describe()} is not a text field.",
-            )
-        }
-        if (!node.enabled) throw AppStateCommandException("That text field is disabled.")
+        val node = resolveTypeTarget(snap, selector)
         val replace = args["replace"] == true
         driver.setText(node.id, text, replace = replace)
         val submit = args["submit"] == true
