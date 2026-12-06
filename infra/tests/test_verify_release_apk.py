@@ -1,4 +1,4 @@
-"""Unit tests for infra.ci.verify_release_apk."""
+"""Unit tests for infra.release.verify_apk."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from infra.ci import verify_release_apk as v
+from infra.release import verify_apk as v
 
 VALID_XMLTREE = """\
 N: android=http://schemas.android.com/apk/res/android (line=2)
