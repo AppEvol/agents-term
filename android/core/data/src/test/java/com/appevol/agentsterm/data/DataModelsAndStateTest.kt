@@ -1294,4 +1294,84 @@ class DataModelsAndStateTest {
         )
         assertFalse(encodeAgentsTermJson(UpdateTabRequest(title = "Only")).contains("pinned"))
     }
+
+    @Test
+    fun tabRecordHasSameChromeAsTracksEveryNonEphemeralField() {
+        val base =
+            TabRecord(
+                id = "t1",
+                title = "Tab 1",
+                agent = "agy",
+                cwd = "/home",
+                permissionMode = "full-access",
+                model = "gemini",
+                systemPrompt = "prompt",
+                shellMode = "command",
+                status = "idle",
+                statusDetail = "step 1",
+                sessionRef = AgentSessionRef(kind = "agy", value = "s1"),
+                unread = false,
+                pinned = false,
+                lastMessagePreview = "hi",
+                taskSummary = "sum",
+                queuedMessages = listOf(QueuedMessage(id = "q1", text = "next")),
+                createdAt = 100L,
+                updatedAt = 200L,
+                closedAt = null,
+                messageCount = 2,
+                lastMessageId = "m2",
+            )
+        val chromeMutations: Map<String, TabRecord> =
+            mapOf(
+                "id" to base.copy(id = "t2"),
+                "title" to base.copy(title = "Tab 2"),
+                "agent" to base.copy(agent = "claude"),
+                "cwd" to base.copy(cwd = "/tmp"),
+                "permissionMode" to base.copy(permissionMode = "plan"),
+                "model" to base.copy(model = "opus"),
+                "systemPrompt" to base.copy(systemPrompt = "other"),
+                "shellMode" to base.copy(shellMode = "pty"),
+                "status" to base.copy(status = "working"),
+                "sessionRef" to base.copy(sessionRef = AgentSessionRef(kind = "agy", value = "s2")),
+                "unread" to base.copy(unread = true),
+                "pinned" to base.copy(pinned = true),
+                "lastMessagePreview" to base.copy(lastMessagePreview = "bye"),
+                "taskSummary" to base.copy(taskSummary = "other"),
+                "queuedMessages" to base.copy(queuedMessages = emptyList()),
+                "createdAt" to base.copy(createdAt = 101L),
+                "closedAt" to base.copy(closedAt = 300L),
+                "messageCount" to base.copy(messageCount = 3),
+                "lastMessageId" to base.copy(lastMessageId = "m3"),
+            )
+        val ephemeralMutations: Map<String, TabRecord> =
+            mapOf(
+                "statusDetail" to base.copy(statusDetail = "step 2"),
+                "updatedAt" to base.copy(updatedAt = 999L),
+            )
+
+        val actualFields =
+            TabRecord::class
+                .java
+                .declaredFields
+                .filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+                .map { it.name }
+                .toSet()
+        assertEquals(
+            "Every TabRecord property must be classified in hasSameChromeAs",
+            chromeMutations.keys + ephemeralMutations.keys,
+            actualFields,
+        )
+        chromeMutations.forEach { (field, mutated) ->
+            assertFalse(
+                "Changing TabRecord.$field must invalidate chromeState",
+                base.hasSameChromeAs(mutated),
+            )
+        }
+        ephemeralMutations.forEach { (field, mutated) ->
+            assertTrue(
+                "Changing ephemeral TabRecord.$field should keep chromeState unchanged",
+                base.hasSameChromeAs(mutated),
+            )
+        }
+    }
 }

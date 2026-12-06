@@ -97,6 +97,7 @@ class StreamingPerfTest {
                 agent = "agy",
                 cwd = body.cwd ?: "/tmp",
                 status = body.status ?: "idle",
+                pinned = body.pinned ?: false,
             )
 
         override suspend fun getTabMessages(
@@ -964,5 +965,61 @@ class StreamingPerfTest {
 
         chromeJob.cancel()
         detailJob.cancel()
+    }
+
+    @Test
+    fun pinningAndUnpinningTabEmitsChromeStateAndUpdatesOrder() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val t1 = TabRecord(id = "t1", title = "t1", agent = "agy", cwd = "/tmp", status = "idle")
+        val t2 = TabRecord(id = "t2", title = "t2", agent = "agy", cwd = "/tmp", status = "done")
+        val api = FakeApi()
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = InMemorySettings(testConfig),
+                deltaFlushIntervalMs = 60L,
+                ioDispatcher = dispatcher,
+            )
+        repo.connect(testConfig)
+        val socket = api.sockets.single()
+        socket.emitOpen()
+        socket.emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2), activeTabId = "t1"),
+        )
+        runCurrent()
+
+        assertEquals(listOf("t1", "t2"), repo.chromeState.value.orderedTabs.map { it.id })
+        assertEquals(setOf("t2"), repo.chromeState.value.closableFinishedTabIds)
+
+        var chromeEmissions = 0
+        val chromeJob =
+            launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+                var first = true
+                repo.chromeState.collect {
+                    if (first) first = false else chromeEmissions++
+                }
+            }
+
+        // Pin via HTTP PATCH (changing only pinned + updatedAt) must emit chromeState.
+        socket.emitEvent(
+            WsServerEnvelope(
+                type = "tab_updated",
+                tab = t2.copy(pinned = true, updatedAt = 10_000L),
+            ),
+        )
+        assertEquals(1, chromeEmissions)
+        assertTrue(repo.chromeState.value.tabs.first { it.id == "t2" }.pinned)
+        assertEquals(listOf("t2", "t1"), repo.chromeState.value.orderedTabs.map { it.id })
+        assertEquals(emptySet<String>(), repo.chromeState.value.closableFinishedTabIds)
+
+        // Unpin via HTTP updateTab (changing only pinned) must emit chromeState and restore order.
+        val unpinned = repo.updateTab("t2", UpdateTabRequest(status = "done", pinned = false))
+        assertTrue(unpinned.isSuccess)
+        assertEquals(2, chromeEmissions)
+        assertTrue(!repo.chromeState.value.tabs.first { it.id == "t2" }.pinned)
+        assertEquals(listOf("t1", "t2"), repo.chromeState.value.orderedTabs.map { it.id })
+        assertEquals(setOf("t2"), repo.chromeState.value.closableFinishedTabIds)
+
+        chromeJob.cancel()
     }
 }

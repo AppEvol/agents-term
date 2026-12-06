@@ -700,6 +700,7 @@ data class TabRecord(
     private fun hasSameChromeMetadata(other: TabRecord): Boolean =
         sessionRef == other.sessionRef &&
             unread == other.unread &&
+            pinned == other.pinned &&
             lastMessagePreview == other.lastMessagePreview &&
             taskSummary == other.taskSummary &&
             queuedMessages == other.queuedMessages &&
