@@ -56,8 +56,14 @@ _QUOTED_STRING_RE = re.compile(r'^"([^"]*)"')
 _V2_OR_V3_VERIFIED_RE = re.compile(
     r"Verified using v(?:2|3(?:\.1)?) scheme \(APK Signature Scheme v(?:2|3(?:\.1)?)\):\s*true\b"
 )
-_SIGNER_DN_RE = re.compile(r"^Signer #\d+ certificate DN:\s*(.+)$", re.MULTILINE)
-_SIGNER_SHA256_RE = re.compile(r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)$", re.MULTILINE)
+_SIGNER_DN_RE = re.compile(
+    r"^\s*Signer\s+(?:#\d+(?:\s+\([^)]+\))?|\([^)]+\))\s+certificate DN:\s*(.+)$",
+    re.MULTILINE,
+)
+_SIGNER_SHA256_RE = re.compile(
+    r"^\s*Signer\s+(?:#\d+(?:\s+\([^)]+\))?|\([^)]+\))\s+certificate SHA-256 digest:\s*([0-9a-fA-F]+)$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -273,7 +279,7 @@ def verify_signature(apk_path: Path, apksigner: str, *, allow_debug_signer: bool
 
     dns = [match.group(1).strip() for match in _SIGNER_DN_RE.finditer(proc.stdout)]
     if not dns:
-        raise ValueError(f"apksigner did not report a signer certificate DN for {apk_path}")
+        raise ValueError(f"apksigner did not report a signer certificate DN for {apk_path}:\n{combined}")
 
     if not allow_debug_signer:
         for dn in dns:

@@ -141,6 +141,16 @@ E: activity (line=100)
         )
         with self.assertRaisesRegex(ValueError, "Android Debug certificate"):
             v.verify_signature(self.apk, debug_signer)
+        allowed_debug_summary = v.verify_signature(self.apk, debug_signer, allow_debug_signer=True)
+        self.assertIn("CN=Android Debug", allowed_debug_summary)
+
+        v3_sdk_range_signer = self._make_fake_tool(
+            "apksigner-v3-range",
+            VALID_APKSIGNER_STDOUT.replace("Signer #1", "Signer (minSdkVersion=26, maxSdkVersion=2147483647)"),
+        )
+        v3_summary = v.verify_signature(self.apk, v3_sdk_range_signer)
+        self.assertIn("CN=AgentsTerm, O=AppEvol", v3_summary)
+        self.assertIn("0123456789abcdef", v3_summary)
 
         v1_only_signer = self._make_fake_tool(
             "apksigner-v1",

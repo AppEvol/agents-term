@@ -270,11 +270,25 @@ class ReleaseApkE2ETest(unittest.TestCase):
         )
 
     def _scroll_to_tag(self, tag: str, *, direction: str = "down", max_scrolls: int = 8) -> Dict[str, Any]:
+        last_node: Optional[Dict[str, Any]] = None
         for _ in range(max_scrolls + 1):
-            nodes = self._ui_nodes(tag=tag)
+            resp = self._app_cli_json("ui", "--tag", tag)
+            self.assertTrue(resp.get("ok"), resp)
+            result = resp["result"]
+            screen_height = int(result.get("height", 0) or 0)
+            nodes = list(result.get("nodes", []))
             if nodes:
-                return nodes[0]
+                node = nodes[0]
+                last_node = node
+                bounds = node.get("bounds") or [0, 0, 0, 0]
+                height_px = int(bounds[3]) - int(bounds[1]) if len(bounds) == 4 else 0
+                center_y = int((node.get("center") or [0, 0])[1])
+                in_safe_band = screen_height <= 0 or (height_px >= 16 and 96 <= center_y <= max(96, screen_height - 64))
+                if in_safe_band:
+                    return node
             self._app_cli_json("scroll", direction)
+        if last_node is not None:
+            return last_node
         raise AssertionError(f"Could not find UI tag {tag!r} after {max_scrolls} '{direction}' scrolls")
 
     def _bootstrap_over_real_ssh(self) -> Dict[str, Any]:

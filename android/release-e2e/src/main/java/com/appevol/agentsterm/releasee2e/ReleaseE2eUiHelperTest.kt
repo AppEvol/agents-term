@@ -18,6 +18,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -145,8 +146,9 @@ class ReleaseE2eUiHelperTest {
                 .authority("ssh")
                 .appendQueryParameter("host", sshHost)
                 .appendQueryParameter("user", sshUser)
-                .appendQueryParameter("ssh_port", sshPort)
-                .appendQueryParameter("daemon_port", daemonPort)
+                .appendQueryParameter("sshPort", sshPort)
+                .appendQueryParameter("daemonPort", daemonPort)
+                .appendQueryParameter("auth", "password")
                 .build()
         val intent =
             Intent(Intent.ACTION_VIEW, uri).apply {
@@ -162,55 +164,115 @@ class ReleaseE2eUiHelperTest {
     }
 
     private fun submitSshBootstrap(sshPass: String) {
-        val authPassword = scrollUntilFound(By.res("auth_password"), maxSwipes = 6)
-        authPassword.click()
+        if (device.findObject(By.res("ssh_password_input")) == null) {
+            clickSafely(By.res("auth_password"), maxSwipes = 6)
+        }
 
-        val passwordInput = scrollUntilFound(By.res("ssh_password_input"), maxSwipes = 4)
-        passwordInput.click()
-        passwordInput.text = sshPass
+        setTextSafely(By.res("ssh_password_input"), sshPass, maxSwipes = 4)
         hideSoftKeyboardIfVisible()
 
-        val bootstrapButton = scrollUntilFound(By.res("ssh_bootstrap_button"), maxSwipes = 6)
-        bootstrapButton.click()
+        clickSafely(By.res("ssh_bootstrap_button"), maxSwipes = 6)
     }
 
     private fun confirmHostKeyAndWaitForWorkspace() {
-        val confirmButton = waitForObject(By.res("ssh_confirm_host_key_button"), HOST_KEY_WAIT_MS)
-        val fingerprintText = device.findObject(By.res("ssh_host_key_dialog_fingerprint"))?.text
-        assertNotNull("Expected ssh_host_key_dialog_fingerprint in dialog", fingerprintText)
+        // Compose Dialog windows do not inherit testTagsAsResourceId from MainActivity's root Box,
+        // so locate the host-key fingerprint and confirmation button by visible text.
+        val confirmSelector = By.text("Trust & Connect")
+        waitForObject(confirmSelector, HOST_KEY_WAIT_MS)
+        val fingerprintText = device.findObject(By.textContains("SHA256:"))?.text
+        assertNotNull("Expected SHA256 host key fingerprint in host-key dialog", fingerprintText)
         assertTrue(
             "Expected SHA256 host key fingerprint, got: $fingerprintText",
             fingerprintText.orEmpty().contains("SHA256:"),
         )
-        confirmButton.click()
+        clickSafely(confirmSelector, maxSwipes = 0, waitMs = HOST_KEY_WAIT_MS)
         waitForObject(By.res("top_new_tab_button"), BOOTSTRAP_WAIT_MS)
     }
 
     private fun enableRemoteInspectionAndControl() {
-        waitForObject(By.res("overflow_menu_button"), SHORT_WAIT_MS).click()
-        waitForObject(By.res("menu_app_settings"), SHORT_WAIT_MS).click()
+        clickSafely(By.res("overflow_menu_button"), maxSwipes = 0, waitMs = SHORT_WAIT_MS)
+        // DropdownMenu renders in a separate Compose Popup window that does not inherit
+        // testTagsAsResourceId from MainActivity.
+        clickSafely(By.text("Settings & Debug"), maxSwipes = 0, waitMs = SHORT_WAIT_MS)
         waitForObject(By.res("settings_back_button"), SHORT_WAIT_MS)
 
         ensureSwitchChecked("debug_sharing_switch")
         ensureSwitchChecked("debug_remote_inspection_switch")
         ensureSwitchChecked("debug_remote_control_switch")
 
-        waitForObject(By.res("settings_back_button"), SHORT_WAIT_MS).click()
+        clickSafely(By.res("settings_back_button"), maxSwipes = 0, waitMs = SHORT_WAIT_MS)
         waitForObject(By.res("top_new_tab_button"), SHORT_WAIT_MS)
     }
 
     private fun ensureSwitchChecked(resId: String) {
-        val toggle = scrollUntilFound(By.res(resId), maxSwipes = 10)
-        if (!toggle.isChecked) {
-            toggle.click()
-            val deadline = SystemClock.uptimeMillis() + SHORT_WAIT_MS
-            while (SystemClock.uptimeMillis() < deadline) {
-                val refreshed = device.findObject(By.res(resId))
-                if (refreshed?.isChecked == true) return
-                SystemClock.sleep(POLL_MS)
+        val selector = By.res(resId)
+        repeat(STALE_RETRIES) { attempt ->
+            try {
+                val toggle = scrollUntilFound(selector, maxSwipes = 10)
+                if (toggle.visibleBounds.bottom > device.displayHeight - NAV_BAR_MARGIN_PX) {
+                    val x = device.displayWidth / 2
+                    val startY = (device.displayHeight * 0.65f).toInt()
+                    val endY = (device.displayHeight * 0.40f).toInt()
+                    device.swipe(x, startY, x, endY, SWIPE_STEPS)
+                }
+                val current = waitForObject(selector, SHORT_WAIT_MS)
+                if (current.isChecked) return
+                current.click()
+                val deadline = SystemClock.uptimeMillis() + SHORT_WAIT_MS
+                while (SystemClock.uptimeMillis() < deadline) {
+                    val refreshed = device.findObject(selector)
+                    if (refreshed?.isChecked == true) return
+                    SystemClock.sleep(POLL_MS)
+                }
+                val finalState = device.findObject(selector)?.isChecked
+                assertTrue(
+                    "Switch '$resId' did not become checked (state=$finalState)",
+                    finalState == true,
+                )
+                return
+            } catch (e: StaleObjectException) {
+                if (attempt == STALE_RETRIES - 1) throw e
+                SystemClock.sleep(SETTLE_MS)
             }
-            val finalState = device.findObject(By.res(resId))?.isChecked
-            assertTrue("Switch '$resId' did not become checked (state=$finalState)", finalState == true)
+        }
+    }
+
+    private fun clickSafely(
+        selector: BySelector,
+        maxSwipes: Int,
+        waitMs: Long = QUICK_FIND_MS,
+    ) {
+        repeat(STALE_RETRIES) { attempt ->
+            try {
+                val target =
+                    if (maxSwipes > 0) {
+                        scrollUntilFound(selector, maxSwipes)
+                    } else {
+                        waitForObject(selector, waitMs)
+                    }
+                target.click()
+                return
+            } catch (e: StaleObjectException) {
+                if (attempt == STALE_RETRIES - 1) throw e
+                SystemClock.sleep(SETTLE_MS)
+            }
+        }
+    }
+
+    private fun setTextSafely(selector: BySelector, value: String, maxSwipes: Int) {
+        repeat(STALE_RETRIES) { attempt ->
+            try {
+                val field = scrollUntilFound(selector, maxSwipes)
+                field.click()
+                SystemClock.sleep(SETTLE_MS)
+                // Re-fetch after focusing: Compose recomposes + IME resizes the layout, which
+                // invalidates the previous UiObject2 handle.
+                waitForObject(selector, SHORT_WAIT_MS).text = value
+                return
+            } catch (e: StaleObjectException) {
+                if (attempt == STALE_RETRIES - 1) throw e
+                SystemClock.sleep(SETTLE_MS)
+            }
         }
     }
 
@@ -316,5 +378,7 @@ class ReleaseE2eUiHelperTest {
         const val SETTLE_MS = 400L
         const val POLL_MS = 250L
         const val SWIPE_STEPS = 20
+        const val STALE_RETRIES = 4
+        const val NAV_BAR_MARGIN_PX = 120
     }
 }
