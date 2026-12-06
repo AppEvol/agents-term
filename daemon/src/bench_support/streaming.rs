@@ -390,6 +390,7 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
         session_usage: None,
         message_count: 0,
         last_message_id: None,
+        seq: 0,
     };
     let mut prepared = harness.prepare_turn(TurnRequest {
         fallback_model: None,

@@ -64,9 +64,6 @@ impl AgentRunner {
             });
             assistant_message.permission_mode = Some(effective_mode.clone());
         }
-        self.store.add_message(&tab_id, user_message.clone());
-        self.store.add_message(&tab_id, assistant_message.clone());
-
         if agent != "shell" {
             if let Some(caps) = model_cmd_re().captures(prompt_text.trim()) {
                 let arg = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
@@ -88,25 +85,34 @@ impl AgentRunner {
         } else {
             None
         };
-        let working_tab = self.store.update_tab(
-            &tab_id,
-            TabPatch {
-                status: Some("working".to_string()),
-                status_detail: Some(Some(format!("Starting {agent}…"))),
-                last_message_preview: Some(Some(preview)),
-                unread: Some(false),
-                task_summary,
-                ..Default::default()
-            },
-        );
-        (self.broadcast)(WsServerEvent::MessageCreated {
-            tab_id: tab_id.clone(),
-            message: user_message.clone(),
-        });
-        (self.broadcast)(WsServerEvent::MessageCreated {
-            tab_id: tab_id.clone(),
-            message: assistant_message.clone(),
-        });
+        let working_tab = {
+            let _pub_guard = self.store.lock_publish();
+            if let Some(seq) = self.store.add_message(&tab_id, user_message.clone()) {
+                (self.broadcast)(WsServerEvent::MessageCreated {
+                    tab_id: tab_id.clone(),
+                    seq,
+                    message: user_message.clone(),
+                });
+            }
+            if let Some(seq) = self.store.add_message(&tab_id, assistant_message.clone()) {
+                (self.broadcast)(WsServerEvent::MessageCreated {
+                    tab_id: tab_id.clone(),
+                    seq,
+                    message: assistant_message.clone(),
+                });
+            }
+            self.store.update_tab(
+                &tab_id,
+                TabPatch {
+                    status: Some("working".to_string()),
+                    status_detail: Some(Some(format!("Starting {agent}…"))),
+                    last_message_preview: Some(Some(preview)),
+                    unread: Some(false),
+                    task_summary,
+                    ..Default::default()
+                },
+            )
+        };
         if let Some(wt) = working_tab {
             self.broadcast_tab_updated(wt, false);
         }
@@ -239,17 +245,24 @@ impl AgentRunner {
         assistant_message.segments = vec![MessageSegment::text(reply)];
         assistant_message.status = "complete".to_string();
         assistant_message.updated_at = now_ms();
-        self.store
-            .replace_message(tab_id, assistant_message.clone());
+        {
+            let _pub_guard = self.store.lock_publish();
+            if let Some(seq) = self.store.add_message(tab_id, user_message.clone()) {
+                (self.broadcast)(WsServerEvent::MessageCreated {
+                    tab_id: tab_id.to_string(),
+                    seq,
+                    message: user_message.clone(),
+                });
+            }
+            if let Some(seq) = self.store.add_message(tab_id, assistant_message.clone()) {
+                (self.broadcast)(WsServerEvent::MessageCreated {
+                    tab_id: tab_id.to_string(),
+                    seq,
+                    message: assistant_message.clone(),
+                });
+            }
+        }
         self.store.flush_nonblocking();
-        (self.broadcast)(WsServerEvent::MessageCreated {
-            tab_id: tab_id.to_string(),
-            message: user_message.clone(),
-        });
-        (self.broadcast)(WsServerEvent::MessageCreated {
-            tab_id: tab_id.to_string(),
-            message: assistant_message.clone(),
-        });
         if let Some(ut) = updated_tab {
             self.broadcast_tab_updated(ut, true);
         }
@@ -278,21 +291,26 @@ impl AgentRunner {
         log_error(&format!(
             "Turn error tab={tab_id} msg={msg_id}: {error_text}"
         ));
-        self.store.replace_message(tab_id, final_msg.clone());
-        let updated_tab = self.store.update_tab(
-            tab_id,
-            TabPatch {
-                status: Some("error".to_string()),
-                status_detail: Some(None),
-                unread: Some(true),
-                ..Default::default()
-            },
-        );
+        let updated_tab = {
+            let _pub_guard = self.store.lock_publish();
+            if let Some(seq) = self.store.replace_message(tab_id, final_msg.clone()) {
+                (self.broadcast)(WsServerEvent::MessageUpdated {
+                    tab_id: tab_id.to_string(),
+                    seq,
+                    message: final_msg.to_wire_summary(),
+                });
+            }
+            self.store.update_tab(
+                tab_id,
+                TabPatch {
+                    status: Some("error".to_string()),
+                    status_detail: Some(None),
+                    unread: Some(true),
+                    ..Default::default()
+                },
+            )
+        };
         self.store.flush_nonblocking();
-        (self.broadcast)(WsServerEvent::MessageUpdated {
-            tab_id: tab_id.to_string(),
-            message: final_msg.to_wire_summary(),
-        });
         if let Some(ut) = updated_tab {
             self.broadcast_tab_updated(ut, true);
         }
@@ -532,43 +550,48 @@ impl AgentRunner {
                 }
             }
         }
-        self.store.replace_message(tab_id, final_msg.clone());
-        let updated_tab = if newer_turn_running {
-            None
-        } else {
-            let mut patch = TabPatch {
-                status: Some(tab_status.to_string()),
-                status_detail: Some(status_detail),
-                unread: Some(true),
-                session_ref: session_ref.map(Some),
-                cwd: new_cwd,
-                last_message_preview: (!msg_text.trim().is_empty())
-                    .then(|| Some(truncate(&msg_text, 120))),
-                ..Default::default()
-            };
-            if let Some(mut su) = session_usage {
-                if interrupted || failed || final_status != "complete" {
-                    su.valid = false;
-                }
-                patch.session_usage = Some(Some(su));
-            } else if (interrupted || failed) && !is_shell {
-                if let Some(mut existing_su) = tab.session_usage.clone() {
-                    if existing_su.valid {
-                        existing_su.valid = false;
-                        patch.session_usage = Some(Some(existing_su));
+        let updated_tab = {
+            let _pub_guard = self.store.lock_publish();
+            if let Some(seq) = self.store.replace_message(tab_id, final_msg.clone()) {
+                (self.broadcast)(WsServerEvent::MessageUpdated {
+                    tab_id: tab_id.to_string(),
+                    seq,
+                    message: final_msg.to_wire_summary(),
+                });
+            }
+            if newer_turn_running {
+                None
+            } else {
+                let mut patch = TabPatch {
+                    status: Some(tab_status.to_string()),
+                    status_detail: Some(status_detail),
+                    unread: Some(true),
+                    session_ref: session_ref.map(Some),
+                    cwd: new_cwd,
+                    last_message_preview: (!msg_text.trim().is_empty())
+                        .then(|| Some(truncate(&msg_text, 120))),
+                    ..Default::default()
+                };
+                if let Some(mut su) = session_usage {
+                    if interrupted || failed || final_status != "complete" {
+                        su.valid = false;
+                    }
+                    patch.session_usage = Some(Some(su));
+                } else if (interrupted || failed) && !is_shell {
+                    if let Some(mut existing_su) = tab.session_usage.clone() {
+                        if existing_su.valid {
+                            existing_su.valid = false;
+                            patch.session_usage = Some(Some(existing_su));
+                        }
                     }
                 }
+                self.store.update_tab(tab_id, patch)
             }
-            self.store.update_tab(tab_id, patch)
         };
         if let Err(err) = self.store.save_now_async().await {
             log_error(&format!("Immediate store flush failed: {err}"));
         }
 
-        (self.broadcast)(WsServerEvent::MessageUpdated {
-            tab_id: tab_id.to_string(),
-            message: final_msg.to_wire_summary(),
-        });
         if let Some(ref ut) = updated_tab {
             self.broadcast_tab_updated(ut.clone(), true);
         }

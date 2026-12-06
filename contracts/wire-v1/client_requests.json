@@ -108,5 +108,17 @@
     "type": "restart",
     "cols": 100,
     "rows": 30
+  },
+  "tabSubscribe": {
+    "type": "tab_subscribe",
+    "tabId": "tab_abc123",
+    "syncId": 7,
+    "streamEpoch": "epoch_0123456789ab",
+    "afterSeq": 5,
+    "limit": 20
+  },
+  "tabUnsubscribe": {
+    "type": "tab_unsubscribe",
+    "tabId": "tab_abc123"
   }
 }

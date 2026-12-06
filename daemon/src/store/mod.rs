@@ -43,6 +43,17 @@ pub struct MessagesPage {
     pub has_more: bool,
     pub total_count: usize,
     pub incremental: bool,
+    pub prev_message_id: Option<String>,
+}
+
+/// Atomic snapshot of a tab record, its requested message page, and the sequence metadata
+/// captured under a single `StoreInner` lock acquisition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabMessagesSnapshot {
+    pub tab: TabRecord,
+    pub page: MessagesPage,
+    pub seq: u64,
+    pub stream_epoch: String,
 }
 
 fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[Arc<ChatMessage>]) {
@@ -50,6 +61,12 @@ fn sync_tab_message_meta(tabs: &mut [TabRecord], tab_id: &str, msgs: &[Arc<ChatM
         tab.message_count = msgs.len();
         tab.last_message_id = msgs.last().map(|m| m.id.clone());
     }
+}
+
+fn bump_tab_seq_locked(tabs: &mut [TabRecord], tab_id: &str) -> Option<u64> {
+    let tab = tabs.iter_mut().find(|t| t.id == tab_id)?;
+    tab.seq = tab.seq.saturating_add(1);
+    Some(tab.seq)
 }
 const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
@@ -188,6 +205,8 @@ struct StoreInner {
     closed_tabs: Vec<TabRecord>,
     active_tab_id: Option<String>,
     messages_by_tab: HashMap<String, Vec<Arc<ChatMessage>>>,
+    /// Per-message `updated_seq` in lockstep with `messages_by_tab` (in-memory only).
+    message_seq_by_tab: HashMap<String, Vec<u64>>,
     /// In-memory full skill instructions for currently queued messages, keyed by `QueuedMessage.id`.
     /// Persisted `QueuedMessage` records keep only lightweight `{id, name}` badges.
     queued_skill_instructions: HashMap<String, Vec<MessageSkillInput>>,
@@ -358,6 +377,7 @@ fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> PruneResult {
     discarded_ids.retain(|id| !open_ids.contains(id) && !seen.contains(id));
     for id in &discarded_ids {
         inner.messages_by_tab.remove(id);
+        inner.message_seq_by_tab.remove(id);
         inner.dirty_message_tabs.remove(id);
         inner.queue_tab_dir_deletion(id.clone());
     }
@@ -374,11 +394,26 @@ fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> PruneResult {
 pub struct StateStore {
     inner: Arc<Mutex<StoreInner>>,
     writer: mpsc::SyncSender<SaveRequest>,
+    stream_epoch: Arc<String>,
+    publish_lock: Arc<Mutex<()>>,
 }
 
 impl StateStore {
     pub fn new() -> Self {
         Self::open(StoreFiles::new(agents_term_home()), write_atomic_file)
+    }
+
+    pub fn stream_epoch(&self) -> String {
+        (*self.stream_epoch).clone()
+    }
+
+    /// Serializes sequenced store mutations + WS broadcasts (and WS Snapshot + client subscribe)
+    /// so every connected WS client observes per-tab events in strict `seq` order without gaps.
+    ///
+    /// Lock ordering: `publish_lock` -> `StoreInner` (released) -> `ws_clients` (released).
+    /// Never hold this guard across `.await` or disk I/O.
+    pub fn lock_publish(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock_or_recover(&self.publish_lock)
     }
 
     pub(crate) fn open_in(root: std::path::PathBuf) -> Self {
@@ -400,6 +435,8 @@ impl StateStore {
         let store = Self {
             inner: Arc::default(),
             writer,
+            stream_epoch: Arc::new(rand_hex(8)),
+            publish_lock: Arc::new(Mutex::new(())),
         };
         let recovered = store.load(&files);
         let inner = store.inner.clone();
@@ -700,8 +737,10 @@ impl StateStore {
 
         for tab in tabs.iter_mut().chain(closed_tabs.iter_mut()) {
             let msgs = messages_by_tab.get(&tab.id);
-            tab.message_count = msgs.map_or(0, Vec::len);
+            let count = msgs.map_or(0, Vec::len);
+            tab.message_count = count;
             tab.last_message_id = msgs.and_then(|m| m.last()).map(|m| m.id.clone());
+            tab.seq = count as u64;
             let existing = trim_non_empty(tab.task_summary.as_deref());
             let summary = existing
                 .clone()
@@ -734,6 +773,10 @@ impl StateStore {
         inner.tabs = tabs;
         inner.closed_tabs = closed_tabs;
         inner.active_tab_id = active_tab_id;
+        inner.message_seq_by_tab = messages_by_tab
+            .iter()
+            .map(|(id, msgs)| (id.clone(), (1..=msgs.len() as u64).collect()))
+            .collect();
         inner.messages_by_tab = messages_by_tab
             .into_iter()
             .map(|(id, msgs)| (id, msgs.into_iter().map(Arc::new).collect()))
@@ -1009,6 +1052,7 @@ impl StateStore {
             session_usage: None,
             message_count: 0,
             last_message_id: None,
+            seq: 0,
         };
 
         {
@@ -1018,6 +1062,7 @@ impl StateStore {
             }
             inner.tabs.push(tab.clone());
             inner.messages_by_tab.insert(tab_id.clone(), Vec::new());
+            inner.message_seq_by_tab.insert(tab_id.clone(), Vec::new());
             inner.set_active_tab_id(Some(tab_id.clone()));
             inner.mark_index_dirty();
             inner.mark_messages_dirty(&tab_id);
@@ -1266,21 +1311,37 @@ impl StateStore {
             }
             let now = now_ms();
             let mut interrupted_any = false;
-            if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                for msg_arc in msgs.iter_mut() {
-                    if msg_arc.status == "streaming" {
-                        let msg = Arc::make_mut(msg_arc);
-                        let has_err = msg
-                            .error
-                            .as_deref()
-                            .map(|s| !s.trim().is_empty())
-                            .unwrap_or(false);
-                        msg.status = "interrupted".to_string();
-                        if !has_err {
-                            msg.error = Some(CLOSED_INTERRUPTED_REASON.to_string());
+            {
+                let StoreInner {
+                    messages_by_tab,
+                    message_seq_by_tab,
+                    ..
+                } = &mut *inner;
+                if let Some(msgs) = messages_by_tab.get_mut(tab_id) {
+                    let msgs_len = msgs.len();
+                    let seqs = message_seq_by_tab
+                        .entry(tab_id.to_string())
+                        .or_insert_with(|| (1..=msgs_len as u64).collect());
+                    if seqs.len() < msgs_len {
+                        seqs.resize(msgs_len, tab.seq);
+                    }
+                    for (idx, msg_arc) in msgs.iter_mut().enumerate() {
+                        if msg_arc.status == "streaming" {
+                            let msg = Arc::make_mut(msg_arc);
+                            let has_err = msg
+                                .error
+                                .as_deref()
+                                .map(|s| !s.trim().is_empty())
+                                .unwrap_or(false);
+                            msg.status = "interrupted".to_string();
+                            if !has_err {
+                                msg.error = Some(CLOSED_INTERRUPTED_REASON.to_string());
+                            }
+                            msg.updated_at = now;
+                            tab.seq = tab.seq.saturating_add(1);
+                            seqs[idx] = tab.seq;
+                            interrupted_any = true;
                         }
-                        msg.updated_at = now;
-                        interrupted_any = true;
                     }
                 }
             }
@@ -1339,9 +1400,23 @@ impl StateStore {
                 inner.queued_skill_instructions.remove(&q.id);
             }
             tab.updated_at = now;
-            let msgs = inner.messages_by_tab.entry(tab_id.to_string()).or_default();
-            tab.message_count = msgs.len();
-            tab.last_message_id = msgs.last().map(|m| m.id.clone());
+            let msgs_len = {
+                let msgs = inner.messages_by_tab.entry(tab_id.to_string()).or_default();
+                tab.message_count = msgs.len();
+                tab.last_message_id = msgs.last().map(|m| m.id.clone());
+                msgs.len()
+            };
+            if tab.seq == 0 && msgs_len > 0 {
+                tab.seq = msgs_len as u64;
+            }
+            let seqs = inner
+                .message_seq_by_tab
+                .entry(tab_id.to_string())
+                .or_insert_with(|| (1..=msgs_len as u64).collect());
+            if seqs.len() != msgs_len {
+                *seqs = (1..=msgs_len as u64).collect();
+                tab.seq = tab.seq.max(msgs_len as u64);
+            }
             inner.tabs.push(tab.clone());
             inner.set_active_tab_id(Some(tab_id.to_string()));
             inner.mark_index_dirty();
@@ -1363,22 +1438,61 @@ impl StateStore {
             .unwrap_or_default()
     }
 
-    /// Queries a tab's append-only message list with optional incremental (`after`),
+    /// Queries a tab's append-only message list with optional incremental (`after_seq`),
     /// backward-pagination (`before`), and page-size (`limit`) parameters.
+    #[cfg(test)]
     pub fn get_messages_page(
         &self,
         tab_id: &str,
-        after: Option<&str>,
+        after_seq: Option<u64>,
         before: Option<&str>,
         limit: Option<usize>,
     ) -> MessagesPage {
         let inner = lock_or_recover(&self.inner);
+        let tab_seq = inner
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .map_or(0, |t| t.seq);
+        Self::get_messages_page_locked(&inner, tab_id, tab_seq, after_seq, before, limit)
+    }
+
+    /// Atomically reads a tab record, its requested message page, and the sequence metadata
+    /// under a single `StoreInner` lock acquisition.
+    pub fn get_tab_messages_page(
+        &self,
+        tab_id: &str,
+        after_seq: Option<u64>,
+        before: Option<&str>,
+        limit: Option<usize>,
+    ) -> Option<TabMessagesSnapshot> {
+        let inner = lock_or_recover(&self.inner);
+        let tab = inner.tabs.iter().find(|t| t.id == tab_id)?.clone();
+        let page =
+            Self::get_messages_page_locked(&inner, tab_id, tab.seq, after_seq, before, limit);
+        Some(TabMessagesSnapshot {
+            seq: tab.seq,
+            tab,
+            page,
+            stream_epoch: self.stream_epoch(),
+        })
+    }
+
+    fn get_messages_page_locked(
+        inner: &StoreInner,
+        tab_id: &str,
+        tab_seq: u64,
+        after_seq: Option<u64>,
+        before: Option<&str>,
+        limit: Option<usize>,
+    ) -> MessagesPage {
         let Some(all) = inner.messages_by_tab.get(tab_id) else {
             return MessagesPage {
                 messages: Vec::new(),
                 has_more: false,
                 total_count: 0,
                 incremental: false,
+                prev_message_id: None,
             };
         };
         let clone_slice = |slice: &[Arc<ChatMessage>]| -> Vec<ChatMessage> {
@@ -1387,16 +1501,45 @@ impl StateStore {
         let total_count = all.len();
         let clamped_limit = limit.map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT));
 
-        if let Some(after_id) = after.map(str::trim).filter(|s| !s.is_empty()) {
-            if let Some(pos) = all.iter().position(|m| m.id == after_id) {
+        if let Some(after_seq) = after_seq {
+            if after_seq == tab_seq {
                 return MessagesPage {
-                    messages: clone_slice(&all[pos + 1..]),
+                    messages: Vec::new(),
                     has_more: false,
                     total_count,
                     incremental: true,
+                    prev_message_id: all.last().map(|m| m.id.clone()),
                 };
             }
-            // Anchor not found (unexpected): fall back to the latest page so the client recovers.
+            if after_seq < tab_seq {
+                let seqs = inner.message_seq_by_tab.get(tab_id);
+                let first_pos = seqs.and_then(|s| s.iter().position(|&v| v > after_seq));
+                match first_pos {
+                    None => {
+                        // Only a tab-level artifact (or non-message mutation) bumped `tab_seq`.
+                        return MessagesPage {
+                            messages: Vec::new(),
+                            has_more: false,
+                            total_count,
+                            incremental: true,
+                            prev_message_id: all.last().map(|m| m.id.clone()),
+                        };
+                    }
+                    Some(pos) => {
+                        let max_inc = clamped_limit.unwrap_or(MAX_MESSAGES_PAGE_LIMIT);
+                        if total_count - pos <= max_inc {
+                            return MessagesPage {
+                                messages: clone_slice(&all[pos..]),
+                                has_more: pos > 0,
+                                total_count,
+                                incremental: true,
+                                prev_message_id: pos.checked_sub(1).map(|i| all[i].id.clone()),
+                            };
+                        }
+                    }
+                }
+            }
+            // Too many changed messages (or out-of-range afterSeq): fall back to latest page.
             let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
             let start = total_count.saturating_sub(page_size);
             return MessagesPage {
@@ -1404,6 +1547,7 @@ impl StateStore {
                 has_more: start > 0,
                 total_count,
                 incremental: false,
+                prev_message_id: None,
             };
         }
 
@@ -1414,6 +1558,7 @@ impl StateStore {
                     has_more: false,
                     total_count,
                     incremental: false,
+                    prev_message_id: None,
                 };
             };
             let page_size = clamped_limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
@@ -1423,6 +1568,7 @@ impl StateStore {
                 has_more: start > 0,
                 total_count,
                 incremental: false,
+                prev_message_id: None,
             };
         }
 
@@ -1434,6 +1580,7 @@ impl StateStore {
                     has_more: start > 0,
                     total_count,
                     incremental: false,
+                    prev_message_id: None,
                 }
             }
             None => MessagesPage {
@@ -1441,6 +1588,7 @@ impl StateStore {
                 has_more: false,
                 total_count,
                 incremental: false,
+                prev_message_id: None,
             },
         }
     }
@@ -1458,26 +1606,37 @@ impl StateStore {
         Some(tc.with_resolved_has_details())
     }
 
-    pub fn add_message(&self, tab_id: &str, msg: ChatMessage) {
-        let should_wake = {
+    /// Increments the monotonic sequence number for an open tab (for non-message tab history
+    /// mutations such as `artifact_created` / `artifact_updated`).
+    pub fn bump_tab_seq(&self, tab_id: &str) -> Option<u64> {
+        let mut inner = lock_or_recover(&self.inner);
+        bump_tab_seq_locked(&mut inner.tabs, tab_id)
+    }
+
+    pub fn add_message(&self, tab_id: &str, msg: ChatMessage) -> Option<u64> {
+        let (seq, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
-            if !inner.tabs.iter().any(|t| t.id == tab_id) {
-                false
-            } else {
-                let StoreInner {
-                    tabs,
-                    messages_by_tab,
-                    ..
-                } = &mut *inner;
-                let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
-                msgs.push(Arc::new(msg));
-                sync_tab_message_meta(tabs, tab_id, msgs);
-                inner.mark_messages_dirty(tab_id)
-            }
+            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
+            let StoreInner {
+                tabs,
+                messages_by_tab,
+                message_seq_by_tab,
+                ..
+            } = &mut *inner;
+            let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
+            let seqs = message_seq_by_tab
+                .entry(tab_id.to_string())
+                .or_insert_with(|| vec![0; msgs.len()]);
+            msgs.push(Arc::new(msg));
+            seqs.push(seq);
+            sync_tab_message_meta(tabs, tab_id, msgs);
+            let wake = inner.mark_messages_dirty(tab_id);
+            (seq, wake)
         };
         if should_wake {
             self.schedule_save();
         }
+        Some(seq)
     }
 
     pub fn append_message_delta(
@@ -1487,32 +1646,41 @@ impl StateStore {
         text_delta: Option<&str>,
         thinking_delta: Option<&str>,
         updated_at: i64,
-    ) -> bool {
-        let (saved, should_wake) = {
+    ) -> Option<u64> {
+        let (seq, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
-                (false, false)
-            } else if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == msg_id) {
-                    apply_message_delta(
-                        Arc::make_mut(existing),
-                        text_delta,
-                        thinking_delta,
-                        updated_at,
-                    );
-                    let wake = inner.mark_messages_dirty_streaming(tab_id);
-                    (true, wake)
-                } else {
-                    (false, false)
-                }
-            } else {
-                (false, false)
+                return None;
             }
+            let pos = inner
+                .messages_by_tab
+                .get(tab_id)
+                .and_then(|msgs| msgs.iter().rposition(|m| m.id == msg_id))?;
+            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
+            if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
+                apply_message_delta(
+                    Arc::make_mut(&mut msgs[pos]),
+                    text_delta,
+                    thinking_delta,
+                    updated_at,
+                );
+                let len = msgs.len();
+                let seqs = inner
+                    .message_seq_by_tab
+                    .entry(tab_id.to_string())
+                    .or_insert_with(|| vec![0; len]);
+                if seqs.len() < len {
+                    seqs.resize(len, 0);
+                }
+                seqs[pos] = seq;
+            }
+            let wake = inner.mark_messages_dirty_streaming(tab_id);
+            (seq, wake)
         };
         if should_wake {
             self.schedule_save();
         }
-        saved
+        Some(seq)
     }
 
     pub fn upsert_tool_call(
@@ -1521,118 +1689,180 @@ impl StateStore {
         msg_id: &str,
         tool_call: ToolCallItem,
         updated_at: i64,
-    ) -> bool {
-        let (saved, should_wake) = {
+    ) -> Option<u64> {
+        let (seq, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
-                (false, false)
-            } else if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
-                if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == msg_id) {
-                    apply_tool_call_upsert(Arc::make_mut(existing), tool_call, updated_at);
-                    let wake = inner.mark_messages_dirty_streaming(tab_id);
-                    (true, wake)
-                } else {
-                    (false, false)
-                }
-            } else {
-                (false, false)
+                return None;
             }
+            let pos = inner
+                .messages_by_tab
+                .get(tab_id)
+                .and_then(|msgs| msgs.iter().rposition(|m| m.id == msg_id))?;
+            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
+            if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
+                apply_tool_call_upsert(Arc::make_mut(&mut msgs[pos]), tool_call, updated_at);
+                let len = msgs.len();
+                let seqs = inner
+                    .message_seq_by_tab
+                    .entry(tab_id.to_string())
+                    .or_insert_with(|| vec![0; len]);
+                if seqs.len() < len {
+                    seqs.resize(len, 0);
+                }
+                seqs[pos] = seq;
+            }
+            let wake = inner.mark_messages_dirty_streaming(tab_id);
+            (seq, wake)
         };
         if should_wake {
             self.schedule_save();
         }
-        saved
+        Some(seq)
     }
 
-    pub fn replace_message(&self, tab_id: &str, updated: ChatMessage) {
-        let should_wake = {
+    pub fn replace_message(&self, tab_id: &str, updated: ChatMessage) -> Option<u64> {
+        let (seq, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
-            if !inner.tabs.iter().any(|t| t.id == tab_id) {
-                false
-            } else {
-                let StoreInner {
-                    tabs,
-                    messages_by_tab,
-                    ..
-                } = &mut *inner;
-                let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
-                let updated = Arc::new(updated);
-                if let Some(existing) = msgs.iter_mut().rev().find(|m| m.id == updated.id) {
-                    *existing = updated;
-                } else {
-                    msgs.push(updated);
-                }
-                sync_tab_message_meta(tabs, tab_id, msgs);
-                inner.mark_messages_dirty(tab_id)
+            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
+            let StoreInner {
+                tabs,
+                messages_by_tab,
+                message_seq_by_tab,
+                ..
+            } = &mut *inner;
+            let msgs = messages_by_tab.entry(tab_id.to_string()).or_default();
+            let seqs = message_seq_by_tab
+                .entry(tab_id.to_string())
+                .or_insert_with(|| vec![0; msgs.len()]);
+            if seqs.len() < msgs.len() {
+                seqs.resize(msgs.len(), 0);
             }
+            let updated = Arc::new(updated);
+            if let Some(pos) = msgs.iter().rposition(|m| m.id == updated.id) {
+                msgs[pos] = updated;
+                seqs[pos] = seq;
+            } else {
+                msgs.push(updated);
+                seqs.push(seq);
+            }
+            sync_tab_message_meta(tabs, tab_id, msgs);
+            let wake = inner.mark_messages_dirty(tab_id);
+            (seq, wake)
         };
         if should_wake {
             self.schedule_save();
         }
+        Some(seq)
     }
 
     /// Appends or updates an artifact summary on a tab's persisted message.
-    /// Returns the updated message if the tab and message exist.
+    /// Returns the updated message and its assigned tab sequence number if the tab and message exist.
     pub fn upsert_message_artifact(
         &self,
         tab_id: &str,
         message_id: &str,
         artifact: crate::protocol::HtmlArtifact,
-    ) -> Option<ChatMessage> {
-        let (updated, should_wake) = {
+    ) -> Option<(ChatMessage, u64)> {
+        let (updated, seq, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
             if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 return None;
             }
-            let msgs = inner.messages_by_tab.get_mut(tab_id)?;
-            let msg_arc = msgs.iter_mut().find(|m| m.id == message_id)?;
-            let msg = Arc::make_mut(msg_arc);
-            if let Some(existing) = msg.artifacts.iter_mut().find(|a| a.id == artifact.id) {
-                *existing = artifact;
-            } else {
-                msg.artifacts.push(artifact);
-            }
-            msg.updated_at = now_ms();
-            let cloned = msg.clone();
+            let pos = inner
+                .messages_by_tab
+                .get(tab_id)?
+                .iter()
+                .position(|m| m.id == message_id)?;
+            let seq = bump_tab_seq_locked(&mut inner.tabs, tab_id)?;
+            let cloned = {
+                let msgs = inner.messages_by_tab.get_mut(tab_id)?;
+                let cloned = {
+                    let msg = Arc::make_mut(&mut msgs[pos]);
+                    if let Some(existing) = msg.artifacts.iter_mut().find(|a| a.id == artifact.id) {
+                        *existing = artifact;
+                    } else {
+                        msg.artifacts.push(artifact);
+                    }
+                    msg.updated_at = now_ms();
+                    msg.clone()
+                };
+                let len = msgs.len();
+                let seqs = inner
+                    .message_seq_by_tab
+                    .entry(tab_id.to_string())
+                    .or_insert_with(|| vec![0; len]);
+                if seqs.len() < len {
+                    seqs.resize(len, 0);
+                }
+                seqs[pos] = seq;
+                cloned
+            };
             let wake = inner.mark_messages_dirty(tab_id);
-            (cloned, wake)
+            (cloned, seq, wake)
         };
         if should_wake {
             self.schedule_save();
         }
-        Some(updated)
+        Some((updated, seq))
     }
 
     /// Replaces every stored copy of `artifact` (matched by ID) in the tab's messages and
-    /// returns the messages that changed. Messages that do not show the artifact are untouched.
+    /// returns the changed messages paired with their assigned tab sequence numbers.
     pub fn refresh_message_artifact(
         &self,
         tab_id: &str,
         artifact: &crate::protocol::HtmlArtifact,
-    ) -> Vec<ChatMessage> {
+    ) -> Vec<(ChatMessage, u64)> {
         let (changed, should_wake) = {
             let mut inner = lock_or_recover(&self.inner);
-            let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) else {
+            if !inner.tabs.iter().any(|t| t.id == tab_id) {
                 return Vec::new();
-            };
-            let now = now_ms();
-            let mut changed = Vec::new();
-            for msg_arc in msgs.iter_mut() {
-                if !msg_arc
-                    .artifacts
+            }
+            let matching_indices: Vec<usize> = match inner.messages_by_tab.get(tab_id) {
+                Some(msgs) => msgs
                     .iter()
-                    .any(|a| a.id == artifact.id && a != artifact)
-                {
-                    continue;
-                }
-                let msg = Arc::make_mut(msg_arc);
-                for existing in msg.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
-                    if existing != artifact {
-                        *existing = artifact.clone();
+                    .enumerate()
+                    .filter_map(|(i, m)| {
+                        m.artifacts
+                            .iter()
+                            .any(|a| a.id == artifact.id && a != artifact)
+                            .then_some(i)
+                    })
+                    .collect(),
+                None => return Vec::new(),
+            };
+            if matching_indices.is_empty() {
+                return Vec::new();
+            }
+            let now = now_ms();
+            let mut changed = Vec::with_capacity(matching_indices.len());
+            for pos in matching_indices {
+                let Some(seq) = bump_tab_seq_locked(&mut inner.tabs, tab_id) else {
+                    break;
+                };
+                if let Some(msgs) = inner.messages_by_tab.get_mut(tab_id) {
+                    let cloned = {
+                        let msg = Arc::make_mut(&mut msgs[pos]);
+                        for existing in msg.artifacts.iter_mut().filter(|a| a.id == artifact.id) {
+                            if existing != artifact {
+                                *existing = artifact.clone();
+                            }
+                        }
+                        msg.updated_at = now;
+                        msg.clone()
+                    };
+                    let len = msgs.len();
+                    changed.push((cloned, seq));
+                    let seqs = inner
+                        .message_seq_by_tab
+                        .entry(tab_id.to_string())
+                        .or_insert_with(|| vec![0; len]);
+                    if seqs.len() < len {
+                        seqs.resize(len, 0);
                     }
+                    seqs[pos] = seq;
                 }
-                msg.updated_at = now;
-                changed.push(msg.clone());
             }
             let wake = if !changed.is_empty() {
                 inner.mark_messages_dirty(tab_id)

@@ -121,6 +121,10 @@ pub struct TabRecord {
     /// ID of the newest stored message for this tab, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message_id: Option<String>,
+    /// Monotonic in-memory per-tab history sequence counter (incremented on every message or
+    /// artifact mutation within the current daemon `stream_epoch`).
+    #[serde(default)]
+    pub seq: u64,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

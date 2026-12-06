@@ -142,7 +142,7 @@ class ResourceLeakSoakTest {
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse =

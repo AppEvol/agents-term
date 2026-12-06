@@ -96,6 +96,7 @@ fn html_artifacts_rest_security_headers_and_ws_events() {
     let _snapshot = read_ws_event_of_type(&mut ws, "snapshot");
 
     let tab_id = daemon.create_tab("claude", &home);
+    let _sync = ws.subscribe_tab(&tab_id, 1, None, None);
     let html = "<!DOCTYPE html><html><head><title>Sales &amp; Profit</title></head><body><h1>Hello</h1></body></html>";
 
     let (st, created) = daemon.api(
@@ -434,6 +435,7 @@ printf '{{"type":"result","session_id":"sess-upd"}}\n'
 
     let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
     let _snapshot = read_ws_event_of_type(&mut ws, "snapshot");
+    let _sync = ws.subscribe_tab(&tab_id, 1, None, None);
 
     let (st, sent) = daemon.api("POST", &messages_path, Some(json!({ "text": "Fix it" })));
     assert_eq!(st, 200, "send message failed: {sent}");
@@ -589,6 +591,7 @@ exit 2
     fs::write(&mode_file, "authed").unwrap();
     let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
     let _snapshot = read_ws_event_of_type(&mut ws, "snapshot");
+    let _sync = ws.subscribe_tab(&tab_id, 1, None, None);
 
     let (st, pub1) = daemon.api(
         "POST",

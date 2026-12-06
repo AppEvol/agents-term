@@ -366,19 +366,50 @@ fn verify_page_query(store: &StateStore, tab_id: &str, mode: &PageMode) {
             }
         }
         PageMode::AfterIndex(idx, limit) => {
-            if all.is_empty() {
+            let Some(tab) = store.get_tab(tab_id) else {
                 return;
-            }
-            let pos = idx % all.len();
-            let anchor = all[pos].id.clone();
-            let page = store.get_messages_page(tab_id, Some(&anchor), None, *limit);
+            };
+            let after_seq = if tab.seq == 0 {
+                0
+            } else {
+                (*idx as u64) % (tab.seq + 1)
+            };
+            let snap = store
+                .get_tab_messages_page(tab_id, Some(after_seq), None, *limit)
+                .expect("tab exists");
+            let page = snap.page;
+            assert_eq!(snap.seq, tab.seq);
             assert_eq!(page.total_count, all.len());
-            assert!(page.incremental);
-            assert!(!page.has_more);
-            assert_eq!(page.messages, all[pos + 1..]);
+            if after_seq == tab.seq {
+                assert!(page.incremental);
+                assert!(page.messages.is_empty());
+                assert_eq!(
+                    page.prev_message_id.as_deref(),
+                    all.last().map(|m| m.id.as_str())
+                );
+            } else if page.incremental {
+                if !page.messages.is_empty() {
+                    let pos = all
+                        .iter()
+                        .position(|m| m.id == page.messages[0].id)
+                        .expect("incremental start exists");
+                    assert_eq!(page.messages, all[pos..]);
+                    assert_eq!(page.has_more, pos > 0);
+                    let expected_prev = pos.checked_sub(1).map(|i| all[i].id.as_str());
+                    assert_eq!(page.prev_message_id.as_deref(), expected_prev);
+                }
+            } else {
+                let page_size = limit
+                    .map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT))
+                    .unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
+                let start = all.len().saturating_sub(page_size);
+                assert_eq!(page.messages, all[start..]);
+                assert_eq!(page.has_more, start > 0);
+            }
         }
         PageMode::AfterUnknown(limit) => {
-            let page = store.get_messages_page(tab_id, Some("missing_anchor"), None, *limit);
+            let tab_seq = store.get_tab(tab_id).map_or(0, |t| t.seq);
+            let page = store.get_messages_page(tab_id, Some(tab_seq + 100), None, *limit);
             let page_size = limit
                 .map(|n| n.clamp(1, MAX_MESSAGES_PAGE_LIMIT))
                 .unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT);
@@ -510,7 +541,7 @@ fn run_store_actions(actions: &[StoreAction]) {
                             thinking.as_deref(),
                             next_ts,
                         );
-                        assert!(ok);
+                        assert!(ok.is_some());
                         apply_message_delta(last, text.as_deref(), thinking.as_deref(), next_ts);
                     }
                 }
@@ -534,7 +565,7 @@ fn run_store_actions(actions: &[StoreAction]) {
                             has_details: false,
                         };
                         let ok = store.upsert_tool_call(&tab.id, &last.id, tc.clone(), next_ts);
-                        assert!(ok);
+                        assert!(ok.is_some());
                         apply_tool_call_upsert(last, tc, next_ts);
                     }
                 }

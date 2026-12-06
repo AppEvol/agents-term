@@ -1,0 +1,4 @@
+- **Sequenced active-tab `tab_subscribe` / `tab_sync` protocol** ([#387](https://github.com/AppEvol/agents-term/issues/387)):
+  - Added per-daemon `streamEpoch`, per-tab monotonic `seq`, and per-message `updated_seq` tracking in the VM daemon and wire contract fixtures.
+  - Replaced global background-tab live-delta fan-out and heuristic HTTP catch-up with atomic WebSocket `tab_subscribe` / `tab_unsubscribe` and FIFO-ordered `tab_sync` (`up_to_date`, `delta`, `reset`) carrying `syncId`, keeping HTTP `?before=` strictly for immutable backward scrollback.
+  - Updated Android sync tracking, wire contract tests, stateful PBT, `FakeAgentsTermDaemon`, and the TLA+ formal specification and trace validator to verify the 3-plane protocol.

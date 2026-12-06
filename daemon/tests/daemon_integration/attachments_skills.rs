@@ -467,6 +467,7 @@ printf '{{"type":"result","session_id":"sess-skill"}}\n'
     assert_eq!(st, 400, "Expected 400 on shell tab with skills: {resp}");
 
     // Turn 1: send message with HTML Artifacts skill.
+    let _sync = ws.subscribe_tab(&tab_id, 1, None, None);
     let (st, sent1) = daemon.api(
         "POST",
         &format!("/api/tabs/{tab_id}/messages"),

@@ -382,6 +382,8 @@ data class ReviveTabResponse(
     val artifacts: List<HtmlArtifact> = emptyList(),
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
+    val seq: Long = 0L,
+    val streamEpoch: String = "",
 )
 
 @JsonClass(generateAdapter = true)
@@ -458,8 +460,17 @@ data class TabMessagesResponse(
     val artifacts: List<HtmlArtifact> = emptyList(),
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
-    /** True when the response is an incremental delta strictly after the requested `after` ID. */
+    /** True when the response is an incremental catch-up after the requested `afterSeq`. */
     val incremental: Boolean = false,
+    /** Tab sequence number captured atomically with `messages`. */
+    val seq: Long = 0L,
+    /** Daemon process stream epoch matching `WsServerEvent::Snapshot.stream_epoch`. */
+    val streamEpoch: String = "",
+    /**
+     * ID of the message immediately preceding `messages[0]` when `incremental == true` (or the
+     * newest message when `messages` is empty), used as an exact splice anchor.
+     */
+    val prevMessageId: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -487,6 +498,11 @@ data class TabRecord(
     val messageCount: Int = 0,
     /** ID of the newest stored message for this tab, if any. */
     val lastMessageId: String? = null,
+    /**
+     * Monotonic in-memory per-tab history sequence counter (incremented on every message or
+     * artifact mutation within the current daemon `stream_epoch`).
+     */
+    val seq: Long = 0L,
 )
 
 @JsonClass(generateAdapter = true)
@@ -553,7 +569,7 @@ data class UsageStats(
 
 /**
  * Every variant in one class: `type` is one of `snapshot`, `tab_created`, `tab_updated`,
- * `tab_status`, `tab_deleted`, `message_created`, `message_delta`, `tool_update`,
+ * `tab_status`, `tab_deleted`, `tab_sync`, `message_created`, `message_delta`, `tool_update`,
  * `message_updated`, `artifact_created`, `artifact_updated`, `model_throughput`,
  * `daemon_update_status`, `app_state_request`, and the properties the variant does not have are
  * null.
@@ -567,6 +583,7 @@ data class WsServerEnvelope(
     val throughput: List<ModelThroughput>? = null,
     val ts: Long? = null,
     val activeTabId: String? = null,
+    val streamEpoch: String? = null,
     val tab: TabRecord? = null,
     val tabId: String? = null,
     val status: String? = null,
@@ -574,6 +591,14 @@ data class WsServerEnvelope(
     val statusDetail: String? = null,
     val prunedTabIds: List<String>? = null,
     val closedTab: ClosedTabSummary? = null,
+    val mode: String? = null,
+    val artifacts: List<HtmlArtifact>? = null,
+    val hasMore: Boolean? = null,
+    val messages: List<ChatMessage>? = null,
+    val prevMessageId: String? = null,
+    val seq: Long? = null,
+    val syncId: Long? = null,
+    val totalCount: Int? = null,
     val message: ChatMessage? = null,
     val messageId: String? = null,
     val textDelta: String? = null,

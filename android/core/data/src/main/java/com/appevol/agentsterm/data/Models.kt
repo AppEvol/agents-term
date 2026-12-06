@@ -596,6 +596,22 @@ fun isTabTaskFinished(
     return isTaskFinishedText(tab.lastMessagePreview)
 }
 
+@JsonClass(generateAdapter = true)
+data class WsTabSubscribeMessage(
+    val type: String = "tab_subscribe",
+    val tabId: String,
+    val syncId: Long,
+    val streamEpoch: String? = null,
+    val afterSeq: Long? = null,
+    val limit: Int? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class WsTabUnsubscribeMessage(
+    val type: String = "tab_unsubscribe",
+    val tabId: String? = null,
+)
+
 enum class ConnectionState {
     DISCONNECTED,
     CONNECTING,

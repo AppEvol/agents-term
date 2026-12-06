@@ -7,6 +7,9 @@ import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,42 +54,197 @@ class TabHistorySyncAndRecoveryTest {
         private val onOpenCb: () -> Unit,
         private val onEventCb: (WsServerEnvelope) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
+        private val onClientSend: (FakeSocket, String) -> Unit,
     ) : WebSocket {
+        var closed = false
+            private set
+
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(ev: WsServerEnvelope) = onEventCb(ev)
+        fun emitEvent(ev: WsServerEnvelope) {
+            if (!closed) onEventCb(ev)
+        }
 
-        fun emitClosed(reason: String = "EOF") = onClosedCb(reason, null)
+        fun emitClosed(reason: String = "EOF") {
+            if (!closed) {
+                closed = true
+                onClosedCb(reason, null)
+            }
+        }
 
         override fun request(): Request = Request.Builder().url("http://127.0.0.1:7501/ws").build()
 
         override fun queueSize(): Long = 0L
 
-        override fun send(text: String): Boolean = true
+        override fun send(text: String): Boolean {
+            if (closed) return false
+            onClientSend(this, text)
+            return true
+        }
 
-        override fun send(bytes: ByteString): Boolean = true
+        override fun send(bytes: ByteString): Boolean = !closed
 
-        override fun close(code: Int, reason: String?): Boolean = true
+        override fun close(code: Int, reason: String?): Boolean {
+            closed = true
+            return true
+        }
 
-        override fun cancel() = Unit
+        override fun cancel() {
+            closed = true
+        }
     }
 
     private data class MessageFetchCall(
         val tabId: String,
-        val after: String?,
+        val afterSeq: Long?,
         val before: String?,
         val limit: Int?,
     )
 
     private class ScriptedApiClient : AgentsTermApiClient() {
         val sockets = mutableListOf<FakeSocket>()
+        val subscribeCalls = mutableListOf<WsTabSubscribeMessage>()
+        val unsubscribeCalls = mutableListOf<WsTabUnsubscribeMessage>()
         val messageCalls = mutableListOf<MessageFetchCall>()
         val toolDetailCalls = mutableListOf<ToolCallDetailKey>()
         val messagesByTab = mutableMapOf<String, MutableList<ChatMessage>>()
+        val tabSeqById = mutableMapOf<String, Long>()
+        val msgSeqByTab = mutableMapOf<String, MutableMap<String, Long>>()
+        var streamEpoch: String = "epoch_1"
+        var autoReplyTabSync: Boolean = true
+        val heldSyncReplies = mutableListOf<Pair<FakeSocket, WsServerEnvelope>>()
         val toolDetailsByKey = mutableMapOf<ToolCallDetailKey, ToolCallItem>()
         var failNextMessageGets = 0
         var failMessageGetError: Throwable = IOException("Daemon restarting")
         var failNextToolDetailGet = false
+
+        fun seedTab(tabId: String, msgs: List<ChatMessage>) {
+            messagesByTab[tabId] = msgs.toMutableList()
+            tabSeqById[tabId] = msgs.size.toLong()
+            msgSeqByTab[tabId] =
+                msgs.mapIndexed { idx, m -> m.id to (idx + 1).toLong() }.toMap().toMutableMap()
+        }
+
+        fun appendMessage(tabId: String, message: ChatMessage): Long {
+            val nextSeq = (tabSeqById[tabId] ?: 0L) + 1L
+            tabSeqById[tabId] = nextSeq
+            messagesByTab.getOrPut(tabId) { mutableListOf() }.add(message)
+            msgSeqByTab.getOrPut(tabId) { mutableMapOf() }[message.id] = nextSeq
+            return nextSeq
+        }
+
+        fun replaceMessage(tabId: String, message: ChatMessage): Long {
+            val nextSeq = (tabSeqById[tabId] ?: 0L) + 1L
+            tabSeqById[tabId] = nextSeq
+            val list = messagesByTab.getOrPut(tabId) { mutableListOf() }
+            val idx = list.indexOfFirst { it.id == message.id }
+            if (idx >= 0) list[idx] = message else list.add(message)
+            msgSeqByTab.getOrPut(tabId) { mutableMapOf() }[message.id] = nextSeq
+            return nextSeq
+        }
+
+        fun buildTabSync(req: WsTabSubscribeMessage): WsServerEnvelope {
+            val tabId = req.tabId
+            val all = messagesByTab[tabId].orEmpty().toList()
+            val tabSeq = tabSeqById[tabId] ?: all.size.toLong()
+            val updatedSeqs =
+                msgSeqByTab[tabId]
+                    ?: all.mapIndexed { idx, m -> m.id to (idx + 1).toLong() }.toMap()
+            val tab =
+                TabRecord(
+                    id = tabId,
+                    title = "Tab $tabId",
+                    agent = "claude",
+                    cwd = "/work",
+                    status = if (all.lastOrNull()?.status == "streaming") "working" else "idle",
+                    lastMessagePreview = all.lastOrNull()?.text,
+                    messageCount = all.size,
+                    lastMessageId = all.lastOrNull()?.id,
+                    seq = tabSeq,
+                )
+            val size = req.limit ?: MESSAGES_PAGE_SIZE
+            val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
+            if (effectiveAfter == tabSeq) {
+                return WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = tabId,
+                    mode = "up_to_date",
+                    syncId = req.syncId,
+                    tab = tab,
+                    messages = emptyList(),
+                    artifacts = emptyList(),
+                    hasMore = false,
+                    totalCount = all.size,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = all.lastOrNull()?.id,
+                )
+            }
+            if (effectiveAfter != null && effectiveAfter < tabSeq) {
+                val firstPos = all.indexOfFirst { (updatedSeqs[it.id] ?: 0L) > effectiveAfter }
+                if (firstPos < 0) {
+                    return WsServerEnvelope(
+                        type = "tab_sync",
+                        tabId = tabId,
+                        mode = "up_to_date",
+                        syncId = req.syncId,
+                        tab = tab,
+                        messages = emptyList(),
+                        artifacts = emptyList(),
+                        hasMore = false,
+                        totalCount = all.size,
+                        seq = tabSeq,
+                        streamEpoch = streamEpoch,
+                        prevMessageId = all.lastOrNull()?.id,
+                    )
+                }
+                if (all.size - firstPos <= size) {
+                    return WsServerEnvelope(
+                        type = "tab_sync",
+                        tabId = tabId,
+                        mode = "delta",
+                        syncId = req.syncId,
+                        tab = tab,
+                        messages = all.subList(firstPos, all.size),
+                        artifacts = emptyList(),
+                        hasMore = firstPos > 0,
+                        totalCount = all.size,
+                        seq = tabSeq,
+                        streamEpoch = streamEpoch,
+                        prevMessageId = if (firstPos > 0) all[firstPos - 1].id else null,
+                    )
+                }
+            }
+            val start = (all.size - size).coerceAtLeast(0)
+            return WsServerEnvelope(
+                type = "tab_sync",
+                tabId = tabId,
+                mode = "reset",
+                syncId = req.syncId,
+                tab = tab,
+                messages = all.subList(start, all.size),
+                artifacts = emptyList(),
+                hasMore = start > 0,
+                totalCount = all.size,
+                seq = tabSeq,
+                streamEpoch = streamEpoch,
+            )
+        }
+
+        private fun handleClientSend(socket: FakeSocket, raw: String) {
+            if (raw.contains(""""type":"tab_subscribe"""")) {
+                val req = decodeAgentsTermJson<WsTabSubscribeMessage>(raw)
+                subscribeCalls.add(req)
+                val sync = buildTabSync(req)
+                if (autoReplyTabSync) {
+                    socket.emitEvent(sync)
+                } else {
+                    heldSyncReplies.add(socket to sync)
+                }
+            } else if (raw.contains(""""type":"tab_unsubscribe"""")) {
+                unsubscribeCalls.add(decodeAgentsTermJson(raw))
+            }
+        }
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
 
@@ -98,21 +256,23 @@ class TabHistorySyncAndRecoveryTest {
             onOpen: () -> Unit,
             onEvent: (WsServerEnvelope) -> Unit,
             onClosed: (String?, Int?) -> Unit,
-        ): WebSocket = FakeSocket(onOpen, onEvent, onClosed).also { sockets.add(it) }
+        ): WebSocket =
+            FakeSocket(onOpen, onEvent, onClosed, ::handleClientSend).also { sockets.add(it) }
 
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse {
-            messageCalls.add(MessageFetchCall(tabId, after, before, limit))
+            messageCalls.add(MessageFetchCall(tabId, afterSeq, before, limit))
             if (failNextMessageGets > 0) {
                 failNextMessageGets--
                 throw failMessageGetError
             }
             val all = messagesByTab[tabId].orEmpty().toList()
+            val tabSeq = tabSeqById[tabId] ?: all.size.toLong()
             val tab =
                 TabRecord(
                     id = tabId,
@@ -123,56 +283,20 @@ class TabHistorySyncAndRecoveryTest {
                     lastMessagePreview = all.lastOrNull()?.text,
                     messageCount = all.size,
                     lastMessageId = all.lastOrNull()?.id,
+                    seq = tabSeq,
                 )
-            return when {
-                after != null -> {
-                    val pos = all.indexOfFirst { it.id == after }
-                    if (pos >= 0) {
-                        TabMessagesResponse(
-                            tab = tab,
-                            messages = all.subList(pos + 1, all.size),
-                            hasMore = false,
-                            totalCount = all.size,
-                            incremental = true,
-                        )
-                    } else {
-                        val size = limit ?: MESSAGES_PAGE_SIZE
-                        val start = (all.size - size).coerceAtLeast(0)
-                        TabMessagesResponse(
-                            tab = tab,
-                            messages = all.subList(start, all.size),
-                            hasMore = start > 0,
-                            totalCount = all.size,
-                            incremental = false,
-                        )
-                    }
-                }
-
-                before != null -> {
-                    val pos = all.indexOfFirst { it.id == before }
-                    val size = limit ?: MESSAGES_PAGE_SIZE
-                    val start = (pos - size).coerceAtLeast(0)
-                    TabMessagesResponse(
-                        tab = tab,
-                        messages = if (pos > 0) all.subList(start, pos) else emptyList(),
-                        hasMore = start > 0,
-                        totalCount = all.size,
-                        incremental = false,
-                    )
-                }
-
-                else -> {
-                    val size = limit ?: MESSAGES_PAGE_SIZE
-                    val start = (all.size - size).coerceAtLeast(0)
-                    TabMessagesResponse(
-                        tab = tab,
-                        messages = all.subList(start, all.size),
-                        hasMore = start > 0,
-                        totalCount = all.size,
-                        incremental = false,
-                    )
-                }
-            }
+            val size = limit ?: MESSAGES_PAGE_SIZE
+            val pos = if (before != null) all.indexOfFirst { it.id == before } else all.size
+            val start = (pos - size).coerceAtLeast(0)
+            return TabMessagesResponse(
+                tab = tab,
+                messages = if (pos > 0) all.subList(start, pos) else emptyList(),
+                hasMore = start > 0,
+                totalCount = all.size,
+                incremental = false,
+                seq = tabSeq,
+                streamEpoch = streamEpoch,
+            )
         }
 
         override suspend fun getToolCallDetails(
@@ -211,7 +335,11 @@ class TabHistorySyncAndRecoveryTest {
             updatedAt = createdAt,
         )
 
-    private fun tabFor(tabId: String, msgs: List<ChatMessage>): TabRecord =
+    private fun tabFor(
+        tabId: String,
+        msgs: List<ChatMessage>,
+        seq: Long = msgs.size.toLong(),
+    ): TabRecord =
         TabRecord(
             id = tabId,
             title = "Tab $tabId",
@@ -221,18 +349,20 @@ class TabHistorySyncAndRecoveryTest {
             lastMessagePreview = msgs.lastOrNull()?.text,
             messageCount = msgs.size,
             lastMessageId = msgs.lastOrNull()?.id,
+            seq = seq,
         )
 
     @Test
-    fun reconnectSkipsUnchangedTabsAndUsesIncrementalAfterForChangedOrStreamingTabs() = runTest {
+    fun reconnectUsesUpToDateDeltaAndResetTabSyncModes() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = ScriptedApiClient()
-        val initialMsgs =
-            mutableListOf(
+        api.seedTab(
+            "tab_1",
+            listOf(
                 msg("m1", role = "user", createdAt = 1L),
                 msg("m2", role = "assistant", createdAt = 2L),
-            )
-        api.messagesByTab["tab_1"] = initialMsgs
+            ),
+        )
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -245,21 +375,22 @@ class TabHistorySyncAndRecoveryTest {
         api.sockets[0].emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(tabFor("tab_1", initialMsgs)),
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, api.tabSeqById["tab_1"]!!),
+                    ),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
-        assertEquals(1, api.messageCalls.size)
-        assertEquals(
-            MessageFetchCall("tab_1", after = null, before = null, limit = 20),
-            api.messageCalls[0],
-        )
+        assertTrue("Tail sync uses WS tab_subscribe, not HTTP GET", api.messageCalls.isEmpty())
+        assertEquals(1, api.subscribeCalls.size)
+        assertNull(api.subscribeCalls[0].afterSeq)
         val cachedM1 = repo.state.value.activeMessages[0]
         val cachedM2 = repo.state.value.activeMessages[1]
 
-        // Reconnect with identical (messageCount, lastMessageId) and finalized tail -> ZERO
-        // fetches!
+        // Reconnect with identical (streamEpoch, seq) -> tab_subscribe(afterSeq=2) -> up_to_date!
         api.sockets[0].emitClosed()
         advanceTimeBy(2_000L)
         runCurrent()
@@ -267,23 +398,26 @@ class TabHistorySyncAndRecoveryTest {
         api.sockets[1].emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(tabFor("tab_1", initialMsgs)),
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, api.tabSeqById["tab_1"]!!),
+                    ),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
-        assertEquals(
-            "Unchanged finalized tab must skip HTTP fetch on reconnect",
-            1,
-            api.messageCalls.size,
-        )
+        assertEquals(2, api.subscribeCalls.size)
+        assertEquals(2L, api.subscribeCalls[1].afterSeq)
+        assertEquals("epoch_1", api.subscribeCalls[1].streamEpoch)
         assertSame(cachedM1, repo.state.value.activeMessages[0])
         assertSame(cachedM2, repo.state.value.activeMessages[1])
 
-        // While disconnected, a new streaming turn starts (m3 + m4). Reconnect fetches ?after=m2
-        // only.
-        initialMsgs.add(msg("m3", role = "user", createdAt = 3L))
-        initialMsgs.add(
+        // While disconnected, a new streaming turn starts (m3 at seq=3, m4 at seq=4).
+        // Reconnect subscribes with afterSeq=2 and gets coalesced delta only.
+        api.appendMessage("tab_1", msg("m3", role = "user", createdAt = 3L))
+        api.appendMessage(
+            "tab_1",
             msg("m4", role = "assistant", text = "Part 1", status = "streaming", createdAt = 4L),
         )
         api.sockets[1].emitClosed()
@@ -293,16 +427,17 @@ class TabHistorySyncAndRecoveryTest {
         api.sockets[2].emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(tabFor("tab_1", initialMsgs)),
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, api.tabSeqById["tab_1"]!!),
+                    ),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
-        assertEquals(2, api.messageCalls.size)
-        assertEquals(
-            MessageFetchCall("tab_1", after = "m2", before = null, limit = 20),
-            api.messageCalls[1],
-        )
+        assertEquals(3, api.subscribeCalls.size)
+        assertEquals(2L, api.subscribeCalls[2].afterSeq)
         assertEquals(listOf("m1", "m2", "m3", "m4"), repo.state.value.activeMessages.map { it.id })
         assertSame(
             "Immutable prefix m1 must keep object identity",
@@ -315,15 +450,17 @@ class TabHistorySyncAndRecoveryTest {
             repo.state.value.activeMessages[1],
         )
 
-        // Reconnect while tail m4 was streaming (and daemon finished m4) -> fetches ?after=m3 only!
-        initialMsgs[3] =
+        // Reconnect while tail m4 was finalized offline (seq=5) -> subscribes with afterSeq=4 only.
+        api.replaceMessage(
+            "tab_1",
             msg(
                 "m4",
                 role = "assistant",
                 text = "Part 1 + done",
                 status = "complete",
                 createdAt = 4L,
-            )
+            ),
+        )
         api.sockets[2].emitClosed()
         advanceTimeBy(2_000L)
         runCurrent()
@@ -331,26 +468,48 @@ class TabHistorySyncAndRecoveryTest {
         api.sockets[3].emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(tabFor("tab_1", initialMsgs)),
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, api.tabSeqById["tab_1"]!!),
+                    ),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
-        assertEquals(3, api.messageCalls.size)
-        assertEquals(
-            MessageFetchCall("tab_1", after = "m3", before = null, limit = 20),
-            api.messageCalls[2],
-        )
+        assertEquals(4, api.subscribeCalls.size)
+        assertEquals(4L, api.subscribeCalls[3].afterSeq)
         assertEquals("Part 1 + done", repo.state.value.activeMessages[3].text)
         assertSame(cachedM1, repo.state.value.activeMessages[0])
+
+        // Daemon restart changes streamEpoch -> client clears appliedSeq and does full reset sync.
+        api.streamEpoch = "epoch_2"
+        api.sockets[3].emitClosed()
+        advanceTimeBy(2_000L)
+        runCurrent()
+        api.sockets[4].emitOpen()
+        api.sockets[4].emitEvent(
+            WsServerEnvelope(
+                type = "snapshot",
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, api.tabSeqById["tab_1"]!!),
+                    ),
+                activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
+            ),
+        )
+        runCurrent()
+        assertEquals(5, api.subscribeCalls.size)
+        assertNull(api.subscribeCalls[4].afterSeq)
+        assertTrue(api.messageCalls.isEmpty())
     }
 
     @Test
-    fun foregroundResumeUsesIncrementalAfterProbe() = runTest {
+    fun backgroundUnsubscribesAndForegroundResubscribesIncrementally() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = ScriptedApiClient()
-        val msgs = mutableListOf(msg("m1", createdAt = 1L), msg("m2", createdAt = 2L))
-        api.messagesByTab["tab_1"] = msgs
+        api.seedTab("tab_1", listOf(msg("m1", createdAt = 1L), msg("m2", createdAt = 2L)))
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -363,30 +522,114 @@ class TabHistorySyncAndRecoveryTest {
         api.sockets[0].emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(tabFor("tab_1", msgs)),
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, api.tabSeqById["tab_1"]!!),
+                    ),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
         val cachedM1 = repo.state.value.activeMessages[0]
 
         repo.onBackground()
+        assertEquals(1, api.unsubscribeCalls.size)
+        assertEquals("tab_1", api.unsubscribeCalls[0].tabId)
+
+        // While backgrounded, a new message arrives on the daemon (not delivered while
+        // unsubscribed).
+        api.appendMessage("tab_1", msg("m3", text = "Arrived while backgrounded", createdAt = 3L))
+
         repo.ensureConnectedOnForeground()
         runCurrent()
-        assertEquals(2, api.messageCalls.size)
-        assertEquals(
-            MessageFetchCall("tab_1", after = "m2", before = null, limit = 20),
-            api.messageCalls[1],
-        )
+        assertEquals(2, api.subscribeCalls.size)
+        assertEquals(2L, api.subscribeCalls[1].afterSeq)
+        assertEquals(listOf("m1", "m2", "m3"), repo.state.value.activeMessages.map { it.id })
         assertSame(cachedM1, repo.state.value.activeMessages[0])
+    }
+
+    @Test
+    fun rapidTabSwitchAbaIgnoresStaleTabSyncAndPreSyncFrames() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val api = ScriptedApiClient().apply { autoReplyTabSync = false }
+        api.seedTab("tab_1", listOf(msg("m1", tabId = "tab_1", text = "A1", createdAt = 1L)))
+        api.seedTab("tab_2", listOf(msg("m2", tabId = "tab_2", text = "B1", createdAt = 2L)))
+        val repo =
+            AgentsTermRepository(
+                api = api,
+                settings = MemorySettings(testConfig),
+                ioDispatcher = dispatcher,
+            )
+
+        repo.connect(testConfig)
+        val sock = api.sockets[0]
+        sock.emitOpen()
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "snapshot",
+                tabs =
+                    listOf(
+                        tabFor("tab_1", api.messagesByTab["tab_1"]!!, 1L),
+                        tabFor("tab_2", api.messagesByTab["tab_2"]!!, 1L),
+                    ),
+                activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
+            ),
+        )
+        // Rapid A -> B -> A switch before any tab_sync returns.
+        repo.selectTab("tab_2")
+        repo.selectTab("tab_1")
+        assertEquals(3, api.heldSyncReplies.size)
+
+        // Daemon appends m3 on tab_1 before replying to the 3rd subscribe, then delivers stale
+        // replies (syncId=1, syncId=2) and a stale pre-sync live frame before syncId=3.
+        val staleSync1 = api.heldSyncReplies[0].second
+        val staleSync2 = api.heldSyncReplies[1].second
+        val latestReq3 = api.subscribeCalls[2]
+        val seq2 =
+            api.appendMessage("tab_1", msg("m3", tabId = "tab_1", text = "A2", createdAt = 3L))
+        val freshSync3 = api.buildTabSync(latestReq3)
+
+        // Stale syncId=1 and syncId=2 must be ignored.
+        sock.emitEvent(staleSync1)
+        sock.emitEvent(staleSync2)
+        // Pre-sync live frame arriving before syncId=3 must be ignored.
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "message_created",
+                tabId = "tab_1",
+                seq = seq2,
+                message = msg("m3", tabId = "tab_1", text = "A2", createdAt = 3L),
+            ),
+        )
+        assertTrue(repo.state.value.activeMessages.isEmpty())
+        assertTrue("tab_1" in repo.state.value.loadingTabIds)
+
+        // Matching syncId=3 applies cleanly and subsequent live seq=3 applies in order.
+        sock.emitEvent(freshSync3)
+        assertEquals(listOf("m1", "m3"), repo.state.value.activeMessages.map { it.id })
+        assertFalse("tab_1" in repo.state.value.loadingTabIds)
+
+        val seq3 =
+            api.appendMessage("tab_1", msg("m4", tabId = "tab_1", text = "A3", createdAt = 4L))
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "message_created",
+                tabId = "tab_1",
+                seq = seq3,
+                message = msg("m4", tabId = "tab_1", text = "A3", createdAt = 4L),
+            ),
+        )
+        assertEquals(listOf("m1", "m3", "m4"), repo.state.value.activeMessages.map { it.id })
     }
 
     @Test
     fun paginationLoads20PerPageAndPrependsOlderMessagesPreservingExistingReferences() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = ScriptedApiClient()
-        val all = (1..25).map { i -> msg("m$i", createdAt = i.toLong()) }.toMutableList()
-        api.messagesByTab["tab_1"] = all
+        val all = (1..25).map { i -> msg("m$i", createdAt = i.toLong()) }
+        api.seedTab("tab_1", all)
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -401,6 +644,7 @@ class TabHistorySyncAndRecoveryTest {
                 type = "snapshot",
                 tabs = listOf(tabFor("tab_1", all)),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
@@ -418,11 +662,11 @@ class TabHistorySyncAndRecoveryTest {
         assertEquals(20, repo.state.value.activeMessages.size)
         assertTrue(repo.state.value.activeTabHistoryState.olderPageError != null)
 
-        // Retry succeeds -> prepends m1..m5 cleanly and clears hasMoreBefore.
+        // Retry succeeds -> prepends m1..m5 cleanly over HTTP and clears hasMoreBefore.
         repo.loadOlderMessages("tab_1")
         runCurrent()
         assertEquals(
-            MessageFetchCall("tab_1", after = null, before = "m6", limit = 20),
+            MessageFetchCall("tab_1", afterSeq = null, before = "m6", limit = 20),
             api.messageCalls.last(),
         )
         assertEquals((1..25).map { "m$it" }, repo.state.value.activeMessages.map { it.id })
@@ -432,13 +676,10 @@ class TabHistorySyncAndRecoveryTest {
     }
 
     @Test
-    fun issue166FailedInitialFetchRecoversAfterNewWsMessageWithoutDuplicates() = runTest {
+    fun sequenceGapOnSubscribedTabTriggersAtomicResubscribe() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = ScriptedApiClient()
-        val serverMsgs = (1..18).map { i -> msg("m$i", createdAt = i.toLong()) }.toMutableList()
-        api.messagesByTab["tab_1"] = serverMsgs
-        // Fail initial GET and the automatic recovery triggered by WS; succeed on retry/backoff.
-        api.failNextMessageGets = 2
+        api.seedTab("tab_1", listOf(msg("m1", role = "user", createdAt = 1L)))
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -451,38 +692,30 @@ class TabHistorySyncAndRecoveryTest {
         api.sockets[0].emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
-                tabs = listOf(tabFor("tab_1", serverMsgs)),
+                tabs = listOf(tabFor("tab_1", api.messagesByTab["tab_1"]!!, 1L)),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()
+        assertEquals(listOf("m1"), repo.state.value.activeMessages.map { it.id })
 
-        // Cold populated tab failed its initial history GET -> must be marked unsynced with error.
-        val afterFail = repo.state.value.activeTabHistoryState
-        assertFalse(afterFail.isLoading)
-        assertFalse(afterFail.isSynced)
-        assertTrue(afterFail.historyError != null)
-        assertTrue(repo.state.value.activeMessages.isEmpty())
+        // Server produces m2 (seq=2) without delivering its WS frame, then m3 (seq=3) IS delivered.
+        val m2 = msg("m2", role = "assistant", text = "Missed frame", createdAt = 2L)
+        val m3 = msg("m3", role = "user", text = "After gap", createdAt = 3L)
+        api.appendMessage("tab_1", m2) // seq = 2 (dropped)
+        val seq3 = api.appendMessage("tab_1", m3) // seq = 3 (delivered)
 
-        // A new WS message arrives while initial history is still unavailable (#166 scenario).
-        val newMsg = msg("m19", role = "user", text = "Follow up", createdAt = 19L)
-        serverMsgs.add(newMsg)
         api.sockets[0].emitEvent(
-            WsServerEnvelope(type = "message_created", tabId = "tab_1", message = newMsg),
+            WsServerEnvelope(type = "message_created", tabId = "tab_1", seq = seq3, message = m3),
         )
         runCurrent()
-        // The second GET also failed, so UI has [m19] but still knows history is incomplete!
-        assertEquals(listOf("m19"), repo.state.value.activeMessages.map { it.id })
-        assertFalse(repo.state.value.activeTabHistoryState.isSynced)
-        assertTrue(repo.state.value.activeTabHistoryState.historyError != null)
 
-        // Endpoint recovers -> automatic backoff retry restores all 19 messages in order, no dupes!
-        advanceTimeBy(1_500L)
-        runCurrent()
-        val recovered = repo.state.value.activeMessages
-        assertEquals((1..19).map { "m$it" }, recovered.map { it.id })
+        // Gap triggered tab_subscribe(afterSeq=1) and converged cleanly to [m1, m2, m3].
+        assertEquals(2, api.subscribeCalls.size)
+        assertEquals(1L, api.subscribeCalls[1].afterSeq)
+        assertEquals(listOf("m1", "m2", "m3"), repo.state.value.activeMessages.map { it.id })
         assertTrue(repo.state.value.activeTabHistoryState.isSynced)
-        assertNull(repo.state.value.activeTabHistoryState.historyError)
     }
 
     @Test
@@ -513,6 +746,7 @@ class TabHistorySyncAndRecoveryTest {
                 type = "snapshot",
                 tabs = listOf(tabFor("tab_1", emptyList())),
                 activeTabId = "tab_1",
+                streamEpoch = api.streamEpoch,
             ),
         )
         runCurrent()

@@ -10,12 +10,13 @@ import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.debug.AppStateRequestHandler
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.storage.ConnectionSettings
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -92,6 +93,12 @@ class AgentsTermRepositoryReconnectTest {
             Request.Builder().url("http://100.71.219.26:7501/ws").build()
 
         override fun queueSize(): Long = 0L
+
+        fun sentSubscribes(): List<WsTabSubscribeMessage> = sentTexts.mapNotNull { raw ->
+            runCatching { decodeAgentsTermJson<WsTabSubscribeMessage>(raw) }
+                .getOrNull()
+                ?.takeIf { it.type == "tab_subscribe" }
+        }
 
         override fun send(text: String): Boolean {
             if (cancelled || closed) return false
@@ -182,7 +189,7 @@ class AgentsTermRepositoryReconnectTest {
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse =
@@ -984,24 +991,20 @@ class AgentsTermRepositoryReconnectTest {
     }
 
     @Test
-    fun emptyTabSkipsLoadingIndicatorAndSyncedTabsAvoidRedundantRefetches() = runTest {
+    fun emptyTabSkipsLoadingIndicatorAndSyncedTabsUseIncrementalSubscribe() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val pendingByTab =
-            mutableMapOf<String, MutableList<CompletableDeferred<TabMessagesResponse>>>()
-        val fetchCounts = mutableMapOf<String, Int>()
+        val httpFetchCounts = mutableMapOf<String, Int>()
         val api =
             object : FakeApiClient(fireClosedOnCancel = false) {
                 override suspend fun getTabMessages(
                     config: ConnectionConfig,
                     tabId: String,
-                    after: String?,
+                    afterSeq: Long?,
                     before: String?,
                     limit: Int?,
                 ): TabMessagesResponse {
-                    fetchCounts[tabId] = (fetchCounts[tabId] ?: 0) + 1
-                    val deferred = CompletableDeferred<TabMessagesResponse>()
-                    pendingByTab.getOrPut(tabId) { mutableListOf() }.add(deferred)
-                    return deferred.await()
+                    httpFetchCounts[tabId] = (httpFetchCounts[tabId] ?: 0) + 1
+                    return super.getTabMessages(config, tabId, afterSeq, before, limit)
                 }
             }
         val repo =
@@ -1019,6 +1022,9 @@ class AgentsTermRepositoryReconnectTest {
                 cwd = "/home/test",
                 status = "done",
                 lastMessagePreview = "Hello",
+                messageCount = 1,
+                lastMessageId = "m1",
+                seq = 1L,
             )
         val emptyTab =
             TabRecord(
@@ -1038,39 +1044,76 @@ class AgentsTermRepositoryReconnectTest {
             )
 
         repo.connect(testConfig)
-        api.sockets[0].emitOpen()
-        api.sockets[0].emitEvent(
+        val sock = api.sockets[0]
+        sock.emitOpen()
+        sock.emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
                 tabs = listOf(populatedTab, emptyTab),
                 activeTabId = "tab_pop",
+                streamEpoch = "ep_1",
             ),
         )
-        // Unloaded populated tab enters loadingTabIds immediately.
+        // Unloaded populated tab sends tab_subscribe(afterSeq=null) and enters loadingTabIds.
         assertTrue("tab_pop" in repo.state.value.loadingTabIds)
-        runCurrent()
-        assertEquals(1, fetchCounts["tab_pop"])
-        pendingByTab["tab_pop"]!!
-            .removeFirst()
-            .complete(TabMessagesResponse(populatedTab, listOf(msg)))
-        runCurrent()
+        val sub1 = sock.sentSubscribes().last()
+        assertEquals("tab_pop", sub1.tabId)
+        assertNull(sub1.afterSeq)
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_pop",
+                mode = "reset",
+                syncId = sub1.syncId,
+                tab = populatedTab,
+                messages = listOf(msg),
+                seq = 1L,
+                streamEpoch = "ep_1",
+            ),
+        )
         assertFalse("tab_pop" in repo.state.value.loadingTabIds)
 
-        // Switching to a known-empty tab (messageCount=0, isLikelyEmpty) requires zero HTTP fetches
-        // and never enters loadingTabIds.
+        // Switching to a known-empty tab sends tab_subscribe(afterSeq=0) and never enters
+        // loadingTabIds or issues HTTP GET /messages.
         repo.selectTab("tab_empty")
         assertFalse("tab_empty" in repo.state.value.loadingTabIds)
-        runCurrent()
-        assertEquals(0, fetchCounts["tab_empty"] ?: 0)
+        val subEmpty = sock.sentSubscribes().last()
+        assertEquals("tab_empty", subEmpty.tabId)
+        assertEquals(0L, subEmpty.afterSeq)
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_empty",
+                mode = "up_to_date",
+                syncId = subEmpty.syncId,
+                tab = emptyTab,
+                seq = 0L,
+                streamEpoch = "ep_1",
+            ),
+        )
         assertFalse("tab_empty" in repo.state.value.loadingTabIds)
 
-        // Subsequent switches between synced tabs do not re-fetch or enter loadingTabIds.
+        // Subsequent switches between synced tabs send incremental afterSeq and never flash
+        // loading.
         repo.selectTab("tab_pop")
-        runCurrent()
+        val subPop2 = sock.sentSubscribes().last()
+        assertEquals("tab_pop", subPop2.tabId)
+        assertEquals(1L, subPop2.afterSeq)
+        assertEquals("ep_1", subPop2.streamEpoch)
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_pop",
+                mode = "up_to_date",
+                syncId = subPop2.syncId,
+                tab = populatedTab,
+                seq = 1L,
+                streamEpoch = "ep_1",
+            ),
+        )
         repo.selectTab("tab_empty")
         runCurrent()
-        assertEquals(1, fetchCounts["tab_pop"])
-        assertEquals(0, fetchCounts["tab_empty"] ?: 0)
+        assertTrue(httpFetchCounts.isEmpty())
         assertTrue(repo.state.value.loadingTabIds.isEmpty())
     }
 
@@ -1085,7 +1128,6 @@ class AgentsTermRepositoryReconnectTest {
                 cwd = "/home/test",
                 status = "idle",
             )
-        val pendingFetch = CompletableDeferred<TabMessagesResponse>()
         var fetchCount = 0
         val api =
             object : FakeApiClient(fireClosedOnCancel = false) {
@@ -1097,12 +1139,12 @@ class AgentsTermRepositoryReconnectTest {
                 override suspend fun getTabMessages(
                     config: ConnectionConfig,
                     tabId: String,
-                    after: String?,
+                    afterSeq: Long?,
                     before: String?,
                     limit: Int?,
                 ): TabMessagesResponse {
                     fetchCount++
-                    return pendingFetch.await()
+                    return super.getTabMessages(config, tabId, afterSeq, before, limit)
                 }
             }
         val repo =
@@ -1114,7 +1156,9 @@ class AgentsTermRepositoryReconnectTest {
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
-        api.sockets[0].emitEvent(WsServerEnvelope(type = "snapshot", tabs = emptyList()))
+        api.sockets[0].emitEvent(
+            WsServerEnvelope(type = "snapshot", tabs = emptyList(), streamEpoch = "ep_1"),
+        )
         runCurrent()
 
         // Simulate tab_created WS arriving when workspace had 0 tabs before POST /api/tabs returns.
@@ -1137,32 +1181,9 @@ class AgentsTermRepositoryReconnectTest {
     }
 
     @Test
-    fun switchingTabsCancelsStaleFetchAndReconnectResyncsSmartly() = runTest {
+    fun switchingTabsSupersedesStaleSyncAndReconnectResyncsSmartly() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val cancelledTabs = mutableListOf<String>()
-        val pendingByTab =
-            mutableMapOf<String, MutableList<CompletableDeferred<TabMessagesResponse>>>()
-        val fetchCounts = mutableMapOf<String, Int>()
-        val api =
-            object : FakeApiClient(fireClosedOnCancel = false) {
-                override suspend fun getTabMessages(
-                    config: ConnectionConfig,
-                    tabId: String,
-                    after: String?,
-                    before: String?,
-                    limit: Int?,
-                ): TabMessagesResponse {
-                    fetchCounts[tabId] = (fetchCounts[tabId] ?: 0) + 1
-                    val deferred = CompletableDeferred<TabMessagesResponse>()
-                    pendingByTab.getOrPut(tabId) { mutableListOf() }.add(deferred)
-                    try {
-                        return deferred.await()
-                    } catch (err: CancellationException) {
-                        cancelledTabs.add(tabId)
-                        throw err
-                    }
-                }
-            }
+        val api = FakeApiClient(fireClosedOnCancel = false)
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -1178,6 +1199,9 @@ class AgentsTermRepositoryReconnectTest {
                 cwd = "/home/test",
                 status = "done",
                 lastMessagePreview = "Msg A",
+                messageCount = 1,
+                lastMessageId = "ma1",
+                seq = 1L,
             )
         val tabB =
             TabRecord(
@@ -1187,6 +1211,9 @@ class AgentsTermRepositoryReconnectTest {
                 cwd = "/home/test",
                 status = "done",
                 lastMessagePreview = "Msg B",
+                messageCount = 1,
+                lastMessageId = "mb1",
+                seq = 1L,
             )
         val tabEmpty =
             TabRecord(
@@ -1206,58 +1233,112 @@ class AgentsTermRepositoryReconnectTest {
             )
 
         repo.connect(testConfig)
-        api.sockets[0].emitOpen()
-        api.sockets[0].emitEvent(
+        val sock = api.sockets[0]
+        sock.emitOpen()
+        sock.emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
                 tabs = listOf(tabA, tabB, tabEmpty),
                 activeTabId = "tab_a",
+                streamEpoch = "ep_1",
             ),
         )
         runCurrent()
         assertEquals(setOf("tab_a"), repo.state.value.loadingTabIds)
+        val subA = sock.sentSubscribes().last()
+        assertEquals("tab_a", subA.tabId)
 
-        // Switching to tab_b cancels the slow tab_a fetch immediately.
+        // Switching to tab_b clears tab_a's loading indicator and supersedes tab_a's pending sync.
         repo.selectTab("tab_b")
         runCurrent()
-        assertEquals(listOf("tab_a"), cancelledTabs)
+        assertEquals(setOf("tab_b"), repo.state.value.loadingTabIds)
+        val subB = sock.sentSubscribes().last()
+        assertEquals("tab_b", subB.tabId)
+
+        // Stale tab_sync for tab_a is ignored.
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_a",
+                mode = "reset",
+                syncId = subA.syncId,
+                tab = tabA,
+                messages = emptyList(),
+                seq = 1L,
+                streamEpoch = "ep_1",
+            ),
+        )
         assertEquals(setOf("tab_b"), repo.state.value.loadingTabIds)
 
-        pendingByTab["tab_b"]!!.removeFirst().complete(TabMessagesResponse(tabB, listOf(msgB)))
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_b",
+                mode = "reset",
+                syncId = subB.syncId,
+                tab = tabB,
+                messages = listOf(msgB),
+                seq = 1L,
+                streamEpoch = "ep_1",
+            ),
+        )
         runCurrent()
         assertTrue(repo.state.value.loadingTabIds.isEmpty())
 
-        // Reconnect snapshot clears syncedTabIds: cached tab_b refreshes silently without spinner,
+        // Reconnect snapshot: cached tab_b re-subscribes silently without spinner,
         // while tab_empty that gained messages while offline DOES show loading when selected.
         val tabEmptyNowPopulated =
-            tabEmpty.copy(status = "done", lastMessagePreview = "Arrived offline")
-        api.sockets[0].emitEvent(
+            tabEmpty.copy(
+                status = "done",
+                lastMessagePreview = "Arrived offline",
+                messageCount = 1,
+                lastMessageId = "me1",
+                seq = 1L,
+            )
+        sock.emitEvent(
             WsServerEnvelope(
                 type = "snapshot",
                 tabs = listOf(tabA, tabB, tabEmptyNowPopulated),
                 activeTabId = "tab_b",
+                streamEpoch = "ep_1",
             ),
         )
         assertFalse(
             "Cached tab_b must refresh silently on reconnect",
             "tab_b" in repo.state.value.loadingTabIds,
         )
-        runCurrent()
-        assertEquals(2, fetchCounts["tab_b"])
-        pendingByTab["tab_b"]!!.removeFirst().complete(TabMessagesResponse(tabB, listOf(msgB)))
+        val subBReconnect = sock.sentSubscribes().last()
+        assertEquals("tab_b", subBReconnect.tabId)
+        assertEquals(1L, subBReconnect.afterSeq)
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_b",
+                mode = "up_to_date",
+                syncId = subBReconnect.syncId,
+                tab = tabB,
+                seq = 1L,
+                streamEpoch = "ep_1",
+            ),
+        )
         runCurrent()
 
         repo.selectTab("tab_empty")
         assertTrue(
-            "Previously empty tab that gained messages offline should show loading until fetched",
+            "Previously empty tab that gained messages offline should show loading until synced",
             "tab_empty" in repo.state.value.loadingTabIds,
         )
-        runCurrent()
-        pendingByTab["tab_empty"]!!
-            .removeFirst()
-            .complete(
-                TabMessagesResponse(
-                    tabEmptyNowPopulated,
+        val subEmpty = sock.sentSubscribes().last()
+        assertEquals("tab_empty", subEmpty.tabId)
+        assertNull(subEmpty.afterSeq)
+        sock.emitEvent(
+            WsServerEnvelope(
+                type = "tab_sync",
+                tabId = "tab_empty",
+                mode = "reset",
+                syncId = subEmpty.syncId,
+                tab = tabEmptyNowPopulated,
+                messages =
                     listOf(
                         ChatMessage(
                             id = "me1",
@@ -1267,8 +1348,10 @@ class AgentsTermRepositoryReconnectTest {
                             status = "complete",
                         ),
                     ),
-                ),
-            )
+                seq = 1L,
+                streamEpoch = "ep_1",
+            ),
+        )
         runCurrent()
         assertTrue(repo.state.value.loadingTabIds.isEmpty())
         assertEquals("Arrived offline", repo.state.value.activeMessages.single().text)

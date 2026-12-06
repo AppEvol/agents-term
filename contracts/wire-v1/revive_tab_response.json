@@ -117,6 +117,8 @@
       }
     }
   ],
+  "seq": 5,
+  "streamEpoch": "epoch_0123456789ab",
   "tab": {
     "agent": "claude",
     "createdAt": 1700000000000,
@@ -151,6 +153,7 @@
         "text": "Follow up after tests"
       }
     ],
+    "seq": 5,
     "sessionRef": {
       "kind": "claude",
       "value": "sess-claude-42"

@@ -401,12 +401,12 @@ open class AgentsTermApiClient(
     open suspend fun getTabMessages(
         config: ConnectionConfig,
         tabId: String,
-        after: String? = null,
+        afterSeq: Long? = null,
         before: String? = null,
         limit: Int? = null,
     ): TabMessagesResponse {
         val query = buildMap {
-            after?.takeIf { it.isNotBlank() }?.let { put("after", it) }
+            afterSeq?.takeIf { it >= 0L }?.let { put("afterSeq", it.toString()) }
             before?.takeIf { it.isNotBlank() }?.let { put("before", it) }
             limit?.takeIf { it > 0 }?.let { put("limit", it.toString()) }
         }

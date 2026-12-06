@@ -164,22 +164,29 @@ impl AgentRunner {
             );
         }
 
-        if !self.store.append_message_delta(
-            tab_id,
-            &msg_id,
-            final_text.as_deref(),
-            thinking_delta.as_deref(),
-            updated_at,
-        ) {
-            let snapshot = lock_or_recover(msg_arc).clone();
-            self.store.replace_message(tab_id, snapshot);
+        let _pub_guard = self.store.lock_publish();
+        let seq = self
+            .store
+            .append_message_delta(
+                tab_id,
+                &msg_id,
+                final_text.as_deref(),
+                thinking_delta.as_deref(),
+                updated_at,
+            )
+            .or_else(|| {
+                let snapshot = lock_or_recover(msg_arc).clone();
+                self.store.replace_message(tab_id, snapshot)
+            });
+        if let Some(seq) = seq {
+            (self.broadcast)(WsServerEvent::MessageDelta {
+                tab_id: tab_id.to_string(),
+                seq,
+                message_id: msg_id,
+                text_delta: final_text.filter(|s| !s.is_empty()),
+                thinking_delta: thinking_delta.filter(|s| !s.is_empty()),
+            });
         }
-        (self.broadcast)(WsServerEvent::MessageDelta {
-            tab_id: tab_id.to_string(),
-            message_id: msg_id,
-            text_delta: final_text.filter(|s| !s.is_empty()),
-            thinking_delta: thinking_delta.filter(|s| !s.is_empty()),
-        });
     }
 
     pub(crate) fn upsert_tool_call(
@@ -196,18 +203,22 @@ impl AgentRunner {
             apply_tool_call_upsert(&mut m, tool_call.clone(), updated_at);
             msg_id
         };
-        if !self
+        let _pub_guard = self.store.lock_publish();
+        let seq = self
             .store
             .upsert_tool_call(tab_id, &msg_id, tool_call, updated_at)
-        {
-            let snapshot = msg_arc.lock_recovered().clone();
-            self.store.replace_message(tab_id, snapshot);
+            .or_else(|| {
+                let snapshot = msg_arc.lock_recovered().clone();
+                self.store.replace_message(tab_id, snapshot)
+            });
+        if let Some(seq) = seq {
+            (self.broadcast)(WsServerEvent::ToolUpdate {
+                tab_id: tab_id.to_string(),
+                seq,
+                message_id: msg_id,
+                tool_call: wire_summary,
+            });
         }
-        (self.broadcast)(WsServerEvent::ToolUpdate {
-            tab_id: tab_id.to_string(),
-            message_id: msg_id,
-            tool_call: wire_summary,
-        });
     }
 
     pub(crate) fn find_tool(

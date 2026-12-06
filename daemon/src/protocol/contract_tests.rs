@@ -219,6 +219,7 @@ fn sample_open_tab() -> TabRecord {
         session_usage: None,
         message_count: 2,
         last_message_id: Some("msg_a1".to_string()),
+        seq: 5,
     }
 }
 
@@ -246,6 +247,7 @@ fn sample_pty_tab() -> TabRecord {
         session_usage: None,
         message_count: 0,
         last_message_id: None,
+        seq: 0,
     }
 }
 
@@ -276,6 +278,7 @@ fn sample_closed_tab() -> ClosedTabSummary {
         session_usage: None,
         message_count: 0,
         last_message_id: None,
+        seq: 0,
     })
 }
 
@@ -475,6 +478,8 @@ fn server_http_contract_fixtures_match_rust_serialization() {
             artifacts: vec![sample_artifact()],
             has_more: false,
             total_count: 2,
+            seq: 5,
+            stream_epoch: "epoch_0123456789ab".to_string(),
         },
     );
     verify_or_update_fixture(
@@ -489,6 +494,9 @@ fn server_http_contract_fixtures_match_rust_serialization() {
             has_more: false,
             total_count: 2,
             incremental: false,
+            seq: 5,
+            stream_epoch: "epoch_0123456789ab".to_string(),
+            prev_message_id: None,
         },
     );
     verify_or_update_fixture(
@@ -580,7 +588,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
 #[test]
 fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
     let mut ws_map = Map::new();
-    let ws_cases: [(&str, WsServerEvent); 14] = [
+    let ws_cases: [(&str, WsServerEvent); 15] = [
         (
             "snapshot",
             WsServerEvent::Snapshot {
@@ -589,6 +597,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
                 active_tab_id: Some("tab_abc123".to_string()),
                 closed_tabs: vec![sample_closed_tab()],
                 throughput: vec![sample_throughput()],
+                stream_epoch: "epoch_0123456789ab".to_string(),
                 ts: 1_700_000_025_000,
             },
         ),
@@ -622,9 +631,26 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             },
         ),
         (
+            "tab_sync",
+            WsServerEvent::TabSync {
+                tab_id: "tab_abc123".to_string(),
+                mode: "delta".to_string(),
+                sync_id: 7,
+                tab: sample_open_tab(),
+                messages: vec![sample_assistant_message().to_wire_summary()],
+                artifacts: vec![sample_artifact()],
+                has_more: true,
+                total_count: 2,
+                seq: 5,
+                stream_epoch: "epoch_0123456789ab".to_string(),
+                prev_message_id: Some("msg_u1".to_string()),
+            },
+        ),
+        (
             "message_created",
             WsServerEvent::MessageCreated {
                 tab_id: "tab_abc123".to_string(),
+                seq: 1,
                 message: sample_user_message(),
             },
         ),
@@ -632,6 +658,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "message_delta",
             WsServerEvent::MessageDelta {
                 tab_id: "tab_abc123".to_string(),
+                seq: 2,
                 message_id: "msg_a1".to_string(),
                 text_delta: Some("All checks ".to_string()),
                 thinking_delta: Some("Checking...".to_string()),
@@ -641,6 +668,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "tool_update",
             WsServerEvent::ToolUpdate {
                 tab_id: "tab_abc123".to_string(),
+                seq: 3,
                 message_id: "msg_a1".to_string(),
                 tool_call: sample_tool_call().to_wire_summary(),
             },
@@ -649,6 +677,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "message_updated",
             WsServerEvent::MessageUpdated {
                 tab_id: "tab_abc123".to_string(),
+                seq: 4,
                 message: sample_assistant_message().to_wire_summary(),
             },
         ),
@@ -656,6 +685,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "artifact_created",
             WsServerEvent::ArtifactCreated {
                 tab_id: "tab_abc123".to_string(),
+                seq: 5,
                 artifact: sample_artifact(),
             },
         ),
@@ -663,6 +693,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "artifact_updated",
             WsServerEvent::ArtifactUpdated {
                 tab_id: "tab_abc123".to_string(),
+                seq: 6,
                 artifact: sample_artifact(),
             },
         ),
@@ -925,6 +956,28 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         PtyClientCommand::Restart {
             cols: Some(100),
             rows: Some(30),
+        }
+    );
+
+    let tab_sub: WsClientMessage =
+        serde_json::from_value(root["tabSubscribe"].clone()).expect("tabSubscribe");
+    assert_eq!(
+        tab_sub,
+        WsClientMessage::TabSubscribe {
+            tab_id: "tab_abc123".to_string(),
+            sync_id: 7,
+            stream_epoch: Some("epoch_0123456789ab".to_string()),
+            after_seq: Some(5),
+            limit: Some(20),
+        }
+    );
+
+    let tab_unsub: WsClientMessage =
+        serde_json::from_value(root["tabUnsubscribe"].clone()).expect("tabUnsubscribe");
+    assert_eq!(
+        tab_unsub,
+        WsClientMessage::TabUnsubscribe {
+            tab_id: Some("tab_abc123".to_string()),
         }
     );
 }

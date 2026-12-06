@@ -562,6 +562,7 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
         session_usage: None,
         message_count: 0,
         last_message_id: None,
+        seq: 0,
     }
 }
 

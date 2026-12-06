@@ -1342,6 +1342,7 @@ class DataModelsAndStateTest {
             mapOf(
                 "statusDetail" to base.copy(statusDetail = "step 2"),
                 "updatedAt" to base.copy(updatedAt = 999L),
+                "seq" to base.copy(seq = 42L),
             )
 
         val actualFields =

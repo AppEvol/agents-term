@@ -47,6 +47,7 @@
           "text": "Follow up after tests"
         }
       ],
+      "seq": 5,
       "sessionRef": {
         "kind": "claude",
         "value": "sess-claude-42"
@@ -70,6 +71,7 @@
       "permissionMode": "full-access",
       "pinned": false,
       "queuedMessages": [],
+      "seq": 0,
       "sessionRef": null,
       "shellMode": "pty",
       "status": "idle",

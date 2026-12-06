@@ -44,6 +44,8 @@ import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.toClosedTabSummary
@@ -88,13 +90,28 @@ class FakeAgentsTermDaemon(
     private val msgCounter = AtomicInteger(100)
     private val executor = Executors.newCachedThreadPool()
 
+    private val streamEpoch = "fake_epoch_${System.nanoTime()}"
     private val messagesByTab =
         initialMessages.mapValues { it.value.toMutableList() }.toMutableMap()
+    private val tabSeqById =
+        initialTabs
+            .associate { it.id to initialMessages[it.id].orEmpty().size.toLong() }
+            .toMutableMap()
+    private val messageUpdatedSeqByTab =
+        initialMessages
+            .mapValues { (_, msgs) ->
+                msgs.mapIndexed { idx, msg -> msg.id to (idx + 1).toLong() }.toMap().toMutableMap()
+            }
+            .toMutableMap()
     private val tabs =
         initialTabs
             .map { tab ->
                 val msgs = initialMessages[tab.id].orEmpty()
-                tab.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+                tab.copy(
+                    messageCount = msgs.size,
+                    lastMessageId = msgs.lastOrNull()?.id,
+                    seq = tabSeqById[tab.id] ?: msgs.size.toLong(),
+                )
             }
             .toMutableList()
     private val closedTabs = initialClosedTabs.toMutableList()
@@ -103,10 +120,16 @@ class FakeAgentsTermDaemon(
 
     private fun withMessageMetaLocked(tab: TabRecord): TabRecord {
         val msgs = messagesByTab[tab.id].orEmpty()
-        return tab.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+        val seq = tabSeqById[tab.id] ?: msgs.size.toLong()
+        return tab.copy(
+            messageCount = msgs.size,
+            lastMessageId = msgs.lastOrNull()?.id,
+            seq = seq,
+        )
     }
 
     private val activeSockets = CopyOnWriteArrayList<WebSocket>()
+    private val subscribedTabBySocket = ConcurrentHashMap<WebSocket, String>()
 
     val interruptedTabIds = CopyOnWriteArrayList<String>()
     val markedReadTabIds = CopyOnWriteArrayList<String>()
@@ -203,6 +226,7 @@ class FakeAgentsTermDaemon(
     fun dropAllWebSockets() {
         val snapshot = activeSockets.toList()
         activeSockets.clear()
+        subscribedTabBySocket.clear()
         for (ws in snapshot) {
             runCatching { ws.close(1001, "Simulated network drop") }
         }
@@ -674,6 +698,7 @@ class FakeAgentsTermDaemon(
                                     tabs = tabs.map(::withMessageMetaLocked),
                                     closedTabs = closedTabs.map { it.toClosedTabSummary() },
                                     activeTabId = tabs.firstOrNull()?.id,
+                                    streamEpoch = streamEpoch,
                                     ts = System.currentTimeMillis(),
                                 )
                             }
@@ -682,15 +707,18 @@ class FakeAgentsTermDaemon(
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         receivedAppFrames.add(text)
+                        handleClientWsFrame(webSocket, text)
                     }
 
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         activeSockets.remove(webSocket)
+                        subscribedTabBySocket.remove(webSocket)
                         webSocket.close(1000, null)
                     }
 
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                         activeSockets.remove(webSocket)
+                        subscribedTabBySocket.remove(webSocket)
                     }
 
                     override fun onFailure(
@@ -699,6 +727,7 @@ class FakeAgentsTermDaemon(
                         response: Response?,
                     ) {
                         activeSockets.remove(webSocket)
+                        subscribedTabBySocket.remove(webSocket)
                     }
                 },
             )
@@ -816,8 +845,16 @@ class FakeAgentsTermDaemon(
                         updatedAt = System.currentTimeMillis(),
                     )
                 val msgs = closedMessagesByTab.remove(tabId)?.toMutableList() ?: mutableListOf()
+                val revivedSeq = (tabSeqById[tabId] ?: 0L).coerceAtLeast(msgs.size.toLong())
+                tabSeqById[tabId] = revivedSeq
+                messageUpdatedSeqByTab[tabId] =
+                    msgs.mapIndexed { idx, m -> m.id to (idx + 1).toLong() }.toMap().toMutableMap()
                 val enriched =
-                    restored.copy(messageCount = msgs.size, lastMessageId = msgs.lastOrNull()?.id)
+                    restored.copy(
+                        messageCount = msgs.size,
+                        lastMessageId = msgs.lastOrNull()?.id,
+                        seq = revivedSeq,
+                    )
                 tabs.add(enriched)
                 messagesByTab[tabId] = msgs
                 enriched to msgs.toList()
@@ -833,6 +870,8 @@ class FakeAgentsTermDaemon(
                     messages = restoredMessages,
                     hasMore = false,
                     totalCount = restoredMessages.size,
+                    seq = revived.seq,
+                    streamEpoch = streamEpoch,
                 ),
             ),
         )
@@ -863,6 +902,7 @@ class FakeAgentsTermDaemon(
                     null to emptyList<String>()
                 }
             }
+        subscribedTabBySocket.entries.removeIf { it.value == tabId }
         broadcast(
             WsServerEnvelope(
                 type = "tab_deleted",
@@ -883,6 +923,67 @@ class FakeAgentsTermDaemon(
         )
     }
 
+    private fun buildAfterSeqMessagesResponse(
+        enrichedTab: TabRecord,
+        all: List<ChatMessage>,
+        tabSeq: Long,
+        updatedSeqs: Map<String, Long>,
+        afterSeq: Long,
+        limit: Int?,
+    ): TabMessagesResponse {
+        if (afterSeq == tabSeq) {
+            return TabMessagesResponse(
+                tab = enrichedTab,
+                messages = emptyList(),
+                hasMore = false,
+                totalCount = all.size,
+                incremental = true,
+                seq = tabSeq,
+                streamEpoch = streamEpoch,
+                prevMessageId = all.lastOrNull()?.id,
+            )
+        }
+        if (afterSeq < tabSeq) {
+            val firstPos = all.indexOfFirst { (updatedSeqs[it.id] ?: 0L) > afterSeq }
+            val maxInc = limit ?: 200
+            if (firstPos < 0) {
+                return TabMessagesResponse(
+                    tab = enrichedTab,
+                    messages = emptyList(),
+                    hasMore = false,
+                    totalCount = all.size,
+                    incremental = true,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = all.lastOrNull()?.id,
+                )
+            }
+            if (all.size - firstPos <= maxInc) {
+                return TabMessagesResponse(
+                    tab = enrichedTab,
+                    messages = all.subList(firstPos, all.size),
+                    hasMore = firstPos > 0,
+                    totalCount = all.size,
+                    incremental = true,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = if (firstPos > 0) all[firstPos - 1].id else null,
+                )
+            }
+        }
+        val pageSize = limit ?: 20
+        val start = (all.size - pageSize).coerceAtLeast(0)
+        return TabMessagesResponse(
+            tab = enrichedTab,
+            messages = all.subList(start, all.size),
+            hasMore = start > 0,
+            totalCount = all.size,
+            incremental = false,
+            seq = tabSeq,
+            streamEpoch = streamEpoch,
+        )
+    }
+
     private fun handleGetMessages(tabId: String, request: RecordedRequest): MockResponse {
         messageFetchCounts.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
         val gate = messageFetchGates[tabId] ?: wildcardMessageFetchGate.get()
@@ -891,7 +992,7 @@ class FakeAgentsTermDaemon(
             gate.release.await(15, TimeUnit.SECONDS)
         }
         val url = request.requestUrl
-        val after = url?.queryParameter("after")?.trim()?.takeIf { it.isNotEmpty() }
+        val afterSeq = url?.queryParameter("afterSeq")?.trim()?.toLongOrNull()
         val before = url?.queryParameter("before")?.trim()?.takeIf { it.isNotEmpty() }
         val limit = url?.queryParameter("limit")?.toIntOrNull()?.coerceIn(1, 200)
         val resp =
@@ -900,31 +1001,19 @@ class FakeAgentsTermDaemon(
                     tabs.firstOrNull { it.id == tabId }
                         ?: return jsonResponse(404, """{"error":"Tab not found"}""")
                 val all = messagesByTab[tabId].orEmpty().toList()
-                val enrichedTab =
-                    tab.copy(messageCount = all.size, lastMessageId = all.lastOrNull()?.id)
+                val enrichedTab = withMessageMetaLocked(tab)
+                val tabSeq = enrichedTab.seq
+                val updatedSeqs = messageUpdatedSeqByTab[tabId].orEmpty()
                 when {
-                    after != null -> {
-                        val pos = all.indexOfFirst { it.id == after }
-                        if (pos >= 0) {
-                            TabMessagesResponse(
-                                tab = enrichedTab,
-                                messages = all.subList(pos + 1, all.size),
-                                hasMore = false,
-                                totalCount = all.size,
-                                incremental = true,
-                            )
-                        } else {
-                            val pageSize = limit ?: 20
-                            val start = (all.size - pageSize).coerceAtLeast(0)
-                            TabMessagesResponse(
-                                tab = enrichedTab,
-                                messages = all.subList(start, all.size),
-                                hasMore = start > 0,
-                                totalCount = all.size,
-                                incremental = false,
-                            )
-                        }
-                    }
+                    afterSeq != null ->
+                        buildAfterSeqMessagesResponse(
+                            enrichedTab,
+                            all,
+                            tabSeq,
+                            updatedSeqs,
+                            afterSeq,
+                            limit,
+                        )
 
                     before != null -> {
                         val pos = all.indexOfFirst { it.id == before }
@@ -935,6 +1024,8 @@ class FakeAgentsTermDaemon(
                                 hasMore = false,
                                 totalCount = all.size,
                                 incremental = false,
+                                seq = tabSeq,
+                                streamEpoch = streamEpoch,
                             )
                         } else {
                             val pageSize = limit ?: 20
@@ -945,6 +1036,8 @@ class FakeAgentsTermDaemon(
                                 hasMore = start > 0,
                                 totalCount = all.size,
                                 incremental = false,
+                                seq = tabSeq,
+                                streamEpoch = streamEpoch,
                             )
                         }
                     }
@@ -957,6 +1050,8 @@ class FakeAgentsTermDaemon(
                             hasMore = start > 0,
                             totalCount = all.size,
                             incremental = false,
+                            seq = tabSeq,
+                            streamEpoch = streamEpoch,
                         )
                     }
 
@@ -967,6 +1062,8 @@ class FakeAgentsTermDaemon(
                             hasMore = false,
                             totalCount = all.size,
                             incremental = false,
+                            seq = tabSeq,
+                            streamEpoch = streamEpoch,
                         )
                 }
             }
@@ -1577,9 +1674,191 @@ class FakeAgentsTermDaemon(
         }
     }
 
+    private fun handleClientWsFrame(webSocket: WebSocket, raw: String) {
+        val type = parseFrame(raw)["type"] as? String ?: return
+        when (type) {
+            "tab_subscribe" -> {
+                val req =
+                    runCatching { decodeAgentsTermJson<WsTabSubscribeMessage>(raw) }.getOrNull()
+                        ?: return
+                handleTabSubscribe(webSocket, req)
+            }
+            "tab_unsubscribe" -> {
+                val req =
+                    runCatching { decodeAgentsTermJson<WsTabUnsubscribeMessage>(raw) }.getOrNull()
+                        ?: return
+                val target = req.tabId?.trim()?.takeIf { it.isNotEmpty() }
+                if (target == null) {
+                    subscribedTabBySocket.remove(webSocket)
+                } else {
+                    subscribedTabBySocket.remove(webSocket, target)
+                }
+            }
+        }
+    }
+
+    private fun handleTabSubscribe(webSocket: WebSocket, req: WsTabSubscribeMessage) {
+        val tabId = req.tabId.trim()
+        if (tabId.isEmpty()) return
+        val needsPayloadFetch =
+            synchronized(lock) {
+                val tab = tabs.firstOrNull { it.id == tabId } ?: return
+                val tabSeq = withMessageMetaLocked(tab).seq
+                val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
+                effectiveAfter != tabSeq
+            }
+        val gate =
+            if (needsPayloadFetch) messageFetchGates[tabId] ?: wildcardMessageFetchGate.get()
+            else null
+        if (needsPayloadFetch) {
+            messageFetchCounts.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
+        }
+        val deliver = {
+            if (gate != null) {
+                gate.entered.countDown()
+                gate.release.await(15, TimeUnit.SECONDS)
+            }
+            val syncFrame =
+                synchronized(lock) {
+                    val tab = tabs.firstOrNull { it.id == tabId } ?: return@synchronized null
+                    val all = messagesByTab[tabId].orEmpty().toList()
+                    val enrichedTab = withMessageMetaLocked(tab)
+                    val tabSeq = enrichedTab.seq
+                    val updatedSeqs = messageUpdatedSeqByTab[tabId].orEmpty()
+                    val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
+                    val limit = (req.limit ?: 20).coerceIn(1, 200)
+                    subscribedTabBySocket[webSocket] = tabId
+                    buildTabSyncEnvelope(
+                        tabId = tabId,
+                        syncId = req.syncId,
+                        enrichedTab = enrichedTab,
+                        all = all,
+                        tabSeq = tabSeq,
+                        updatedSeqs = updatedSeqs,
+                        effectiveAfter = effectiveAfter,
+                        limit = limit,
+                    )
+                }
+            if (syncFrame != null) {
+                webSocket.send(encodeAgentsTermJson(syncFrame))
+            }
+        }
+        if (gate != null) {
+            executor.submit(deliver)
+        } else {
+            deliver()
+        }
+    }
+
+    private fun buildTabSyncEnvelope(
+        tabId: String,
+        syncId: Long,
+        enrichedTab: TabRecord,
+        all: List<ChatMessage>,
+        tabSeq: Long,
+        updatedSeqs: Map<String, Long>,
+        effectiveAfter: Long?,
+        limit: Int,
+    ): WsServerEnvelope {
+        if (effectiveAfter == tabSeq) {
+            return WsServerEnvelope(
+                type = "tab_sync",
+                tabId = tabId,
+                mode = "up_to_date",
+                syncId = syncId,
+                tab = enrichedTab,
+                messages = emptyList(),
+                artifacts = emptyList(),
+                hasMore = false,
+                totalCount = all.size,
+                seq = tabSeq,
+                streamEpoch = streamEpoch,
+                prevMessageId = all.lastOrNull()?.id,
+            )
+        }
+        if (effectiveAfter != null && effectiveAfter < tabSeq) {
+            val firstPos = all.indexOfFirst { (updatedSeqs[it.id] ?: 0L) > effectiveAfter }
+            if (firstPos < 0) {
+                return WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = tabId,
+                    mode = "up_to_date",
+                    syncId = syncId,
+                    tab = enrichedTab,
+                    messages = emptyList(),
+                    artifacts = emptyList(),
+                    hasMore = false,
+                    totalCount = all.size,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = all.lastOrNull()?.id,
+                )
+            }
+            if (all.size - firstPos <= limit) {
+                return WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = tabId,
+                    mode = "delta",
+                    syncId = syncId,
+                    tab = enrichedTab,
+                    messages = all.subList(firstPos, all.size),
+                    artifacts = emptyList(),
+                    hasMore = firstPos > 0,
+                    totalCount = all.size,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = if (firstPos > 0) all[firstPos - 1].id else null,
+                )
+            }
+        }
+        val start = (all.size - limit).coerceAtLeast(0)
+        return WsServerEnvelope(
+            type = "tab_sync",
+            tabId = tabId,
+            mode = "reset",
+            syncId = syncId,
+            tab = enrichedTab,
+            messages = all.subList(start, all.size),
+            artifacts = emptyList(),
+            hasMore = start > 0,
+            totalCount = all.size,
+            seq = tabSeq,
+            streamEpoch = streamEpoch,
+        )
+    }
+
     private fun broadcast(envelope: WsServerEnvelope) {
-        val json = encodeAgentsTermJson(envelope)
+        val isLiveTail =
+            envelope.type in
+                setOf(
+                    "message_created",
+                    "message_delta",
+                    "tool_update",
+                    "message_updated",
+                    "artifact_created",
+                    "artifact_updated",
+                )
+        val targetTabId = if (isLiveTail) envelope.tabId ?: envelope.artifact?.tabId else null
+        val sequenced =
+            if (envelope.seq == null && isLiveTail && targetTabId != null) {
+                synchronized(lock) {
+                    val nextSeq = (tabSeqById[targetTabId] ?: 0L) + 1L
+                    tabSeqById[targetTabId] = nextSeq
+                    val msgId = envelope.message?.id ?: envelope.messageId
+                    if (msgId != null) {
+                        messageUpdatedSeqByTab.getOrPut(targetTabId) { mutableMapOf() }[msgId] =
+                            nextSeq
+                    }
+                    envelope.copy(seq = nextSeq)
+                }
+            } else {
+                envelope
+            }
+        val json = encodeAgentsTermJson(sequenced)
         for (ws in activeSockets) {
+            if (targetTabId != null && subscribedTabBySocket[ws] != targetTabId) {
+                continue
+            }
             ws.send(json)
         }
     }

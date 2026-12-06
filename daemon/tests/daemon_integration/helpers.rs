@@ -456,6 +456,36 @@ impl TestWsClient {
         self.send_frame(0x1, text.as_bytes());
     }
 
+    pub(crate) fn subscribe_tab(
+        &mut self,
+        tab_id: &str,
+        sync_id: u64,
+        stream_epoch: Option<&str>,
+        after_seq: Option<u64>,
+    ) -> Value {
+        let mut payload = serde_json::json!({
+            "type": "tab_subscribe",
+            "tabId": tab_id,
+            "syncId": sync_id,
+        });
+        if let Some(ep) = stream_epoch {
+            payload["streamEpoch"] = serde_json::json!(ep);
+        }
+        if let Some(seq) = after_seq {
+            payload["afterSeq"] = serde_json::json!(seq);
+        }
+        self.send_text(&payload.to_string());
+        read_ws_event_of_type(self, "tab_sync")
+    }
+
+    pub(crate) fn unsubscribe_tab(&mut self, tab_id: Option<&str>) {
+        let payload = match tab_id {
+            Some(id) => serde_json::json!({ "type": "tab_unsubscribe", "tabId": id }),
+            None => serde_json::json!({ "type": "tab_unsubscribe" }),
+        };
+        self.send_text(&payload.to_string());
+    }
+
     pub(crate) fn send_binary(&mut self, data: &[u8]) {
         self.send_frame(0x2, data);
     }

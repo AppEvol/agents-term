@@ -280,8 +280,12 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
     };
     store.add_message(&tab_id, msg);
 
-    assert!(store.append_message_delta(&tab_id, "m_stream", Some("\n\nHello"), Some("Think "), 10));
-    assert!(store.append_message_delta(&tab_id, "m_stream", Some(" world"), Some("more"), 20));
+    assert!(store
+        .append_message_delta(&tab_id, "m_stream", Some("\n\nHello"), Some("Think "), 10)
+        .is_some());
+    assert!(store
+        .append_message_delta(&tab_id, "m_stream", Some(" world"), Some("more"), 20)
+        .is_some());
     assert_eq!(store.get_messages(&tab_id)[0].updated_at, 20);
     store.save_now_async().await.unwrap();
 
@@ -347,7 +351,9 @@ fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
         .unwrap();
     let _ = store.pop_next_queued_message(&tab_a).unwrap();
     store.add_message(&tab_a, sample_msg("m1", "hello"));
-    assert!(store.append_message_delta(&tab_a, "m1", Some(" world"), None, 42));
+    assert!(store
+        .append_message_delta(&tab_a, "m1", Some(" world"), None, 42)
+        .is_some());
     store.save_now().unwrap();
     {
         let log = written.lock().unwrap();
@@ -504,24 +510,45 @@ fn messages_page_supports_limit_before_after_and_unknown_anchor_fallback() {
     let older_ids: Vec<&str> = older.messages.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(older_ids, vec!["m1", "m2", "m3", "m4", "m5"]);
 
-    // Incremental after m25 -> empty delta.
-    let unchanged = store.get_messages_page(&tab_id, Some("m25"), None, Some(20));
+    // Incremental after seq 25 (current) -> empty delta.
+    let unchanged = store.get_messages_page(&tab_id, Some(25), None, Some(20));
     assert!(unchanged.incremental);
     assert_eq!(unchanged.total_count, 25);
     assert!(unchanged.messages.is_empty());
+    assert_eq!(unchanged.prev_message_id.as_deref(), Some("m25"));
 
-    // Incremental after m23 -> only m24 and m25.
-    let delta = store.get_messages_page(&tab_id, Some("m23"), None, Some(20));
+    // Incremental after seq 23 -> only m24 and m25 with prev_message_id = m23.
+    let delta = store.get_messages_page(&tab_id, Some(23), None, Some(20));
     assert!(delta.incremental);
+    assert!(delta.has_more);
+    assert_eq!(delta.prev_message_id.as_deref(), Some("m23"));
     let delta_ids: Vec<&str> = delta.messages.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(delta_ids, vec!["m24", "m25"]);
 
-    // Unknown after anchor falls back to latest page with incremental = false.
-    let fallback = store.get_messages_page(&tab_id, Some("missing_id"), None, Some(5));
+    // Streaming delta on m25 advances tab seq to 26 -> afterSeq=25 returns just m25.
+    assert_eq!(
+        store.append_message_delta(&tab_id, "m25", Some(" +tail"), None, 99),
+        Some(26)
+    );
+    let tail_delta = store.get_messages_page(&tab_id, Some(25), None, Some(20));
+    assert!(tail_delta.incremental);
+    assert_eq!(tail_delta.prev_message_id.as_deref(), Some("m24"));
+    assert_eq!(tail_delta.messages.len(), 1);
+    assert_eq!(tail_delta.messages[0].id, "m25");
+    assert_eq!(tail_delta.messages[0].text, "msg 25 +tail");
+
+    // Out-of-range afterSeq (from the future) or too many changes falls back to latest page.
+    let fallback = store.get_messages_page(&tab_id, Some(999), None, Some(5));
     assert!(!fallback.incremental);
     assert!(fallback.has_more);
     assert_eq!(fallback.messages.len(), 5);
     assert_eq!(fallback.messages.first().unwrap().id, "m21");
+
+    let overflow_fallback = store.get_messages_page(&tab_id, Some(0), None, Some(5));
+    assert!(!overflow_fallback.incremental);
+    assert!(overflow_fallback.has_more);
+    assert_eq!(overflow_fallback.messages.len(), 5);
+    assert_eq!(overflow_fallback.messages.first().unwrap().id, "m21");
 }
 
 #[test]
@@ -584,22 +611,26 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
 
     // Streaming deltas and in-place tool upserts on Tab A use STREAMING_SAVE_DEBOUNCE (3s),
     // while structural writes on Tab B and status updates on Tab A still flush at SAVE_DEBOUNCE (250ms).
-    assert!(store.append_message_delta(&tab_a, "m_stream", Some("hello "), Some("think "), 10));
-    assert!(store.upsert_tool_call(
-        &tab_a,
-        "m_stream",
-        ToolCallItem {
-            id: "tc_1".to_string(),
-            name: "Bash".to_string(),
-            input_summary: "ls".to_string(),
-            input_json: Some(r#"{"command":"ls"}"#.to_string()),
-            output: None,
-            status: "running".to_string(),
-            duration_ms: None,
-            has_details: false,
-        },
-        11,
-    ));
+    assert!(store
+        .append_message_delta(&tab_a, "m_stream", Some("hello "), Some("think "), 10)
+        .is_some());
+    assert!(store
+        .upsert_tool_call(
+            &tab_a,
+            "m_stream",
+            ToolCallItem {
+                id: "tc_1".to_string(),
+                name: "Bash".to_string(),
+                input_summary: "ls".to_string(),
+                input_json: Some(r#"{"command":"ls"}"#.to_string()),
+                output: None,
+                status: "running".to_string(),
+                duration_ms: None,
+                has_details: false,
+            },
+            11,
+        )
+        .is_some());
     let _ = store.update_tab(
         &tab_a,
         TabPatch {
@@ -634,7 +665,9 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
     }
 
     // Immediate turn-end flush persists Tab A's streamed text, thinking, and tool call atomically.
-    assert!(store.append_message_delta(&tab_a, "m_stream", Some("world"), Some("more"), 12));
+    assert!(store
+        .append_message_delta(&tab_a, "m_stream", Some("world"), Some("more"), 12)
+        .is_some());
     store.save_now().unwrap();
     assert!(written.lock().unwrap().contains(&tab_a_msgs_path));
 
@@ -675,9 +708,13 @@ fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
         duration_ms: None,
         has_details: false,
     };
-    assert!(!store.upsert_tool_call("missing_tab", "m1", running.clone(), 10));
-    assert!(!store.upsert_tool_call(&tab_id, "missing_msg", running.clone(), 10));
-    assert!(store.upsert_tool_call(&tab_id, "m1", running, 10));
+    assert!(store
+        .upsert_tool_call("missing_tab", "m1", running.clone(), 10)
+        .is_none());
+    assert!(store
+        .upsert_tool_call(&tab_id, "missing_msg", running.clone(), 10)
+        .is_none());
+    assert!(store.upsert_tool_call(&tab_id, "m1", running, 10).is_some());
 
     let done = ToolCallItem {
         id: "tc_a".to_string(),
@@ -689,7 +726,7 @@ fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
         duration_ms: Some(15),
         has_details: false,
     };
-    assert!(store.upsert_tool_call(&tab_id, "m1", done, 25));
+    assert!(store.upsert_tool_call(&tab_id, "m1", done, 25).is_some());
 
     let current = store.get_messages(&tab_id);
     assert_eq!(current.len(), 1);
@@ -746,7 +783,9 @@ fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_s
     pause.store(true, Ordering::SeqCst);
     store.add_message(&tab_id, sample_msg("m2", "trigger"));
     writing.recv_timeout(TIMEOUT).unwrap();
-    assert!(store.append_message_delta(&tab_id, "m1", Some("mid-write"), None, 99));
+    assert!(store
+        .append_message_delta(&tab_id, "m1", Some("mid-write"), None, 99)
+        .is_some());
     release.send(()).unwrap();
 
     // Wait past SAVE_DEBOUNCE (250ms); the streaming delta must defer to STREAMING_SAVE_DEBOUNCE

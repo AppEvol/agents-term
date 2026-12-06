@@ -12,7 +12,9 @@ use crate::protocol::{
     PtyClientCommand, PtyServerControl, TabRecord, WsClientMessage, WsServerEvent,
 };
 use crate::pty::{encode_output_frame, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS};
+use crate::store::DEFAULT_MESSAGES_PAGE_LIMIT;
 use crate::sys::config::home_dir;
+use crate::sys::log::log_warn;
 use crate::sys::util::{lock_or_recover, now_ms};
 
 use super::auth::{error_status, unauthorized};
@@ -39,33 +41,40 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
     let evicted = Arc::new(AtomicBool::new(false));
     let disconnect = Arc::new(Notify::new());
 
-    let listing = st.store.list_tabs();
     let server_info = st.server_info().await;
-    let rates = st.store.throughput_rates();
-    let snapshot = WsServerEvent::Snapshot {
-        server: server_info,
-        tabs: listing.tabs,
-        active_tab_id: listing.active_tab_id,
-        closed_tabs: listing.closed_tabs,
-        throughput: rates,
-        ts: now_ms(),
-    };
-    let Ok(snapshot_text) = serde_json::to_string(&snapshot) else {
-        return;
-    };
-    if tx.try_send(snapshot_text).is_err() {
-        return;
-    }
 
-    let client_id = st.app_state.add_socket(tx.clone());
-    lock_or_recover(&st.ws_clients).insert(
-        client_id,
-        WsClientHandle {
-            tx,
-            evicted: evicted.clone(),
-            disconnect: disconnect.clone(),
-        },
-    );
+    let client_id = {
+        let _pub_guard = st.store.lock_publish();
+        let listing = st.store.list_tabs();
+        let rates = st.store.throughput_rates();
+        let snapshot = WsServerEvent::Snapshot {
+            server: server_info,
+            tabs: listing.tabs,
+            active_tab_id: listing.active_tab_id,
+            closed_tabs: listing.closed_tabs,
+            throughput: rates,
+            stream_epoch: st.store.stream_epoch(),
+            ts: now_ms(),
+        };
+        let Ok(snapshot_text) = serde_json::to_string(&snapshot) else {
+            return;
+        };
+        if tx.try_send(snapshot_text).is_err() {
+            return;
+        }
+
+        let client_id = st.app_state.add_socket(tx.clone());
+        lock_or_recover(&st.ws_clients).insert(
+            client_id,
+            WsClientHandle {
+                tx,
+                subscribed_tab_id: None,
+                evicted: evicted.clone(),
+                disconnect: disconnect.clone(),
+            },
+        );
+        client_id
+    };
 
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     ping_interval.tick().await; // skip immediate tick
@@ -103,7 +112,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
                     Some(Ok(Message::Text(text))) => {
                         if let Ok(msg) = serde_json::from_str::<WsClientMessage>(&text) {
                             if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
-                                handle_ws_client_message(&st, unhandled).await;
+                                handle_ws_client_message(&st, client_id, unhandled).await;
                             }
                         }
                     }
@@ -120,21 +129,163 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
     st.app_state.remove_socket(client_id);
 }
 
-async fn handle_ws_client_message(st: &Arc<AppState>, msg: WsClientMessage) {
-    let WsClientMessage::SendStdin { tab_id, data, eof } = msg else {
-        return;
-    };
-    let tab_id = tab_id.trim();
+async fn handle_ws_client_message(st: &Arc<AppState>, client_id: u64, msg: WsClientMessage) {
+    match msg {
+        WsClientMessage::SendStdin { tab_id, data, eof } => {
+            let tab_id = tab_id.trim();
+            if tab_id.is_empty() {
+                return;
+            }
+            let data = data.as_deref();
+            let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
+            if !has_data && !eof {
+                return;
+            }
+            if st.store.get_tab(tab_id).is_some() {
+                let _ = st.runner.send_stdin(tab_id, data, eof).await;
+            }
+        }
+        WsClientMessage::TabSubscribe {
+            tab_id,
+            sync_id,
+            stream_epoch,
+            after_seq,
+            limit,
+        } => {
+            handle_tab_subscribe(
+                st,
+                client_id,
+                &tab_id,
+                sync_id,
+                stream_epoch,
+                after_seq,
+                limit,
+            )
+            .await;
+        }
+        WsClientMessage::TabUnsubscribe { tab_id } => {
+            let target = tab_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let mut clients = lock_or_recover(&st.ws_clients);
+            if let Some(client) = clients.get_mut(&client_id) {
+                if target.is_none() || client.subscribed_tab_id.as_deref() == target {
+                    client.subscribed_tab_id = None;
+                }
+            }
+        }
+        WsClientMessage::AppHello { .. } | WsClientMessage::AppStateResponse { .. } => {}
+    }
+}
+
+async fn handle_tab_subscribe(
+    st: &Arc<AppState>,
+    client_id: u64,
+    raw_tab_id: &str,
+    sync_id: u64,
+    stream_epoch: Option<String>,
+    after_seq: Option<u64>,
+    limit: Option<usize>,
+) {
+    let tab_id = raw_tab_id.trim();
     if tab_id.is_empty() {
         return;
     }
-    let data = data.as_deref();
-    let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
-    if !has_data && !eof {
+    let page_limit = Some(limit.unwrap_or(DEFAULT_MESSAGES_PAGE_LIMIT));
+    for attempt in 0..2 {
+        if st.artifacts_cache.get(tab_id).is_none() {
+            if st.store.get_tab(tab_id).is_none() {
+                let mut clients = lock_or_recover(&st.ws_clients);
+                if let Some(client) = clients.get_mut(&client_id) {
+                    client.subscribed_tab_id = None;
+                }
+                return;
+            }
+            let _ = st.list_tab_artifacts(tab_id).await;
+        }
+
+        let evicted_client = {
+            let _pub_guard = st.store.lock_publish();
+            let artifacts = match st.artifacts_cache.get(tab_id) {
+                Some(arts) => arts,
+                None if attempt == 0 => continue,
+                None => Vec::new(),
+            };
+            let current_epoch = st.store.stream_epoch();
+            let effective_after_seq = match (stream_epoch.as_deref(), after_seq) {
+                (Some(ep), Some(seq)) if ep == current_epoch => Some(seq),
+                _ => None,
+            };
+            let Some(snap) =
+                st.store
+                    .get_tab_messages_page(tab_id, effective_after_seq, None, page_limit)
+            else {
+                let mut clients = lock_or_recover(&st.ws_clients);
+                if let Some(client) = clients.get_mut(&client_id) {
+                    client.subscribed_tab_id = None;
+                }
+                return;
+            };
+            let is_up_to_date = snap.page.incremental
+                && snap.page.messages.is_empty()
+                && effective_after_seq == Some(snap.seq);
+            let mode = if !snap.page.incremental {
+                "reset"
+            } else if is_up_to_date {
+                "up_to_date"
+            } else {
+                "delta"
+            };
+            let sync_event = WsServerEvent::TabSync {
+                tab_id: tab_id.to_string(),
+                mode: mode.to_string(),
+                sync_id,
+                tab: snap.tab,
+                messages: if is_up_to_date {
+                    Vec::new()
+                } else {
+                    snap.page
+                        .messages
+                        .iter()
+                        .map(|m| m.to_wire_summary())
+                        .collect()
+                },
+                artifacts: if is_up_to_date { Vec::new() } else { artifacts },
+                has_more: snap.page.has_more,
+                total_count: snap.page.total_count,
+                seq: snap.seq,
+                stream_epoch: snap.stream_epoch,
+                prev_message_id: snap.page.prev_message_id,
+            };
+            let Ok(sync_text) = serde_json::to_string(&sync_event) else {
+                return;
+            };
+            let mut clients = lock_or_recover(&st.ws_clients);
+            let Some(client) = clients.get_mut(&client_id) else {
+                return;
+            };
+            client.subscribed_tab_id = Some(tab_id.to_string());
+            match client.tx.try_send(sync_text) {
+                Ok(()) => false,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    log_warn(&format!(
+                        "Disconnecting lagging /ws client c{client_id} during tab_sync (outbound queue full at {WS_CLIENT_QUEUE_CAPACITY})"
+                    ));
+                    client.evicted.store(true, Ordering::Release);
+                    client.disconnect.notify_one();
+                    clients.remove(&client_id);
+                    true
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    client.evicted.store(true, Ordering::Release);
+                    client.disconnect.notify_one();
+                    clients.remove(&client_id);
+                    true
+                }
+            }
+        };
+        if evicted_client {
+            st.app_state.remove_socket(client_id);
+        }
         return;
-    }
-    if st.store.get_tab(tab_id).is_some() {
-        let _ = st.runner.send_stdin(tab_id, data, eof).await;
     }
 }
 
