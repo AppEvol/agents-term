@@ -1,0 +1,3 @@
+- **Modular CI workflows & domain-organized `infra/`** ([PR #412](https://github.com/AppEvol/agents-term/pull/412)):
+  - Split `.github/workflows/ci.yml` into a lean top-level orchestrator calling reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-build.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`) and added shared composite actions (`android-emulator-suite`, `deploy-pages`, `setup-rust`, `setup-rust-fuzz`).
+  - Retired `scripts/ci/` and reorganized `infra/` by domain (`github.py`, `policy/`, `release/`, `runners/`, `reporting/`) with a unified `infra/cli.py` command registry.
