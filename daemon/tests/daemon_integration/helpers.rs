@@ -364,12 +364,54 @@ printf '{{"type":"stream_event","session_id":"sess-att","event":{{"type":"conten
 
 pub(crate) struct TestWsClient {
     pub(crate) stream: TcpStream,
+    negotiated_extensions: Option<String>,
+    inflate: Option<flate2::Decompress>,
+}
+
+pub(crate) struct TestWsFrameMeta {
+    pub(crate) frame: TestWsFrame,
+    pub(crate) wire_len: usize,
+    pub(crate) compressed: bool,
+    pub(crate) close_code: Option<u16>,
 }
 
 pub(crate) enum TestWsFrame {
     Text(String),
     Binary(Vec<u8>),
     Close,
+}
+
+pub(crate) fn raw_deflate_message(input: &[u8]) -> Vec<u8> {
+    let mut comp = flate2::Compress::new(flate2::Compression::fast(), false);
+    let mut out = Vec::with_capacity(input.len() / 2 + 64);
+    let mut offset = 0usize;
+    let mut chunk = [0u8; 4096];
+    while offset < input.len() {
+        let before_in = comp.total_in() as usize;
+        let before_out = comp.total_out() as usize;
+        comp.compress(&input[offset..], &mut chunk, flate2::FlushCompress::None)
+            .expect("deflate compress");
+        offset += comp.total_in() as usize - before_in;
+        out.extend_from_slice(&chunk[..(comp.total_out() as usize - before_out)]);
+    }
+    loop {
+        let before_out = comp.total_out() as usize;
+        let status = comp
+            .compress(&[], &mut chunk, flate2::FlushCompress::Sync)
+            .expect("deflate sync flush");
+        let produced = comp.total_out() as usize - before_out;
+        out.extend_from_slice(&chunk[..produced]);
+        if produced == 0 && status == flate2::Status::Ok {
+            break;
+        }
+        if out.ends_with(&[0x00, 0x00, 0xff, 0xff]) && produced < chunk.len() {
+            break;
+        }
+    }
+    if out.ends_with(&[0x00, 0x00, 0xff, 0xff]) {
+        out.truncate(out.len() - 4);
+    }
+    out
 }
 
 impl TestWsClient {
@@ -379,6 +421,23 @@ impl TestWsClient {
         token: Option<&str>,
     ) -> Result<Self, u16> {
         Self::connect_with_headers(port, path_and_query, token, &[])
+    }
+
+    pub(crate) fn connect_with_deflate(
+        port: u16,
+        path_and_query: &str,
+        token: Option<&str>,
+    ) -> Result<Self, u16> {
+        Self::connect_with_headers(
+            port,
+            path_and_query,
+            token,
+            &[("Sec-WebSocket-Extensions", "permessage-deflate")],
+        )
+    }
+
+    pub(crate) fn negotiated_extensions(&self) -> Option<&str> {
+        self.negotiated_extensions.as_deref()
     }
 
     pub(crate) fn connect_with_headers(
@@ -427,13 +486,29 @@ impl TestWsClient {
         if status != 101 {
             return Err(status);
         }
-        Ok(Self { stream })
+        let negotiated_extensions = header_str.lines().skip(1).find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            if name.trim().eq_ignore_ascii_case("sec-websocket-extensions") {
+                Some(value.trim().to_string())
+            } else {
+                None
+            }
+        });
+        let inflate = negotiated_extensions
+            .as_deref()
+            .filter(|ext| ext.contains("permessage-deflate"))
+            .map(|_| flate2::Decompress::new(false));
+        Ok(Self {
+            stream,
+            negotiated_extensions,
+            inflate,
+        })
     }
 
-    pub(crate) fn send_frame(&mut self, opcode: u8, payload: &[u8]) {
+    pub(crate) fn send_raw_frame(&mut self, first_byte: u8, payload: &[u8]) {
         let mask = [0x12u8, 0x34, 0x56, 0x78];
         let mut out = Vec::with_capacity(14 + payload.len());
-        out.push(0x80 | opcode);
+        out.push(first_byte);
         let len = payload.len();
         if len < 126 {
             out.push(0x80 | (len as u8));
@@ -450,6 +525,16 @@ impl TestWsClient {
         }
         self.stream.write_all(&out).unwrap();
         self.stream.flush().unwrap();
+    }
+
+    pub(crate) fn send_frame(&mut self, opcode: u8, payload: &[u8]) {
+        self.send_raw_frame(0x80 | opcode, payload);
+    }
+
+    pub(crate) fn send_compressed_text(&mut self, text: &str) {
+        let compressed = raw_deflate_message(text.as_bytes());
+        // FIN (0x80) | RSV1 (0x40) | OpCode::Text (0x1)
+        self.send_raw_frame(0xC1, &compressed);
     }
 
     pub(crate) fn send_text(&mut self, text: &str) {
@@ -491,11 +576,16 @@ impl TestWsClient {
     }
 
     pub(crate) fn read_frame(&mut self) -> Option<TestWsFrame> {
+        self.read_frame_with_meta().map(|meta| meta.frame)
+    }
+
+    pub(crate) fn read_frame_with_meta(&mut self) -> Option<TestWsFrameMeta> {
         loop {
             let mut hdr = [0u8; 2];
             if self.stream.read_exact(&mut hdr).is_err() {
                 return None;
             }
+            let rsv1 = (hdr[0] & 0x40) != 0;
             let opcode = hdr[0] & 0x0F;
             let masked = (hdr[1] & 0x80) != 0;
             let mut len = (hdr[1] & 0x7F) as u64;
@@ -524,14 +614,66 @@ impl TestWsClient {
                     *byte ^= m[i % 4];
                 }
             }
+            let wire_len = payload.len();
+            if rsv1 && (opcode == 0x1 || opcode == 0x2) {
+                let inflate = self
+                    .inflate
+                    .as_mut()
+                    .expect("received RSV1 compressed frame without negotiated permessage-deflate");
+                payload.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
+                let mut inflated = Vec::with_capacity(wire_len * 4 + 64);
+                let mut offset = 0usize;
+                let mut chunk = [0u8; 8192];
+                while offset < payload.len() {
+                    let before_in = inflate.total_in() as usize;
+                    let before_out = inflate.total_out() as usize;
+                    inflate
+                        .decompress(
+                            &payload[offset..],
+                            &mut chunk,
+                            flate2::FlushDecompress::Sync,
+                        )
+                        .expect("inflate permessage-deflate frame");
+                    let consumed = inflate.total_in() as usize - before_in;
+                    let produced = inflate.total_out() as usize - before_out;
+                    offset += consumed;
+                    inflated.extend_from_slice(&chunk[..produced]);
+                    if consumed == 0 && produced == 0 {
+                        break;
+                    }
+                }
+                payload = inflated;
+            }
             match opcode {
                 0x1 => {
-                    return Some(TestWsFrame::Text(
-                        String::from_utf8_lossy(&payload).into_owned(),
-                    ))
+                    return Some(TestWsFrameMeta {
+                        frame: TestWsFrame::Text(String::from_utf8_lossy(&payload).into_owned()),
+                        wire_len,
+                        compressed: rsv1,
+                        close_code: None,
+                    });
                 }
-                0x2 => return Some(TestWsFrame::Binary(payload)),
-                0x8 => return Some(TestWsFrame::Close),
+                0x2 => {
+                    return Some(TestWsFrameMeta {
+                        frame: TestWsFrame::Binary(payload),
+                        wire_len,
+                        compressed: rsv1,
+                        close_code: None,
+                    });
+                }
+                0x8 => {
+                    let close_code = if payload.len() >= 2 {
+                        Some(u16::from_be_bytes([payload[0], payload[1]]))
+                    } else {
+                        None
+                    };
+                    return Some(TestWsFrameMeta {
+                        frame: TestWsFrame::Close,
+                        wire_len,
+                        compressed: false,
+                        close_code,
+                    });
+                }
                 0x9 => self.send_frame(0xA, &payload),
                 _ => continue,
             }
