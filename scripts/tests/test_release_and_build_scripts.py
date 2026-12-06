@@ -78,10 +78,16 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         *,
         existing_tags: List[str],
         existing_release_views: List[str],
+        existing_official_tags: List[str] | None = None,
         latest_ref_exists: bool = True,
+        official_ref_exists: bool | None = None,
     ) -> None:
-        tags_text = "\n".join(existing_tags)
+        official_set = set(existing_official_tags or [])
+        releases_text = "\n".join(f"{tag}\t{'true' if tag in official_set else 'false'}" for tag in existing_tags)
         views_json = json.dumps(existing_release_views)
+        has_official_ref = (
+            ("official" in existing_release_views) if official_ref_exists is None else official_ref_exists
+        )
         _write_executable(
             self.fake_bin / "gh",
             textwrap.dedent(
@@ -94,12 +100,19 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
 
                 if args[:1] == ["api"] and len(args) >= 2:
                     endpoint = args[1]
-                    if "releases?per_page=30" in endpoint:
-                        print({tags_text!r})
+                    if "releases?per_page=100" in endpoint:
+                        if {releases_text!r}:
+                            print({releases_text!r})
                         sys.exit(0)
                     if endpoint.endswith("/git/ref/tags/latest"):
                         sys.exit(0 if {latest_ref_exists!r} else 1)
                     if endpoint.endswith("/git/refs/tags/latest"):
+                        sys.exit(0)
+                    if endpoint.endswith("/git/ref/tags/official"):
+                        sys.exit(0 if {has_official_ref!r} else 1)
+                    if endpoint.endswith("/git/refs/tags/official"):
+                        sys.exit(0)
+                    if endpoint.endswith("/git/refs"):
                         sys.exit(0)
 
                 if args[:2] == ["release", "view"] and len(args) >= 3:
@@ -333,6 +346,12 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertEqual(official_call[3:5], ["dist/AgentsTerm-release.apk", "dist/official-release-tag.txt"])
         self.assertIn("--latest=false", official_call)
         self.assertEqual(official_call[official_call.index("--target") + 1], "1234567890abcdef1234567890abcdef12345678")
+        official_notes = official_call[official_call.index("--notes") + 1]
+        self.assertNotIn("Verified Android debug APK", official_notes)
+        self.assertIn("AgentsTerm-release.apk", official_notes)
+        self.assertIn("official-release-tag.txt", official_notes)
+        self.assertIn("Release APK E2E", official_notes)
+        self.assertIn(".sha256.sig", official_notes)
         self.assertEqual(
             (self.work / "dist" / "official-release-tag.txt").read_text(encoding="utf-8"), "v0.4.702-1234567\n"
         )
@@ -346,7 +365,10 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
-            existing_tags=["latest", "official", "v0.4.700-aaaaaaa"], existing_release_views=["latest", "official"]
+            existing_tags=["latest", "official", "v0.4.700-aaaaaaa"],
+            existing_official_tags=["official", "v0.4.700-aaaaaaa"],
+            existing_release_views=["latest", "official"],
+            official_ref_exists=True,
         )
 
         proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
@@ -354,14 +376,26 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
 
         calls = self._read_invocations()
         self.assertFalse([c for c in calls if c[:3] == ["release", "create", "official"]])
-        patch_calls = [c[1] for c in calls if c[:1] == ["api"] and "PATCH" in c]
-        self.assertIn("repos/AppEvol/agents-term/git/refs/tags/official", patch_calls)
+        ref_check_idx = next(
+            i for i, c in enumerate(calls) if c[:2] == ["api", "repos/AppEvol/agents-term/git/ref/tags/official"]
+        )
+        patch_idx = next(
+            i
+            for i, c in enumerate(calls)
+            if c[:2] == ["api", "repos/AppEvol/agents-term/git/refs/tags/official"] and "PATCH" in c
+        )
+        self.assertLess(ref_check_idx, patch_idx)
         upload = next(c for c in calls if c[:3] == ["release", "upload", "official"])
         self.assertIn("dist/official-release-tag.txt", upload)
         self.assertIn("--clobber", upload)
         edit = next(c for c in calls if c[:3] == ["release", "edit", "official"])
         self.assertEqual(edit[edit.index("--title") + 1], "AgentsTerm Official Release (v0.4.702-1234567)")
         self.assertIn("--latest=false", edit)
+        edit_notes = edit[edit.index("--notes") + 1]
+        self.assertNotIn("Verified Android debug APK", edit_notes)
+        self.assertIn("official-release-tag.txt", edit_notes)
+        self.assertIn("Release APK E2E", edit_notes)
+        self.assertIn(".sha256.sig", edit_notes)
 
     def test_publish_official_series_fails_without_release_apk_or_mapping(self) -> None:
         _create_dist_files(self.work)
@@ -383,7 +417,9 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
         (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
         self._install_fake_gh(
-            existing_tags=["latest", "official", "v0.4.705-aaaaaaa"], existing_release_views=["latest", "official"]
+            existing_tags=["latest", "official", "v0.4.705-aaaaaaa"],
+            existing_official_tags=["official", "v0.4.705-aaaaaaa"],
+            existing_release_views=["latest", "official"],
         )
 
         proc = self._publish(APP_MAJOR_MINOR="0.4", OFFICIAL_RELEASE="0.4", GITHUB_RUN_NUMBER="702")
@@ -393,6 +429,72 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         create_call = next(c for c in calls if c[:3] == ["release", "create", "v0.4.702-1234567"])
         self.assertIn("dist/AgentsTerm-release.apk", create_call)
         self.assertFalse([c for c in calls if c[:2] in (["release", "upload"], ["release", "edit"])])
+
+    def test_publish_official_advances_official_even_when_newer_debug_build_exists(self) -> None:
+        _create_dist_files(self.work)
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
+
+        # Case 1: first-time `official` creation when a newer 0.6 debug-only build already published.
+        self._install_fake_gh(
+            existing_tags=["latest", "v0.6.705-bbbbbbb"],
+            existing_official_tags=[],
+            existing_release_views=["latest"],
+            official_ref_exists=False,
+        )
+        proc_create = self._publish(APP_MAJOR_MINOR="0.5", OFFICIAL_RELEASE="0.5", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc_create.returncode, 0, msg=proc_create.stderr)
+
+        calls = self._read_invocations()
+        create_versioned = next(c for c in calls if c[:3] == ["release", "create", "v0.5.702-1234567"])
+        self.assertIn("--latest=false", create_versioned)
+        self.assertFalse(any(c[:3] == ["release", "upload", "latest"] for c in calls))
+        create_official = next(c for c in calls if c[:3] == ["release", "create", "official"])
+        self.assertEqual(create_official[3:5], ["dist/AgentsTerm-release.apk", "dist/official-release-tag.txt"])
+        self.assertIn("--latest=false", create_official)
+
+        # Case 2: advancing existing `official` from v0.5.700 -> v0.5.702 even when v0.6.705 debug exists.
+        self.log_file.unlink()
+        self._install_fake_gh(
+            existing_tags=["latest", "official", "v0.6.705-bbbbbbb", "v0.5.700-aaaaaaa"],
+            existing_official_tags=["official", "v0.5.700-aaaaaaa"],
+            existing_release_views=["latest", "official"],
+            official_ref_exists=True,
+        )
+        proc_advance = self._publish(APP_MAJOR_MINOR="0.5", OFFICIAL_RELEASE="0.5", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc_advance.returncode, 0, msg=proc_advance.stderr)
+
+        calls2 = self._read_invocations()
+        self.assertFalse(any(c[:3] == ["release", "upload", "latest"] for c in calls2))
+        self.assertTrue(
+            any(c[:2] == ["api", "repos/AppEvol/agents-term/git/refs/tags/official"] and "PATCH" in c for c in calls2)
+        )
+        self.assertTrue(any(c[:3] == ["release", "upload", "official"] for c in calls2))
+        self.assertTrue(any(c[:3] == ["release", "edit", "official"] for c in calls2))
+
+    def test_publish_official_recreates_missing_official_git_tag(self) -> None:
+        _create_dist_files(self.work)
+        (self.work / "dist" / "app-release.apk").write_bytes(b"fake-release-apk")
+        (self.work / "dist" / "mapping.txt").write_text("com.appevol.agentsterm.MainActivity -> a:\n", encoding="utf-8")
+        self._install_fake_gh(
+            existing_tags=["latest", "official", "v0.5.700-aaaaaaa"],
+            existing_official_tags=["official", "v0.5.700-aaaaaaa"],
+            existing_release_views=["latest", "official"],
+            official_ref_exists=False,
+        )
+
+        proc = self._publish(APP_MAJOR_MINOR="0.5", OFFICIAL_RELEASE="0.5", GITHUB_RUN_NUMBER="702")
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+        calls = self._read_invocations()
+        self.assertFalse(
+            any(c[:2] == ["api", "repos/AppEvol/agents-term/git/refs/tags/official"] and "PATCH" in c for c in calls)
+        )
+        post_ref = next(c for c in calls if c[:2] == ["api", "repos/AppEvol/agents-term/git/refs"] and "POST" in c)
+        self.assertIn("ref=refs/tags/official", post_ref)
+        self.assertIn("sha=1234567890abcdef1234567890abcdef12345678", post_ref)
+        self.assertTrue(any(c[:3] == ["release", "upload", "official"] for c in calls))
+        self.assertTrue(any(c[:3] == ["release", "edit", "official"] for c in calls))
 
     def test_publish_non_official_series_stays_debug_only(self) -> None:
         _create_dist_files(self.work)
@@ -819,6 +921,7 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         )
         apk_path = self.work / "android/app/build/outputs/apk/release/app-release.apk"
         mapping_path = self.work / "android/app/build/outputs/mapping/release/mapping.txt"
+        keystore_capture = self.tmp / "captured-keystore.bin"
         _write_executable(
             self.fake_bin / "gradle",
             textwrap.dedent(
@@ -829,6 +932,8 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
 
                 with open({str(self.log_file)!r}, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(sys.argv[1:]) + "\\n")
+                keystore_path = Path(os.environ["KEYSTORE_PATH"])
+                Path({str(keystore_capture)!r}).write_bytes(keystore_path.read_bytes())
                 apk = Path({str(apk_path)!r})
                 apk.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(apk, "w") as zf:
@@ -905,6 +1010,21 @@ class ReleaseAndBuildScriptsTest(unittest.TestCase):
         self.assertIn("Verified release APK signature", proc.stdout)
         self.assertIn("Verified hardened release manifest", proc.stdout)
         self.assertIn("Verified R8 mapping file", proc.stdout)
+        self.assertEqual(keystore_capture.read_bytes(), b"fake-keystore")
+        self.assertFalse((runner_temp / "release-keystore.jks").exists())
+
+        # Secret rotations with embedded spaces, tabs, CR, or LF must still decode cleanly.
+        keystore_capture.unlink()
+        proc_ws = subprocess.run(
+            [str(CI_SCRIPTS / "build_official_release_apk.sh")],
+            cwd=self.work,
+            env={**env, "RELEASE_KEYSTORE_BASE64": "  ZmFr\tZS1r\r\nZXlz dG9yZQ== \r\n"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc_ws.returncode, 0, msg=proc_ws.stderr)
+        self.assertEqual(keystore_capture.read_bytes(), b"fake-keystore")
+        self.assertFalse((runner_temp / "release-keystore.jks").exists())
 
         # Each failure mode must fail the release build loudly.
         for extra_env, expected_err in (
