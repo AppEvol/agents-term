@@ -1524,3 +1524,75 @@ fn cli_update_auto_rolls_back_on_broken_binary_and_clears_pending() {
         .unwrap_or("")
         .contains("failed during install"));
 }
+
+#[test]
+fn install_force_restart_refuses_to_signal_unrelated_or_other_home_daemon_pids() {
+    // Start a real daemon under `other_iso` (`AGENTSTERM_HOME = other_iso.app_home`).
+    let mut other_iso = IsolatedEnv::new("agentsterm-pid-other-home");
+    let other_port = free_port();
+    let h1 = "1111111111111111111111111111111111111111";
+    write_exec_bytes(
+        &other_iso.installed_bin(),
+        &make_wrapper_bytes(&real_bin_path(), h1),
+    );
+    let other_token = spawn_installed_daemon(&mut other_iso, other_port, "http://127.0.0.1:1", &[]);
+    let other_daemon_pid = other_iso
+        .lock_pid()
+        .expect("other_iso daemon.lock should contain live daemon PID");
+
+    // Prepare a second isolated home whose stale `daemon.pid` points at `other_iso`'s live daemon.
+    let target_iso = IsolatedEnv::new("agentsterm-pid-target-home");
+    let target_port = free_port();
+    let target_port_str = target_port.to_string();
+    write_exec_bytes(
+        &target_iso.installed_bin(),
+        &make_wrapper_bytes(&real_bin_path(), h1),
+    );
+    fs::write(
+        target_iso.app_home.join("daemon.pid"),
+        format!("{other_daemon_pid}\n"),
+    )
+    .unwrap();
+
+    let mut install_cmd = Command::new(target_iso.installed_bin());
+    install_cmd
+        .args([
+            "install",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &target_port_str,
+            "--force-restart",
+        ])
+        .env("HOME", &target_iso.root)
+        .env("AGENTSTERM_HOME", &target_iso.app_home)
+        .env("AGENTSTERM_NO_SYSTEMD", "1")
+        .env("AGENTSTERM_NO_CRON", "1")
+        .env_remove("INVOCATION_ID");
+    let out = output_retry_etxtbsy(&mut install_cmd);
+    assert!(
+        out.status.success(),
+        "install failed:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // `other_iso`'s daemon MUST still be alive and healthy with the exact same PID!
+    assert_eq!(
+        unsafe { libc::kill(other_daemon_pid, 0) },
+        0,
+        "install in target_iso must not signal daemon running under another AGENTSTERM_HOME"
+    );
+    let (code, _) = http_call(other_port, "GET", "/api/info", Some(&other_token), None).unwrap();
+    assert_eq!(code, 200);
+
+    // Also verify `target_iso`'s own detached daemon came up with a distinct PID and is healthy.
+    let target_token = target_iso.token();
+    let target_pid = target_iso
+        .lock_pid()
+        .expect("target_iso daemon.lock should exist");
+    assert_ne!(target_pid, other_daemon_pid);
+    let (t_code, _) =
+        http_call(target_port, "GET", "/api/info", Some(&target_token), None).unwrap();
+    assert_eq!(t_code, 200);
+}

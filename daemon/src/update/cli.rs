@@ -7,10 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::sys::config::{
-    detect_tailscale_ip, installed_daemon_path, load_or_create_config, prev_daemon_path,
-    staged_daemon_path, update_pending_path,
+    detect_tailscale_ip, installed_daemon_path, is_wildcard_host, load_or_create_config,
+    prev_daemon_path, resolve_system_binary, staged_daemon_path, update_pending_path,
 };
-use crate::sys::install::{cmd_exists, env_is_one, probe_info, spawn_detached_daemon, UNIT_NAME};
+use crate::sys::install::{env_is_one, probe_info, spawn_detached_daemon, UNIT_NAME};
 use crate::sys::log::{log_error, log_info, log_warn};
 use crate::sys::util::now_ms;
 
@@ -24,6 +24,17 @@ use super::staging::{
 use super::verify::{read_installed_binary_hash, validate_build_hash, validate_version_tag};
 use super::PendingUpdate;
 
+pub(super) fn probe_host_for_bind_host(host: &str) -> &str {
+    let trimmed = host.trim();
+    if !is_wildcard_host(trimmed) {
+        return trimmed;
+    }
+    match trimmed {
+        "::" | "[::]" => "::1",
+        _ => "127.0.0.1",
+    }
+}
+
 pub(super) fn run_rollback_watch(
     host: String,
     port: u16,
@@ -33,11 +44,7 @@ pub(super) fn run_rollback_watch(
 ) -> i32 {
     env::remove_var("AGENTSTERM_DAEMON_COMMIT");
     let cfg = load_or_create_config();
-    let probe_host = if host == "0.0.0.0" {
-        "127.0.0.1"
-    } else {
-        host.as_str()
-    };
+    let probe_host = probe_host_for_bind_host(&host);
 
     // Give the parent daemon a brief window to finish graceful shutdown and execv().
     thread::sleep(Duration::from_millis(250));
@@ -95,8 +102,11 @@ pub(super) fn run_rollback_watch(
 
     stop_stuck_daemon_for_this_home();
 
-    if use_systemd && !env_is_one("AGENTSTERM_NO_SYSTEMD") && cmd_exists("systemctl") {
-        let status = Command::new("systemctl")
+    let systemctl = (use_systemd && !env_is_one("AGENTSTERM_NO_SYSTEMD"))
+        .then(|| resolve_system_binary("systemctl"))
+        .flatten();
+    if let Some(systemctl_bin) = systemctl {
+        let status = Command::new(systemctl_bin)
             .args(["--user", "restart", UNIT_NAME])
             .status();
         match status {

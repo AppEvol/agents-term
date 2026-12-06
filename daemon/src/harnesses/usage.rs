@@ -13,7 +13,7 @@ use tokio::process::Command;
 
 use crate::harnesses;
 use crate::protocol::{AgentUsageItem, AgentUsageResponse};
-use crate::sys::config::{enriched_path, home_dir, next_atomic_seq, resolve_binary};
+use crate::sys::config::{home_dir, next_atomic_seq, resolve_system_binary};
 use crate::sys::util::now_ms;
 
 pub(crate) const HTTP_TIMEOUT_SECS: u64 = 12;
@@ -199,7 +199,6 @@ pub(crate) fn parse_http_status_from_stderr(stderr: &str) -> Option<u16> {
 async fn is_gnu_wget(wget_bin: &str) -> bool {
     let mut cmd = Command::new(wget_bin);
     cmd.arg("--version")
-        .env("PATH", enriched_path())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -229,10 +228,10 @@ pub(crate) async fn https_request(
     body: Option<&str>,
 ) -> Result<(u16, String), UsageHttpError> {
     validate_https_inputs(method, url, headers)?;
-    if let Some(curl_bin) = resolve_binary("curl") {
+    if let Some(curl_bin) = resolve_system_binary("curl") {
         return run_curl(&curl_bin, method, url, headers, body).await;
     }
-    if let Some(wget_bin) = resolve_binary("wget") {
+    if let Some(wget_bin) = resolve_system_binary("wget") {
         return run_wget(&wget_bin, method, url, headers, body).await;
     }
     Err(UsageHttpError::NoHttpClient)
@@ -258,7 +257,6 @@ async fn run_curl(
         "-K",
         "-",
     ])
-    .env("PATH", enriched_path())
     .stdin(std::process::Stdio::piped())
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
@@ -388,8 +386,7 @@ async fn run_wget(
         cmd.arg("--").arg(url);
     }
 
-    cmd.env("PATH", enriched_path())
-        .stdin(std::process::Stdio::null())
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -571,7 +568,7 @@ exit 1
         use tokio::io::AsyncReadExt;
         use tokio::net::TcpListener;
 
-        let curl_bin = resolve_binary("curl").expect("curl must be installed");
+        let curl_bin = resolve_system_binary("curl").expect("curl must be installed");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 

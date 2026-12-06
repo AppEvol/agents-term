@@ -219,16 +219,24 @@ impl AgentRunner {
             };
 
             let stdin_tx_ready = stdin_tx.clone();
+            let active_for_interrupt = Arc::clone(&active_arc);
+            let active_for_reap = Arc::clone(&active_arc);
             let outcome = {
                 let mut shell = entry.shell.lock().await;
                 let res = shell
-                    .run_command(
+                    .run_command_with_hooks(
                         &command,
                         move |stdin_handle| {
                             let _ = stdin_tx_ready.send(StdinState::Ready(stdin_handle));
                         },
                         on_stdout,
                         on_stderr,
+                        move || active_for_interrupt.lock_recovered().interrupted,
+                        move || {
+                            let mut turn = active_for_reap.lock_recovered();
+                            turn.cancel_escalation();
+                            turn.pid = None;
+                        },
                     )
                     .await;
                 let _ = stdin_tx.send(StdinState::Closed);
@@ -248,6 +256,11 @@ impl AgentRunner {
                     {
                         map.remove(&tab_id);
                     }
+                }
+                {
+                    let mut turn = active_arc.lock_recovered();
+                    turn.cancel_escalation();
+                    turn.pid = None;
                 }
                 res
             };

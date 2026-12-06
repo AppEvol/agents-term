@@ -119,7 +119,7 @@ esac
         ),
     );
 
-    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
     let (st, created) = daemon.api(
         "POST",
         "/api/tabs",
@@ -214,8 +214,9 @@ esac
 #[test]
 fn agent_usage_endpoint_returns_parsed_usage_and_errors() {
     let home = make_temp_dir("agentsterm-usage");
-    // enriched_path() searches $HOME/.local/bin before /usr/bin, so place the mock curl there.
-    let fake_bin = home.join(".local/bin");
+    // `resolve_system_binary("curl")` searches `/usr/bin` before user dirs when system dirs are
+    // on PATH, so run the test daemon with an isolated PATH containing only the mock `curl`.
+    let fake_bin = home.join("fake-bin");
     fs::create_dir_all(&fake_bin).unwrap();
 
     // Write fake credentials for agy, claude, and codex.
@@ -248,6 +249,7 @@ fn agent_usage_endpoint_returns_parsed_usage_and_errors() {
     write_exec(
         &fake_curl,
         r#"#!/bin/sh
+export PATH="/usr/bin:/bin"
 cat >/dev/null
 URL=""
 for arg in "$@"; do
@@ -272,7 +274,7 @@ esac
 "#,
     );
 
-    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
 
     // 1) agy usage
     let (st, agy) = daemon.api("GET", "/api/agents/agy/usage", None);
@@ -331,7 +333,7 @@ printf '{"type":"result","session_id":"sess-deny","subtype":"success","is_error"
 "#,
     );
 
-    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
 
     // 1) Restricted ("default") tab: denial marks the tab blocked waiting for approval.
     let (st, created_default) = daemon.api(
@@ -418,7 +420,7 @@ printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id"
 printf '{"type":"stream_event","session_id":"sess-tools","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"All tests passed."}}}\n'
 "#,
     );
-    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
     let tab_id = daemon.create_tab("claude", &home);
     let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
 
@@ -599,7 +601,7 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":5,"output_tokens":5}}
         ),
     );
 
-    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
 
     // HTTP endpoints reject dash-prefixed and control-char model names with 400.
     let (st, _) = daemon.api(

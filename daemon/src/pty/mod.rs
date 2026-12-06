@@ -16,7 +16,7 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::sys::config::{enriched_path, resolve_binary};
+use crate::sys::config::{enriched_path, resolve_system_binary};
 use crate::sys::trace;
 use crate::sys::util::{rand_hex, MutexExt};
 
@@ -315,8 +315,14 @@ fn set_winsize_fd(raw_fd: libc::c_int, cols: u16, rows: u16) -> io::Result<()> {
     Ok(())
 }
 
-fn open_pidfd(pid: u32) -> Option<OwnedFd> {
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0 as libc::c_uint) };
+pub(crate) fn open_pidfd(pid: u32) -> Option<OwnedFd> {
+    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
+        return None;
+    };
+    if pid_t <= 1 {
+        return None;
+    }
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid_t, 0 as libc::c_uint) };
     if fd >= 0 {
         Some(unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) })
     } else {
@@ -324,7 +330,7 @@ fn open_pidfd(pid: u32) -> Option<OwnedFd> {
     }
 }
 
-fn pidfd_send_signal(pidfd: &OwnedFd, sig: libc::c_int) -> bool {
+pub(crate) fn pidfd_send_signal(pidfd: &OwnedFd, sig: libc::c_int) -> bool {
     let rc = unsafe {
         libc::syscall(
             libc::SYS_pidfd_send_signal,
@@ -417,9 +423,9 @@ fn safe_kill_pid(pid: libc::pid_t, sig: libc::c_int, daemon_pid: libc::pid_t) {
 }
 
 fn default_shell_command() -> (String, Vec<&'static str>) {
-    if let Some(bash) = resolve_binary("bash") {
+    if let Some(bash) = resolve_system_binary("bash") {
         (bash, vec!["-i"])
-    } else if let Some(sh) = resolve_binary("sh") {
+    } else if let Some(sh) = resolve_system_binary("sh") {
         (sh, vec!["-i"])
     } else {
         ("/bin/sh".to_string(), vec!["-i"])

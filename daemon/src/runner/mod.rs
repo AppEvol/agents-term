@@ -60,7 +60,9 @@ impl ActiveTurn {
 
     pub(super) fn send_signal(&mut self, sig: libc::c_int) {
         if let Some(pid) = self.pid {
-            signal_process_group(pid, sig);
+            if pid > 1 {
+                signal_process_group(pid, sig);
+            }
         } else {
             self.signal_on_spawn = Some(sig);
         }

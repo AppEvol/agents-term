@@ -626,6 +626,62 @@ mod tests {
             started.elapsed()
         );
     }
+
+    #[test]
+    fn probe_host_for_bind_host_remaps_ipv4_and_ipv6_wildcards() {
+        assert_eq!(cli::probe_host_for_bind_host("0.0.0.0"), "127.0.0.1");
+        assert_eq!(cli::probe_host_for_bind_host(" 0.0.0.0 "), "127.0.0.1");
+        assert_eq!(cli::probe_host_for_bind_host("::"), "::1");
+        assert_eq!(cli::probe_host_for_bind_host("[::]"), "::1");
+        assert_eq!(cli::probe_host_for_bind_host("  [::]  "), "::1");
+        assert_eq!(cli::probe_host_for_bind_host("127.0.0.1"), "127.0.0.1");
+        assert_eq!(cli::probe_host_for_bind_host("::1"), "::1");
+        assert_eq!(cli::probe_host_for_bind_host("[::1]"), "[::1]");
+        assert_eq!(cli::probe_host_for_bind_host("100.64.0.1"), "100.64.0.1");
+        assert_eq!(
+            cli::probe_host_for_bind_host("my-vm.ts.net"),
+            "my-vm.ts.net"
+        );
+    }
+
+    #[test]
+    fn stop_stuck_daemon_for_this_home_ignores_unrelated_and_unlocked_pids() {
+        use std::process::Stdio;
+        let _guard = lock_env();
+        let tmp_home = make_temp_dir("agentsterm-stop-stuck");
+        let prev_env = env::var_os("AGENTSTERM_HOME");
+        env::set_var("AGENTSTERM_HOME", &tmp_home);
+
+        let mut sleeper = Command::new(
+            crate::sys::config::resolve_system_binary("sleep")
+                .unwrap_or_else(|| "/bin/sleep".into()),
+        )
+        .arg("30")
+        .env("AGENTSTERM_HOME", &tmp_home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn sleep");
+        let sleeper_pid = sleeper.id();
+        fs::write(tmp_home.join("daemon.pid"), format!("{sleeper_pid}\n")).unwrap();
+        fs::write(tmp_home.join("daemon.lock"), format!("{sleeper_pid}\n")).unwrap();
+
+        staging::stop_stuck_daemon_for_this_home();
+
+        assert!(
+            sleeper.try_wait().unwrap().is_none(),
+            "stop_stuck_daemon_for_this_home must never kill an unrelated process"
+        );
+        let _ = sleeper.kill();
+        let _ = sleeper.wait();
+
+        match prev_env {
+            Some(v) => env::set_var("AGENTSTERM_HOME", v),
+            None => env::remove_var("AGENTSTERM_HOME"),
+        }
+        let _ = fs::remove_dir_all(&tmp_home);
+    }
 }
 
 #[cfg(test)]

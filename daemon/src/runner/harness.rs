@@ -1,7 +1,8 @@
 use std::future::Future;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::unix::AsyncFd;
+use tokio::io::{AsyncRead, AsyncReadExt, Interest};
 use tokio::process::Command;
 
 use crate::harnesses::turn::{
@@ -9,6 +10,7 @@ use crate::harnesses::turn::{
 };
 use crate::harnesses::{Harness, OutputStream};
 use crate::protocol::{ChatMessage, TabRecord};
+use crate::pty::open_pidfd;
 use crate::pty::shell::signal_process_group;
 use crate::store::validate_working_dir;
 use crate::sys::config::{enriched_path, resolve_binary};
@@ -24,7 +26,7 @@ use super::{ActiveTurn, AgentRunner};
 
 impl AgentRunner {
     #[allow(clippy::too_many_arguments)]
-    async fn run_spawned_process<FOut, FErr, FClose, Fut>(
+    pub(super) async fn run_spawned_process<FOut, FErr, FClose, Fut>(
         &self,
         tab_id: String,
         active_arc: Arc<Mutex<ActiveTurn>>,
@@ -73,6 +75,7 @@ impl AgentRunner {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
+                active_arc.lock_recovered().cancel_escalation();
                 {
                     let mut map = runner.active.lock_recovered();
                     if map
@@ -93,6 +96,12 @@ impl AgentRunner {
         };
 
         let child_pid = child.id();
+        // Open a pidfd before waiting so we can observe child exit, cancel escalation, and sweep
+        // any surviving interrupted grandchildren BEFORE `child.wait()` reaps and releases the PID.
+        let pidfd_wait = child_pid.and_then(open_pidfd).and_then(|fd| {
+            // SAFETY: `fd` is an `OwnedFd` kept alive by the `AsyncFd` until dropped.
+            unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.ok()
+        });
         {
             let mut turn = active_arc.lock_recovered();
             turn.pid = child_pid;
@@ -152,10 +161,36 @@ impl AgentRunner {
             }
         }
 
+        let wait_active = Arc::clone(&active_arc);
+        let wait_child = async move {
+            if let Some(pidfd_async) = pidfd_wait {
+                let _ = pidfd_async.readable().await;
+                let (interrupted, pid) = {
+                    let mut turn = wait_active.lock_recovered();
+                    turn.cancel_escalation();
+                    (turn.interrupted, turn.pid.take())
+                };
+                if interrupted {
+                    if let Some(p) = pid {
+                        // Sweep any surviving grandchildren in the child's process group before
+                        // `child.wait()` reaps and frees the leader PID.
+                        signal_process_group(p, libc::SIGKILL);
+                    }
+                }
+                child.wait().await
+            } else {
+                let status = child.wait().await;
+                let mut turn = wait_active.lock_recovered();
+                turn.cancel_escalation();
+                turn.pid = None;
+                status
+            }
+        };
+
         let (_, _, status) = tokio::join!(
             pump_utf8(stdout, on_stdout),
             pump_utf8(stderr, on_stderr),
-            child.wait()
+            wait_child
         );
 
         let code = status.ok().and_then(|s| s.code());

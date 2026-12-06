@@ -723,3 +723,104 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eof() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    let env = ScratchRunner::new();
+    fs::create_dir_all(&env.root).unwrap();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, None, None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+    let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    env.store.add_message(&tab_id, msg.clone());
+    let msg_arc = Arc::new(Mutex::new(msg.clone()));
+
+    let escalation_fired = Arc::new(AtomicBool::new(false));
+    let fired_bg = Arc::clone(&escalation_fired);
+    let mut active_turn = ActiveTurn::new(msg.id.clone(), msg_arc.clone(), "claude".to_string());
+    // Simulate an active interrupt escalation timer scheduled to fire in 250ms.
+    active_turn.escalation_handle = Some(tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        fired_bg.store(true, Ordering::SeqCst);
+    }));
+    let active_arc = Arc::new(Mutex::new(active_turn));
+    env.runner
+        .active
+        .lock_recovered()
+        .insert(tab_id.clone(), active_arc.clone());
+
+    let sh_bin =
+        crate::sys::config::resolve_system_binary("sh").unwrap_or_else(|| "/bin/sh".to_string());
+    // Child exits immediately while a grandchild keeps stdout open for 600ms (past the 250ms
+    // escalation timer). The timer must be cancelled as soon as the child exits, not at EOF.
+    let argv = vec![
+        sh_bin,
+        "-c".to_string(),
+        "sleep 0.6 & echo child_exiting; exit 0".to_string(),
+    ];
+    let saw_stdout = Arc::new(AtomicBool::new(false));
+    let saw_stdout_bg = Arc::clone(&saw_stdout);
+    let exit_code_seen = Arc::new(Mutex::new(None));
+    let exit_code_bg = Arc::clone(&exit_code_seen);
+    let active_check = Arc::clone(&active_arc);
+
+    let runner_bg = env.runner.clone();
+    let tid_bg = tab_id.clone();
+    let active_bg = Arc::clone(&active_arc);
+    let msg_bg = Arc::clone(&msg_arc);
+    let cwd_bg = env.root.to_string_lossy().into_owned();
+    let started = Instant::now();
+    let proc_task = tokio::spawn(async move {
+        runner_bg
+            .run_spawned_process(
+                tid_bg,
+                active_bg,
+                msg_bg,
+                argv,
+                cwd_bg,
+                "test".to_string(),
+                move |chunk| {
+                    if chunk.contains("child_exiting") {
+                        saw_stdout_bg.store(true, Ordering::SeqCst);
+                    }
+                },
+                |_| {},
+                move |code, _interrupted| async move {
+                    *exit_code_bg.lock_recovered() = code;
+                },
+            )
+            .await;
+    });
+
+    let poll_deadline = Instant::now() + Duration::from_secs(2);
+    let mut cleared_at = None;
+    while Instant::now() < poll_deadline {
+        {
+            let t = active_check.lock_recovered();
+            if t.escalation_handle.is_none() && t.pid.is_none() {
+                cleared_at = Some(started.elapsed());
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let cleared_elapsed =
+        cleared_at.expect("escalation timer and pid must clear immediately when child exits");
+    assert!(
+        cleared_elapsed < Duration::from_millis(450),
+        "expected escalation to cancel before grandchild's 600ms EOF, took {cleared_elapsed:?}"
+    );
+    // Wait for the grandchild holding stdout open to finish and close stdout.
+    proc_task.await.unwrap();
+    assert!(saw_stdout.load(Ordering::SeqCst), "expected child stdout");
+    assert_eq!(*exit_code_seen.lock_recovered(), Some(0));
+    assert!(
+        !escalation_fired.load(Ordering::SeqCst),
+        "cancelled escalation timer must never fire while grandchild holds stdio open"
+    );
+}

@@ -13,12 +13,15 @@ use std::time::{Duration, Instant};
 use crate::protocol::DaemonSelfUpdateInfo;
 use crate::sys::config::{
     agents_term_home, bin_dir, daemon_commit, daemon_lock_path, daemon_log_path, daemon_pid_path,
-    ensure_config_dir, installed_daemon_path, next_atomic_seq, prev_daemon_path,
-    staged_daemon_path, sweep_stale_tmp_files, sync_dir, tmp_dir, update_last_error_path,
-    update_pending_path, update_prev_meta_path, write_atomic_file, BUILD_HASH, SERVER_VERSION,
+    ensure_config_dir, installed_daemon_path, is_daemon_lock_held, next_atomic_seq,
+    prev_daemon_path, resolve_system_binary, staged_daemon_path, sweep_stale_tmp_files, sync_dir,
+    tmp_dir, update_last_error_path, update_pending_path, update_prev_meta_path, write_atomic_file,
+    BUILD_HASH, SERVER_VERSION,
 };
 use crate::sys::failpoint;
-use crate::sys::install::{cmd_exists, ensure_app_cli_symlinks, env_is_one, kill_pid_gracefully};
+use crate::sys::install::{
+    ensure_app_cli_symlinks, env_is_one, is_daemon_process_for_home, kill_pid_gracefully,
+};
 use crate::sys::log::{log_error, log_info, log_warn};
 use crate::sys::util::now_ms;
 
@@ -146,13 +149,13 @@ pub fn self_update_info() -> DaemonSelfUpdateInfo {
 }
 
 pub(super) fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
-    let (tool, ok, stderr) = if cmd_exists("curl") {
+    let (tool, ok, stderr) = if let Some(curl_bin) = resolve_system_binary("curl") {
         let allowed_protos = if url.starts_with("https://") {
             "=https"
         } else {
             "=http,https"
         };
-        let mut cmd = Command::new("curl");
+        let mut cmd = Command::new(curl_bin);
         cmd.args([
             "-fsSL",
             "--proto",
@@ -176,10 +179,10 @@ pub(super) fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
             "downloading release with curl",
         )?;
         ("curl", ok, stderr)
-    } else if cmd_exists("wget") {
+    } else if let Some(wget_bin) = resolve_system_binary("wget") {
         // BusyBox/Alpine compatible flags only (no GNU-only flags).
         // `-T` caps socket connect/read stalls; the parent wall-clock timeout caps slow transfers.
-        let mut cmd = Command::new("wget");
+        let mut cmd = Command::new(wget_bin);
         cmd.args(["-q", "-T", WGET_IO_TIMEOUT_SECS, "-O"])
             .arg(dest)
             .arg("--")
@@ -661,25 +664,27 @@ pub(super) fn spawn_rollback_watchdog(host: &str, port: u16, target_hash: &str) 
         watch_args.push("--systemd".to_string());
     }
 
-    if use_systemd && cmd_exists("systemd-run") {
-        let (out_io, err_io) = open_watchdog_log_stdio();
-        let mut cmd = Command::new("systemd-run");
-        cmd.args(["--user", "--scope", "--quiet", "--collect", "--"])
-            .arg(&prev)
-            .args(&watch_args)
-            .env_remove("AGENTSTERM_DAEMON_COMMIT")
-            .stdin(Stdio::null())
-            .stdout(out_io)
-            .stderr(err_io);
-        match cmd.spawn() {
-            Ok(_) => {
-                log_info("Spawned rollback-watch in isolated systemd --user scope");
-                return;
-            }
-            Err(err) => {
-                log_warn(&format!(
-                    "systemd-run --user --scope failed ({err}); falling back to setsid for rollback-watch"
-                ));
+    if use_systemd {
+        if let Some(systemd_run) = resolve_system_binary("systemd-run") {
+            let (out_io, err_io) = open_watchdog_log_stdio();
+            let mut cmd = Command::new(systemd_run);
+            cmd.args(["--user", "--scope", "--quiet", "--collect", "--"])
+                .arg(&prev)
+                .args(&watch_args)
+                .env_remove("AGENTSTERM_DAEMON_COMMIT")
+                .stdin(Stdio::null())
+                .stdout(out_io)
+                .stderr(err_io);
+            match cmd.spawn() {
+                Ok(_) => {
+                    log_info("Spawned rollback-watch in isolated systemd --user scope");
+                    return;
+                }
+                Err(err) => {
+                    log_warn(&format!(
+                        "systemd-run --user --scope failed ({err}); falling back to setsid for rollback-watch"
+                    ));
+                }
             }
         }
     }
@@ -852,19 +857,30 @@ fn read_pid_file(path: &Path) -> Option<i32> {
 
 pub(super) fn stop_stuck_daemon_for_this_home() {
     let my_pid = std::process::id() as i32;
+    let home = agents_term_home();
+    let lock_path = daemon_lock_path();
     let mut pids = HashSet::new();
-    if let Some(p) = read_pid_file(&daemon_lock_path()) {
-        pids.insert(p);
+    if is_daemon_lock_held(&lock_path) {
+        if let Some(p) = read_pid_file(&lock_path) {
+            pids.insert(p);
+        }
     }
     if let Some(p) = read_pid_file(&daemon_pid_path()) {
         pids.insert(p);
     }
     for pid in pids {
         if pid != my_pid {
-            log_warn(&format!(
-                "rollback-watch stopping stuck daemon pid {pid} for this AGENTSTERM_HOME"
-            ));
-            kill_pid_gracefully(pid);
+            if is_daemon_process_for_home(pid, &home) {
+                log_warn(&format!(
+                    "rollback-watch stopping stuck daemon pid {pid} for this AGENTSTERM_HOME"
+                ));
+                let _ = kill_pid_gracefully(pid, &home);
+            } else {
+                log_warn(&format!(
+                    "rollback-watch ignoring stale pid {pid} (not an agentsterm-daemon for {})",
+                    home.display()
+                ));
+            }
         }
     }
 }
