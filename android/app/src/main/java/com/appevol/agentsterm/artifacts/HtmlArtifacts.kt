@@ -327,6 +327,29 @@ object ArtifactWebViewPolicy {
      */
     val OPAQUE_BASE_URL: String? = null
 
+    /**
+     * Strict CSP injected into sandboxed HTML artifacts before loading in WebView.
+     *
+     * Preserves inline HTML/CSS/JS/Canvas/SVG and HTTPS CDN capabilities while blocking `ws://` and
+     * `wss://` WebSocket connections (which Android's `shouldInterceptRequest` cannot intercept),
+     * cleartext `http://` requests, nested frames, plugins, and `<base>` hijacking.
+     */
+    const val SANDBOX_CSP =
+        "default-src 'none'; " +
+            "script-src 'unsafe-inline' https: blob:; " +
+            "style-src 'unsafe-inline' https: data:; " +
+            "img-src https: data: blob:; " +
+            "font-src https: data:; " +
+            "media-src https: data: blob:; " +
+            "worker-src blob:; " +
+            "connect-src https: data: blob:; " +
+            "frame-src 'none'; " +
+            "object-src 'none'; " +
+            "base-uri 'none';"
+
+    private const val SANDBOX_CSP_META =
+        """<meta http-equiv="Content-Security-Policy" content="$SANDBOX_CSP">"""
+
     fun normalizeHost(rawHost: String?): String? {
         var stripped = rawHost?.trim().orEmpty()
         when {
@@ -644,10 +667,87 @@ object ArtifactWebViewPolicy {
             }
     }
 
+    /**
+     * Injects [SANDBOX_CSP] as the first `<meta http-equiv="Content-Security-Policy">` before any
+     * document markup can execute, while preserving any leading BOM and `<!DOCTYPE ...>` so
+     * standards-mode layout (`height: 100%`, `100vh`) is unaffected.
+     */
+    fun injectSandboxCsp(html: String): String {
+        val insertIndex = findCspInsertionIndex(html)
+        return buildString(html.length + SANDBOX_CSP_META.length) {
+            append(html, 0, insertIndex)
+            append(SANDBOX_CSP_META)
+            append(html, insertIndex, html.length)
+        }
+    }
+
+    private fun findCspInsertionIndex(html: String): Int {
+        val bomEnd = if (html.startsWith('\uFEFF')) 1 else 0
+        var cursor = skipHtmlWhitespace(html, bomEnd)
+        var fallback = bomEnd
+
+        val doctypeEnd = scanDoctypeEnd(html, cursor)
+        if (doctypeEnd != null) {
+            fallback = doctypeEnd
+            cursor = skipHtmlWhitespace(html, doctypeEnd)
+        }
+
+        val afterHtml = scanSimpleStartTagEnd(html, cursor, "html")
+        if (afterHtml != null) {
+            cursor = skipHtmlWhitespace(html, afterHtml)
+        }
+
+        return scanSimpleStartTagEnd(html, cursor, "head") ?: fallback
+    }
+
+    private fun isHtmlWhitespace(ch: Char): Boolean =
+        ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000C'
+
+    private fun skipHtmlWhitespace(html: String, start: Int): Int {
+        var i = start
+        while (i < html.length && isHtmlWhitespace(html[i])) i++
+        return i
+    }
+
+    private fun scanDoctypeEnd(html: String, start: Int): Int? {
+        if (!html.regionMatches(start, "<!doctype", 0, 9, ignoreCase = true)) return null
+        val next = start + 9
+        if (next >= html.length) return null
+        val ch = html[next]
+        if (!isHtmlWhitespace(ch) && ch != '>') return null
+        val close = html.indexOf('>', next)
+        return if (close >= 0) close + 1 else null
+    }
+
+    private fun scanSimpleStartTagEnd(html: String, start: Int, tagName: String): Int? {
+        val prefixLen = 1 + tagName.length
+        if (start + prefixLen >= html.length || html[start] != '<') return null
+        if (!html.regionMatches(start + 1, tagName, 0, tagName.length, ignoreCase = true)) {
+            return null
+        }
+        val boundary = html[start + prefixLen]
+        if (!isHtmlWhitespace(boundary) && boundary != '>') return null
+        var i = start + prefixLen
+        var quote = '\u0000'
+        while (i < html.length) {
+            val c = html[i]
+            if (c == '<') return null
+            if (quote != '\u0000') {
+                if (c == quote) quote = '\u0000'
+            } else if (c == '"' || c == '\'') {
+                quote = c
+            } else if (c == '>') {
+                return i + 1
+            }
+            i++
+        }
+        return null
+    }
+
     fun loadIsolatedHtml(webView: WebView, html: String) {
         webView.loadDataWithBaseURL(
             OPAQUE_BASE_URL,
-            html,
+            injectSandboxCsp(html),
             "text/html",
             "UTF-8",
             null,

@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +57,9 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.connect.SshAuthMethod
 import com.appevol.agentsterm.connect.SshBootstrapConfig
 import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.connect.TailscaleStatus
 import com.appevol.agentsterm.connect.displayBreakglassRollbackCommand
+import com.appevol.agentsterm.connect.rememberTailscaleStatus
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -489,6 +492,7 @@ internal fun BreakglassSshRollbackDialog(
     onOpenSshSetup: () -> Unit,
     onCopyCommand: (String) -> Unit,
     onDismiss: () -> Unit,
+    tailscaleStatus: TailscaleStatus? = rememberTailscaleStatus(),
     secureWindowEnabled: Boolean = defaultSecureCredentialWindows(),
 ) {
     SecureWindowEffect(enabled = secureWindowEnabled)
@@ -508,16 +512,29 @@ internal fun BreakglassSshRollbackDialog(
     val needsPassword = sshProfile.authMethod == SshAuthMethod.PASSWORD
     val needsPrivateKey = sshProfile.authMethod == SshAuthMethod.PRIVATE_KEY
 
+    fun clearSecrets() {
+        password = ""
+        privateKey = ""
+        passphrase = ""
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            clearSecrets()
+        }
+    }
+
     fun buildConfig(): SshBootstrapConfig =
         SshBootstrapConfig(
             host = host,
             sshPort = sshProfile.sshPort,
             username = username.trim(),
             authMethod = sshProfile.authMethod,
-            password = password,
-            privateKey = privateKey,
-            passphrase = passphrase,
+            password = if (needsPassword) password else "",
+            privateKey = if (needsPrivateKey) privateKey else "",
+            passphrase = if (needsPrivateKey) passphrase else "",
             daemonPort = daemonPort,
+            isTailscaleVpnActive = tailscaleStatus is TailscaleStatus.Active,
         )
 
     val canRun =
@@ -529,6 +546,7 @@ internal fun BreakglassSshRollbackDialog(
 
     LaunchedEffect(sshRollbackState.succeeded) {
         if (sshRollbackState.succeeded) {
+            clearSecrets()
             onDismiss()
         }
     }
@@ -1120,6 +1138,7 @@ internal enum class DaemonUpdateDialog {
 internal fun buildAutoBreakglassRollbackConfig(
     sshProfile: SshProfile,
     connectionConfig: ConnectionConfig,
+    isTailscaleVpnActive: Boolean = false,
 ): SshBootstrapConfig? {
     val host = sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
     if (
@@ -1137,6 +1156,7 @@ internal fun buildAutoBreakglassRollbackConfig(
         username = sshProfile.username.trim(),
         authMethod = SshAuthMethod.TAILSCALE_SSH,
         daemonPort = port,
+        isTailscaleVpnActive = isTailscaleVpnActive,
     )
 }
 

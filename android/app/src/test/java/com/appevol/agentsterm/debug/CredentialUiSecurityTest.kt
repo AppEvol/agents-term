@@ -18,6 +18,7 @@ import com.appevol.agentsterm.connect.BootstrapUiState
 import com.appevol.agentsterm.connect.ConnectScreen
 import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.connect.SshAuthMethod
+import com.appevol.agentsterm.connect.SshBootstrapConfig
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.connect.TailscaleStatus
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -26,6 +27,7 @@ import com.appevol.agentsterm.updates.BreakglassSshRollbackDialog
 import com.appevol.agentsterm.updates.SshRollbackUiState
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -324,6 +326,65 @@ class CredentialUiSecurityTest {
         assertTrue(pwNode.password)
         assertNull(pwNode.value)
         assertNoSecretInSnapshot(snap, passwordSecret, "breakglass password")
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w600dp-h915dp")
+    fun breakglassRollbackDialogFailsClosedOnTailscaleStatusAndClearsSecretsOnSuccess() {
+        var tailscaleStatus by mutableStateOf<TailscaleStatus?>(null)
+        var rollbackState by mutableStateOf(SshRollbackUiState())
+        val submitted = mutableListOf<SshBootstrapConfig>()
+        var dismissCount = 0
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                BreakglassSshRollbackDialog(
+                    connectionConfig = ConnectionConfig(host = "100.80.14.113", port = 7501),
+                    sshProfile =
+                        SshProfile(
+                            host = "100.80.14.113",
+                            username = "ned",
+                            authMethod = SshAuthMethod.PASSWORD,
+                        ),
+                    sshRollbackState = rollbackState,
+                    onStartRollback = { submitted += it },
+                    onOpenSshSetup = {},
+                    onCopyCommand = {},
+                    onDismiss = { dismissCount++ },
+                    tailscaleStatus = tailscaleStatus,
+                    secureWindowEnabled = false,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("breakglass_ssh_password_input")
+            .performScrollTo()
+            .performTextInput("breakglass-secret")
+
+        // Unsettled null status must fail closed.
+        composeRule.onNodeWithTag("breakglass_run_ssh_rollback_button").performClick()
+        assertEquals(1, submitted.size)
+        assertFalse(submitted.last().isTailscaleVpnActive)
+
+        // NotDetected must fail closed.
+        tailscaleStatus = TailscaleStatus.NotDetected
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("breakglass_run_ssh_rollback_button").performClick()
+        assertEquals(2, submitted.size)
+        assertFalse(submitted.last().isTailscaleVpnActive)
+
+        // Active Tailscale VPN allows silent TOFU.
+        tailscaleStatus = TailscaleStatus.Active("100.80.14.113")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("breakglass_run_ssh_rollback_button").performClick()
+        assertEquals(3, submitted.size)
+        assertTrue(submitted.last().isTailscaleVpnActive)
+
+        // Succeeding clears the password state and triggers dismiss.
+        rollbackState = SshRollbackUiState(succeeded = true)
+        composeRule.waitForIdle()
+        assertEquals(1, dismissCount)
     }
 
     @Test

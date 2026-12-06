@@ -38,7 +38,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -396,19 +395,7 @@ private fun SandboxedArtifactWebView(
     onExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedKey by remember { mutableStateOf<Pair<String, Int>?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.let { view ->
-                view.stopLoading()
-                view.loadUrl("about:blank")
-                view.destroy()
-            }
-            webViewRef = null
-        }
-    }
 
     AndroidView(
         factory = { ctx ->
@@ -428,7 +415,6 @@ private fun SandboxedArtifactWebView(
                 )
                 ArtifactWebViewPolicy.loadIsolatedHtml(view, html)
                 lastLoadedKey = html to reloadGeneration
-                webViewRef = view
             }
         },
         update = { view ->
@@ -437,6 +423,12 @@ private fun SandboxedArtifactWebView(
                 ArtifactWebViewPolicy.loadIsolatedHtml(view, html)
                 lastLoadedKey = currentKey
             }
+        },
+        onRelease = { view ->
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
         },
         modifier = modifier.testTag("artifact_viewer_webview"),
     )

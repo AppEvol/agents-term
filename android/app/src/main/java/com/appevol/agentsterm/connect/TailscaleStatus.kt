@@ -109,7 +109,7 @@ private const val MAX_DNS_LABEL_LEN = 63
  * Silent trust-on-first-use (TOFU) is only allowed inside an active Tailscale tunnel targeting a
  * Tailscale IP or `.ts.net` MagicDNS host.
  */
-fun shouldAllowSilentTofu(rawHost: String, isTailscaleVpnActive: Boolean = true): Boolean =
+fun shouldAllowSilentTofu(rawHost: String, isTailscaleVpnActive: Boolean = false): Boolean =
     isTailscaleVpnActive && isTailscaleHost(rawHost)
 
 private const val TAILSCALE_MAGIC_DNS_SUFFIX = ".ts.net"

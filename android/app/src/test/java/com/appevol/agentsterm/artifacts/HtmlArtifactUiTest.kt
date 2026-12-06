@@ -2,6 +2,9 @@ package com.appevol.agentsterm.artifacts
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -286,5 +289,42 @@ class HtmlArtifactUiTest {
 
         composeRule.onNodeWithTag("artifact_viewer_close").performClick()
         assertTrue(closed)
+    }
+
+    @Test
+    fun viewerDialogReleasesWebViewCleanlyWhenDismissed() {
+        var showDialog by mutableStateOf(true)
+        val artifact =
+            HtmlArtifact(
+                id = "art_release_1",
+                tabId = "tab_1",
+                title = "Release Lifecycle Artifact",
+                bytes = 128,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                if (showDialog) {
+                    HtmlArtifactViewerDialog(
+                        artifact = artifact,
+                        daemonHost = "100.64.0.2",
+                        loadHtml = { Result.success("<!doctype html><h1>Hello</h1>") },
+                        onShare = {},
+                        onShowMessage = {},
+                        onDismiss = { showDialog = false },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("artifact_viewer_webview").assertIsDisplayed()
+
+        // Closing the dialog removes SandboxedArtifactWebView from composition and triggers
+        // AndroidView(onRelease = ...) cleanly after detachment.
+        composeRule.onNodeWithTag("artifact_viewer_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("artifact_viewer_dialog").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("artifact_viewer_webview").assertCountEquals(0)
     }
 }

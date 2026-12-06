@@ -14,6 +14,7 @@ import com.appevol.agentsterm.storage.SecretKeyProvider
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.PtyTheme
+import java.security.ProviderException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import org.junit.Assert.assertEquals
@@ -49,7 +50,7 @@ class StorageSecurityPbtTest {
             if (permanentOutage) return null
             if (failNextLookups > 0) {
                 failNextLookups--
-                return null
+                throw ProviderException("Transient Keystore IPC error")
             }
             key?.let {
                 return it
@@ -300,15 +301,37 @@ class StorageSecurityPbtTest {
     }
 
     private fun applyLoadConnection(model: StorageModel) {
-        val keyUnavailableForDecrypt =
-            model.provider.permanentOutage || model.provider.failNextLookups > 0
+        val permanentKeyOutage = model.provider.permanentOutage
+        val transientKeyHiccup = !permanentKeyOutage && model.provider.failNextLookups > 0
+        val rawBeforeLoad = model.localPrefs.getString("vm_token", null)
         val loaded = model.store.loadConnection()
         assertEquals(model.expectedHost, loaded.host)
         assertEquals(model.expectedPort, loaded.port)
         when {
             model.storedIsLegacyPlaintext -> verifyLegacyLoad(model, loaded.token)
+
+            transientKeyHiccup && rawBeforeLoad != null && !model.storedIsCorruptOrInvalidated -> {
+                assertEquals("", loaded.token)
+                assertEquals(
+                    "Transient Keystore hiccup must preserve stored encrypted vm_token",
+                    rawBeforeLoad,
+                    model.localPrefs.getString("vm_token", null),
+                )
+            }
+
+            transientKeyHiccup && model.storedIsCorruptOrInvalidated -> {
+                assertEquals("", loaded.token)
+                // Structurally malformed ciphertexts fail before key lookup and are cleared
+                // immediately; syntactically valid ciphertexts hit the transient key error and
+                // stay preserved until the next healthy load clears them via AEADBadTagException.
+                if (!model.localPrefs.contains("vm_token")) {
+                    model.expectedToken = ""
+                    model.storedIsCorruptOrInvalidated = false
+                }
+            }
+
             model.storedIsCorruptOrInvalidated ||
-                (model.expectedToken.isNotEmpty() && keyUnavailableForDecrypt) -> {
+                (model.expectedToken.isNotEmpty() && permanentKeyOutage) -> {
                 assertEquals("", loaded.token)
                 assertFalse(
                     "Unreadable vm_token must be removed on load",
@@ -317,6 +340,7 @@ class StorageSecurityPbtTest {
                 model.expectedToken = ""
                 model.storedIsCorruptOrInvalidated = false
             }
+
             else -> assertEquals(model.expectedToken, loaded.token)
         }
     }

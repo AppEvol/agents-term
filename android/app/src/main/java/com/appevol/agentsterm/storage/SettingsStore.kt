@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.storage
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
 import com.appevol.agentsterm.connect.SshAuthMethod
 import com.appevol.agentsterm.connect.SshProfile
@@ -17,6 +18,15 @@ interface ConnectionSettings {
     fun loadConnection(): ConnectionConfig
 
     fun saveConnection(config: ConnectionConfig)
+
+    /**
+     * Persists [config] and returns `false` when a non-empty bearer token failed to encrypt and
+     * could not be stored.
+     */
+    fun saveConnectionChecked(config: ConnectionConfig): Boolean {
+        saveConnection(config)
+        return true
+    }
 
     fun loadLastTabId(): String?
 
@@ -54,6 +64,14 @@ class SettingsStore(
      */
     private val localPrefs = context.getSharedPreferences(LOCAL_PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * True when the most recent [saveConnection] / [saveConnectionChecked] call had a non-empty
+     * token that [tokenCipher] failed to encrypt.
+     */
+    @Volatile
+    var lastTokenSaveFailed: Boolean = false
+        private set
+
     override fun loadConnection(): ConnectionConfig =
         ConnectionConfig(
             host = localPrefs.getString(KEY_HOST, "").orEmpty(),
@@ -62,8 +80,20 @@ class SettingsStore(
         )
 
     override fun saveConnection(config: ConnectionConfig) {
+        saveConnectionChecked(config)
+    }
+
+    override fun saveConnectionChecked(config: ConnectionConfig): Boolean {
         val trimmedToken = config.token.trim()
         val storedToken = if (trimmedToken.isEmpty()) null else tokenCipher.encrypt(trimmedToken)
+        val encryptFailed = trimmedToken.isNotEmpty() && storedToken == null
+        lastTokenSaveFailed = encryptFailed
+        if (encryptFailed) {
+            Log.w(
+                TAG,
+                "Failed to encrypt VM token via AndroidKeyStore; token was not persisted.",
+            )
+        }
         localPrefs.edit {
             putString(KEY_HOST, config.host.trim())
             putInt(KEY_PORT, config.port)
@@ -73,6 +103,7 @@ class SettingsStore(
                 putString(KEY_TOKEN, storedToken)
             }
         }
+        return !encryptFailed
     }
 
     private fun loadDecryptedToken(): String {
@@ -82,12 +113,27 @@ class SettingsStore(
             return ""
         }
         if (tokenCipher.isEncrypted(raw)) {
-            val decrypted = tokenCipher.decrypt(raw)
-            if (decrypted != null) return decrypted
-            // Keystore was invalidated or the ciphertext is corrupted: clear unreadable token so
-            // the app prompts to re-pair instead of crashing.
-            localPrefs.edit { remove(KEY_TOKEN) }
-            return ""
+            return when (val result = tokenCipher.decryptResult(raw)) {
+                is TokenDecryptResult.Success -> result.plaintext
+
+                TokenDecryptResult.PermanentlyInvalid -> {
+                    // Keystore was invalidated or the ciphertext is corrupted: clear unreadable
+                    // token so the app prompts to re-pair instead of crashing.
+                    Log.w(TAG, "Stored VM token is permanently unreadable; clearing stored token.")
+                    localPrefs.edit { remove(KEY_TOKEN) }
+                    ""
+                }
+
+                TokenDecryptResult.TransientFailure -> {
+                    // Transient Keystore failure (e.g. ProviderException / IPC hiccup): fail closed
+                    // for this load without permanently wiping the encrypted token.
+                    Log.w(
+                        TAG,
+                        "Transient AndroidKeyStore error decrypting VM token; preserving stored ciphertext.",
+                    )
+                    ""
+                }
+            }
         }
         // Legacy plaintext token from an older build: migrate to encrypted storage on load.
         val plain = raw.trim()
@@ -98,6 +144,11 @@ class SettingsStore(
         val migrated = tokenCipher.encrypt(plain)
         if (migrated != null) {
             localPrefs.edit { putString(KEY_TOKEN, migrated) }
+        } else {
+            Log.w(
+                TAG,
+                "Failed to migrate legacy plaintext VM token to encrypted storage; retrying on next load.",
+            )
         }
         return plain
     }
@@ -366,6 +417,7 @@ class SettingsStore(
         "${KEY_LAST_CWD_PREFIX}$normalizedHost"
 
     companion object {
+        private const val TAG = "SettingsStore"
         const val PREFS_NAME = "agentsterm_prefs"
         const val LOCAL_PREFS_NAME = "agentsterm_local_prefs"
         private const val DEFAULT_DAEMON_PORT = 7501
