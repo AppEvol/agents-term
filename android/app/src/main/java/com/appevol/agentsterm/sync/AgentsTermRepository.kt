@@ -1278,12 +1278,13 @@ class AgentsTermRepository(
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillPayload> = emptyList(),
     ): Result<Unit> {
-        val cfg = _state.value.config
+        val currentState = _state.value
+        val cfg = currentState.config
         debugRecorder?.record(
             "ui",
             "send_message",
             "Sending message to tab=$tabId len=${text.length} overrideMode=${overridePermissionMode ?: "none"} skills=${skills.size}",
-            payload = text.take(500),
+            payload = sendMessageDebugPayload(currentState, tabId, text),
         )
         return runCatchingCancellable {
             val resp =
@@ -1404,4 +1405,17 @@ class AgentsTermRepository(
     companion object {
         const val APP_STATE_REQUEST_TYPE = "app_state_request"
     }
+}
+
+/**
+ * Omits raw user input for shell tabs (and unknown tabs, failing closed) so shell commands and
+ * inline secrets are never written into the debug event buffer.
+ */
+private fun sendMessageDebugPayload(
+    state: WorkspaceState,
+    tabId: String,
+    text: String,
+): String? {
+    val tab = state.tabs.firstOrNull { it.id == tabId }
+    return if (tab == null || tab.agent == "shell") null else text.take(500)
 }

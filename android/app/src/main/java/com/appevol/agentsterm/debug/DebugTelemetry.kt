@@ -1,16 +1,22 @@
 package com.appevol.agentsterm.debug
 
 import com.appevol.agentsterm.connect.cleanHost
+import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugEvent
+import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.SanitizedWorkspaceSnapshot
+import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import okio.Buffer
 
 data class DebugSharingSettings(
     val enabled: Boolean = false,
@@ -66,19 +72,41 @@ data class DebugDumpUploadState(
     val lastError: String? = null,
 )
 
-private val bearerTokenRegex = Regex("""(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+""")
-private val queryTokenRegex = Regex("""(?i)((?:[?&]|\b)token=)[^&\s"'`<>)\]]+""")
-private val labelTokenRegex = Regex("""(?i)(\btoken\s*:\s*)\S+""")
-private val jsonTokenRegex = Regex("""(?i)("token"\s*:\s*")([^"]*)(")""")
+private const val SECRET_KEY_PATTERN =
+    """\w*(?:token|password|passphrase|private_?key|api_?key|secret)"""
+
+private val secretJsonKeyNameRegex = Regex("""(?i)^$SECRET_KEY_PATTERN$""")
+private val bearerTokenRegex = Regex("""(?i)\bBearer[ \t]+(?!\[REDACTED\])[^\s"'`<>)\]},\\]+""")
+private val querySecretRegex =
+    Regex(
+        """(?i)((?:[?&]|\b(?:[a-z0-9_-]*_)?)(?:token|api_?key|secret|password|passphrase)=)(?!\[REDACTED\])[^&\s"'`<>)\]},\\]+""",
+    )
+private val labelSecretRegex =
+    Regex(
+        """(?i)(\b(?:[a-z0-9_-]*_)?(?:token|password|passphrase|api_?key|secret)[ \t]*:[ \t]*)(?!\[REDACTED\])[^\s"',;})>\]\\]+""",
+    )
+private val jsonSecretRegex = Regex("""(?i)("$SECRET_KEY_PATTERN"\s*:\s*")((?:\\.|[^"\\])*)(")""")
+private val escapedJsonSecretRegex =
+    Regex("""(?i)((\\+)"$SECRET_KEY_PATTERN\2"\s*:\s*\2")(?:\\\\\\"|\\\\.|(?!\2"|").)*(\2")""")
 private val privateKeyBlockRegex =
     Regex(
-        """-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----""",
+        """(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----""",
+    )
+private val urlCredentialsRegex =
+    Regex("""([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/@"'`<>\\]+):([^\s/@"'`<>\\]+)@""")
+private val apiKeyPrefixRegex =
+    Regex(
+        """(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{30,}|(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[A-Za-z0-9_-]{20,})""",
     )
 
 // Text is truncated before it is sanitized, so a secret can be cut off before its closing
 // delimiter. These patterns redact such an unterminated secret through the end of the text.
-private val unterminatedPrivateKeyRegex = Regex("""-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$""")
-private val unterminatedJsonTokenRegex = Regex("""(?i)("token"\s*:\s*")[^"]*$""")
+private val unterminatedPrivateKeyRegex =
+    Regex("""(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$""")
+private val unterminatedJsonSecretRegex =
+    Regex("""(?i)("$SECRET_KEY_PATTERN"\s*:\s*")(?:\\.|[^"\\])*$""")
+private val unterminatedEscapedJsonSecretRegex =
+    Regex("""(?i)((\\+)"$SECRET_KEY_PATTERN\2"\s*:\s*\2")(?:\\\\\\"|\\\\.|(?!\2"|").)*(?="|$)""")
 
 private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
 private val isoUtcFormat: ThreadLocal<SimpleDateFormat> =
@@ -89,25 +117,67 @@ private val isoUtcFormat: ThreadLocal<SimpleDateFormat> =
             }
     }
 
+private val CASE_INSENSITIVE_SECRET_MARKERS =
+    arrayOf(
+        "token",
+        "bearer",
+        "private key",
+        "password",
+        "passphrase",
+        "secret",
+        "api_key",
+        "apikey",
+        "private_key",
+        "privatekey",
+    )
+
+private val CASE_SENSITIVE_SECRET_MARKERS =
+    arrayOf(
+        "sk-",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "AIza",
+        "AKIA",
+        "ASIA",
+        "xox",
+        "glpat-",
+    )
+
+private fun mightContainDebugSecret(raw: String): Boolean {
+    if (raw.isEmpty()) return false
+    if (raw.contains("://") && raw.contains('@')) return true
+    for (marker in CASE_INSENSITIVE_SECRET_MARKERS) {
+        if (raw.contains(marker, ignoreCase = true)) return true
+    }
+    for (marker in CASE_SENSITIVE_SECRET_MARKERS) {
+        if (raw.contains(marker)) return true
+    }
+    return false
+}
+
 /**
- * Strips bearer tokens, query tokens, label tokens, and PEM private keys before storing or
- * uploading telemetry.
+ * Strips bearer tokens, query/label/JSON secrets (including JSON-escaped tokens), URL credentials,
+ * common API key prefixes, and PEM private keys before storing or uploading telemetry.
  */
 fun sanitizeDebugText(raw: String): String {
-    if (
-        !raw.contains("token", ignoreCase = true) &&
-            !raw.contains("bearer", ignoreCase = true) &&
-            !raw.contains("PRIVATE KEY")
-    ) {
+    if (!mightContainDebugSecret(raw)) {
         return raw
     }
     var result = privateKeyBlockRegex.replace(raw, "[REDACTED_PRIVATE_KEY]")
     result = unterminatedPrivateKeyRegex.replace(result, "[REDACTED_PRIVATE_KEY]")
     result = bearerTokenRegex.replace(result, "Bearer [REDACTED]")
-    result = queryTokenRegex.replace(result, "$1[REDACTED]")
-    result = labelTokenRegex.replace(result, "$1[REDACTED]")
-    result = jsonTokenRegex.replace(result, "$1[REDACTED]$3")
-    result = unterminatedJsonTokenRegex.replace(result, "$1[REDACTED]")
+    result = urlCredentialsRegex.replace(result, "$1[REDACTED]@")
+    result = querySecretRegex.replace(result, "$1[REDACTED]")
+    result = labelSecretRegex.replace(result, "$1[REDACTED]")
+    result = jsonSecretRegex.replace(result, "$1[REDACTED]$3")
+    result = unterminatedJsonSecretRegex.replace(result, "$1[REDACTED]")
+    result = escapedJsonSecretRegex.replace(result, "$1[REDACTED]$3")
+    result = unterminatedEscapedJsonSecretRegex.replace(result, "$1[REDACTED]")
+    result = apiKeyPrefixRegex.replace(result, "[REDACTED_API_KEY]")
     return result
 }
 
@@ -258,15 +328,142 @@ class DebugRecorder(
     }
 }
 
-fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
-    val activeMsgs =
-        state.activeMessages.takeLast(50).map { msg ->
-            msg.copy(
-                text = sanitizeDebugText(msg.text),
-                thinking = msg.thinking?.let { sanitizeDebugText(it) },
-                error = msg.error?.let { sanitizeDebugText(it) },
-            )
+private fun sanitizeAttachment(attachment: MessageAttachment): MessageAttachment =
+    attachment.copy(
+        name = sanitizeDebugText(attachment.name),
+        path = attachment.path?.let(::sanitizeDebugText),
+    )
+
+private fun sanitizeTabRecord(tab: TabRecord): TabRecord =
+    tab.copy(
+        title = sanitizeDebugText(tab.title),
+        cwd = sanitizeDebugText(tab.cwd),
+        systemPrompt = tab.systemPrompt?.let(::sanitizeDebugText),
+        statusDetail = tab.statusDetail?.let(::sanitizeDebugText),
+        sessionRef = tab.sessionRef?.let { it.copy(value = sanitizeDebugText(it.value)) },
+        lastMessagePreview = tab.lastMessagePreview?.let(::sanitizeDebugText),
+        taskSummary = tab.taskSummary?.let(::sanitizeDebugText),
+        queuedMessages =
+            tab.queuedMessages.map { qm ->
+                qm.copy(
+                    text = sanitizeDebugText(qm.text),
+                    attachments = qm.attachments.map(::sanitizeAttachment),
+                )
+            },
+    )
+
+private fun sanitizeChatMessage(msg: ChatMessage): ChatMessage =
+    msg.copy(
+        text = sanitizeDebugText(msg.text),
+        thinking = msg.thinking?.let(::sanitizeDebugText),
+        toolCalls =
+            msg.toolCalls.map { tc ->
+                tc.copy(
+                    name = sanitizeDebugText(tc.name),
+                    inputSummary = sanitizeDebugText(tc.inputSummary),
+                    inputJson = tc.inputJson?.let(::sanitizeDebugText),
+                    output = tc.output?.let(::sanitizeDebugText),
+                )
+            },
+        segments = msg.segments.map { seg -> seg.copy(text = seg.text?.let(::sanitizeDebugText)) },
+        deniedActions =
+            msg.deniedActions.map { action ->
+                action.copy(
+                    action = sanitizeDebugText(action.action),
+                    displayName = sanitizeDebugText(action.displayName),
+                    detail = action.detail?.let(::sanitizeDebugText),
+                )
+            },
+        error = msg.error?.let(::sanitizeDebugText),
+        attachments = msg.attachments.map(::sanitizeAttachment),
+        artifacts =
+            msg.artifacts.map { art ->
+                art.copy(
+                    title = sanitizeDebugText(art.title),
+                    gistUrl = art.gistUrl?.let(::sanitizeDebugText),
+                )
+            },
+        signInCommand = msg.signInCommand?.let(::sanitizeDebugText),
+    )
+
+/**
+ * Walks every string leaf in an encoded JSON document and passes it through [sanitizeDebugText]
+ * (also redacting any non-empty string value under a secret-named key) as a final safety net that
+ * can never corrupt JSON structure.
+ */
+internal fun sanitizeJsonStringLeaves(json: String): String {
+    val reader = JsonReader.of(Buffer().writeUtf8(json))
+    val out = Buffer()
+    val writer = JsonWriter.of(out)
+    writer.serializeNulls = false
+    copySanitizedJsonValue(reader, writer, parentKey = null)
+    writer.flush()
+    return out.readUtf8()
+}
+
+private fun copySanitizedJsonValue(
+    reader: JsonReader,
+    writer: JsonWriter,
+    parentKey: String?,
+) {
+    when (reader.peek()) {
+        JsonReader.Token.BEGIN_OBJECT -> {
+            reader.beginObject()
+            writer.beginObject()
+            while (reader.hasNext()) {
+                val rawName = reader.nextName()
+                writer.name(sanitizeDebugText(rawName))
+                copySanitizedJsonValue(reader, writer, parentKey = rawName)
+            }
+            reader.endObject()
+            writer.endObject()
         }
+
+        JsonReader.Token.BEGIN_ARRAY -> {
+            reader.beginArray()
+            writer.beginArray()
+            while (reader.hasNext()) {
+                copySanitizedJsonValue(reader, writer, parentKey = null)
+            }
+            reader.endArray()
+            writer.endArray()
+        }
+
+        JsonReader.Token.STRING -> {
+            val rawValue = reader.nextString()
+            val cleanValue =
+                if (
+                    parentKey != null &&
+                        secretJsonKeyNameRegex.matches(parentKey) &&
+                        rawValue.isNotEmpty()
+                ) {
+                    "[REDACTED]"
+                } else {
+                    sanitizeDebugText(rawValue)
+                }
+            writer.value(cleanValue)
+        }
+
+        JsonReader.Token.NUMBER -> {
+            val rawNum = reader.nextString()
+            val asLong = rawNum.toLongOrNull()
+            if (asLong != null) writer.value(asLong) else writer.value(rawNum.toDouble())
+        }
+
+        JsonReader.Token.BOOLEAN -> writer.value(reader.nextBoolean())
+
+        JsonReader.Token.NULL -> {
+            reader.nextNull<Unit>()
+            writer.nullValue()
+        }
+
+        else -> error("Unexpected JSON token: ${reader.peek()}")
+    }
+}
+
+fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
+    val activeMsgs = state.activeMessages.takeLast(50).map(::sanitizeChatMessage)
+    val sanitizedTabs = state.tabs.map(::sanitizeTabRecord)
     val snapshot =
         SanitizedWorkspaceSnapshot(
             host = state.config.host,
@@ -283,11 +480,11 @@ fun buildSanitizedWorkspaceJson(state: WorkspaceState): String {
             syncedTabIds = state.syncedTabIds.sorted(),
             historyErrorsByTab = state.historyErrorByTab.mapValues { sanitizeDebugText(it.value) },
             hasMoreBeforeByTab = state.hasMoreBeforeByTab,
-            tabs = state.tabs,
+            tabs = sanitizedTabs,
             activeTabMessages = activeMsgs,
             messageCountsByTab = state.messagesByTab.mapValues { it.value.size },
         )
-    return encodeAgentsTermJson(snapshot)
+    return sanitizeJsonStringLeaves(encodeAgentsTermJson(snapshot))
 }
 
 fun buildDebugSummaryMarkdown(request: DebugDumpUploadRequest): String {

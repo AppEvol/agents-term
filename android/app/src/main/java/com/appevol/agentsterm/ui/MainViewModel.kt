@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.ui
 
+import android.app.Activity
 import android.app.Application
 import android.util.Base64
 import android.widget.Toast
@@ -874,7 +875,7 @@ private suspend fun buildDebugDumpPayload(
     screenshotBase64: String? = null,
 ): DebugDumpUploadRequest {
     val logcat = if (cfg.includeLogcat) collectAppLogcat(maxLines = 400) else null
-    val lastCrash = CrashLogStore.readLastCrash(app)
+    val lastCrash = CrashLogStore.readLastCrash(app)?.let(::sanitizeDebugText)
     val connectionSummary =
         if (wsState.config.isValid) {
             "${wsState.config.host}:${wsState.config.port} (${wsState.connectionState.name})"
@@ -884,7 +885,7 @@ private suspend fun buildDebugDumpPayload(
     return DebugDumpUploadRequest(
         dumpId = generateDebugDumpId(),
         createdAt = System.currentTimeMillis(),
-        note = note?.trim()?.takeIf { it.isNotEmpty() },
+        note = note?.trim()?.takeIf { it.isNotEmpty() }?.let(::sanitizeDebugText),
         appVersion = appVersionLabel,
         deviceInfo = buildDeviceInfoSummary(),
         connectionSummary = connectionSummary,
@@ -945,13 +946,20 @@ private fun formatAppStateUiMap(
     )
 
 /** Android-backed data for [AppStateReporter]; respects the user's debug sharing toggles. */
-private class ViewModelAppStateSources(
+internal class ViewModelAppStateSources(
     private val app: Application,
     private val repo: AgentsTermRepository,
     private val readDebugSettings: () -> DebugSharingSettings,
     private val readUiState: () -> Map<String, Any?>,
     private val uploadDump:
         suspend (note: String?, screenshotBase64: String?) -> Result<DebugDumpUploadResponse>,
+    private val currentActivity: () -> Activity? = { ForegroundActivityTracker.current() },
+    private val captureScreenshot: suspend (Activity) -> String? = ::captureWindowScreenshotBase64,
+    private val showScreenshotToast: suspend (Activity) -> Unit = { activity ->
+        withContext(Dispatchers.Main) {
+            Toast.makeText(activity, R.string.app_state_screenshot_toast, Toast.LENGTH_SHORT).show()
+        }
+    },
 ) : AppStateSources {
     override fun uiState(): Map<String, Any?> = readUiState()
 
@@ -970,6 +978,12 @@ private class ViewModelAppStateSources(
 
     override fun lastCrash(): String? = CrashLogStore.readLastCrash(app)
 
+    private suspend fun captureForegroundScreenshotAndNotify(activity: Activity): String? {
+        val shot = captureScreenshot(activity) ?: return null
+        showScreenshotToast(activity)
+        return shot
+    }
+
     override suspend fun screenshotPngBase64(): String {
         if (!readDebugSettings().includeScreenshot) {
             throw AppStateCommandException(
@@ -977,23 +991,18 @@ private class ViewModelAppStateSources(
             )
         }
         val activity =
-            ForegroundActivityTracker.current()
+            currentActivity()
                 ?: throw AppStateCommandException(
                     "The app is in the background; screenshots need it on screen.",
                 )
-        val shot =
-            captureWindowScreenshotBase64(activity)
-                ?: throw AppStateCommandException("Screenshot capture failed.")
-        withContext(Dispatchers.Main) {
-            Toast.makeText(activity, R.string.app_state_screenshot_toast, Toast.LENGTH_SHORT).show()
-        }
-        return shot
+        return captureForegroundScreenshotAndNotify(activity)
+            ?: throw AppStateCommandException("Screenshot capture failed.")
     }
 
     override suspend fun uploadDump(note: String?, includeScreenshot: Boolean): Map<String, Any?> {
         val shot =
             if (includeScreenshot && readDebugSettings().includeScreenshot) {
-                ForegroundActivityTracker.current()?.let { captureWindowScreenshotBase64(it) }
+                currentActivity()?.let { captureForegroundScreenshotAndNotify(it) }
             } else {
                 null
             }

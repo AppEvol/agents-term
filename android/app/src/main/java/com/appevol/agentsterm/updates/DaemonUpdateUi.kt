@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -33,16 +34,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.connect.SshAuthMethod
 import com.appevol.agentsterm.connect.SshBootstrapConfig
@@ -51,6 +60,10 @@ import com.appevol.agentsterm.connect.displayBreakglassRollbackCommand
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.debug.sanitizeDebugText
+import com.appevol.agentsterm.ui.SecureWindowEffect
+import com.appevol.agentsterm.ui.credentialDialogSecurePolicy
+import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -476,7 +489,9 @@ internal fun BreakglassSshRollbackDialog(
     onOpenSshSetup: () -> Unit,
     onCopyCommand: (String) -> Unit,
     onDismiss: () -> Unit,
+    secureWindowEnabled: Boolean = defaultSecureCredentialWindows(),
 ) {
+    SecureWindowEffect(enabled = secureWindowEnabled)
     val host =
         remember(sshProfile, connectionConfig) {
             sshProfile.host.trim().ifBlank { connectionConfig.host.trim() }
@@ -520,6 +535,10 @@ internal fun BreakglassSshRollbackDialog(
 
     ThemedAlertDialog(
         onDismissRequest = { if (!sshRollbackState.isRunning) onDismiss() },
+        properties =
+            DialogProperties(
+                securePolicy = credentialDialogSecurePolicy(secureWindowEnabled),
+            ),
         title = {
             Text(
                 text = stringResource(R.string.dialog_breakglass_ssh_title),
@@ -590,8 +609,20 @@ internal fun BreakglassSshRollbackDialog(
                         label = { Text(stringResource(R.string.ssh_password_label)) },
                         singleLine = true,
                         enabled = !sshRollbackState.isRunning,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done,
+                            ),
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth().testTag("breakglass_ssh_password_input"),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    password()
+                                    contentType = ContentType.Password
+                                }
+                                .testTag("breakglass_ssh_password_input"),
                     )
                 } else if (needsPrivateKey) {
                     ThemedTextField(
@@ -601,8 +632,19 @@ internal fun BreakglassSshRollbackDialog(
                         minLines = 2,
                         maxLines = 4,
                         enabled = !sshRollbackState.isRunning,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                capitalization = KeyboardCapitalization.None,
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Password,
+                            ),
                         modifier =
-                            Modifier.fillMaxWidth().testTag("breakglass_ssh_private_key_input"),
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    password()
+                                    contentType = ContentType.Password
+                                }
+                                .testTag("breakglass_ssh_private_key_input"),
                     )
                     ThemedTextField(
                         value = passphrase,
@@ -610,8 +652,20 @@ internal fun BreakglassSshRollbackDialog(
                         label = { Text(stringResource(R.string.ssh_passphrase_label)) },
                         singleLine = true,
                         enabled = !sshRollbackState.isRunning,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                                imeAction = ImeAction.Done,
+                            ),
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .semantics {
+                                    password()
+                                    contentType = ContentType.Password
+                                }
+                                .testTag("breakglass_ssh_passphrase_input"),
                     )
                 }
 
@@ -633,7 +687,7 @@ internal fun BreakglassSshRollbackDialog(
 
                 if (!sshRollbackState.errorMessage.isNullOrBlank()) {
                     Text(
-                        text = sshRollbackState.errorMessage,
+                        text = sanitizeDebugText(sshRollbackState.errorMessage),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("breakglass_ssh_error"),
@@ -655,7 +709,7 @@ internal fun BreakglassSshRollbackDialog(
                     ) {
                         for (line in sshRollbackState.logs) {
                             Text(
-                                text = line,
+                                text = sanitizeDebugText(line),
                                 style =
                                     MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = MonoFontFamily,

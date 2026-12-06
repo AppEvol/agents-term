@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -203,7 +204,9 @@ class AndroidUiDriver(
         val config = node.config
         val bounds = node.boundsInWindow
         if (bounds.width <= 0f || bounds.height <= 0f) return null
-        val password = config.contains(SemanticsProperties.Password)
+        val password =
+            config.contains(SemanticsProperties.Password) ||
+                config.getOrNull(SemanticsProperties.ContentType) == ContentType.Password
         val editable = config.contains(SemanticsActions.SetText)
         val text = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.clean()
         val value =
