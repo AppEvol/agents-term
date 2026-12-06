@@ -110,7 +110,7 @@ pub fn default_agent_label(agent: &str) -> &str {
         return harness.label();
     }
     match agent {
-        "shell" => "Shell",
+        AgentKind::SHELL => "Shell",
         other => other,
     }
 }

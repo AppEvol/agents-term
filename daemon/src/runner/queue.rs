@@ -440,7 +440,7 @@ impl AgentRunner {
 
             if !turn.kill_scheduled {
                 turn.kill_scheduled = true;
-                let is_shell = turn.agent == "shell";
+                let is_shell = turn.agent == crate::protocol::AgentKind::SHELL;
                 turn.send_signal(if is_shell {
                     libc::SIGTERM
                 } else {

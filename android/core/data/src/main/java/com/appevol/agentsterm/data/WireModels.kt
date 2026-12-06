@@ -13,9 +13,11 @@ package com.appevol.agentsterm.data
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory
 
 /**
@@ -41,9 +43,24 @@ sealed interface AgentKind {
         override val wireValue: String = "shell"
     }
 
-    data class Other(override val wireValue: String) : AgentKind
+    class Other internal constructor(override val wireValue: String) : AgentKind {
+        init {
+            require(wireValue !in KNOWN_WIRE_VALUES) {
+                "Use AgentKind.fromWireValue for known values: $wireValue"
+            }
+        }
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Other && wireValue == other.wireValue)
+
+        override fun hashCode(): Int = wireValue.hashCode()
+
+        override fun toString(): String = "Other(wireValue=$wireValue)"
+    }
 
     companion object {
+        private val KNOWN_WIRE_VALUES: Set<String> = setOf("agy", "claude", "codex", "shell")
+
         fun fromWireValue(raw: String): AgentKind =
             when (raw) {
                 "agy" -> Agy
@@ -258,9 +275,34 @@ sealed interface DaemonUpdatePhase {
         override val wireValue: String = "error"
     }
 
-    data class Unknown(override val wireValue: String) : DaemonUpdatePhase
+    class Unknown internal constructor(override val wireValue: String) : DaemonUpdatePhase {
+        init {
+            require(wireValue !in KNOWN_WIRE_VALUES) {
+                "Use DaemonUpdatePhase.fromWireValue for known values: $wireValue"
+            }
+        }
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Unknown && wireValue == other.wireValue)
+
+        override fun hashCode(): Int = wireValue.hashCode()
+
+        override fun toString(): String = "Unknown(wireValue=$wireValue)"
+    }
 
     companion object {
+        private val KNOWN_WIRE_VALUES: Set<String> =
+            setOf(
+                "idle",
+                "checking",
+                "downloading",
+                "verifying",
+                "pending_restart",
+                "restarting",
+                "up_to_date",
+                "error",
+            )
+
         fun fromWireValue(raw: String): DaemonUpdatePhase =
             when (raw) {
                 "idle" -> Idle
@@ -679,7 +721,7 @@ data class TabMessagesResponse(
 data class TabRecord(
     val id: String,
     val title: String = "",
-    val agent: AgentKind = AgentKind.Other(""),
+    val agent: AgentKind = AgentKind.fromWireValue(""),
     val cwd: String = "",
     val permissionMode: PermissionMode = PermissionMode.FULL_ACCESS,
     val model: String? = null,
@@ -989,24 +1031,43 @@ sealed interface WsServerEvent {
 }
 
 /** Pre-encoded JSON text embedded verbatim when serialized by Moshi. */
-data class RawJson(val json: String)
+data class RawJson(val json: String) {
+    init {
+        require(json.isNotBlank()) { "RawJson payload must not be blank" }
+    }
+}
 
 /**
  * Registers all Moshi adapters required by the generated wire models: polymorphic factories for
- * sealed wire envelopes, reflection-free adapters for open wire types and lenient cross-version
- * enums, and [RawJson] passthrough serialization.
+ * sealed wire envelopes, reflection-free subtype-aware factories for open wire types and lenient
+ * cross-version enums, and [RawJson] passthrough serialization.
  */
 fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder =
     add(ptyClientCommandAdapterFactory())
         .add(ptyServerControlAdapterFactory())
         .add(wsClientMessageAdapterFactory())
         .add(wsServerEventAdapterFactory())
-        .add(AgentKind::class.java, stringWireAdapter(AgentKind::fromWireValue) { it.wireValue })
         .add(
-            DaemonUpdatePhase::class.java,
-            stringWireAdapter(DaemonUpdatePhase::fromWireValue) { it.wireValue },
+            stringWireAdapterFactory(
+                AgentKind::class.java,
+                AgentKind::fromWireValue,
+                AgentKind::wireValue,
+            ),
         )
-        .add(WhenBusy::class.java, stringWireAdapter(WhenBusy::fromWireValue) { it.wireValue })
+        .add(
+            stringWireAdapterFactory(
+                DaemonUpdatePhase::class.java,
+                DaemonUpdatePhase::fromWireValue,
+                DaemonUpdatePhase::wireValue,
+            ),
+        )
+        .add(
+            stringWireAdapterFactory(
+                WhenBusy::class.java,
+                WhenBusy::fromWireValue,
+                WhenBusy::wireValue,
+            ),
+        )
         .add(RawJson::class.java, RawJsonJsonAdapter)
 
 /**
@@ -1063,6 +1124,21 @@ private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServe
         .withSubtype(WsServerEvent.AppStateRequest::class.java, "app_state_request")
         .withFallbackJsonAdapter(unknownEnvelopeAdapter(WsServerEvent::Unknown))
 
+private fun <T> stringWireAdapterFactory(
+    baseType: Class<T>,
+    fromWire: (String) -> T?,
+    toWire: (T) -> String,
+): JsonAdapter.Factory {
+    val adapter = stringWireAdapter(fromWire, toWire)
+    return JsonAdapter.Factory { type, annotations, _ ->
+        if (annotations.isEmpty() && baseType.isAssignableFrom(Types.getRawType(type))) {
+            adapter
+        } else {
+            null
+        }
+    }
+}
+
 private fun <T> stringWireAdapter(
     fromWire: (String) -> T?,
     toWire: (T) -> String,
@@ -1087,11 +1163,7 @@ private fun <T> stringWireAdapter(
 private fun unknownEnvelopeAdapter(create: (String) -> Any): JsonAdapter<Any> =
     object : JsonAdapter<Any>() {
         override fun fromJson(reader: JsonReader): Any {
-            if (reader.peek() != JsonReader.Token.BEGIN_OBJECT) {
-                reader.skipValue()
-                return create("")
-            }
-            var unknownType = ""
+            var unknownType: String? = null
             reader.beginObject()
             while (reader.hasNext()) {
                 if (reader.nextName() == "type" && reader.peek() == JsonReader.Token.STRING) {
@@ -1101,7 +1173,10 @@ private fun unknownEnvelopeAdapter(create: (String) -> Any): JsonAdapter<Any> =
                 }
             }
             reader.endObject()
-            return create(unknownType)
+            val resolvedType =
+                unknownType
+                    ?: throw JsonDataException("Expected string 'type' for unknown envelope")
+            return create(resolvedType)
         }
 
         override fun toJson(writer: JsonWriter, value: Any?) {

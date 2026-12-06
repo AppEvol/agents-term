@@ -399,7 +399,8 @@ pub fn fuzz_update_verify_and_http(data: &[u8]) {
     if let Ok(hash) = validate_build_hash(&text) {
         assert_eq!(hash.len(), 40);
     }
-    let _ = WhenBusy::parse(Some(&text));
+    let _ = text.trim().parse::<WhenBusy>();
+    let _ = serde_json::from_slice::<DaemonUpdateRequest>(data);
 
     const FUZZ_HTTP_BODY_CAP: usize = 64 * 1024;
     let mut cursor = Cursor::new(data);

@@ -346,15 +346,12 @@ impl Emitter {
                     );
                     return format!("{kotlin_type}.{}", to_screaming_snake_case(value));
                 }
-                Some(DefinitionKind::OpenEnum {
-                    values,
-                    unknown_variant,
-                }) => {
+                Some(DefinitionKind::OpenEnum { values, .. }) => {
                     return if values.contains(&value) {
                         format!("{kotlin_type}.{}", to_pascal_case(value))
                     } else {
                         format!(
-                            "{kotlin_type}.{unknown_variant}({})",
+                            "{kotlin_type}.fromWireValue({})",
                             kotlin_string_literal(value)
                         )
                     };
@@ -520,9 +517,11 @@ impl Emitter {
              import com.squareup.moshi.Json\n\
              import com.squareup.moshi.JsonAdapter\n\
              import com.squareup.moshi.JsonClass\n\
+             import com.squareup.moshi.JsonDataException\n\
              import com.squareup.moshi.JsonReader\n\
              import com.squareup.moshi.JsonWriter\n\
              import com.squareup.moshi.Moshi\n\
+             import com.squareup.moshi.Types\n\
              import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory\n",
         );
 
@@ -652,11 +651,52 @@ fn emit_open_enum(out: &mut String, name: &str, values: &[&str], unknown_variant
     out.push('\n');
     writeln!(
         out,
-        "    data class {unknown_variant}(override val wireValue: String) : {name}"
+        "    class {unknown_variant} internal constructor(override val wireValue: String) : {name} {{"
+    )
+    .unwrap();
+    out.push_str("        init {\n");
+    out.push_str("            require(wireValue !in KNOWN_WIRE_VALUES) {\n");
+    writeln!(
+        out,
+        "                \"Use {name}.fromWireValue for known values: $wireValue\""
+    )
+    .unwrap();
+    out.push_str("            }\n");
+    out.push_str("        }\n");
+    out.push('\n');
+    out.push_str("        override fun equals(other: Any?): Boolean =\n");
+    writeln!(
+        out,
+        "            this === other || (other is {unknown_variant} && wireValue == other.wireValue)"
     )
     .unwrap();
     out.push('\n');
+    out.push_str("        override fun hashCode(): Int = wireValue.hashCode()\n");
+    out.push('\n');
+    writeln!(
+        out,
+        "        override fun toString(): String = \"{unknown_variant}(wireValue=$wireValue)\""
+    )
+    .unwrap();
+    out.push_str("    }\n");
+    out.push('\n');
     out.push_str("    companion object {\n");
+    let literals: Vec<String> = values.iter().map(|w| kotlin_string_literal(w)).collect();
+    let single_set = format!(
+        "        private val KNOWN_WIRE_VALUES: Set<String> = setOf({})",
+        literals.join(", ")
+    );
+    if single_set.chars().count() <= MAX_LINE {
+        writeln!(out, "{single_set}").unwrap();
+    } else {
+        out.push_str("        private val KNOWN_WIRE_VALUES: Set<String> =\n");
+        out.push_str("            setOf(\n");
+        for lit in &literals {
+            writeln!(out, "                {lit},").unwrap();
+        }
+        out.push_str("            )\n");
+    }
+    out.push('\n');
     writeln!(out, "        fun fromWireValue(raw: String): {name} =").unwrap();
     out.push_str("            when (raw) {\n");
     for wire in values {
@@ -677,6 +717,13 @@ fn emit_data_class(
     indent: &str,
     super_type: Option<&str>,
 ) {
+    if properties.is_empty() {
+        match super_type {
+            Some(parent) => writeln!(out, "{indent}data object {class_name} : {parent}").unwrap(),
+            None => writeln!(out, "{indent}data object {class_name}").unwrap(),
+        }
+        return;
+    }
     writeln!(out, "{indent}@JsonClass(generateAdapter = true)").unwrap();
     writeln!(out, "{indent}data class {class_name}(").unwrap();
     let prop_indent = format!("{indent}    ");
@@ -694,7 +741,7 @@ fn emit_data_class(
             "{prop_indent}val {}: {}{marker}{default},",
             property.name, property.kotlin_type
         );
-        if line.chars().count() <= MAX_LINE {
+        if line.chars().count() <= MAX_LINE || property.default.is_none() {
             writeln!(out, "{line}").unwrap();
         } else {
             writeln!(
@@ -706,7 +753,7 @@ fn emit_data_class(
             writeln!(
                 out,
                 "{prop_indent}    {},",
-                property.default.as_deref().unwrap_or("")
+                property.default.as_deref().unwrap()
             )
             .unwrap();
         }
@@ -728,48 +775,61 @@ fn emit_raw_json_and_adapters(
         "Pre-encoded JSON text embedded verbatim when serialized by Moshi.",
         "",
     ));
-    out.push_str("data class RawJson(val json: String)\n");
+    out.push_str(
+        "data class RawJson(val json: String) {\n\
+         \x20   init {\n\
+         \x20       require(json.isNotBlank()) { \"RawJson payload must not be blank\" }\n\
+         \x20   }\n\
+         }\n",
+    );
 
     out.push('\n');
     out.push_str(&kdoc(
         "Registers all Moshi adapters required by the generated wire models: polymorphic factories \
-         for sealed wire envelopes, reflection-free adapters for open wire types and lenient \
-         cross-version enums, and [RawJson] passthrough serialization.",
+         for sealed wire envelopes, reflection-free subtype-aware factories for open wire types \
+         and lenient cross-version enums, and [RawJson] passthrough serialization.",
         "",
     ));
     out.push_str("fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder =\n");
 
-    let mut calls: Vec<String> = Vec::new();
+    let mut idx = 0usize;
     for env in sealed_envelopes {
-        calls.push(format!(
-            "add({}AdapterFactory())",
+        let prefix = if idx == 0 { "    " } else { "        ." };
+        writeln!(
+            out,
+            "{prefix}add({}AdapterFactory())",
             lower_camel_first(env.name)
-        ));
+        )
+        .unwrap();
+        idx += 1;
     }
     for name in open_enums.iter().chain(lenient_enums.iter()) {
-        calls.push(format!(
-            "add({name}::class.java, stringWireAdapter({name}::fromWireValue) {{ it.wireValue }})"
-        ));
-    }
-    calls.push("add(RawJson::class.java, RawJsonJsonAdapter)".to_string());
-
-    for (idx, call) in calls.iter().enumerate() {
         let prefix = if idx == 0 { "    " } else { "        ." };
-        let single = format!("{prefix}{call}");
+        let single = format!(
+            "{prefix}add(stringWireAdapterFactory({name}::class.java, {name}::fromWireValue, {name}::wireValue))"
+        );
         if single.chars().count() <= MAX_LINE {
             writeln!(out, "{single}").unwrap();
-        } else if let Some(inner) = call.strip_prefix("add(").and_then(|s| s.strip_suffix(')')) {
-            let (first_arg, second_arg) = inner.split_once(", ").expect("two-arg add call");
+        } else {
             writeln!(out, "{prefix}add(").unwrap();
-            let arg_indent = if idx == 0 { "        " } else { "            " };
-            writeln!(out, "{arg_indent}{first_arg},").unwrap();
-            writeln!(out, "{arg_indent}{second_arg},").unwrap();
+            let outer_indent = if idx == 0 { "        " } else { "            " };
+            let inner_indent = format!("{outer_indent}    ");
+            writeln!(out, "{outer_indent}stringWireAdapterFactory(").unwrap();
+            writeln!(out, "{inner_indent}{name}::class.java,").unwrap();
+            writeln!(out, "{inner_indent}{name}::fromWireValue,").unwrap();
+            writeln!(out, "{inner_indent}{name}::wireValue,").unwrap();
+            writeln!(out, "{outer_indent}),").unwrap();
             let close_indent = if idx == 0 { "    " } else { "        " };
             writeln!(out, "{close_indent})").unwrap();
-        } else {
-            writeln!(out, "{single}").unwrap();
         }
+        idx += 1;
     }
+    let raw_prefix = if idx == 0 { "    " } else { "        ." };
+    writeln!(
+        out,
+        "{raw_prefix}add(RawJson::class.java, RawJsonJsonAdapter)"
+    )
+    .unwrap();
 
     out.push('\n');
     out.push_str(&kdoc(
@@ -821,6 +881,21 @@ fn emit_raw_json_and_adapters(
 
     out.push_str(
         r#"
+private fun <T> stringWireAdapterFactory(
+    baseType: Class<T>,
+    fromWire: (String) -> T?,
+    toWire: (T) -> String,
+): JsonAdapter.Factory {
+    val adapter = stringWireAdapter(fromWire, toWire)
+    return JsonAdapter.Factory { type, annotations, _ ->
+        if (annotations.isEmpty() && baseType.isAssignableFrom(Types.getRawType(type))) {
+            adapter
+        } else {
+            null
+        }
+    }
+}
+
 private fun <T> stringWireAdapter(
     fromWire: (String) -> T?,
     toWire: (T) -> String,
@@ -845,11 +920,7 @@ private fun <T> stringWireAdapter(
 private fun unknownEnvelopeAdapter(create: (String) -> Any): JsonAdapter<Any> =
     object : JsonAdapter<Any>() {
         override fun fromJson(reader: JsonReader): Any {
-            if (reader.peek() != JsonReader.Token.BEGIN_OBJECT) {
-                reader.skipValue()
-                return create("")
-            }
-            var unknownType = ""
+            var unknownType: String? = null
             reader.beginObject()
             while (reader.hasNext()) {
                 if (reader.nextName() == "type" && reader.peek() == JsonReader.Token.STRING) {
@@ -859,7 +930,10 @@ private fun unknownEnvelopeAdapter(create: (String) -> Any): JsonAdapter<Any> =
                 }
             }
             reader.endObject()
-            return create(unknownType)
+            val resolvedType =
+                unknownType
+                    ?: throw JsonDataException("Expected string 'type' for unknown envelope")
+            return create(resolvedType)
         }
 
         override fun toJson(writer: JsonWriter, value: Any?) {
@@ -1211,7 +1285,24 @@ fn generated_kotlin_preserves_r8_enum_annotations_and_disambiguates_shadowed_var
     ));
     assert!(generated.contains("fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder"));
     assert!(generated.contains("fun wireEnvelopeClassFor(value: Any?): Class<*>?"));
+    // Open-enum fallback constructors must be internal + guarded against known values, and
+    // registered via subtype-matching factory so concrete subtypes serialize as strings.
+    assert!(generated
+        .contains("class Other internal constructor(override val wireValue: String) : AgentKind"));
+    assert!(generated.contains(
+        "class Unknown internal constructor(override val wireValue: String) : DaemonUpdatePhase"
+    ));
+    assert!(generated.contains("val agent: AgentKind = AgentKind.fromWireValue(\"\"),"));
+    assert!(generated.contains("private fun <T> stringWireAdapterFactory("));
+    assert!(generated
+        .contains("throw JsonDataException(\"Expected string 'type' for unknown envelope\")"));
+    assert!(generated.contains("require(json.isNotBlank())"));
     // Legacy Kotlin names must not remain.
     assert!(!generated.contains("WsServerEnvelope"));
     assert!(!generated.contains("PtyServerControlMessage"));
+
+    // Empty-property unit variants emit `data object`, never invalid `data class Foo()`.
+    let mut unit_out = String::new();
+    emit_data_class(&mut unit_out, "Ping", &[], "    ", Some("SampleEnvelope"));
+    assert_eq!(unit_out, "    data object Ping : SampleEnvelope\n");
 }

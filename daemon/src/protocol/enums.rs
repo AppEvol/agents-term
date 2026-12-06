@@ -446,17 +446,6 @@ pub enum WhenBusy {
 }
 
 impl WhenBusy {
-    pub fn parse(raw: Option<&str>) -> Result<Self, String> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            None | Some("defer") => Ok(Self::Defer),
-            Some("reject") => Ok(Self::Reject),
-            Some("force") => Ok(Self::Force),
-            Some(other) => Err(format!(
-                "Invalid whenBusy value '{other}': expected 'defer', 'reject', or 'force'"
-            )),
-        }
-    }
-
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Defer => "defer",

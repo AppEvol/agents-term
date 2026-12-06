@@ -83,7 +83,11 @@ impl AgentRunner {
         let msg_id = msg_arc.lock_recovered().id.clone();
 
         let (stdin_tx, stdin_rx) = tokio::sync::watch::channel(StdinState::Pending);
-        let mut active_turn = ActiveTurn::new(msg_id, Arc::clone(&msg_arc), "shell".to_string());
+        let mut active_turn = ActiveTurn::new(
+            msg_id,
+            Arc::clone(&msg_arc),
+            crate::protocol::AgentKind::SHELL.to_string(),
+        );
         active_turn.stdin_rx = Some(stdin_rx);
         let active_arc = Arc::new(Mutex::new(active_turn));
         self.active

@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::protocol::DaemonSelfUpdateInfo;
+use crate::protocol::{DaemonSelfUpdateInfo, DaemonUpdatePhase};
 use crate::sys::config::{
     agents_term_home, bin_dir, daemon_commit, daemon_lock_path, daemon_log_path, daemon_pid_path,
     ensure_config_dir, installed_daemon_path, is_daemon_lock_held, next_atomic_seq,
@@ -451,7 +451,7 @@ pub fn download_and_stage<F>(
     on_phase: F,
 ) -> Result<StagedBinary, String>
 where
-    F: Fn(&str),
+    F: Fn(DaemonUpdatePhase),
 {
     let validated_version = validate_version_tag(version)?;
     let normalized_expected = match expected_hash.map(str::trim).filter(|s| !s.is_empty()) {
@@ -459,7 +459,7 @@ where
         None => None,
     };
 
-    on_phase("checking");
+    on_phase(DaemonUpdatePhase::Checking);
     let urls = resolve_release_urls(&validated_version)?;
     let test_pubkey_override = env::var(TEST_SIGNING_PUBKEY_ENV)
         .ok()
@@ -503,12 +503,12 @@ where
         .map_err(|e| format!("Downloaded checksum file is not valid UTF-8: {e}"))?;
     let expected_sha = parse_sha256_file_for_asset(&sha_raw, Some(urls.asset))?;
 
-    on_phase("downloading");
+    on_phase(DaemonUpdatePhase::Downloading);
     let bin_file = work_dir.join("agentsterm-daemon");
     download_to_file(&urls.bin_url, &bin_file)?;
     let _ = fs::set_permissions(&bin_file, fs::Permissions::from_mode(0o600));
 
-    on_phase("verifying");
+    on_phase(DaemonUpdatePhase::Verifying);
     let actual_sha = compute_file_sha256(&bin_file)?;
     if actual_sha != expected_sha {
         return Err(format!(

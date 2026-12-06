@@ -661,57 +661,50 @@ impl UpdateManager {
         force: bool,
     ) {
         let mgr_phase = Arc::clone(self);
-        let staged =
-            match download_and_stage(&version, expected_hash.as_deref(), move |phase_str| {
-                let (phase, detail) = match phase_str {
-                    "checking" => (DaemonUpdatePhase::Checking, "Checking release checksum..."),
-                    "downloading" => (
-                        DaemonUpdatePhase::Downloading,
-                        "Downloading daemon binary...",
-                    ),
-                    "verifying" => (
-                        DaemonUpdatePhase::Verifying,
-                        "Verifying SHA-256 and binary health...",
-                    ),
-                    _ => return,
-                };
+        let staged = match download_and_stage(&version, expected_hash.as_deref(), move |phase| {
+            let detail = match phase {
+                DaemonUpdatePhase::Checking => "Checking release checksum...",
+                DaemonUpdatePhase::Downloading => "Downloading daemon binary...",
+                DaemonUpdatePhase::Verifying => "Verifying SHA-256 and binary health...",
+                _ => return,
+            };
+            let maybe_snap = {
+                let mut inner = lock_or_recover(&mgr_phase.inner);
+                if inner.generation != job_gen || inner.phase == phase {
+                    None
+                } else {
+                    inner.phase = phase;
+                    inner.detail = Some(detail.to_string());
+                    inner.updated_at = now_ms();
+                    Some(Self::snapshot_locked(&inner))
+                }
+            };
+            if let Some(snap) = maybe_snap {
+                let st = mgr_phase.build_status_blocking(snap);
+                mgr_phase.broadcast_status(st);
+            }
+        }) {
+            Ok(s) => s,
+            Err(err) => {
                 let maybe_snap = {
-                    let mut inner = lock_or_recover(&mgr_phase.inner);
-                    if inner.generation != job_gen || inner.phase == phase {
+                    let mut inner = lock_or_recover(&self.inner);
+                    if inner.generation != job_gen {
                         None
                     } else {
-                        inner.phase = phase;
-                        inner.detail = Some(detail.to_string());
+                        inner.phase = DaemonUpdatePhase::Error;
+                        inner.detail = None;
+                        inner.error = Some(err);
                         inner.updated_at = now_ms();
                         Some(Self::snapshot_locked(&inner))
                     }
                 };
                 if let Some(snap) = maybe_snap {
-                    let st = mgr_phase.build_status_blocking(snap);
-                    mgr_phase.broadcast_status(st);
+                    let st = self.build_status_blocking(snap);
+                    self.broadcast_status(st);
                 }
-            }) {
-                Ok(s) => s,
-                Err(err) => {
-                    let maybe_snap = {
-                        let mut inner = lock_or_recover(&self.inner);
-                        if inner.generation != job_gen {
-                            None
-                        } else {
-                            inner.phase = DaemonUpdatePhase::Error;
-                            inner.detail = None;
-                            inner.error = Some(err);
-                            inner.updated_at = now_ms();
-                            Some(Self::snapshot_locked(&inner))
-                        }
-                    };
-                    if let Some(snap) = maybe_snap {
-                        let st = self.build_status_blocking(snap);
-                        self.broadcast_status(st);
-                    }
-                    return;
-                }
-            };
+                return;
+            }
+        };
 
         // Check if cancelled while downloading.
         let cancelled = {

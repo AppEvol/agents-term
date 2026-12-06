@@ -1033,7 +1033,7 @@ pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
     agent_specs()
         .into_iter()
         .map(|spec| {
-            let (binary, binary_path) = if spec.kind == "shell" {
+            let (binary, binary_path) = if spec.kind == crate::protocol::AgentKind::SHELL {
                 if let Some(p) = resolve_system_binary(spec.binary) {
                     (spec.binary, Some(p))
                 } else if let Some(p) = resolve_system_binary("sh") {
