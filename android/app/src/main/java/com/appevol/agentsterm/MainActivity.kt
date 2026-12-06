@@ -157,15 +157,23 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val data = intent?.dataString ?: return
+        if (intent == null) return
+        val alreadyConsumed = runCatching {
+            intent.getBooleanExtra(EXTRA_DEEP_LINK_CONSUMED, false)
+        }
+            .getOrDefault(false)
+        if (alreadyConsumed) return
+        val data = intent.dataString ?: return
         if (data.startsWith("agentsterm://", ignoreCase = true)) {
-            intent.data = null
-            setIntent(intent)
+            // Mark consumed via an extra rather than clearing intent.data so ActivityScenario's
+            // Intent.filterEquals() matching still recognizes this activity on launch/recreate.
+            runCatching { intent.putExtra(EXTRA_DEEP_LINK_CONSUMED, true) }
             viewModel.handleIncomingPairingUri(data)
         }
     }
 
-    private companion object {
-        const val NANOS_PER_MS = 1_000_000.0
+    internal companion object {
+        const val EXTRA_DEEP_LINK_CONSUMED = "com.appevol.agentsterm.extra.DEEP_LINK_CONSUMED"
+        private const val NANOS_PER_MS = 1_000_000.0
     }
 }
