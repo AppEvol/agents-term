@@ -117,12 +117,16 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                 )
 
     def test_release_caches_do_not_use_broad_restore_keys(self) -> None:
+        yaml_files = sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml"))
+        self.assertTrue(yaml_files)
+
         # 1. Cargo cache used by rust-daemon-build-and-test must not have prefix restore-keys.
         cache_cargo = (ACTIONS_DIR / "cache-cargo" / "action.yml").read_text(encoding="utf-8")
         self.assertNotIn("restore-keys:", cache_cargo)
 
-        # 2. libghostty-vt caches (linked into debug/release APKs) must not have prefix restore-keys.
-        for path in (ACTIONS_DIR / "setup-android" / "action.yml", WORKFLOWS_DIR / "ci.yml"):
+        # 2. Release-critical caches (libghostty-vt and non-fuzz daemon/target) across all
+        #    workflows and composite actions must not use broad prefix restore-keys.
+        for path in yaml_files:
             for line_no, target, _comment, block in _iter_yaml_steps_with_uses(path):
                 if not target.startswith("actions/cache@"):
                     continue
@@ -133,11 +137,17 @@ class SupplyChainInvariantsTest(unittest.TestCase):
                         block_text,
                         f"{path}:{line_no} libghostty-vt cache must not use broad restore-keys",
                     )
+                if "daemon/target" in block_text:
+                    self.assertNotIn(
+                        "restore-keys:",
+                        block_text,
+                        f"{path}:{line_no} daemon/target cargo cache must not use broad restore-keys",
+                    )
 
     def test_allure_ci_cache_key_hashes_package_lock(self) -> None:
-        ci_text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("infra/reporters/allure-cli/package-lock.json", ci_text)
-        self.assertIn("infra/reporters/allure-cli/package.json", ci_text)
+        workflow_texts = "\n".join(wf.read_text(encoding="utf-8") for wf in sorted(WORKFLOWS_DIR.glob("*.yml")))
+        self.assertIn("infra/reporting/allure-cli/package-lock.json", workflow_texts)
+        self.assertIn("infra/reporting/allure-cli/package.json", workflow_texts)
 
     def test_gradle_wrapper_and_install_deps_share_verified_sha256(self) -> None:
         props: Dict[str, str] = {}

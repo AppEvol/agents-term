@@ -1,0 +1,252 @@
+name: Daemon
+
+on:
+  workflow_call:
+    inputs:
+      binary_changed:
+        description: Whether the static Rust daemon binaries changed and must be rebuilt
+        type: boolean
+        required: true
+      run_rust_daemon_build:
+        description: Whether to run Rust daemon format, clippy, tests, and optional binary build
+        type: boolean
+        required: true
+      run_rust_daemon_fuzz:
+        description: Whether to run Rust daemon libFuzzer + ASan targets
+        type: boolean
+        required: true
+      run_daemon_vm_e2e:
+        description: Whether to run the multi-distro Linux VM E2E matrix
+        type: boolean
+        required: true
+      run_installer_tests:
+        description: Whether to run the POSIX daemon installer unit tests
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust-daemon-build-and-test:
+    name: Rust VM Daemon (format, clippy, tests, static musl binaries)
+    runs-on: ubuntu-latest
+    if: inputs.run_rust_daemon_build
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up Rust toolchain and Cargo cache
+        uses: ./.github/actions/setup-rust
+        with:
+          key-prefix: cargo
+
+      - name: Check formatting and Clippy
+        working-directory: daemon
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust daemon unit and integration tests
+        env:
+          # Every test daemon records a Perfetto trace into a folder named after its test.
+          AGENTSTERM_TEST_TRACE_DIR: ${{ github.workspace }}/daemon-traces/rust-tests
+        run: >-
+          python3 -W error::ResourceWarning -m infra native-retries cargo
+          --cwd daemon
+          --output allure-results/rust-daemon
+          --parent-suite "Rust VM Daemon"
+          --tag rust-daemon
+          -- cargo test --no-fail-fast -- --show-output
+
+      - name: Upload daemon Perfetto traces (Rust integration tests)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daemon-traces-rust-tests
+          path: daemon-traces/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Allure results (Rust daemon)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: allure-results-rust-daemon
+          path: allure-results/rust-daemon/
+          if-no-files-found: ignore
+
+      - name: Build static musl release binaries (x86_64 and aarch64)
+        if: inputs.binary_changed
+        run: python3 -W error::ResourceWarning -m infra build-daemon
+
+      - name: Upload static Rust daemon binaries
+        if: inputs.binary_changed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daemon-binaries
+          path: dist-daemon/
+          if-no-files-found: error
+
+  rust-daemon-fuzz:
+    name: Rust VM Daemon Fuzzing (libFuzzer + ASan)
+    runs-on: ubuntu-latest
+    if: inputs.run_rust_daemon_fuzz
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Set up pinned nightly Rust toolchain and cargo-fuzz
+        uses: ./.github/actions/setup-rust-fuzz
+
+      - name: Run coverage-guided fuzz targets (clippy, ASan build, bounded fuzzing)
+        run: python3 -W error::ResourceWarning -m infra rust-fuzz
+
+      - name: Upload fuzz crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daemon-fuzz-artifacts
+          path: daemon/fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  installer-tests:
+    name: Daemon Installer Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    if: inputs.run_installer_tests
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python }}
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Test the POSIX installer for the Rust daemon
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra native-retries unittest
+          --start-dir daemon/installer
+          --output allure-results/installer
+          --parent-suite "Daemon Installer Tests"
+          --suite "Python ${PYTHON_VERSION}"
+          --variant "py${PYTHON_VERSION}"
+          --param "python=${PYTHON_VERSION}"
+          --tag installer
+
+      - name: Upload Allure results (installer tests)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: allure-results-installer-py-${{ matrix.python }}
+          path: allure-results/installer/
+          if-no-files-found: ignore
+
+  docker-vm-e2e:
+    name: Rust Daemon Linux VM E2E (${{ matrix.vm.label }})
+    runs-on: ubuntu-latest
+    needs: [rust-daemon-build-and-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      inputs.run_daemon_vm_e2e &&
+      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        vm:
+          - target: vm-ubuntu-2404
+            label: Ubuntu 24.04 LTS (zero-dep, curl, cron)
+          - target: vm-ubuntu-2204
+            label: Ubuntu 22.04 LTS (zero-dep, curl, cron)
+          - target: vm-debian-12
+            label: Debian 12 Bookworm (zero-dep, wget-only)
+          - target: vm-almalinux-9
+            label: AlmaLinux 9 / RHEL 9 (curl, cronie)
+          - target: vm-fedora-41
+            label: Fedora 41 (zero-dep, no cron)
+          - target: vm-amazonlinux-2023
+            label: Amazon Linux 2023 / EC2 (no cron)
+          - target: vm-alpine-321
+            label: Alpine 3.21 (musl, BusyBox ash, wget-only)
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download static Rust daemon binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: daemon-binaries
+          path: dist-daemon
+
+      - name: Place static Rust binary where start_vm.sh expects it
+        run: |
+          set -euo pipefail
+          mkdir -p daemon/target/x86_64-unknown-linux-musl/release
+          cp dist-daemon/agentsterm-daemon-linux-x86_64 daemon/target/x86_64-unknown-linux-musl/release/agentsterm-daemon
+          chmod 755 daemon/target/x86_64-unknown-linux-musl/release/agentsterm-daemon
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Run headless Rust daemon E2E suite on ${{ matrix.vm.target }}
+        env:
+          E2E_VM_TARGET: ${{ matrix.vm.target }}
+          VM_LABEL: ${{ matrix.vm.label }}
+          # The VM keeps its daemon recording Perfetto traces into this folder.
+          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ matrix.vm.target }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra native-retries unittest
+          --start-dir e2e/docker-vm
+          --output allure-results/docker-vm
+          --parent-suite "Linux VM E2E"
+          --suite "${VM_LABEL}"
+          --variant "${E2E_VM_TARGET}"
+          --param "vm_target=${E2E_VM_TARGET}"
+          --tag docker-vm-e2e
+
+      - name: Upload daemon Perfetto traces (Linux VM E2E)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: daemon-traces-docker-vm-${{ matrix.vm.target }}
+          path: daemon-traces/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Allure results (Linux VM E2E)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: allure-results-docker-vm-${{ matrix.vm.target }}
+          path: allure-results/docker-vm/
+          if-no-files-found: ignore

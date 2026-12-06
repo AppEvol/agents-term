@@ -54,7 +54,7 @@ RUST_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
 RUST_COMPONENTS=(rustfmt clippy)
 RUST_LINKS=(cargo rustc rustup rustfmt cargo-fmt cargo-clippy clippy-driver)
 # Pinned nightly Rust toolchain and cargo-fuzz for daemon/fuzz;
-# keep in step with scripts/ci/setup_rust_fuzz.sh.
+# keep in step with .github/actions/setup-rust-fuzz/action.yml.
 RUST_FUZZ_NIGHTLY=nightly-2026-11-20
 CARGO_FUZZ_VERSION=0.13.2
 DEFAULT_ANDROID_HOME=/opt/android-sdk

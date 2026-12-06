@@ -1,0 +1,94 @@
+name: Android Emulator Suites
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-tests:
+    name: End-to-End Android Instrumented Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android E2E suite
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: android-e2e
+          allure-suite: android-e2e
+          script: python3 -m infra android-e2e
+          with-docker-vm: 'true'
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          set-build-version-env: 'true'
+          extra-report-artifact-name: e2e-android-test-report
+          extra-report-path: android/app/build/ci-test-attempts/android-e2e/
+
+  release-apk-e2e:
+    name: Release APK E2E (R8-Minified, Non-Debuggable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Release APK E2E suite
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: release-apk-e2e
+          allure-suite: release-apk-e2e
+          script: python3 -W error::ResourceWarning -m infra android-release-e2e
+          with-docker-vm: 'true'
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+
+  android-microbenchmark:
+    name: Android Microbenchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android Microbenchmarks suite
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: microbenchmark
+          allure-suite: android-microbenchmark
+          script: python3 -W error::ResourceWarning -m infra android-microbenchmark
+          benchmark-kind: micro
+
+  android-macrobenchmark:
+    name: Android Macrobenchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Android Macrobenchmarks suite
+        uses: ./.github/actions/android-emulator-suite
+        with:
+          suite-id: macrobenchmark
+          allure-suite: android-macrobenchmark
+          script: python3 -W error::ResourceWarning -m infra android-macrobenchmark
+          debug-keystore: 'true'
+          cache-ghostty-vt: 'true'
+          benchmark-kind: macro
+          upload-baseline-profile: 'true'
