@@ -1,15 +1,19 @@
 //! Model list for the Codex harness, read from Codex's config and model cache.
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::OnceLock;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{ChildStdin, Command};
 
 use crate::harnesses::models::{nonblank, read_json_safe};
+use crate::harnesses::{BoxFuture, ModelList};
 use crate::protocol::AgentModelOption;
-use crate::sys::config::home_dir;
+use crate::sys::config::{enriched_path, home_dir, resolve_binary, SERVER_VERSION};
 use crate::sys::util::is_number;
 
 fn codex_model_re() -> &'static Regex {
@@ -17,12 +21,10 @@ fn codex_model_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r#"(?m)^\s*model\s*=\s*"([^"]+)""#).unwrap())
 }
 
-pub(crate) fn read_models_from_disk(
-    home: Option<&Path>,
-) -> (Option<String>, Vec<AgentModelOption>) {
+/// The `model` set in `~/.codex/config.toml`, which Codex runs when a turn names none.
+fn read_config_model(home: Option<&Path>) -> Option<String> {
     let base: PathBuf = home.map(Path::to_path_buf).unwrap_or_else(home_dir);
-    let codex_dir = base.join(".codex");
-    let default_model = fs::read_to_string(codex_dir.join("config.toml"))
+    fs::read_to_string(base.join(".codex").join("config.toml"))
         .ok()
         .and_then(|content| {
             codex_model_re()
@@ -30,7 +32,16 @@ pub(crate) fn read_models_from_disk(
                 .and_then(|c| c.get(1))
                 .map(|m| m.as_str().trim().to_string())
                 .filter(|s| !s.is_empty())
-        });
+        })
+}
+
+/// The model list from Codex's local model cache, used when `codex app-server` cannot answer.
+pub(crate) fn read_models_from_disk(
+    home: Option<&Path>,
+) -> (Option<String>, Vec<AgentModelOption>) {
+    let base: PathBuf = home.map(Path::to_path_buf).unwrap_or_else(home_dir);
+    let codex_dir = base.join(".codex");
+    let default_model = read_config_model(home);
 
     let mut seen = HashSet::new();
     let mut sortable: Vec<(f64, AgentModelOption)> = Vec::new();
@@ -76,18 +87,218 @@ pub(crate) fn read_models_from_disk(
     }
     sortable.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut models: Vec<AgentModelOption> = sortable.into_iter().map(|(_, m)| m).collect();
-    if let Some(ref def) = default_model {
-        if !seen.contains(def) {
-            models.insert(
-                0,
-                AgentModelOption {
-                    id: def.clone(),
-                    name: def.clone(),
-                    description: None,
-                    is_default: true,
-                },
-            );
+    // Only offer the configured model on its own when the cache lists nothing: a model missing
+    // from a non-empty cache is one the signed-in account cannot use.
+    if let Some(def) = default_model.as_ref().filter(|_| models.is_empty()) {
+        models.push(AgentModelOption {
+            id: def.clone(),
+            name: def.clone(),
+            description: None,
+            is_default: true,
+        });
+    }
+    let default_model = default_model.filter(|d| models.iter().any(|m| &m.id == d));
+    (default_model, models)
+}
+
+/// Most `model/list` pages to follow, in case a server keeps returning a cursor.
+const MAX_MODEL_LIST_PAGES: usize = 20;
+
+/// Asks `codex app-server` which models the signed-in account can use (`model/list`).
+pub(crate) fn fetch_live_models() -> BoxFuture<'static, Result<ModelList, String>> {
+    Box::pin(async {
+        let models = rpc_list_models().await?;
+        Ok(live_model_list(read_config_model(None), &models))
+    })
+}
+
+async fn rpc_list_models() -> Result<Vec<Value>, String> {
+    let binary = resolve_binary("codex").ok_or("Codex CLI not found on PATH")?;
+    let mut child = Command::new(binary)
+        .args(["app-server", "--stdio"])
+        .env("PATH", enriched_path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Failed to start codex app-server: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("Missing codex app-server stdin")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("Missing codex app-server stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "agentsterm", "version": SERVER_VERSION },
+            "capabilities": {}
+        }
+    });
+    write_line(&mut stdin, &init).await?;
+
+    let mut models = Vec::new();
+    let mut cursor: Option<String> = None;
+    for id in 1..=MAX_MODEL_LIST_PAGES {
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "model/list",
+            "params": { "cursor": cursor }
+        });
+        write_line(&mut stdin, &request).await?;
+        let result = loop {
+            let line = lines
+                .next_line()
+                .await
+                .map_err(|e| format!("Failed reading codex app-server output: {e}"))?
+                .ok_or("Codex app-server exited before listing models")?;
+            let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            if msg.get("id").and_then(Value::as_u64) != Some(id as u64) {
+                continue;
+            }
+            if let Some(err) = msg.get("error") {
+                let detail = err.get("message").and_then(Value::as_str);
+                return Err(detail.unwrap_or("model/list failed").to_string());
+            }
+            break msg.get("result").cloned().unwrap_or(Value::Null);
+        };
+        if let Some(page) = result.get("data").and_then(Value::as_array) {
+            models.extend(page.iter().cloned());
+        }
+        cursor = nonblank(result.get("nextCursor"));
+        if cursor.is_none() {
+            break;
         }
     }
-    (default_model, models)
+    Ok(models)
+}
+
+async fn write_line(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
+    stdin
+        .write_all(format!("{msg}\n").as_bytes())
+        .await
+        .map_err(|e| format!("Failed writing to codex app-server: {e}"))
+}
+
+/// Builds the model list from `model/list` entries. The configured model stays the default
+/// when the account can use it; otherwise Codex's own default is used, and also returned as
+/// the fallback so turns stop running the configured model.
+pub(crate) fn live_model_list(config_model: Option<String>, entries: &[Value]) -> ModelList {
+    let mut seen = HashSet::new();
+    let mut models = Vec::new();
+    let mut server_default = None;
+    for entry in entries {
+        if entry.get("hidden").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(id) = nonblank(entry.get("model")).or_else(|| nonblank(entry.get("id"))) else {
+            continue;
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if server_default.is_none() && entry.get("isDefault").and_then(Value::as_bool) == Some(true)
+        {
+            server_default = Some(id.clone());
+        }
+        models.push(AgentModelOption {
+            name: nonblank(entry.get("displayName")).unwrap_or_else(|| id.clone()),
+            description: nonblank(entry.get("description")),
+            id,
+            is_default: false,
+        });
+    }
+    let server_default = server_default.or_else(|| models.first().map(|m| m.id.clone()));
+    let config_listed = config_model.as_ref().filter(|c| seen.contains(*c)).cloned();
+    let fallback_model = match (&config_model, &config_listed) {
+        (Some(_), None) => server_default.clone(),
+        _ => None,
+    };
+    let default_model = config_listed.or(server_default);
+    for m in &mut models {
+        m.is_default = default_model.as_deref() == Some(m.id.as_str());
+    }
+    ModelList {
+        default_model,
+        models,
+        fallback_model,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries() -> Vec<Value> {
+        vec![
+            json!({"id": "gpt-6-luna", "model": "gpt-6-luna", "displayName": "GPT-6 Luna",
+                   "description": "Frontier", "hidden": false, "isDefault": true}),
+            json!({"id": "gpt-5.6-luna", "model": "gpt-5.6-luna", "displayName": "GPT-5.6 Luna",
+                   "hidden": false, "isDefault": false}),
+            json!({"id": "gpt-reserve", "model": "gpt-reserve", "hidden": true, "isDefault": false}),
+        ]
+    }
+
+    #[test]
+    fn unavailable_config_model_falls_back_to_codex_default() {
+        let list = live_model_list(Some("gpt-6.2-astra".to_string()), &entries());
+        let ids: Vec<_> = list.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-6-luna", "gpt-5.6-luna"]);
+        assert_eq!(list.default_model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(list.fallback_model.as_deref(), Some("gpt-6-luna"));
+        assert!(list.models[0].is_default && !list.models[1].is_default);
+        assert_eq!(list.models[0].name, "GPT-6 Luna");
+    }
+
+    #[test]
+    fn available_config_model_stays_default_without_fallback() {
+        let list = live_model_list(Some("gpt-5.6-luna".to_string()), &entries());
+        assert_eq!(list.default_model.as_deref(), Some("gpt-5.6-luna"));
+        assert_eq!(list.fallback_model, None);
+        assert!(list.models[1].is_default && !list.models[0].is_default);
+
+        let list = live_model_list(None, &entries());
+        assert_eq!(list.default_model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(list.fallback_model, None);
+    }
+
+    #[test]
+    fn hidden_config_model_is_not_offered() {
+        let list = live_model_list(Some("gpt-reserve".to_string()), &entries());
+        assert!(list.models.iter().all(|m| m.id != "gpt-reserve"));
+        assert_eq!(list.fallback_model.as_deref(), Some("gpt-6-luna"));
+    }
+
+    #[test]
+    fn disk_reader_does_not_offer_config_model_missing_from_cache() {
+        let home = std::env::temp_dir().join(format!(
+            "agentsterm-codex-models-{}",
+            crate::sys::util::rand_hex(10)
+        ));
+        let codex = home.join(".codex");
+        fs::create_dir_all(&codex).unwrap();
+        fs::write(codex.join("config.toml"), "model = \"gpt-6.2-astra\"\n").unwrap();
+        fs::write(
+            codex.join("models_cache.json"),
+            json!({"models": [{"slug": "gpt-6-luna", "visibility": "list"}]}).to_string(),
+        )
+        .unwrap();
+        let (default_model, models) = read_models_from_disk(Some(&home));
+        assert_eq!(default_model, None);
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6-luna");
+
+        fs::remove_file(codex.join("models_cache.json")).unwrap();
+        let (default_model, models) = read_models_from_disk(Some(&home));
+        assert_eq!(default_model.as_deref(), Some("gpt-6.2-astra"));
+        assert_eq!(models.len(), 1);
+        let _ = fs::remove_dir_all(&home);
+    }
 }

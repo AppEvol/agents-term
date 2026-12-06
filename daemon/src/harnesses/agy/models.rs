@@ -260,10 +260,12 @@ pub(crate) fn cached_models() -> ModelList {
         Some(c) => ModelList {
             default_model: c.default_model,
             models: c.models,
+            fallback_model: None,
         },
         None => ModelList {
             default_model: read_agy_default_model(None),
             models: Vec::new(),
+            fallback_model: None,
         },
     }
 }
@@ -273,6 +275,7 @@ pub(crate) async fn models(force_refresh: bool) -> ModelList {
     ModelList {
         default_model: res.default_model,
         models: res.models,
+        fallback_model: None,
     }
 }
 

@@ -1022,7 +1022,8 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
     def test_07_coding_agents_models_streaming_resume_system_prompt_and_permissions(self) -> None:
         self.ensure_bootstrapped()
 
-        # Model discovery: ANSI + tab/space + dedup (agy), defaults (claude), priority + hidden filter (codex).
+        # Model discovery: ANSI + tab/space + dedup (agy); claude and codex ask their CLIs (aliases
+        # merged into resolved IDs, paging, hidden filter, unavailable configured model replaced).
         st, agy_m = self.api("GET", "/api/agents/agy/models?refresh=1")
         self.assertEqual(st, 200)
         self.assertEqual([m["id"] for m in agy_m["models"]], ["gemini-4-pro", "gemini-4-flash"])
@@ -1030,14 +1031,14 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
 
         st, claude_m = self.api("GET", "/api/agents/claude/models?refresh=1")
         self.assertEqual(st, 200)
-        self.assertIn("sonnet", [m["id"] for m in claude_m["models"]])
-        self.assertEqual(claude_m["defaultModel"], "sonnet")
+        self.assertEqual([m["id"] for m in claude_m["models"]], ["claude-opus-e2e", "claude-sonnet-e2e"])
+        self.assertEqual(claude_m["defaultModel"], "claude-sonnet-e2e")
 
         st, codex_m = self.api("GET", "/api/agents/codex/models?refresh=1")
         self.assertEqual(st, 200)
         codex_ids = [m["id"] for m in codex_m["models"]]
-        self.assertEqual(codex_ids, ["gpt-5.3-codex", "o4-mini"], f"Priority sort / hide filter failed: {codex_m}")
-        self.assertNotIn("hidden-internal-model", codex_ids)
+        self.assertEqual(codex_ids, ["gpt-6-e2e", "o4-mini"], f"Paging / hide filter failed: {codex_m}")
+        self.assertEqual(codex_m["defaultModel"], "gpt-6-e2e")
 
         # Full multi-turn lifecycle for all 3 coding agents.
         for agent, expected_summary, target_model in [
@@ -1069,6 +1070,12 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
                 self.assertIsNotNone(tab1.get("sessionRef"))
                 self.assertIn("resumed=no", msgs1[-1]["text"])
                 self.assertIn("sp=v1", msgs1[-1]["text"])
+                # A tab without a model runs the CLI default, except that Codex's configured model is
+                # unavailable to the account, so the daemon passes Codex's own default instead.
+                if agent == "codex":
+                    self.assertIn("model=gpt-6-e2e", msgs1[-1]["text"])
+                elif agent == "claude":
+                    self.assertIn("model=default", msgs1[-1]["text"])
                 if agent in ("claude", "codex"):
                     self.assertTrue(msgs1[-1].get("thinking"), f"{agent} should capture thinking/reasoning")
 

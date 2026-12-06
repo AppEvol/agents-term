@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::models::LiveModelSource;
 use super::turn::{PreparedTurn, TurnRequest};
 use super::{BoxFuture, Harness, ModelList, OutputStream};
 use crate::protocol::AgentUsageResponse;
@@ -12,6 +13,13 @@ mod turn;
 pub(crate) mod usage;
 
 pub struct Claude;
+
+/// Models come from the CLI itself, with its local files as the fallback.
+const MODELS: LiveModelSource = LiveModelSource {
+    kind: "claude",
+    fetch: models::fetch_live_models,
+    disk: models::read_models_from_disk,
+};
 
 impl Harness for Claude {
     fn kind(&self) -> &'static str {
@@ -35,14 +43,11 @@ impl Harness for Claude {
     }
 
     fn cached_models(&self) -> ModelList {
-        crate::harnesses::models::cached_disk_models("claude", models::read_models_from_disk)
+        MODELS.cached()
     }
 
-    fn models(&self, _force_refresh: bool) -> BoxFuture<'_, ModelList> {
-        // Reading the CLI's local files is cheap, so every request re-reads them.
-        Box::pin(std::future::ready(
-            crate::harnesses::models::refresh_disk_models("claude", models::read_models_from_disk),
-        ))
+    fn models(&self, force_refresh: bool) -> BoxFuture<'_, ModelList> {
+        Box::pin(MODELS.refresh(force_refresh))
     }
 
     fn prepare_turn(&self, req: TurnRequest) -> PreparedTurn {

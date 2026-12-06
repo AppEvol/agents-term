@@ -110,6 +110,7 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
     };
     TurnRequest {
         tab,
+        fallback_model: None,
         prompt: "fuzz prompt".to_string(),
         cwd: "/work".to_string(),
         permission_mode: permission_mode.to_string(),

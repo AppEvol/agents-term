@@ -63,6 +63,8 @@ fn write_fake_claude(fake_bin: &Path) {
     write_exec(
         &fake_bin.join("claude"),
         r#"#!/usr/bin/env sh
+# Model query (`claude -p --input-format ...`): nothing to list, the daemon uses local files.
+case "${1:-} ${2:-}" in "-p --input-format") exit 0 ;; esac
 case "$*" in
   *"STREAM_FOREVER"*)
     printf '{"type":"stream_event","session_id":"sess-soak","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"streaming-start "}}}\n'

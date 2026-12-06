@@ -432,8 +432,10 @@ impl AgentRunner {
 
             let prior_session_usage = tab.session_usage.clone();
             let system_prompt_dirty = runner.system_prompt_dirty.lock_recovered().remove(&tab_id);
+            let fallback_model = harness.cached_models().fallback_model;
             let prepared = harness.prepare_turn(TurnRequest {
                 system_prompt: effective_system_prompt(&tab),
+                fallback_model,
                 attachments_dir,
                 tab,
                 prompt,

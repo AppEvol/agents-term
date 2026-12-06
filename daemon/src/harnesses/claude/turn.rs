@@ -16,6 +16,7 @@ use crate::sys::util::{is_finite_number, now_ms, BlockBreaks};
 pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     let TurnRequest {
         tab,
+        fallback_model,
         prompt,
         permission_mode,
         system_prompt,
@@ -59,6 +60,7 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     if let Some(model) = tab
         .model
         .as_deref()
+        .or(fallback_model.as_deref())
         .filter(|s| validate_model_name(s).is_ok())
     {
         args.push("--model".to_string());
@@ -426,6 +428,28 @@ impl TurnParser for ClaudeTurn {
 mod tests {
     use super::*;
     use crate::harnesses::turn::{test_request, test_tab, TestTurnEnv};
+
+    #[test]
+    fn fallback_model_runs_only_when_the_tab_has_no_model() {
+        let model_arg = |tab_model: Option<&str>, fallback: Option<&str>| {
+            let mut req = test_request(test_tab(tab_model, None), "plan", false);
+            req.fallback_model = fallback.map(str::to_string);
+            let args = prepare_turn(req).args;
+            args.iter()
+                .position(|a| a == "--model")
+                .map(|i| args[i + 1].clone())
+        };
+        assert_eq!(
+            model_arg(None, Some("fallback-1")).as_deref(),
+            Some("fallback-1")
+        );
+        assert_eq!(
+            model_arg(Some("chosen-1"), Some("fallback-1")).as_deref(),
+            Some("chosen-1")
+        );
+        assert_eq!(model_arg(None, None), None);
+        assert_eq!(model_arg(None, Some("--bad flag")), None);
+    }
 
     #[test]
     fn new_session_arguments() {

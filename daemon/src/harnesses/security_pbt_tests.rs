@@ -147,6 +147,7 @@ proptest! {
 
             let req = TurnRequest {
                 tab,
+                fallback_model: None,
                 prompt: prompt.clone(),
                 cwd: "/work".to_string(),
                 permission_mode: permission_mode.clone(),
