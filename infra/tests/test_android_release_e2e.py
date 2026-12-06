@@ -175,3 +175,7 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         env = run_mock.call_args.kwargs["env"]
         self.assertEqual(env["RELEASE_E2E_APK_PATH"], str((self.tmp / r.DEFAULT_APP_APK).resolve()))
         self.assertEqual(env["RELEASE_E2E_EXPECTED_UPDATE_TAG"], r.DEFAULT_MOCK_OFFICIAL_TAG)
+        self.assertEqual(
+            env["RELEASE_E2E_DIAGNOSTICS_DIR"],
+            str((self.tmp / "emulator-diagnostics" / r.RELEASE_E2E_DIAGNOSTICS_SUITE).resolve()),
+        )
