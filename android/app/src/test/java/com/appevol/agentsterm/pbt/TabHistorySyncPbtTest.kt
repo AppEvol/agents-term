@@ -10,13 +10,16 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.MESSAGES_PAGE_SIZE
-import com.appevol.agentsterm.sync.mergeLoadedMessages
+import com.appevol.agentsterm.sync.applySequencedMessages
 import com.appevol.agentsterm.sync.prependOlderMessages
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -62,8 +65,11 @@ class TabHistorySyncPbtTest {
         private val onOpenCb: () -> Unit,
         private val onEventCb: (WsServerEnvelope) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
+        private val onClientSend: (FakeSocket, String) -> Unit,
     ) : WebSocket {
         var closed = false
+        var subscribedTabId: String? = null
+        val outboundFifo = ArrayDeque<WsServerEnvelope>()
 
         fun emitOpen() = onOpenCb()
 
@@ -71,9 +77,34 @@ class TabHistorySyncPbtTest {
             if (!closed) onEventCb(ev)
         }
 
+        fun enqueueOrDeliver(ev: WsServerEnvelope, hold: Boolean) {
+            if (closed) return
+            if (hold || outboundFifo.isNotEmpty()) {
+                outboundFifo.addLast(ev)
+            } else {
+                onEventCb(ev)
+            }
+        }
+
+        fun drainOne(): Boolean {
+            if (closed || outboundFifo.isEmpty()) return false
+            val next = outboundFifo.removeFirst()
+            onEventCb(next)
+            return true
+        }
+
+        fun drainAll() {
+            while (!closed && outboundFifo.isNotEmpty()) {
+                val next = outboundFifo.removeFirst()
+                onEventCb(next)
+            }
+        }
+
         fun emitClosed(reason: String = "EOF") {
             if (!closed) {
                 closed = true
+                outboundFifo.clear()
+                subscribedTabId = null
                 onClosedCb(reason, null)
             }
         }
@@ -82,23 +113,31 @@ class TabHistorySyncPbtTest {
 
         override fun queueSize(): Long = 0L
 
-        override fun send(text: String): Boolean = !closed
+        override fun send(text: String): Boolean {
+            if (closed) return false
+            onClientSend(this, text)
+            return true
+        }
 
         override fun send(bytes: ByteString): Boolean = !closed
 
         override fun close(code: Int, reason: String?): Boolean {
             closed = true
+            outboundFifo.clear()
+            subscribedTabId = null
             return true
         }
 
         override fun cancel() {
             closed = true
+            outboundFifo.clear()
+            subscribedTabId = null
         }
     }
 
     private data class MessageFetchCall(
         val tabId: String,
-        val after: String?,
+        val afterSeq: Long?,
         val before: String?,
         val limit: Int?,
     )
@@ -115,6 +154,9 @@ class TabHistorySyncPbtTest {
         val openTabIds = ArrayList<String>()
         val messagesByTab = LinkedHashMap<String, MutableList<ChatMessage>>()
         val artifactsByTab = LinkedHashMap<String, MutableList<HtmlArtifact>>()
+        val tabSeqById = LinkedHashMap<String, Long>()
+        val msgUpdatedSeqByTab = LinkedHashMap<String, MutableMap<String, Long>>()
+        var streamEpoch: String = "pbt_epoch_1"
         var failNextMessageGets = 0
         var holdGets = false
         val heldGets = ArrayList<HeldGet>()
@@ -127,6 +169,15 @@ class TabHistorySyncPbtTest {
         val currentSocket: FakeSocket?
             get() = sockets.lastOrNull()?.takeUnless { it.closed }
 
+        fun bumpSeq(tabId: String, msgId: String?): Long {
+            val next = (tabSeqById[tabId] ?: 0L) + 1L
+            tabSeqById[tabId] = next
+            if (msgId != null) {
+                msgUpdatedSeqByTab.getOrPut(tabId) { LinkedHashMap() }[msgId] = next
+            }
+            return next
+        }
+
         fun tabRecord(tabId: String): TabRecord {
             val msgs = messagesByTab[tabId].orEmpty()
             return TabRecord(
@@ -138,6 +189,7 @@ class TabHistorySyncPbtTest {
                 lastMessagePreview = msgs.lastOrNull()?.text?.take(40),
                 messageCount = msgs.size,
                 lastMessageId = msgs.lastOrNull()?.id,
+                seq = tabSeqById[tabId] ?: 0L,
             )
         }
 
@@ -147,6 +199,7 @@ class TabHistorySyncPbtTest {
             val tabId = "tab_${nextTabSeq++}"
             openTabIds.add(tabId)
             val msgs = ArrayList<ChatMessage>()
+            val msgSeqs = LinkedHashMap<String, Long>()
             repeat(initialMessages) {
                 val ts = nextTimestamp++
                 val id = "m${nextMsgSeq++}"
@@ -161,8 +214,11 @@ class TabHistorySyncPbtTest {
                         updatedAt = ts,
                     ),
                 )
+                msgSeqs[id] = (it + 1).toLong()
             }
             messagesByTab[tabId] = msgs
+            tabSeqById[tabId] = initialMessages.toLong()
+            msgUpdatedSeqByTab[tabId] = msgSeqs
             artifactsByTab[tabId] = ArrayList()
             return tabRecord(tabId)
         }
@@ -170,7 +226,122 @@ class TabHistorySyncPbtTest {
         fun deleteServerTab(tabId: String) {
             openTabIds.remove(tabId)
             messagesByTab.remove(tabId)
+            tabSeqById.remove(tabId)
+            msgUpdatedSeqByTab.remove(tabId)
             artifactsByTab.remove(tabId)
+            for (sock in sockets) {
+                if (sock.subscribedTabId == tabId) {
+                    sock.subscribedTabId = null
+                }
+            }
+        }
+
+        private fun handleClientSend(socket: FakeSocket, raw: String) {
+            when {
+                raw.contains(""""type":"tab_subscribe"""") -> {
+                    val req = decodeAgentsTermJson<WsTabSubscribeMessage>(raw)
+                    if (req.tabId !in openTabIds) {
+                        socket.subscribedTabId = null
+                        return
+                    }
+                    socket.subscribedTabId = req.tabId
+                    val sync = buildTabSyncEnvelope(req)
+                    socket.enqueueOrDeliver(sync, hold = holdGets)
+                }
+                raw.contains(""""type":"tab_unsubscribe"""") -> {
+                    val req = decodeAgentsTermJson<WsTabUnsubscribeMessage>(raw)
+                    if (req.tabId == null || socket.subscribedTabId == req.tabId) {
+                        socket.subscribedTabId = null
+                    }
+                }
+            }
+        }
+
+        fun emitLiveTailIfSubscribed(tabId: String, ev: WsServerEnvelope) {
+            val sock = currentSocket ?: return
+            if (sock.subscribedTabId == tabId) {
+                sock.enqueueOrDeliver(ev, hold = holdGets)
+            }
+        }
+
+        fun emitWorkspaceEvent(ev: WsServerEnvelope) {
+            currentSocket?.enqueueOrDeliver(ev, hold = holdGets)
+        }
+
+        private fun buildTabSyncEnvelope(req: WsTabSubscribeMessage): WsServerEnvelope {
+            val tabId = req.tabId
+            val all = messagesByTab[tabId].orEmpty().toList()
+            val arts = artifactsByTab[tabId].orEmpty().toList()
+            val tab = tabRecord(tabId)
+            val tabSeq = tab.seq
+            val updatedSeqs = msgUpdatedSeqByTab[tabId].orEmpty()
+            val pageSize = (req.limit ?: MESSAGES_PAGE_SIZE).coerceAtLeast(1)
+            val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
+            if (effectiveAfter == tabSeq) {
+                return WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = tabId,
+                    mode = "up_to_date",
+                    syncId = req.syncId,
+                    tab = tab,
+                    messages = emptyList(),
+                    artifacts = emptyList(),
+                    hasMore = false,
+                    totalCount = all.size,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = all.lastOrNull()?.id,
+                )
+            }
+            if (effectiveAfter != null && effectiveAfter < tabSeq) {
+                val firstPos = all.indexOfFirst { (updatedSeqs[it.id] ?: 0L) > effectiveAfter }
+                if (firstPos < 0) {
+                    return WsServerEnvelope(
+                        type = "tab_sync",
+                        tabId = tabId,
+                        mode = "up_to_date",
+                        syncId = req.syncId,
+                        tab = tab,
+                        messages = emptyList(),
+                        artifacts = emptyList(),
+                        hasMore = false,
+                        totalCount = all.size,
+                        seq = tabSeq,
+                        streamEpoch = streamEpoch,
+                        prevMessageId = all.lastOrNull()?.id,
+                    )
+                }
+                if (all.size - firstPos <= pageSize) {
+                    return WsServerEnvelope(
+                        type = "tab_sync",
+                        tabId = tabId,
+                        mode = "delta",
+                        syncId = req.syncId,
+                        tab = tab,
+                        messages = all.subList(firstPos, all.size),
+                        artifacts = arts,
+                        hasMore = firstPos > 0,
+                        totalCount = all.size,
+                        seq = tabSeq,
+                        streamEpoch = streamEpoch,
+                        prevMessageId = if (firstPos > 0) all[firstPos - 1].id else null,
+                    )
+                }
+            }
+            val start = (all.size - pageSize).coerceAtLeast(0)
+            return WsServerEnvelope(
+                type = "tab_sync",
+                tabId = tabId,
+                mode = "reset",
+                syncId = req.syncId,
+                tab = tab,
+                messages = all.subList(start, all.size),
+                artifacts = arts,
+                hasMore = start > 0,
+                totalCount = all.size,
+                seq = tabSeq,
+                streamEpoch = streamEpoch,
+            )
         }
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
@@ -185,16 +356,17 @@ class TabHistorySyncPbtTest {
             onOpen: () -> Unit,
             onEvent: (WsServerEnvelope) -> Unit,
             onClosed: (String?, Int?) -> Unit,
-        ): WebSocket = FakeSocket(onOpen, onEvent, onClosed).also { sockets.add(it) }
+        ): WebSocket =
+            FakeSocket(onOpen, onEvent, onClosed, ::handleClientSend).also { sockets.add(it) }
 
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse {
-            messageCalls.add(MessageFetchCall(tabId, after, before, limit))
+            messageCalls.add(MessageFetchCall(tabId, afterSeq, before, limit))
             val computedError =
                 if (failNextMessageGets > 0) {
                     failNextMessageGets--
@@ -204,7 +376,7 @@ class TabHistorySyncPbtTest {
                 }
             val computedResponse =
                 if (computedError == null) {
-                    buildMessagesResponse(tabId, after, before, limit)
+                    buildMessagesResponse(tabId, afterSeq, before, limit)
                 } else {
                     null
                 }
@@ -218,12 +390,14 @@ class TabHistorySyncPbtTest {
         }
 
         fun releaseHeld(oldest: Boolean) {
+            if (currentSocket?.drainOne() == true) return
             if (heldGets.isEmpty()) return
             val idx = if (oldest) 0 else heldGets.lastIndex
             heldGets.removeAt(idx).gate.complete(Unit)
         }
 
         fun releaseAllHeld() {
+            currentSocket?.drainAll()
             val copy = heldGets.toList()
             heldGets.clear()
             for (held in copy) {
@@ -233,36 +407,89 @@ class TabHistorySyncPbtTest {
 
         private fun buildMessagesResponse(
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse {
             val all = messagesByTab[tabId].orEmpty().toList()
             val arts = artifactsByTab[tabId].orEmpty().toList()
             val tab = tabRecord(tabId)
+            val tabSeq = tab.seq
+            val updatedSeqs = msgUpdatedSeqByTab[tabId].orEmpty()
             val pageSize = (limit ?: MESSAGES_PAGE_SIZE).coerceAtLeast(1)
             return when {
-                after != null -> {
-                    val pos = all.indexOfFirst { it.id == after }
-                    if (pos >= 0) {
-                        TabMessagesResponse(
-                            tab = tab,
-                            messages = all.subList(pos + 1, all.size),
-                            artifacts = arts,
-                            hasMore = false,
-                            totalCount = all.size,
-                            incremental = true,
-                        )
-                    } else {
-                        val start = (all.size - pageSize).coerceAtLeast(0)
-                        TabMessagesResponse(
-                            tab = tab,
-                            messages = all.subList(start, all.size),
-                            artifacts = arts,
-                            hasMore = start > 0,
-                            totalCount = all.size,
-                            incremental = false,
-                        )
+                afterSeq != null -> {
+                    when {
+                        afterSeq == tabSeq ->
+                            TabMessagesResponse(
+                                tab = tab,
+                                messages = emptyList(),
+                                artifacts = arts,
+                                hasMore = false,
+                                totalCount = all.size,
+                                incremental = true,
+                                seq = tabSeq,
+                                streamEpoch = streamEpoch,
+                                prevMessageId = all.lastOrNull()?.id,
+                            )
+                        afterSeq < tabSeq -> {
+                            val firstPos = all.indexOfFirst {
+                                (updatedSeqs[it.id] ?: 0L) > afterSeq
+                            }
+                            when {
+                                firstPos < 0 ->
+                                    TabMessagesResponse(
+                                        tab = tab,
+                                        messages = emptyList(),
+                                        artifacts = arts,
+                                        hasMore = false,
+                                        totalCount = all.size,
+                                        incremental = true,
+                                        seq = tabSeq,
+                                        streamEpoch = streamEpoch,
+                                        prevMessageId = all.lastOrNull()?.id,
+                                    )
+                                all.size - firstPos <= pageSize ->
+                                    TabMessagesResponse(
+                                        tab = tab,
+                                        messages = all.subList(firstPos, all.size),
+                                        artifacts = arts,
+                                        hasMore = firstPos > 0,
+                                        totalCount = all.size,
+                                        incremental = true,
+                                        seq = tabSeq,
+                                        streamEpoch = streamEpoch,
+                                        prevMessageId =
+                                            if (firstPos > 0) all[firstPos - 1].id else null,
+                                    )
+                                else -> {
+                                    val start = (all.size - pageSize).coerceAtLeast(0)
+                                    TabMessagesResponse(
+                                        tab = tab,
+                                        messages = all.subList(start, all.size),
+                                        artifacts = arts,
+                                        hasMore = start > 0,
+                                        totalCount = all.size,
+                                        incremental = false,
+                                        seq = tabSeq,
+                                        streamEpoch = streamEpoch,
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            val start = (all.size - pageSize).coerceAtLeast(0)
+                            TabMessagesResponse(
+                                tab = tab,
+                                messages = all.subList(start, all.size),
+                                artifacts = arts,
+                                hasMore = start > 0,
+                                totalCount = all.size,
+                                incremental = false,
+                                seq = tabSeq,
+                                streamEpoch = streamEpoch,
+                            )
+                        }
                     }
                 }
 
@@ -276,6 +503,8 @@ class TabHistorySyncPbtTest {
                         hasMore = start > 0,
                         totalCount = all.size,
                         incremental = false,
+                        seq = tabSeq,
+                        streamEpoch = streamEpoch,
                     )
                 }
 
@@ -288,6 +517,8 @@ class TabHistorySyncPbtTest {
                         hasMore = start > 0,
                         totalCount = all.size,
                         incremental = false,
+                        seq = tabSeq,
+                        streamEpoch = streamEpoch,
                     )
                 }
             }
@@ -418,6 +649,7 @@ class TabHistorySyncPbtTest {
                     type = "snapshot",
                     tabs = api.allTabRecords(),
                     activeTabId = t0.id,
+                    streamEpoch = api.streamEpoch,
                 ),
             )
         runCurrent()
@@ -504,14 +736,14 @@ class TabHistorySyncPbtTest {
     private fun executeCreateTab(ctx: SyncRunContext, action: SyncAction.CreateTab) {
         if (ctx.api.openTabIds.size >= 6) return
         val created = ctx.api.createServerTab(action.initialMessages)
-        ctx.api.currentSocket?.emitEvent(WsServerEnvelope(type = "tab_created", tab = created))
+        ctx.api.emitWorkspaceEvent(WsServerEnvelope(type = "tab_created", tab = created))
     }
 
     private fun executeDeleteTabRemote(ctx: SyncRunContext, idx: Int) {
         val tabId = pickOpenTab(ctx.api, idx) ?: return
         if (ctx.api.openTabIds.size <= 1) return
         ctx.api.deleteServerTab(tabId)
-        ctx.api.currentSocket?.emitEvent(WsServerEnvelope(type = "tab_deleted", tabId = tabId))
+        ctx.api.emitWorkspaceEvent(WsServerEnvelope(type = "tab_deleted", tabId = tabId))
     }
 
     private suspend fun executeDeleteTabLocal(ctx: SyncRunContext, idx: Int) {
@@ -538,6 +770,7 @@ class TabHistorySyncPbtTest {
                 type = "snapshot",
                 tabs = ctx.api.allTabRecords(),
                 activeTabId = ctx.api.openTabIds.firstOrNull(),
+                streamEpoch = ctx.api.streamEpoch,
             ),
         )
     }
@@ -607,9 +840,11 @@ class TabHistorySyncPbtTest {
                 updatedAt = ts,
             )
         list.add(msg)
+        val seq = api.bumpSeq(tabId, msg.id)
         if (action.emitWs) {
-            api.currentSocket?.emitEvent(
-                WsServerEnvelope(type = "message_created", tabId = tabId, message = msg),
+            api.emitLiveTailIfSubscribed(
+                tabId,
+                WsServerEnvelope(type = "message_created", tabId = tabId, seq = seq, message = msg),
             )
         }
     }
@@ -621,11 +856,14 @@ class TabHistorySyncPbtTest {
         if (lastIdx < 0 || list[lastIdx].status != "streaming") return
         val updated = applyDeltaToMessage(list[lastIdx], action.textDelta, action.thinkingDelta)
         list[lastIdx] = updated
+        val seq = api.bumpSeq(tabId, updated.id)
         if (action.emitWs) {
-            api.currentSocket?.emitEvent(
+            api.emitLiveTailIfSubscribed(
+                tabId,
                 WsServerEnvelope(
                     type = "message_delta",
                     tabId = tabId,
+                    seq = seq,
                     messageId = updated.id,
                     textDelta = action.textDelta,
                     thinkingDelta = action.thinkingDelta,
@@ -644,11 +882,14 @@ class TabHistorySyncPbtTest {
         val updatedTool = msg.toolCalls.last().copy(status = action.nextStatus, output = "ok")
         val nextTools = msg.toolCalls.dropLast(1) + updatedTool
         list[lastIdx] = msg.copy(toolCalls = nextTools)
+        val seq = api.bumpSeq(tabId, msg.id)
         if (action.emitWs) {
-            api.currentSocket?.emitEvent(
+            api.emitLiveTailIfSubscribed(
+                tabId,
                 WsServerEnvelope(
                     type = "tool_update",
                     tabId = tabId,
+                    seq = seq,
                     messageId = msg.id,
                     toolCall = updatedTool,
                 ),
@@ -664,11 +905,18 @@ class TabHistorySyncPbtTest {
         val finalized =
             applyDeltaToMessage(list[lastIdx], action.suffix, null).copy(status = "complete")
         list[lastIdx] = finalized
+        val seq = api.bumpSeq(tabId, finalized.id)
         if (action.emitWs) {
-            api.currentSocket?.emitEvent(
-                WsServerEnvelope(type = "message_updated", tabId = tabId, message = finalized),
+            api.emitLiveTailIfSubscribed(
+                tabId,
+                WsServerEnvelope(
+                    type = "message_updated",
+                    tabId = tabId,
+                    seq = seq,
+                    message = finalized,
+                ),
             )
-            api.currentSocket?.emitEvent(
+            api.emitWorkspaceEvent(
                 WsServerEnvelope(type = "tab_updated", tab = api.tabRecord(tabId)),
             )
         }
@@ -1047,18 +1295,28 @@ class TabHistorySyncPbtTest {
     }
 
     private fun verifyMergeScenario(s: MergeScenario) {
-        val merged =
-            mergeLoadedMessages(
-                existing = s.existing,
-                incoming = s.incoming,
-                requestedAfterId = s.anchorId,
+        val res =
+            TabMessagesResponse(
+                tab =
+                    TabRecord(id = "t1", title = "T1", agent = "claude", cwd = "/work", seq = 10L),
+                messages = s.incoming,
+                artifacts = s.artifacts,
+                hasMore = !s.incremental && s.incoming.size < s.existing.size,
+                totalCount = maxOf(s.existing.size, s.incoming.size),
                 incremental = s.incremental,
-                serverArtifacts = s.artifacts,
+                seq = 10L,
+                streamEpoch = "pbt_epoch_1",
+                prevMessageId = s.anchorId,
+            )
+        val (merged, _) =
+            applySequencedMessages(
+                existing = s.existing,
+                res = res,
+                existingHasMoreBefore = false,
             )
         val ids = merged.map { it.id }
-        assertEquals("Duplicate IDs after mergeLoadedMessages", ids.toSet().size, ids.size)
+        assertEquals("Duplicate IDs after applySequencedMessages", ids.toSet().size, ids.size)
         verifyPrefixIdentity(s, merged)
-        verifyStreamingReconciliation(s, merged)
 
         val prepended = prependOlderMessages(merged, s.older, s.artifacts)
         val prepIds = prepended.map { it.id }
@@ -1067,7 +1325,7 @@ class TabHistorySyncPbtTest {
     }
 
     private fun verifyPrefixIdentity(s: MergeScenario, merged: List<ChatMessage>) {
-        if (!s.incremental || s.anchorId == null) return
+        if (!s.incremental || s.anchorId == null || s.incoming.isEmpty()) return
         val anchorIdx = s.existing.indexOfLast { it.id == s.anchorId }
         if (anchorIdx < 0) return
         for (i in 0..anchorIdx) {
@@ -1075,27 +1333,6 @@ class TabHistorySyncPbtTest {
             if (s.existing[i].artifacts.isEmpty()) {
                 assertSame(s.existing[i], merged[i])
             }
-        }
-    }
-
-    private fun verifyStreamingReconciliation(s: MergeScenario, merged: List<ChatMessage>) {
-        val existingById = s.existing.associateBy { it.id }
-        val mergedById = merged.associateBy { it.id }
-        for (inc in s.incoming) {
-            val ex = existingById[inc.id] ?: continue
-            val res = mergedById[inc.id] ?: continue
-            if (ex.status != "streaming" || inc.status != "streaming") continue
-            val incDone = inc.toolCalls.count { it.status == "done" }
-            val resDone = res.toolCalls.count { it.status == "done" }
-            assertTrue(
-                "Reconciliation dropped completed tool call status on ${inc.id}",
-                resDone >= incDone,
-            )
-            val expectedMinThinking = maxOf(ex.thinking?.length ?: 0, inc.thinking?.length ?: 0)
-            assertTrue(
-                "Reconciliation regressed thinking length on ${inc.id}",
-                (res.thinking?.length ?: 0) >= expectedMinThinking,
-            )
         }
     }
 

@@ -6,6 +6,9 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import java.io.File
 import java.nio.file.Files
@@ -209,29 +212,57 @@ internal class TabSyncVerificationHarness(
         private val onOpenCb: () -> Unit,
         private val onEventCb: (WsServerEnvelope) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
+        private val onClientSend: (FakeSocket, String) -> Unit,
     ) : WebSocket {
+        var closed = false
+            private set
+
+        var subscribedTabId: String? = null
+        val outboundFifo = ArrayDeque<WsServerEnvelope>()
+
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(ev: WsServerEnvelope) = onEventCb(ev)
+        fun emitEvent(ev: WsServerEnvelope) {
+            if (!closed) onEventCb(ev)
+        }
 
-        fun emitClosed(reason: String = "EOF") = onClosedCb(reason, null)
+        fun emitClosed(reason: String = "EOF") {
+            if (!closed) {
+                closed = true
+                subscribedTabId = null
+                outboundFifo.clear()
+                onClosedCb(reason, null)
+            }
+        }
 
         override fun request(): Request = Request.Builder().url("http://127.0.0.1:7501/ws").build()
 
         override fun queueSize(): Long = 0L
 
-        override fun send(text: String): Boolean = true
+        override fun send(text: String): Boolean {
+            if (closed) return false
+            onClientSend(this, text)
+            return true
+        }
 
-        override fun send(bytes: ByteString): Boolean = true
+        override fun send(bytes: ByteString): Boolean = !closed
 
-        override fun close(code: Int, reason: String?): Boolean = true
+        override fun close(code: Int, reason: String?): Boolean {
+            closed = true
+            subscribedTabId = null
+            outboundFifo.clear()
+            return true
+        }
 
-        override fun cancel() = Unit
+        override fun cancel() {
+            closed = true
+            subscribedTabId = null
+            outboundFifo.clear()
+        }
     }
 
     class PendingGet(
         val tabId: String,
-        val after: String?,
         val before: String?,
         val capturedResponse: TabMessagesResponse,
         private val deferred: CompletableDeferred<TabMessagesResponse>,
@@ -248,6 +279,7 @@ internal class TabSyncVerificationHarness(
     private inner class ControllableApi : AgentsTermApiClient() {
         val sockets = mutableListOf<FakeSocket>()
         val pendingGets = mutableListOf<PendingGet>()
+        val subscribeLog = mutableListOf<WsTabSubscribeMessage>()
         var autoCompleteGets = false
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
@@ -260,19 +292,20 @@ internal class TabSyncVerificationHarness(
             onOpen: () -> Unit,
             onEvent: (WsServerEnvelope) -> Unit,
             onClosed: (String?, Int?) -> Unit,
-        ): WebSocket = FakeSocket(onOpen, onEvent, onClosed).also { sockets.add(it) }
+        ): WebSocket =
+            FakeSocket(onOpen, onEvent, onClosed, ::handleClientWsSend).also { sockets.add(it) }
 
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse {
-            val captured = buildMessagesResponse(tabId, after, before, limit)
+            val captured = buildOlderMessagesResponse(tabId, before, limit)
             if (autoCompleteGets) return captured
             val deferred = CompletableDeferred<TabMessagesResponse>()
-            val pending = PendingGet(tabId, after, before, captured, deferred)
+            val pending = PendingGet(tabId, before, captured, deferred)
             pendingGets.add(pending)
             val result = deferred.await()
             pending.onBeforeReturn?.invoke()
@@ -287,6 +320,10 @@ internal class TabSyncVerificationHarness(
 
     val serverTabs = linkedSetOf<String>()
     val serverMsgs = mutableMapOf<String, MutableList<ChatMessage>>()
+    private val serverTabSeq = mutableMapOf<String, Long>()
+    private val serverMsgSeq = mutableMapOf<String, MutableMap<String, Long>>()
+    private val streamEpoch = "tla_epoch_1"
+    var holdWsFifo: Boolean = false
     var connected = false
         private set
 
@@ -309,17 +346,82 @@ internal class TabSyncVerificationHarness(
 
     fun pendingGets(): List<PendingGet> = api.pendingGets.filterNot { it.isCompleted() }
 
+    fun pendingFifoSize(): Int =
+        if (connected && api.sockets.isNotEmpty()) currentSocket.outboundFifo.size else 0
+
+    fun subscribeCalls(): List<WsTabSubscribeMessage> = api.subscribeLog.toList()
+
+    private fun enqueueOrDeliver(sock: FakeSocket, ev: WsServerEnvelope) {
+        if (sock.closed) return
+        if (holdWsFifo || sock.outboundFifo.isNotEmpty()) {
+            sock.outboundFifo.addLast(ev)
+        } else {
+            sock.emitEvent(ev)
+        }
+    }
+
+    private fun handleClientWsSend(sock: FakeSocket, raw: String) {
+        when {
+            raw.contains(""""type":"tab_subscribe"""") -> {
+                val req = decodeAgentsTermJson<WsTabSubscribeMessage>(raw)
+                api.subscribeLog.add(req)
+                if (req.tabId !in serverTabs) {
+                    sock.subscribedTabId = null
+                    return
+                }
+                sock.subscribedTabId = req.tabId
+                val sync = buildTabSyncEnvelope(req)
+                enqueueOrDeliver(sock, sync)
+            }
+            raw.contains(""""type":"tab_unsubscribe"""") -> {
+                val req = decodeAgentsTermJson<WsTabUnsubscribeMessage>(raw)
+                if (req.tabId == null || sock.subscribedTabId == req.tabId) {
+                    sock.subscribedTabId = null
+                }
+            }
+        }
+    }
+
+    fun deliverNextFifoFrame(): WsServerEnvelope? {
+        if (!connected || currentSocket.outboundFifo.isEmpty()) return null
+        val frame = currentSocket.outboundFifo.removeFirst()
+        currentSocket.emitEvent(frame)
+        testScope.runCurrent()
+        val action =
+            when (frame.type) {
+                "tab_sync" -> "tab_sync"
+                "message_delta" -> "ws_delta"
+                "message_created" -> "server_create_message"
+                "message_updated" -> "server_finish_message"
+                else -> "tab_sync"
+            }
+        record(action)
+        return frame
+    }
+
+    fun deliverAllFifo() {
+        while (connected && currentSocket.outboundFifo.isNotEmpty()) {
+            deliverNextFifoFrame()
+        }
+    }
+
     fun connectInitial(initialTabs: List<String> = emptyList()) {
         initialTabs.forEach { tabId ->
             serverTabs.add(tabId)
             serverMsgs.putIfAbsent(tabId, mutableListOf())
+            serverTabSeq.putIfAbsent(tabId, 0L)
+            serverMsgSeq.putIfAbsent(tabId, mutableMapOf())
         }
         repo.connect(config)
         testScope.runCurrent()
         currentSocket.emitOpen()
         connected = true
         currentSocket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = serverTabRecords()),
+            WsServerEnvelope(
+                type = "snapshot",
+                tabs = serverTabRecords(),
+                streamEpoch = streamEpoch,
+            ),
         )
         testScope.runCurrent()
         record("init")
@@ -328,6 +430,8 @@ internal class TabSyncVerificationHarness(
     fun serverCreateTab(tabId: String) {
         serverTabs.add(tabId)
         serverMsgs[tabId] = mutableListOf()
+        serverTabSeq[tabId] = 0L
+        serverMsgSeq[tabId] = mutableMapOf()
         if (connected) {
             currentSocket.emitEvent(WsServerEnvelope(type = "tab_created", tab = tabRecord(tabId)))
             testScope.runCurrent()
@@ -353,9 +457,18 @@ internal class TabSyncVerificationHarness(
                 createdAt = msgSeq.toLong(),
             )
         serverMsgs.getOrPut(tabId) { mutableListOf() }.add(msg)
-        if (connected) {
-            currentSocket.emitEvent(
-                WsServerEnvelope(type = "message_created", tabId = tabId, message = msg),
+        val seq = (serverTabSeq[tabId] ?: 0L) + 1L
+        serverTabSeq[tabId] = seq
+        serverMsgSeq.getOrPut(tabId) { mutableMapOf() }[msg.id] = seq
+        if (connected && currentSocket.subscribedTabId == tabId) {
+            enqueueOrDeliver(
+                currentSocket,
+                WsServerEnvelope(
+                    type = "message_created",
+                    tabId = tabId,
+                    seq = seq,
+                    message = msg,
+                ),
             )
             testScope.runCurrent()
         }
@@ -381,11 +494,16 @@ internal class TabSyncVerificationHarness(
                     else tail.thinking,
             )
         list[list.lastIndex] = updated
-        if (connected) {
-            currentSocket.emitEvent(
+        val seq = (serverTabSeq[tabId] ?: 0L) + 1L
+        serverTabSeq[tabId] = seq
+        serverMsgSeq.getOrPut(tabId) { mutableMapOf() }[tail.id] = seq
+        if (connected && currentSocket.subscribedTabId == tabId) {
+            enqueueOrDeliver(
+                currentSocket,
                 WsServerEnvelope(
                     type = "message_delta",
                     tabId = tabId,
+                    seq = seq,
                     messageId = tail.id,
                     textDelta = textDelta,
                     thinkingDelta = thinkingDelta,
@@ -401,9 +519,18 @@ internal class TabSyncVerificationHarness(
         val tail = list.last()
         val done = tail.copy(status = "done")
         list[list.lastIndex] = done
-        if (connected) {
-            currentSocket.emitEvent(
-                WsServerEnvelope(type = "message_updated", tabId = tabId, message = done),
+        val seq = (serverTabSeq[tabId] ?: 0L) + 1L
+        serverTabSeq[tabId] = seq
+        serverMsgSeq.getOrPut(tabId) { mutableMapOf() }[done.id] = seq
+        if (connected && currentSocket.subscribedTabId == tabId) {
+            enqueueOrDeliver(
+                currentSocket,
+                WsServerEnvelope(
+                    type = "message_updated",
+                    tabId = tabId,
+                    seq = seq,
+                    message = done,
+                ),
             )
             testScope.runCurrent()
         }
@@ -413,7 +540,12 @@ internal class TabSyncVerificationHarness(
     fun serverDeleteTab(tabId: String, recordStep: Boolean = true) {
         serverTabs.remove(tabId)
         serverMsgs.remove(tabId)
+        serverTabSeq.remove(tabId)
+        serverMsgSeq.remove(tabId)
         if (connected) {
+            if (currentSocket.subscribedTabId == tabId) {
+                currentSocket.subscribedTabId = null
+            }
             currentSocket.emitEvent(WsServerEnvelope(type = "tab_deleted", tabId = tabId))
             testScope.runCurrent()
         }
@@ -428,10 +560,16 @@ internal class TabSyncVerificationHarness(
         record("select_tab")
     }
 
-    fun startForegroundRefresh() {
+    fun backgroundUnsubscribe() {
+        repo.onBackground()
+        testScope.runCurrent()
+        record("tab_unsubscribe")
+    }
+
+    fun foregroundResubscribe() {
         repo.ensureConnectedOnForeground()
         testScope.runCurrent()
-        record("http_refresh_start")
+        record("tab_subscribe")
     }
 
     fun startLoadOlder(tabId: String) {
@@ -440,7 +578,7 @@ internal class TabSyncVerificationHarness(
         record("http_older_start")
     }
 
-    fun completePendingGet(pending: PendingGet, action: String = "http_refresh_ok") {
+    fun completePendingGet(pending: PendingGet, action: String = "http_older_ok") {
         pending.complete()
         testScope.runCurrent()
         record(action)
@@ -469,36 +607,54 @@ internal class TabSyncVerificationHarness(
         currentSocket.emitOpen()
         connected = true
         currentSocket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = serverTabRecords()),
+            WsServerEnvelope(
+                type = "snapshot",
+                tabs = serverTabRecords(),
+                streamEpoch = streamEpoch,
+            ),
         )
         testScope.runCurrent()
         record("ws_snapshot")
     }
 
     fun settleAndCheck() {
-        // Complete any pending HTTP requests, visit every remaining tab so stale background tabs
-        // also catch up, and flush pending timers before asserting full convergence.
-        fun drainPending() {
+        holdWsFifo = false
+        fun drainAll() {
             var guard = 0
-            while (pendingGets().isNotEmpty() && guard < 15) {
+            while (guard < 25) {
                 guard += 1
-                pendingGets().first().complete()
-                testScope.runCurrent()
+                var progressed = false
+                while (connected && currentSocket.outboundFifo.isNotEmpty()) {
+                    currentSocket.emitEvent(currentSocket.outboundFifo.removeFirst())
+                    testScope.runCurrent()
+                    progressed = true
+                }
+                if (pendingGets().isNotEmpty()) {
+                    pendingGets().first().complete()
+                    testScope.runCurrent()
+                    progressed = true
+                }
+                if (!progressed) break
             }
         }
-        drainPending()
+        drainAll()
         val tabIds = repo.state.value.tabs.map { it.id }
         for (tabId in tabIds) {
             if (repo.state.value.selectedTabId != tabId) {
                 repo.selectTab(tabId)
                 testScope.runCurrent()
-                drainPending()
+                drainAll()
+            } else {
+                // Re-subscribe in case tab was backgrounded/unsubscribed.
+                repo.ensureConnectedOnForeground()
+                testScope.runCurrent()
+                drainAll()
             }
         }
         virtualClockMs += deltaFlushIntervalMs + 10L
         testScope.advanceTimeBy(deltaFlushIntervalMs + 10L)
         testScope.runCurrent()
-        drainPending()
+        drainAll()
         record("settle_check")
     }
 
@@ -530,63 +686,100 @@ internal class TabSyncVerificationHarness(
             lastMessagePreview = msgs.lastOrNull()?.text,
             messageCount = msgs.size,
             lastMessageId = msgs.lastOrNull()?.id,
+            seq = serverTabSeq[tabId] ?: 0L,
         )
     }
 
-    private fun buildMessagesResponse(
+    private fun buildTabSyncEnvelope(req: WsTabSubscribeMessage): WsServerEnvelope {
+        val tabId = req.tabId
+        val all = serverMsgs[tabId].orEmpty().toList()
+        val tab = tabRecord(tabId)
+        val tabSeq = tab.seq
+        val msgSeqs = serverMsgSeq[tabId].orEmpty()
+        val size = req.limit ?: MESSAGES_PAGE_SIZE
+        val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
+        if (effectiveAfter == tabSeq) {
+            return WsServerEnvelope(
+                type = "tab_sync",
+                tabId = tabId,
+                mode = "up_to_date",
+                syncId = req.syncId,
+                tab = tab,
+                messages = emptyList(),
+                hasMore = false,
+                totalCount = all.size,
+                seq = tabSeq,
+                streamEpoch = streamEpoch,
+                prevMessageId = all.lastOrNull()?.id,
+            )
+        }
+        if (effectiveAfter != null && effectiveAfter < tabSeq) {
+            val firstPos = all.indexOfFirst { (msgSeqs[it.id] ?: 0L) > effectiveAfter }
+            if (firstPos < 0) {
+                return WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = tabId,
+                    mode = "up_to_date",
+                    syncId = req.syncId,
+                    tab = tab,
+                    messages = emptyList(),
+                    hasMore = false,
+                    totalCount = all.size,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = all.lastOrNull()?.id,
+                )
+            }
+            if (all.size - firstPos <= size) {
+                return WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = tabId,
+                    mode = "delta",
+                    syncId = req.syncId,
+                    tab = tab,
+                    messages = all.subList(firstPos, all.size),
+                    hasMore = firstPos > 0,
+                    totalCount = all.size,
+                    seq = tabSeq,
+                    streamEpoch = streamEpoch,
+                    prevMessageId = if (firstPos > 0) all[firstPos - 1].id else null,
+                )
+            }
+        }
+        val start = (all.size - size).coerceAtLeast(0)
+        return WsServerEnvelope(
+            type = "tab_sync",
+            tabId = tabId,
+            mode = "reset",
+            syncId = req.syncId,
+            tab = tab,
+            messages = all.subList(start, all.size),
+            hasMore = start > 0,
+            totalCount = all.size,
+            seq = tabSeq,
+            streamEpoch = streamEpoch,
+        )
+    }
+
+    private fun buildOlderMessagesResponse(
         tabId: String,
-        after: String?,
         before: String?,
         limit: Int?,
     ): TabMessagesResponse {
         val all = serverMsgs[tabId].orEmpty().toList()
         val tab = tabRecord(tabId)
+        val tabSeq = tab.seq
         val size = limit ?: MESSAGES_PAGE_SIZE
-        return when {
-            after != null -> {
-                val pos = all.indexOfFirst { it.id == after }
-                if (pos >= 0) {
-                    TabMessagesResponse(
-                        tab = tab,
-                        messages = all.subList(pos + 1, all.size),
-                        hasMore = false,
-                        totalCount = all.size,
-                        incremental = true,
-                    )
-                } else {
-                    val start = (all.size - size).coerceAtLeast(0)
-                    TabMessagesResponse(
-                        tab = tab,
-                        messages = all.subList(start, all.size),
-                        hasMore = start > 0,
-                        totalCount = all.size,
-                        incremental = false,
-                    )
-                }
-            }
-
-            before != null -> {
-                val pos = all.indexOfFirst { it.id == before }
-                val start = (pos - size).coerceAtLeast(0)
-                TabMessagesResponse(
-                    tab = tab,
-                    messages = if (pos > 0) all.subList(start, pos) else emptyList(),
-                    hasMore = start > 0,
-                    totalCount = all.size,
-                    incremental = false,
-                )
-            }
-
-            else -> {
-                val start = (all.size - size).coerceAtLeast(0)
-                TabMessagesResponse(
-                    tab = tab,
-                    messages = all.subList(start, all.size),
-                    hasMore = start > 0,
-                    totalCount = all.size,
-                    incremental = false,
-                )
-            }
-        }
+        val pos = if (before != null) all.indexOfFirst { it.id == before } else all.size
+        val start = (pos - size).coerceAtLeast(0)
+        return TabMessagesResponse(
+            tab = tab,
+            messages = if (pos > 0) all.subList(start, pos) else emptyList(),
+            hasMore = start > 0,
+            totalCount = all.size,
+            incremental = false,
+            seq = tabSeq,
+            streamEpoch = streamEpoch,
+        )
     }
 }

@@ -17,6 +17,7 @@ class PendingDeltaBuffer(
     private val scope: CoroutineScope,
     private val flushIntervalMs: Long,
     private val clockMs: () -> Long,
+    private val onTabFlushed: ((tabId: String, maxSeq: Long) -> Unit)? = null,
 ) {
     private data class Key(val tabId: String, val messageId: String)
 
@@ -25,8 +26,9 @@ class PendingDeltaBuffer(
         val thinking: StringBuilder = StringBuilder(),
         var hasText: Boolean = false,
         var hasThinking: Boolean = false,
+        var maxSeq: Long = 0L,
     ) {
-        fun append(textDelta: String?, thinkingDelta: String?) {
+        fun append(textDelta: String?, thinkingDelta: String?, seq: Long? = null) {
             if (textDelta != null) {
                 text.append(textDelta)
                 hasText = true
@@ -34,6 +36,9 @@ class PendingDeltaBuffer(
             if (thinkingDelta != null) {
                 thinking.append(thinkingDelta)
                 hasThinking = true
+            }
+            if (seq != null && seq > maxSeq) {
+                maxSeq = seq
             }
         }
 
@@ -69,7 +74,7 @@ class PendingDeltaBuffer(
         if (envelope.textDelta == null && envelope.thinkingDelta == null) return
         entries
             .getOrPut(Key(tabId, messageId)) { Entry() }
-            .append(envelope.textDelta, envelope.thinkingDelta)
+            .append(envelope.textDelta, envelope.thinkingDelta, envelope.seq)
         if (tabId != activeTabId) return
         val now = clockMs()
         val elapsed = now - lastActiveFlushMs
@@ -98,6 +103,16 @@ class PendingDeltaBuffer(
     fun cancelScheduledFlush() {
         flushJob?.cancel()
         flushJob = null
+    }
+
+    fun maxSeqForTab(tabId: String): Long? {
+        var best = 0L
+        for ((key, entry) in entries) {
+            if (key.tabId == tabId && entry.maxSeq > best) {
+                best = entry.maxSeq
+            }
+        }
+        return best.takeIf { it > 0L }
     }
 
     fun clear(tabId: String? = null) {
@@ -163,7 +178,7 @@ class PendingDeltaBuffer(
         if (entries.isEmpty()) return state
         val matched = collectMatching(tabId, consume)
         if (matched.isEmpty()) return state
-        return applyEntriesToState(state, matched)
+        return applyEntriesToState(state, matched, notifyFlushed = consume)
     }
 
     private fun collectMatching(tabId: String?, consume: Boolean): List<Pair<Key, Entry>> {
@@ -179,31 +194,55 @@ class PendingDeltaBuffer(
         return matched
     }
 
+    private fun notifyTabFlushed(tabId: String, msgDeltas: List<Pair<String, Entry>>) {
+        val cb = onTabFlushed ?: return
+        val tabMaxSeq = msgDeltas.maxOfOrNull { it.second.maxSeq } ?: 0L
+        if (tabMaxSeq > 0L) cb(tabId, tabMaxSeq)
+    }
+
     private fun applyEntriesToState(
         state: WorkspaceState,
         matched: List<Pair<Key, Entry>>,
+        notifyFlushed: Boolean,
     ): WorkspaceState {
         if (matched.size == 1) {
-            val (key, entry) = matched[0]
-            val existing = state.messagesByTab[key.tabId] ?: return state
-            val updated = applySingleDeltaToMessages(existing, key.messageId, entry) ?: return state
-            return state.copy(messagesByTab = state.messagesByTab + (key.tabId to updated))
+            return applySingleMatchedEntry(state, matched[0], notifyFlushed)
         }
         val byTab = matched.groupBy({ it.first.tabId }, { it.first.messageId to it.second })
         var updatedMap: MutableMap<String, List<ChatMessage>>? = null
         for ((targetTabId, msgDeltas) in byTab) {
             val existing = state.messagesByTab[targetTabId] ?: continue
-            val updated =
-                if (msgDeltas.size == 1) {
-                    applySingleDeltaToMessages(existing, msgDeltas[0].first, msgDeltas[0].second)
-                } else {
-                    applyDeltasToMessages(existing, msgDeltas.toMap())
-                } ?: continue
+            val updated = applyTabDeltas(existing, msgDeltas) ?: continue
+            if (notifyFlushed) notifyTabFlushed(targetTabId, msgDeltas)
             val map = updatedMap ?: state.messagesByTab.toMutableMap().also { updatedMap = it }
             map[targetTabId] = updated
         }
         return updatedMap?.let { state.copy(messagesByTab = it) } ?: state
     }
+
+    private fun applySingleMatchedEntry(
+        state: WorkspaceState,
+        matchedEntry: Pair<Key, Entry>,
+        notifyFlushed: Boolean,
+    ): WorkspaceState {
+        val (key, entry) = matchedEntry
+        val existing = state.messagesByTab[key.tabId] ?: return state
+        val updated = applySingleDeltaToMessages(existing, key.messageId, entry) ?: return state
+        if (notifyFlushed && entry.maxSeq > 0L) {
+            onTabFlushed?.invoke(key.tabId, entry.maxSeq)
+        }
+        return state.copy(messagesByTab = state.messagesByTab + (key.tabId to updated))
+    }
+
+    private fun applyTabDeltas(
+        existing: List<ChatMessage>,
+        msgDeltas: List<Pair<String, Entry>>,
+    ): List<ChatMessage>? =
+        if (msgDeltas.size == 1) {
+            applySingleDeltaToMessages(existing, msgDeltas[0].first, msgDeltas[0].second)
+        } else {
+            applyDeltasToMessages(existing, msgDeltas.toMap())
+        }
 
     private fun applySingleDeltaToMessages(
         existing: List<ChatMessage>,

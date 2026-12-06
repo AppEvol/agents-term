@@ -208,11 +208,13 @@ impl AgentRunner {
             }
             m.updated_at = now_ms();
         }
-        let updated = self
+        let _pub_guard = self.store.lock_publish();
+        let (updated, seq) = self
             .store
             .upsert_message_artifact(tab_id, message_id, artifact)?;
         (self.broadcast)(WsServerEvent::MessageUpdated {
             tab_id: tab_id.to_string(),
+            seq,
             message: updated.to_wire_summary(),
         });
         Some(updated)
@@ -242,9 +244,11 @@ impl AgentRunner {
                 m.updated_at = now_ms();
             }
         }
-        for message in self.store.refresh_message_artifact(tab_id, artifact) {
+        let _pub_guard = self.store.lock_publish();
+        for (message, seq) in self.store.refresh_message_artifact(tab_id, artifact) {
             (self.broadcast)(WsServerEvent::MessageUpdated {
                 tab_id: tab_id.to_string(),
+                seq,
                 message: message.to_wire_summary(),
             });
         }

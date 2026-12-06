@@ -451,16 +451,21 @@ pub(super) async fn delete_tab(
         return unauthorized();
     }
     st.runner.kill_if_running(&tab_id).await;
-    let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
-    let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
+    let (closed_tab, pruned_tab_ids) = {
+        let _pub_guard = st.store.lock_publish();
+        let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
+        let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
+        st.clear_tab_subscriptions(&tab_id);
+        st.broadcast_event(&WsServerEvent::TabDeleted {
+            tab_id: tab_id.clone(),
+            closed_tab: closed_tab.clone(),
+            pruned_tab_ids: pruned_tab_ids.clone(),
+        });
+        (closed_tab, pruned_tab_ids)
+    };
     st.artifacts_cache.invalidate(&tab_id);
     st.artifacts_cache.invalidate_many(&pruned_tab_ids);
     st.pty.kill_and_remove(&tab_id).await;
-    st.broadcast_event(&WsServerEvent::TabDeleted {
-        tab_id,
-        closed_tab: closed_tab.clone(),
-        pruned_tab_ids: pruned_tab_ids.clone(),
-    });
     json_status(
         StatusCode::OK,
         DeleteTabResponse {
@@ -497,22 +502,49 @@ pub(super) async fn post_revive_closed_tab(
     if let Err(resp) = reject_non_json_content_type(&headers, false) {
         return *resp;
     }
-    match st.store.revive_tab(&tab_id) {
-        Ok(tab) => {
-            let page =
-                st.store
-                    .get_messages_page(&tab_id, None, None, Some(DEFAULT_MESSAGES_PAGE_LIMIT));
-            let messages = page.messages.iter().map(|m| m.to_wire_summary()).collect();
+    let revived = {
+        let _pub_guard = st.store.lock_publish();
+        match st.store.revive_tab(&tab_id) {
+            Ok(tab) => {
+                let snap = st.store.get_tab_messages_page(
+                    &tab_id,
+                    None,
+                    None,
+                    Some(DEFAULT_MESSAGES_PAGE_LIMIT),
+                );
+                st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+                Ok((tab, snap))
+            }
+            Err(err) => Err(err),
+        }
+    };
+    match revived {
+        Ok((tab, snap)) => {
+            let (messages, has_more, total_count, seq, stream_epoch) = match snap {
+                Some(s) => (
+                    s.page
+                        .messages
+                        .iter()
+                        .map(|m| m.to_wire_summary())
+                        .collect(),
+                    s.page.has_more,
+                    s.page.total_count,
+                    s.seq,
+                    s.stream_epoch,
+                ),
+                None => (Vec::new(), false, 0, tab.seq, st.store.stream_epoch()),
+            };
             let artifacts = st.list_tab_artifacts(&tab_id).await;
-            st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
             json_status(
                 StatusCode::OK,
                 ReviveTabResponse {
                     tab,
                     messages,
                     artifacts,
-                    has_more: page.has_more,
-                    total_count: page.total_count,
+                    has_more,
+                    total_count,
+                    seq,
+                    stream_epoch,
                 },
             )
         }
@@ -530,7 +562,7 @@ pub(super) async fn post_revive_closed_tab(
 #[serde(rename_all = "camelCase")]
 pub(super) struct TabMessagesQuery {
     #[serde(default)]
-    after: Option<String>,
+    after_seq: Option<u64>,
     #[serde(default)]
     before: Option<String>,
     #[serde(default)]
@@ -546,26 +578,33 @@ pub(super) async fn get_tab_messages(
     if !st.authorized(&headers) {
         return unauthorized();
     }
-    let Some(tab) = st.store.get_tab(&tab_id) else {
-        return error_status(StatusCode::NOT_FOUND, "Tab not found");
-    };
-    let page = st.store.get_messages_page(
+    let Some(snap) = st.store.get_tab_messages_page(
         &tab_id,
-        query.after.as_deref(),
+        query.after_seq,
         query.before.as_deref(),
         query.limit,
-    );
-    let messages = page.messages.iter().map(|m| m.to_wire_summary()).collect();
+    ) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    let messages = snap
+        .page
+        .messages
+        .iter()
+        .map(|m| m.to_wire_summary())
+        .collect();
     let artifacts = st.list_tab_artifacts(&tab_id).await;
     json_status(
         StatusCode::OK,
         TabMessagesResponse {
-            tab,
+            tab: snap.tab,
             messages,
             artifacts,
-            has_more: page.has_more,
-            total_count: page.total_count,
-            incremental: page.incremental,
+            has_more: snap.page.has_more,
+            total_count: snap.page.total_count,
+            incremental: snap.page.incremental,
+            seq: snap.seq,
+            stream_epoch: snap.stream_epoch,
+            prev_message_id: snap.page.prev_message_id,
         },
     )
 }
@@ -814,10 +853,16 @@ pub(super) async fn post_tab_artifact(
                 st.runner
                     .attach_artifact_to_message(&tab_id, mid, artifact.clone());
             }
-            st.broadcast_event(&WsServerEvent::ArtifactCreated {
-                tab_id,
-                artifact: artifact.clone(),
-            });
+            {
+                let _pub_guard = st.store.lock_publish();
+                if let Some(seq) = st.store.bump_tab_seq(&tab_id) {
+                    st.broadcast_event(&WsServerEvent::ArtifactCreated {
+                        tab_id,
+                        seq,
+                        artifact: artifact.clone(),
+                    });
+                }
+            }
             json_status(StatusCode::OK, SingleArtifactResponse { artifact })
         }
         Err(ArtifactError::Empty) => {
@@ -914,10 +959,16 @@ pub(super) async fn put_tab_artifact(
                 st.runner
                     .attach_artifact_to_message(&tab_id, mid, artifact.clone());
             }
-            st.broadcast_event(&WsServerEvent::ArtifactUpdated {
-                tab_id,
-                artifact: artifact.clone(),
-            });
+            {
+                let _pub_guard = st.store.lock_publish();
+                if let Some(seq) = st.store.bump_tab_seq(&tab_id) {
+                    st.broadcast_event(&WsServerEvent::ArtifactUpdated {
+                        tab_id,
+                        seq,
+                        artifact: artifact.clone(),
+                    });
+                }
+            }
             json_status(StatusCode::OK, SingleArtifactResponse { artifact })
         }
         Err(ArtifactError::Empty) => {
@@ -1028,10 +1079,16 @@ pub(super) async fn post_tab_artifact_publish_gist(
                         .attach_artifact_to_message(&tab_id, mid, artifact.clone());
                 }
                 st.runner.refresh_artifact_in_messages(&tab_id, &artifact);
-                st.broadcast_event(&WsServerEvent::ArtifactUpdated {
-                    tab_id,
-                    artifact: artifact.clone(),
-                });
+                {
+                    let _pub_guard = st.store.lock_publish();
+                    if let Some(seq) = st.store.bump_tab_seq(&tab_id) {
+                        st.broadcast_event(&WsServerEvent::ArtifactUpdated {
+                            tab_id,
+                            seq,
+                            artifact: artifact.clone(),
+                        });
+                    }
+                }
             }
             let gist_id = artifact.gist_id.clone();
             let gist_url = artifact.gist_url.clone();

@@ -34,6 +34,8 @@ import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.effectiveActiveTurnCount
 import com.appevol.agentsterm.data.encodeAgentsTermJson
@@ -156,6 +158,8 @@ class WireContractTest {
             decodeAgentsTermJson<ReviveTabResponse>(readFixture("revive_tab_response.json"))
         assertEquals("tab_abc123", revived.tab.id)
         assertEquals(2, revived.messages.size)
+        assertEquals(5L, revived.seq)
+        assertEquals("epoch_0123456789ab", revived.streamEpoch)
     }
 
     @Test
@@ -181,6 +185,9 @@ class WireContractTest {
         assertNull(summaryTool.output)
         assertEquals(2, transcript.tab.messageCount)
         assertEquals("msg_a1", transcript.tab.lastMessageId)
+        assertEquals(5L, transcript.tab.seq)
+        assertEquals(5L, transcript.seq)
+        assertEquals("epoch_0123456789ab", transcript.streamEpoch)
         assertEquals(2, transcript.totalCount)
         assertFalse(transcript.hasMore)
         assertFalse(transcript.incremental)
@@ -283,6 +290,7 @@ class WireContractTest {
                 "tab_updated" to "tab_updated",
                 "tab_status" to "tab_status",
                 "tab_deleted" to "tab_deleted",
+                "tab_sync" to "tab_sync",
                 "message_created" to "message_created",
                 "message_delta" to "message_delta",
                 "tool_update" to "tool_update",
@@ -302,7 +310,20 @@ class WireContractTest {
 
         val snapshot = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["snapshot"]))
         assertEquals("0.3.0", snapshot.server?.version)
+        assertEquals("epoch_0123456789ab", snapshot.streamEpoch)
         assertEquals(84.5, snapshot.throughput?.single()?.tokensPerSecond ?: 0.0, 0.001)
+
+        val tabSync = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["tab_sync"]))
+        assertEquals("tab_abc123", tabSync.tabId)
+        assertEquals("delta", tabSync.mode)
+        assertEquals(7L, tabSync.syncId)
+        assertEquals(5L, tabSync.seq)
+        assertEquals("epoch_0123456789ab", tabSync.streamEpoch)
+        assertEquals("msg_u1", tabSync.prevMessageId)
+        assertEquals(true, tabSync.hasMore)
+        assertEquals(2, tabSync.totalCount)
+        assertEquals(1, tabSync.messages?.size)
+        assertEquals(1, tabSync.artifacts?.size)
 
         val delta =
             decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["message_delta"]))
@@ -433,6 +454,17 @@ class WireContractTest {
                 encodeAgentsTermJson(PtyClientCommand(type = "resize", cols = 120, rows = 40)),
             "ptyRestart" to
                 encodeAgentsTermJson(PtyClientCommand(type = "restart", cols = 100, rows = 30)),
+            "tabSubscribe" to
+                encodeAgentsTermJson(
+                    WsTabSubscribeMessage(
+                        tabId = "tab_abc123",
+                        syncId = 7L,
+                        streamEpoch = "epoch_0123456789ab",
+                        afterSeq = 5L,
+                        limit = 20,
+                    ),
+                ),
+            "tabUnsubscribe" to encodeAgentsTermJson(WsTabUnsubscribeMessage(tabId = "tab_abc123")),
         )
 
     private fun skillsClientRequests(): Map<String, String> {

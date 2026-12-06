@@ -17,6 +17,8 @@ pub enum WsServerEvent {
         active_tab_id: Option<String>,
         closed_tabs: Vec<ClosedTabSummary>,
         throughput: Vec<ModelThroughput>,
+        #[serde(default)]
+        stream_epoch: String,
         ts: i64,
     },
     #[serde(rename_all = "camelCase")]
@@ -36,14 +38,43 @@ pub enum WsServerEvent {
         closed_tab: Option<ClosedTabSummary>,
         pruned_tab_ids: Vec<String>,
     },
+    /// Atomic response to `WsClientMessage::TabSubscribe`, enqueued on the client's WS FIFO
+    /// strictly before any subsequent live frames for `tab_id`.
+    #[serde(rename_all = "camelCase")]
+    TabSync {
+        tab_id: String,
+        /// `"up_to_date"` | `"delta"` | `"reset"`
+        mode: String,
+        #[serde(default)]
+        sync_id: u64,
+        tab: TabRecord,
+        #[serde(default)]
+        messages: Vec<ChatMessage>,
+        #[serde(default)]
+        artifacts: Vec<HtmlArtifact>,
+        #[serde(default)]
+        has_more: bool,
+        #[serde(default)]
+        total_count: usize,
+        #[serde(default)]
+        seq: u64,
+        #[serde(default)]
+        stream_epoch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev_message_id: Option<String>,
+    },
     #[serde(rename_all = "camelCase")]
     MessageCreated {
         tab_id: String,
+        #[serde(default)]
+        seq: u64,
         message: ChatMessage,
     },
     #[serde(rename_all = "camelCase")]
     MessageDelta {
         tab_id: String,
+        #[serde(default)]
+        seq: u64,
         message_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text_delta: Option<String>,
@@ -53,22 +84,30 @@ pub enum WsServerEvent {
     #[serde(rename_all = "camelCase")]
     ToolUpdate {
         tab_id: String,
+        #[serde(default)]
+        seq: u64,
         message_id: String,
         tool_call: ToolCallItem,
     },
     #[serde(rename_all = "camelCase")]
     MessageUpdated {
         tab_id: String,
+        #[serde(default)]
+        seq: u64,
         message: ChatMessage,
     },
     #[serde(rename_all = "camelCase")]
     ArtifactCreated {
         tab_id: String,
+        #[serde(default)]
+        seq: u64,
         artifact: HtmlArtifact,
     },
     #[serde(rename_all = "camelCase")]
     ArtifactUpdated {
         tab_id: String,
+        #[serde(default)]
+        seq: u64,
         artifact: HtmlArtifact,
     },
     #[serde(rename_all = "camelCase")]
@@ -81,6 +120,22 @@ pub enum WsServerEvent {
         command: String,
         args: Value,
     },
+}
+
+impl WsServerEvent {
+    /// Returns the tab ID when this event belongs to the active-tab live-tail plane and should
+    /// only be delivered to WebSocket clients currently subscribed to that tab.
+    pub fn subscribed_tab_filter(&self) -> Option<&str> {
+        match self {
+            Self::MessageCreated { tab_id, .. }
+            | Self::MessageDelta { tab_id, .. }
+            | Self::ToolUpdate { tab_id, .. }
+            | Self::MessageUpdated { tab_id, .. }
+            | Self::ArtifactCreated { tab_id, .. }
+            | Self::ArtifactUpdated { tab_id, .. } => Some(tab_id.as_str()),
+            _ => None,
+        }
+    }
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -131,6 +186,26 @@ pub enum WsClientMessage {
         data: Option<String>,
         #[serde(default)]
         eof: bool,
+    },
+    /// Atomically subscribes this socket to `tab_id`'s live tail (replacing any prior tab
+    /// subscription) and requests an in-order `tab_sync` response on the same WS FIFO queue.
+    #[serde(rename_all = "camelCase")]
+    TabSubscribe {
+        tab_id: String,
+        #[serde(default)]
+        sync_id: u64,
+        #[serde(default)]
+        stream_epoch: Option<String>,
+        #[serde(default)]
+        after_seq: Option<u64>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Clears this socket's active-tab live-tail subscription (for example on app background).
+    #[serde(rename_all = "camelCase")]
+    TabUnsubscribe {
+        #[serde(default)]
+        tab_id: Option<String>,
     },
 }
 

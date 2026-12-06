@@ -53,6 +53,7 @@ val TabRecord.isLikelyEmpty: Boolean
     get() =
         messageCount == 0 &&
             lastMessageId.isNullOrBlank() &&
+            seq == 0L &&
             status == "idle" &&
             lastMessagePreview.isNullOrBlank() &&
             taskSummary.isNullOrBlank() &&
@@ -61,7 +62,7 @@ val TabRecord.isLikelyEmpty: Boolean
 
 /** True when daemon metadata indicates this tab has stored messages on the VM. */
 val TabRecord.hasServerHistory: Boolean
-    get() = messageCount > 0 || !lastMessageId.isNullOrBlank() || !isLikelyEmpty
+    get() = messageCount > 0 || !lastMessageId.isNullOrBlank() || seq > 0L || !isLikelyEmpty
 
 val TabRecord.folderName: String
     get() = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
@@ -82,7 +83,9 @@ val TabRecord.agentLabel: String
  * text and `updatedAt` timestamps that do not affect the drawer, header, or tab strip.
  */
 fun TabRecord.hasSameChromeAs(other: TabRecord): Boolean =
-    this === other || copy(statusDetail = other.statusDetail, updatedAt = other.updatedAt) == other
+    this === other ||
+        copy(statusDetail = other.statusDetail, updatedAt = other.updatedAt, seq = other.seq) ==
+            other
 
 /** The daemon lists a closed tab as a summary; the app shows it with the same UI as an open tab. */
 fun ClosedTabSummary.toTabRecord(): TabRecord =

@@ -10,8 +10,10 @@ import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsTabSubscribeMessage
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.data.stripLeadingTaskSummaryTag
 import com.appevol.agentsterm.debug.DebugRecorder
@@ -60,6 +62,18 @@ class StreamingPerfTest {
     private class FakeWebSocket(
         private val onOpenCb: () -> Unit,
         private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onSubscribe: (FakeWebSocket, WsTabSubscribeMessage) -> Unit = { ws, req ->
+            ws.emitEvent(
+                WsServerEnvelope(
+                    type = "tab_sync",
+                    tabId = req.tabId,
+                    mode = "up_to_date",
+                    syncId = req.syncId,
+                    seq = req.afterSeq ?: 0L,
+                    streamEpoch = "perf_ep",
+                ),
+            )
+        },
     ) : WebSocket {
         fun emitOpen() = onOpenCb()
 
@@ -69,7 +83,13 @@ class StreamingPerfTest {
 
         override fun queueSize(): Long = 0L
 
-        override fun send(text: String): Boolean = true
+        override fun send(text: String): Boolean {
+            if (text.contains(""""type":"tab_subscribe"""")) {
+                val req = decodeAgentsTermJson<WsTabSubscribeMessage>(text)
+                onSubscribe(this, req)
+            }
+            return true
+        }
 
         override fun send(bytes: ByteString): Boolean = true
 
@@ -103,7 +123,7 @@ class StreamingPerfTest {
         override suspend fun getTabMessages(
             config: ConnectionConfig,
             tabId: String,
-            after: String?,
+            afterSeq: Long?,
             before: String?,
             limit: Int?,
         ): TabMessagesResponse {
@@ -121,7 +141,39 @@ class StreamingPerfTest {
             onOpen: () -> Unit,
             onEvent: (WsServerEnvelope) -> Unit,
             onClosed: (String?, Int?) -> Unit,
-        ): WebSocket = FakeWebSocket(onOpen, onEvent).also { sockets.add(it) }
+        ): WebSocket =
+            FakeWebSocket(
+                    onOpenCb = onOpen,
+                    onEventCb = onEvent,
+                    onSubscribe = { ws, req ->
+                        val seeded = tabMessages[req.tabId]
+                        if (seeded != null) {
+                            ws.emitEvent(
+                                WsServerEnvelope(
+                                    type = "tab_sync",
+                                    tabId = req.tabId,
+                                    mode = "reset",
+                                    syncId = req.syncId,
+                                    messages = seeded,
+                                    seq = seeded.size.toLong(),
+                                    streamEpoch = "perf_ep",
+                                ),
+                            )
+                        } else {
+                            ws.emitEvent(
+                                WsServerEnvelope(
+                                    type = "tab_sync",
+                                    tabId = req.tabId,
+                                    mode = "up_to_date",
+                                    syncId = req.syncId,
+                                    seq = req.afterSeq ?: 0L,
+                                    streamEpoch = "perf_ep",
+                                ),
+                            )
+                        }
+                    },
+                )
+                .also { sockets.add(it) }
     }
 
     private val testConfig = ConnectionConfig(host = "127.0.0.1", port = 7501, token = "tok")
@@ -310,7 +362,23 @@ class StreamingPerfTest {
     @Test
     fun backgroundTabDeltasDoNotEmitWorkspaceStateUntilSelected() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val api = FakeApi()
+        val expectedText = (0 until 25).joinToString("") { "part$it " }
+        val api =
+            FakeApi(
+                tabMessages =
+                    mapOf(
+                        "t2" to
+                            listOf(
+                                ChatMessage(
+                                    id = "m2",
+                                    tabId = "t2",
+                                    role = "assistant",
+                                    text = expectedText,
+                                    status = "streaming",
+                                ),
+                            ),
+                    ),
+            )
         val repo =
             AgentsTermRepository(
                 api = api,
@@ -335,20 +403,6 @@ class StreamingPerfTest {
         socket.emitEvent(
             WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2), activeTabId = "t1"),
         )
-        socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
-                tabId = "t2",
-                message =
-                    ChatMessage(
-                        id = "m2",
-                        tabId = "t2",
-                        role = "assistant",
-                        text = "",
-                        status = "streaming",
-                    ),
-            ),
-        )
         runCurrent()
 
         var stateEmissions = 0
@@ -359,6 +413,7 @@ class StreamingPerfTest {
         runCurrent()
         stateEmissions = 0
 
+        // Unsubscribed background tab frames are ignored with zero WorkspaceState emissions.
         repeat(25) { i ->
             socket.emitEvent(
                 WsServerEnvelope(
@@ -371,17 +426,9 @@ class StreamingPerfTest {
         }
         advanceTimeBy(500L)
         runCurrent()
-
-        // Background tab streaming emitted zero WorkspaceState updates.
         assertEquals(0, stateEmissions)
-        // Debug snapshot still sees all buffered text.
-        val expectedText = (0 until 25).joinToString("") { "part$it " }
-        assertEquals(
-            expectedText,
-            repo.snapshotStateWithPendingDeltas().messagesByTab["t2"]?.single()?.text,
-        )
 
-        // Switching to t2 immediately flushes its buffered deltas into activeMessages.
+        // Switching to t2 subscribes and delivers its coalesced state via atomic tab_sync.
         repo.selectTab("t2")
         assertEquals(expectedText, repo.state.value.activeMessages.single().text)
 
@@ -461,6 +508,12 @@ class StreamingPerfTest {
                     agent = if (i == 9) "shell" else "agy",
                     cwd = "/tmp/p$i",
                     status = if (i == 10) "working" else "idle",
+                    lastMessagePreview =
+                        when {
+                            i <= 4 -> "All done!\n$WORK_DONE_TOKEN"
+                            i <= 8 -> "Waiting..."
+                            else -> null
+                        },
                 )
             }
         repo.connect(testConfig)
@@ -469,24 +522,6 @@ class StreamingPerfTest {
         socket.emitEvent(
             WsServerEnvelope(type = "snapshot", tabs = tabs, activeTabId = "t10"),
         )
-        // Seed idle completed tabs (t1..t4) with WORK_DONE_TOKEN and waiting tabs (t5..t8).
-        for (i in 1..8) {
-            val isFinished = i <= 4
-            socket.emitEvent(
-                WsServerEnvelope(
-                    type = "message_created",
-                    tabId = "t$i",
-                    message =
-                        ChatMessage(
-                            id = "m-$i",
-                            tabId = "t$i",
-                            role = "assistant",
-                            text = if (isFinished) "All done!\n$WORK_DONE_TOKEN" else "Waiting...",
-                            status = "complete",
-                        ),
-                ),
-            )
-        }
         socket.emitEvent(
             WsServerEnvelope(
                 type = "message_created",

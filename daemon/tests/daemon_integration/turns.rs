@@ -423,6 +423,8 @@ printf '{"type":"stream_event","session_id":"sess-tools","event":{"type":"conten
     let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
     let tab_id = daemon.create_tab("claude", &home);
     let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let _snapshot = read_ws_event_of_type(&mut ws, "snapshot");
+    let _sync = ws.subscribe_tab(&tab_id, 1, None, None);
 
     // Run 2 turns so there are 4 messages total (2 user + 2 assistant with tool calls).
     for prompt in ["turn one", "turn two"] {
@@ -534,15 +536,48 @@ printf '{"type":"stream_event","session_id":"sess-tools","event":{"type":"conten
     assert_eq!(page0["hasMore"].as_bool(), Some(false));
     assert_eq!(page0["messages"].as_array().unwrap().len(), 2);
 
-    // Incremental catch-up after newest_in_p1 returns empty messages with incremental = true.
+    // Incremental catch-up after current seq returns empty messages with incremental = true.
+    let current_seq = page1["seq"].as_u64().expect("page1 seq");
+    assert!(current_seq > 0, "expected positive tab seq after turns");
+    assert_eq!(page1["tab"]["seq"].as_u64(), Some(current_seq));
+    let stream_epoch = page1["streamEpoch"]
+        .as_str()
+        .expect("page1 streamEpoch")
+        .to_string();
+    assert!(!stream_epoch.is_empty());
+
     let (st, delta) = daemon.api(
         "GET",
-        &format!("/api/tabs/{tab_id}/messages?after={newest_in_p1}&limit=20"),
+        &format!("/api/tabs/{tab_id}/messages?afterSeq={current_seq}&limit=20"),
         None,
     );
     assert_eq!(st, 200);
     assert_eq!(delta["incremental"].as_bool(), Some(true));
+    assert_eq!(delta["seq"].as_u64(), Some(current_seq));
+    assert_eq!(delta["streamEpoch"].as_str(), Some(stream_epoch.as_str()));
     assert!(delta["messages"].as_array().unwrap().is_empty());
+
+    // Incremental catch-up from one sequence behind returns just the latest mutated message.
+    let (st, partial) = daemon.api(
+        "GET",
+        &format!(
+            "/api/tabs/{tab_id}/messages?afterSeq={}&limit=20",
+            current_seq - 1
+        ),
+        None,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(partial["incremental"].as_bool(), Some(true));
+    assert_eq!(partial["seq"].as_u64(), Some(current_seq));
+    assert_eq!(partial["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        partial["messages"][0]["id"].as_str(),
+        Some(newest_in_p1.as_str())
+    );
+    assert_eq!(
+        partial["prevMessageId"].as_str(),
+        Some(oldest_in_p1.as_str())
+    );
 
     // Revive closed tab also strips tool details and includes pagination metadata.
     let (st, _) = daemon.api("DELETE", &format!("/api/tabs/{tab_id}"), None);
@@ -727,5 +762,199 @@ printf '{{"type":"turn.completed","usage":{{"input_tokens":5,"output_tokens":5}}
     );
 
     drop(daemon);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn chat_ws_events_carry_contiguous_monotonic_seq_and_fresh_epoch_on_restart() {
+    let home = make_temp_dir("agentsterm-rs-chat-seq");
+    let fake_bin = home.join("fake-bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin.join("claude"),
+        r#"#!/usr/bin/env sh
+set -eu
+printf '{"type":"stream_event","session_id":"sess-seq-1","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello "}}}\n'
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool_seq","name":"Bash","input":{"command":"echo hi"}}]}}\n'
+printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool_seq","content":"hi","is_error":false}]}}\n'
+printf '{"type":"stream_event","session_id":"sess-seq-1","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"world"}}}\n'
+printf '{"type":"result","session_id":"sess-seq-1","subtype":"success"}\n'
+"#,
+    );
+
+    let read_json = |client: &mut TestWsClient| -> Option<Value> {
+        match client.read_frame()? {
+            TestWsFrame::Text(txt) => serde_json::from_str(&txt).ok(),
+            _ => None,
+        }
+    };
+
+    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let mut ws = TestWsClient::connect(daemon.port, "/ws", Some(&daemon.token)).unwrap();
+    let snap = read_json(&mut ws).expect("snapshot frame");
+    assert_eq!(snap["type"].as_str(), Some("snapshot"));
+    let epoch1 = snap["streamEpoch"].as_str().unwrap().to_string();
+    assert!(!epoch1.is_empty());
+
+    let (st, created) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "claude", "cwd": home.to_string_lossy() })),
+    );
+    assert_eq!(st, 200);
+    let tab_id = created["tab"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["tab"]["seq"].as_u64(), Some(0));
+
+    // Create a second (background) tab to verify background tabs do not fan out live deltas.
+    let bg_tab_id = daemon.create_tab("claude", &home);
+
+    // Subscribe to tab_id -> receives atomic tab_sync (mode = "reset", seq = 0).
+    let init_sync = ws.subscribe_tab(&tab_id, 1, None, None);
+    assert_eq!(init_sync["tabId"].as_str(), Some(tab_id.as_str()));
+    assert_eq!(init_sync["mode"].as_str(), Some("reset"));
+    assert_eq!(init_sync["syncId"].as_u64(), Some(1));
+    assert_eq!(init_sync["seq"].as_u64(), Some(0));
+    assert_eq!(init_sync["streamEpoch"].as_str(), Some(epoch1.as_str()));
+
+    // Run a turn on the unsubscribed background tab -> subscribed client must NOT receive its deltas.
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{bg_tab_id}/messages"),
+        Some(json!({ "text": "background noise" })),
+    );
+    assert_eq!(st, 200);
+    daemon.wait_settled(&bg_tab_id, 2);
+
+    // 1. Live turn on subscribed tab emits strictly contiguous 1..=N sequence numbers across
+    //    message/delta/tool/update and zero live frames from bg_tab_id.
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "run seq check" })),
+    );
+    assert_eq!(st, 200);
+
+    let mut seqs: Vec<u64> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    ws.stream
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    while Instant::now() < deadline {
+        let Some(ev) = read_json(&mut ws) else {
+            continue;
+        };
+        let ev_type = ev["type"].as_str().unwrap_or("");
+        let is_live_tail = matches!(
+            ev_type,
+            "message_created"
+                | "message_delta"
+                | "tool_update"
+                | "message_updated"
+                | "artifact_created"
+                | "artifact_updated"
+        );
+        if is_live_tail {
+            assert_eq!(
+                ev["tabId"].as_str(),
+                Some(tab_id.as_str()),
+                "unsubscribed background tab leaked live frame: {ev}"
+            );
+            let seq = ev["seq"].as_u64().expect("chat event must carry seq");
+            seqs.push(seq);
+            if ev_type == "message_updated" && ev["message"]["status"] == "complete" {
+                break;
+            }
+        }
+    }
+    assert!(
+        seqs.len() >= 5,
+        "expected full sequenced turn events: {seqs:?}"
+    );
+    let expected: Vec<u64> = (1..=seqs.len() as u64).collect();
+    assert_eq!(seqs, expected, "WS chat events must be strictly contiguous");
+
+    // 2. /model slash command also emits strictly contiguous seq without phantom gaps.
+    let before_model_seq = *seqs.last().unwrap();
+    let (st, _) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "/model sonnet" })),
+    );
+    assert_eq!(st, 200);
+    let mut model_seqs = Vec::new();
+    let deadline2 = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline2 && model_seqs.len() < 2 {
+        if let Some(ev) = read_json(&mut ws) {
+            if ev["tabId"].as_str() == Some(tab_id.as_str()) && ev["type"] == "message_created" {
+                model_seqs.push(ev["seq"].as_u64().unwrap());
+            }
+        }
+    }
+    let final_seq = before_model_seq + 2;
+    assert_eq!(model_seqs, vec![before_model_seq + 1, final_seq]);
+
+    // 3. Re-subscribing with current (streamEpoch, final_seq) returns mode="up_to_date".
+    let up_to_date = ws.subscribe_tab(&tab_id, 2, Some(&epoch1), Some(final_seq));
+    assert_eq!(up_to_date["mode"].as_str(), Some("up_to_date"));
+    assert_eq!(up_to_date["syncId"].as_u64(), Some(2));
+    assert_eq!(up_to_date["seq"].as_u64(), Some(final_seq));
+    assert!(up_to_date["messages"].as_array().unwrap().is_empty());
+
+    // 4. Re-subscribing with older afterSeq returns mode="delta" with only changed messages + prevMessageId.
+    let delta_sync = ws.subscribe_tab(&tab_id, 3, Some(&epoch1), Some(before_model_seq));
+    assert_eq!(delta_sync["mode"].as_str(), Some("delta"));
+    assert_eq!(delta_sync["syncId"].as_u64(), Some(3));
+    assert_eq!(delta_sync["seq"].as_u64(), Some(final_seq));
+    assert_eq!(delta_sync["messages"].as_array().unwrap().len(), 2);
+    assert!(delta_sync["prevMessageId"].as_str().is_some());
+
+    // 5. Re-subscribing with a mismatched epoch forces mode="reset".
+    let wrong_epoch = ws.subscribe_tab(&tab_id, 4, Some("stale_epoch"), Some(final_seq));
+    assert_eq!(wrong_epoch["mode"].as_str(), Some("reset"));
+    assert_eq!(wrong_epoch["messages"].as_array().unwrap().len(), 4);
+
+    // 6. Unsubscribing stops live-tail delivery cleanly.
+    ws.unsubscribe_tab(Some(&tab_id));
+
+    let (st, full) = daemon.api("GET", &format!("/api/tabs/{tab_id}/messages"), None);
+    assert_eq!(st, 200);
+    assert_eq!(full["seq"].as_u64(), Some(final_seq));
+    assert_eq!(full["tab"]["seq"].as_u64(), Some(final_seq));
+    assert_eq!(full["streamEpoch"].as_str(), Some(epoch1.as_str()));
+
+    drop(ws);
+    drop(daemon);
+
+    // 7. Restarting the daemon produces a fresh streamEpoch and initializes tab.seq = messageCount.
+    let daemon2 = TestDaemon::start(&home, Some(&fake_bin));
+    let mut ws2 = TestWsClient::connect(daemon2.port, "/ws", Some(&daemon2.token)).unwrap();
+    let snap2 = read_json(&mut ws2).expect("snapshot2 frame");
+    assert_eq!(snap2["type"].as_str(), Some("snapshot"));
+    let epoch2 = snap2["streamEpoch"].as_str().unwrap().to_string();
+    assert!(!epoch2.is_empty());
+    assert_ne!(
+        epoch2, epoch1,
+        "daemon restart must issue a fresh streamEpoch"
+    );
+    let tab_after = snap2["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"].as_str() == Some(tab_id.as_str()))
+        .expect("tab persisted across restart");
+    assert_eq!(tab_after["messageCount"].as_u64(), Some(4));
+    assert_eq!(tab_after["seq"].as_u64(), Some(4));
+
+    // Sending old epoch1 after restart returns mode="reset" with all 4 persisted messages.
+    let after_restart_sync = ws2.subscribe_tab(&tab_id, 1, Some(&epoch1), Some(4));
+    assert_eq!(after_restart_sync["mode"].as_str(), Some("reset"));
+    assert_eq!(
+        after_restart_sync["streamEpoch"].as_str(),
+        Some(epoch2.as_str())
+    );
+    assert_eq!(after_restart_sync["messages"].as_array().unwrap().len(), 4);
+
+    drop(ws2);
+    drop(daemon2);
     let _ = fs::remove_dir_all(&home);
 }

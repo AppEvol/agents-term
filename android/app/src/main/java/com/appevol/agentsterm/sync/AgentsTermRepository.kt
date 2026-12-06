@@ -140,7 +140,9 @@ private fun applyCreatedTab(
         tabs = if (state.tabs.any { it.id == tab.id }) state.tabs else state.tabs + tab,
         selectedTabId = tab.id,
         lastCwd = resolvedCwd ?: state.lastCwd,
-        messagesByTab = state.messagesByTab + (tab.id to emptyList()),
+        messagesByTab =
+            if (tab.id in state.messagesByTab) state.messagesByTab
+            else state.messagesByTab + (tab.id to emptyList()),
     )
 
 private fun applyReplacedTab(
@@ -275,24 +277,15 @@ internal fun applyTabMessagesLoaded(
     state: WorkspaceState,
     tabId: String,
     res: TabMessagesResponse,
-    requestedAfterId: String? = null,
 ): WorkspaceState {
     val existingMessages = state.messagesByTab[tabId].orEmpty()
-    val mergedMessages =
-        mergeLoadedMessages(
+    val (mergedMessages, nextHasMore) =
+        applySequencedMessages(
             existing = existingMessages,
-            incoming = res.messages,
-            requestedAfterId = requestedAfterId,
-            incremental = res.incremental,
-            serverArtifacts = res.artifacts,
+            res = res,
+            existingHasMoreBefore = state.hasMoreBeforeByTab[tabId] == true,
         )
     val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
-    val nextHasMore =
-        if (requestedAfterId != null && res.incremental) {
-            state.hasMoreBeforeByTab[tabId] == true
-        } else {
-            res.hasMore
-        }
     return state.copy(
         tabs = state.tabs.map { if (it.id == res.tab.id) res.tab else it },
         messagesByTab = state.messagesByTab + (tabId to mergedMessages),
@@ -350,13 +343,6 @@ private fun computeReconnectDelayMs(
     maxDelayMs: Long,
     attempt: Int,
 ): Long = (baseDelayMs * (1 shl attempt.coerceAtMost(4))).coerceAtMost(maxDelayMs)
-
-private fun hasMessageInTab(state: WorkspaceState, envelope: WsServerEnvelope): Boolean {
-    if (envelope.type != "message_created") return false
-    val msgId = envelope.message?.id ?: return false
-    val tabId = envelope.tabId ?: return false
-    return state.messagesByTab[tabId]?.any { it.id == msgId } == true
-}
 
 private fun applyConnectingState(
     current: WorkspaceState,
@@ -679,36 +665,182 @@ private fun applyEnvelopeAndDispatchEffects(
     toolCallDetailsCache: ToolCallDetailsCache,
     stateStore: WorkspaceStateStore,
     withSocketLockIfCurrent: (() -> Unit) -> Unit,
+    onSnapshotLocked: () -> Unit,
     onSnapshot: () -> Unit,
 ): String? {
     var transition: EnvelopeTransition? = null
-    var activeUnsyncedNeedsRecovery = false
     withSocketLockIfCurrent {
-        val existedBefore = hasMessageInTab(stateStore.value, envelope)
+        if (envelope.isLiveTailEvent) {
+            when (tabMessageSync.classifyLiveTailEventLocked(envelope)) {
+                LiveTailDecision.DROP -> return@withSocketLockIfCurrent
+                LiveTailDecision.RESUBSCRIBE -> {
+                    envelope.liveTailTabId()?.let(tabMessageSync::recoverFromGapLocked)
+                    return@withSocketLockIfCurrent
+                }
+                LiveTailDecision.APPLY -> Unit
+            }
+        }
+        if (envelope.type == "snapshot") {
+            onSnapshotLocked()
+        }
         stateStore.update { current ->
             applyWorkspaceEnvelope(current, pendingDeltas, envelope, lastSavedTabId)
                 .also { transition = it }
                 .nextState
         }
-        activeUnsyncedNeedsRecovery =
-            tabMessageSync.onEnvelopeAppliedLocked(
-                envelope = envelope,
-                existedBefore = existedBefore,
-                selectedAfter = transition?.selectedAfter,
-            )
+        if (envelope.isLiveTailEvent) {
+            envelope.liveTailTabId()?.let { tabId ->
+                tabMessageSync.onLiveTailEventAppliedLocked(tabId, envelope.seq)
+            }
+        }
+        tabMessageSync.onWorkspaceEnvelopeAppliedLocked(envelope)
     }
     val applied = transition ?: return null
-    tabMessageSync.dispatchEnvelopeEffects(
+    tabMessageSync.dispatchWorkspaceEnvelopeEffects(
         envelope = envelope,
         selectedBefore = applied.selectedBefore,
         selectedAfter = applied.selectedAfter,
-        activeUnsyncedNeedsRecovery = activeUnsyncedNeedsRecovery,
         onSnapshot = onSnapshot,
         toolCallDetailsCache = toolCallDetailsCache,
     )
     // The daemon flags a tab unread whenever its turn ends, including the tab on
     // screen. Return it so the caller clears it before the user switches away.
     return applied.unreadVisibleTabId
+}
+
+private fun handleLiveMessageDeltaLocked(
+    envelope: WsServerEnvelope,
+    tabMessageSync: TabMessageSyncTracker,
+    pendingDeltas: PendingDeltaBuffer,
+    readState: () -> WorkspaceState,
+    updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
+    onScheduledFlush: () -> Unit,
+) {
+    when (tabMessageSync.classifyLiveTailEventLocked(envelope)) {
+        LiveTailDecision.DROP -> return
+        LiveTailDecision.RESUBSCRIBE -> {
+            envelope.liveTailTabId()?.let(tabMessageSync::recoverFromGapLocked)
+            return
+        }
+        LiveTailDecision.APPLY -> Unit
+    }
+    val tabId = envelope.tabId
+    val msgId = envelope.messageId
+    if (tabId != null && msgId != null) {
+        val existing = readState().messagesByTab[tabId]
+        val hasMessage =
+            existing != null &&
+                (existing.lastOrNull()?.id == msgId || existing.any { it.id == msgId })
+        if (!hasMessage) return
+    }
+    pendingDeltas.recordDelta(
+        envelope = envelope,
+        activeTabId = readState().activeTab?.id,
+        flushNow = { id ->
+            appTrace(AppTrace.WS_FLUSH_DELTAS) {
+                updateState { cur -> pendingDeltas.applyTo(cur, tabId = id, consume = true) }
+            }
+        },
+        onScheduledFlush = onScheduledFlush,
+    )
+}
+
+private suspend fun executeTestAndConnect(
+    api: AgentsTermApiClient,
+    settings: ConnectionSettings,
+    debugRecorder: DebugRecorder?,
+    config: ConnectionConfig,
+    updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
+    connect: (ConnectionConfig) -> Unit,
+): Result<ServerInfo> = runCatchingCancellable {
+    val info = api.getInfo(config)
+    persistConnectionConfig(settings, config, debugRecorder)
+    val savedLastCwd = settings.loadLastCwd(config.host)
+    updateState {
+        it.copy(
+            config = config,
+            serverInfo = info,
+            lastCwd = savedLastCwd,
+            connectionError = null,
+        )
+    }
+    connect(config)
+    info
+}
+    .onFailure { err ->
+        updateState {
+            it.copy(
+                connectionState =
+                    if (err.isAuthError) ConnectionState.AUTH_ERROR else ConnectionState.ERROR,
+                connectionError = err.message ?: "Unable to reach VM",
+            )
+        }
+    }
+
+private suspend fun executeCreateTab(
+    api: AgentsTermApiClient,
+    settings: ConnectionSettings,
+    debugRecorder: DebugRecorder?,
+    tabMessageSync: TabMessageSyncTracker,
+    workspace: WorkspaceState,
+    request: CreateTabRequest,
+    showBanner: (String) -> Unit,
+): Result<TabRecord> {
+    val cfg = workspace.config
+    debugRecorder?.record(
+        "ui",
+        "create_tab",
+        "Creating tab agent=${request.agent} cwd=${request.cwd} mode=${request.permissionMode} " +
+            "hasSystemPrompt=${!request.systemPrompt.isNullOrBlank()}",
+    )
+    return runCatchingCancellable {
+        check(workspace.canCreateTab) {
+            "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
+        }
+        val tab = api.createTab(cfg, request)
+        settings.saveLastTabId(tab.id)
+        val resolvedCwd = tab.cwd.trim().takeIf { it.isNotEmpty() }
+        if (resolvedCwd != null) settings.saveLastCwd(cfg.host, resolvedCwd)
+        tabMessageSync.markSyncedAndUpdate(tabId = tab.id, seq = tab.seq) {
+            applyCreatedTab(it, tab, resolvedCwd)
+        }
+        tab
+    }
+        .onFailure { err -> showBanner(err.message ?: "Failed to create tab") }
+}
+
+private suspend fun executeReviveClosedTab(
+    api: AgentsTermApiClient,
+    settings: ConnectionSettings,
+    debugRecorder: DebugRecorder?,
+    tabMessageSync: TabMessageSyncTracker,
+    workspace: WorkspaceState,
+    tabId: String,
+    showBanner: (String) -> Unit,
+    refreshClosedTabs: suspend () -> Result<List<TabRecord>>,
+): Result<TabRecord> {
+    val cfg = workspace.config
+    debugRecorder?.record("ui", "revive_closed_tab", "Reviving closed tab $tabId")
+    return runCatchingCancellable {
+        check(workspace.canCreateTab) {
+            "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
+        }
+        val resp = api.reviveClosedTab(cfg, tabId)
+        settings.saveLastTabId(resp.tab.id)
+        tabMessageSync.markSyncedAndUpdate(
+            tabId = resp.tab.id,
+            seq = resp.seq,
+            hasMoreBefore = resp.hasMore,
+            streamEpoch = resp.streamEpoch,
+        ) {
+            applyRevivedTab(it, resp)
+        }
+        resp.tab
+    }
+        .onFailure { err ->
+            showBanner(err.message ?: "Failed to revive tab")
+            runCatchingCancellable { refreshClosedTabs() }
+        }
 }
 
 class AgentsTermRepository(
@@ -743,18 +875,25 @@ class AgentsTermRepository(
     val activeMessages: StateFlow<List<ChatMessage>> = _state.activeMessages
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = _state.activeArtifacts
 
-    private val pendingDeltas = PendingDeltaBuffer(scope, deltaFlushIntervalMs, clockMs)
+    private var tabMessageSyncRef: TabMessageSyncTracker? = null
+    private val pendingDeltas =
+        PendingDeltaBuffer(scope, deltaFlushIntervalMs, clockMs) { tabId, maxSeq ->
+            tabMessageSyncRef?.onDeltasFlushedLocked(tabId, maxSeq)
+        }
     private val tabMessageSync =
         TabMessageSyncTracker(
-            scope = scope,
-            lock = socketLock,
-            readState = { _state.value },
-            updateState = ::updateState,
-            pendingDeltas = pendingDeltas,
-            api = api,
-            debugRecorder = debugRecorder,
-            currentGeneration = { socketGeneration },
-        )
+                scope = scope,
+                lock = socketLock,
+                readState = { _state.value },
+                updateState = ::updateState,
+                pendingDeltas = pendingDeltas,
+                api = api,
+                sendWsFrame = { frame -> webSocket?.send(frame) == true },
+                debugRecorder = debugRecorder,
+                currentGeneration = { socketGeneration },
+            )
+            .also { tabMessageSyncRef = it }
+
     private val toolCallDetailsCache =
         ToolCallDetailsCache(
             scope = scope,
@@ -770,6 +909,7 @@ class AgentsTermRepository(
     private var isInForeground = true
     private var reconnectAttempt = 0
     private var socketGeneration = 0L
+    private var receivedSnapshotForGeneration = 0L
     private var lastConnectAttemptMs = 0L
 
     init {
@@ -831,31 +971,28 @@ class AgentsTermRepository(
     private fun handleMessageDelta(envelope: WsServerEnvelope, generation: Long) {
         synchronized(socketLock) {
             if (generation != socketGeneration || !shouldStayConnected) return
-            val tabId = envelope.tabId
-            val msgId = envelope.messageId
-            if (tabId != null && msgId != null) {
-                val existing = _state.value.messagesByTab[tabId]
-                val hasMessage =
-                    existing != null &&
-                        (existing.lastOrNull()?.id == msgId || existing.any { it.id == msgId })
-                if (!hasMessage) {
-                    tabMessageSync.onUnknownMessageDeltaLocked(tabId, msgId)
-                    return
-                }
-            }
-            pendingDeltas.recordDelta(
+            handleLiveMessageDeltaLocked(
                 envelope = envelope,
-                activeTabId = _state.value.activeTab?.id,
-                flushNow = { id ->
-                    appTrace(AppTrace.WS_FLUSH_DELTAS) {
-                        updateState { cur ->
-                            pendingDeltas.applyTo(cur, tabId = id, consume = true)
-                        }
-                    }
-                },
+                tabMessageSync = tabMessageSync,
+                pendingDeltas = pendingDeltas,
+                readState = { _state.value },
+                updateState = ::updateState,
                 onScheduledFlush = { flushActiveTabDeltas(generation) },
             )
         }
+    }
+
+    private fun handleTabSync(
+        config: ConnectionConfig,
+        envelope: WsServerEnvelope,
+        generation: Long,
+    ) {
+        val unreadVisibleTabId =
+            synchronized(socketLock) {
+                if (generation != socketGeneration || !shouldStayConnected) return
+                tabMessageSync.onTabSyncLocked(envelope)
+            }
+        unreadVisibleTabId?.let { markTabRead(config, it) }
     }
 
     fun initializeAutoConnect() {
@@ -872,30 +1009,7 @@ class AgentsTermRepository(
     }
 
     suspend fun testAndConnect(config: ConnectionConfig): Result<ServerInfo> =
-        runCatchingCancellable {
-            val info = api.getInfo(config)
-            persistConnectionConfig(settings, config, debugRecorder)
-            val savedLastCwd = settings.loadLastCwd(config.host)
-            updateState {
-                it.copy(
-                    config = config,
-                    serverInfo = info,
-                    lastCwd = savedLastCwd,
-                    connectionError = null,
-                )
-            }
-            connect(config)
-            info
-        }
-        .onFailure { err ->
-            updateState {
-                it.copy(
-                    connectionState =
-                        if (err.isAuthError) ConnectionState.AUTH_ERROR else ConnectionState.ERROR,
-                    connectionError = err.message ?: "Unable to reach VM",
-                )
-            }
-        }
+        executeTestAndConnect(api, settings, debugRecorder, config, ::updateState, ::connect)
 
     fun connect(config: ConnectionConfig = _state.value.config) {
         if (!config.isValid) return
@@ -931,6 +1045,7 @@ class AgentsTermRepository(
             isInForeground = false
             reconnectJob?.cancel()
             reconnectJob = null
+            tabMessageSync.unsubscribeActiveTabLocked()
         }
     }
 
@@ -954,7 +1069,7 @@ class AgentsTermRepository(
         when (action) {
             ForegroundAction.RECONNECT -> connect(s.config)
             ForegroundAction.REFRESH_ACTIVE_TAB ->
-                s.selectedTabId?.let { tabMessageSync.refreshOnForeground(it) }
+                s.selectedTabId?.let { tabMessageSync.subscribeTab(it) }
             ForegroundAction.NONE -> Unit
         }
     }
@@ -1009,6 +1124,7 @@ class AgentsTermRepository(
     ) {
         when (envelope.type) {
             APP_STATE_REQUEST_TYPE -> handleAppStateRequest(envelope, generation)
+            "tab_sync" -> handleTabSync(config, envelope, generation)
             "message_delta" -> handleMessageDelta(envelope, generation)
             else ->
                 applyEnvelopeAndDispatchEffects(
@@ -1023,6 +1139,7 @@ class AgentsTermRepository(
                                 if (generation == socketGeneration && shouldStayConnected) block()
                             }
                         },
+                        onSnapshotLocked = { receivedSnapshotForGeneration = generation },
                         onSnapshot = ::sendAppHello,
                     )
                     ?.let { markTabRead(config, it) }
@@ -1041,6 +1158,7 @@ class AgentsTermRepository(
             synchronized(socketLock) {
                 if (generation != socketGeneration) return
                 webSocket = null
+                tabMessageSync.onSocketResetLocked(clearCachedSync = false)
                 val isAuthFailure = isAuthStatusCode(httpStatusCode)
                 val stayConnected = shouldStayConnected
                 updateState {
@@ -1061,7 +1179,17 @@ class AgentsTermRepository(
                 if (generation != socketGeneration || !shouldStayConnected) {
                     true
                 } else {
-                    if (!socketClosed.get()) webSocket = newSocket
+                    if (!socketClosed.get()) {
+                        webSocket = newSocket
+                        if (
+                            receivedSnapshotForGeneration == generation &&
+                                !tabMessageSync.hasActiveSubscriptionLocked()
+                        ) {
+                            _state.value.selectedTabId?.let {
+                                tabMessageSync.subscribeTabLocked(it)
+                            }
+                        }
+                    }
                     false
                 }
             }
@@ -1139,7 +1267,7 @@ class AgentsTermRepository(
     }
 
     fun refreshTabMessages(tabId: String, force: Boolean = false) =
-        tabMessageSync.refresh(tabId, force = force)
+        tabMessageSync.subscribeTab(tabId, forceReset = force)
 
     fun retryTabHistory(tabId: String) = tabMessageSync.retryHistory(tabId)
 
@@ -1154,28 +1282,15 @@ class AgentsTermRepository(
     ) = toolCallDetailsCache.load(tabId, messageId, toolCallId, expectedStatus, force)
 
     suspend fun createTab(request: CreateTabRequest): Result<TabRecord> = createTabMutex.withLock {
-        val workspace = _state.value
-        val cfg = workspace.config
-        debugRecorder?.record(
-            "ui",
-            "create_tab",
-            "Creating tab agent=${request.agent} cwd=${request.cwd} mode=${request.permissionMode} " +
-                "hasSystemPrompt=${!request.systemPrompt.isNullOrBlank()}",
+        executeCreateTab(
+            api = api,
+            settings = settings,
+            debugRecorder = debugRecorder,
+            tabMessageSync = tabMessageSync,
+            workspace = _state.value,
+            request = request,
+            showBanner = ::showBanner,
         )
-        runCatchingCancellable {
-            check(workspace.canCreateTab) {
-                "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
-            }
-            val tab = api.createTab(cfg, request)
-            settings.saveLastTabId(tab.id)
-            val resolvedCwd = tab.cwd.trim().takeIf { it.isNotEmpty() }
-            if (resolvedCwd != null) settings.saveLastCwd(cfg.host, resolvedCwd)
-            tabMessageSync.markSyncedAndUpdate(tab.id) { applyCreatedTab(it, tab, resolvedCwd) }
-            tab
-        }
-            .onFailure { err ->
-                showBanner(err.message ?: "Failed to create tab")
-            }
     }
 
     /** Opens and selects a terminal tab that signs in to [tabId]'s agent. */
@@ -1189,7 +1304,10 @@ class AgentsTermRepository(
             }
             val tab = api.openSignInTab(cfg, tabId)
             settings.saveLastTabId(tab.id)
-            tabMessageSync.markSyncedAndUpdate(tab.id) {
+            tabMessageSync.markSyncedAndUpdate(
+                tabId = tab.id,
+                seq = tab.seq,
+            ) {
                 applyCreatedTab(it, tab, resolvedCwd = null)
             }
             tab
@@ -1286,7 +1404,7 @@ class AgentsTermRepository(
             }
             toolCallDetailsCache.clearTab(tabId)
             settings.saveLastTabId(nextSelected)
-            nextSelected?.let { tabMessageSync.refreshIfNeeded(it) }
+            nextSelected?.let { tabMessageSync.subscribeTab(it) }
             resp.closedTab?.toTabRecord()
         }
             .onFailure { err ->
@@ -1307,28 +1425,16 @@ class AgentsTermRepository(
     }
 
     suspend fun reviveClosedTab(tabId: String): Result<TabRecord> = createTabMutex.withLock {
-        val workspace = _state.value
-        val cfg = workspace.config
-        debugRecorder?.record("ui", "revive_closed_tab", "Reviving closed tab $tabId")
-        runCatchingCancellable {
-            check(workspace.canCreateTab) {
-                "The limit is $MAX_OPEN_TABS open tabs. Close a tab to make room."
-            }
-            val resp = api.reviveClosedTab(cfg, tabId)
-            settings.saveLastTabId(resp.tab.id)
-            tabMessageSync.markSyncedAndUpdate(
-                tabId = resp.tab.id,
-                totalCount = resp.totalCount,
-                hasMoreBefore = resp.hasMore,
-            ) {
-                applyRevivedTab(it, resp)
-            }
-            resp.tab
-        }
-            .onFailure { err ->
-                showBanner(err.message ?: "Failed to revive tab")
-                runCatchingCancellable { refreshClosedTabs() }
-            }
+        executeReviveClosedTab(
+            api = api,
+            settings = settings,
+            debugRecorder = debugRecorder,
+            tabMessageSync = tabMessageSync,
+            workspace = _state.value,
+            tabId = tabId,
+            showBanner = ::showBanner,
+            refreshClosedTabs = ::refreshClosedTabs,
+        )
     }
 
     suspend fun sendMessage(

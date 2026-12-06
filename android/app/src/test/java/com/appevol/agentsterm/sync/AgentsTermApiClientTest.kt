@@ -243,7 +243,7 @@ class AgentsTermApiClientTest {
     fun getTabMessagesQueryParamsAndToolCallDetailsUrlEncodeCleanly() = runBlocking {
         val api = AgentsTermApiClient()
         val msgResp =
-            """{"tab":{"id":"t1","title":"T","agent":"claude","cwd":"/","messageCount":25,"lastMessageId":"m25"},"messages":[],"hasMore":true,"totalCount":25,"incremental":true}"""
+            """{"tab":{"id":"t1","title":"T","agent":"claude","cwd":"/","messageCount":25,"lastMessageId":"m25","seq":40},"messages":[],"hasMore":true,"totalCount":25,"incremental":true,"seq":40,"streamEpoch":"ep_1"}"""
         server.enqueue(MockResponse().setBody(msgResp))
         server.enqueue(MockResponse().setBody(msgResp))
         server.enqueue(
@@ -253,10 +253,12 @@ class AgentsTermApiClientTest {
                 ),
         )
 
-        val delta = api.getTabMessages(config, "t1", after = "m20", limit = 20)
+        val delta = api.getTabMessages(config, "t1", afterSeq = 20L, limit = 20)
         assertTrue(delta.incremental)
         assertEquals(25, delta.totalCount)
-        assertEquals("/api/tabs/t1/messages?after=m20&limit=20", server.takeRequest().path)
+        assertEquals(40L, delta.seq)
+        assertEquals("ep_1", delta.streamEpoch)
+        assertEquals("/api/tabs/t1/messages?afterSeq=20&limit=20", server.takeRequest().path)
 
         val older = api.getTabMessages(config, "t1", before = "m6", limit = 20)
         assertTrue(older.hasMore)

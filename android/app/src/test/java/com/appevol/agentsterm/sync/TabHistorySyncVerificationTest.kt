@@ -11,7 +11,8 @@ import org.junit.Test
 
 /**
  * TLA+ trace-validation and stateful fuzz verification suite for [TabMessageSyncTracker],
- * [PendingDeltaBuffer], and [AgentsTermRepository].
+ * [PendingDeltaBuffer], and [AgentsTermRepository] under the 3-plane `tab_subscribe` / `tab_sync`
+ * WebSocket FIFO protocol.
  *
  * Each test drives the real Kotlin implementation across adversarial or seeded randomized
  * interleavings, emits the observed state transitions as a `TraceData.tla` module, and runs TLC
@@ -21,7 +22,7 @@ import org.junit.Test
 class TabHistorySyncVerificationTest {
 
     @Test
-    fun bufferedDeltaNotDroppedWhenInFlightRefreshCompletes() = runTest {
+    fun bufferedDeltaNotDroppedWhenResubscribingOnForeground() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1"))
         try {
@@ -30,12 +31,7 @@ class TabHistorySyncVerificationTest {
             // First active-tab delta flushes immediately (leading edge).
             harness.serverStreamDelta("t1", textDelta = "A", advanceClockMs = 100L)
 
-            // Start an HTTP refresh that captures the server snapshot at "A".
-            harness.startForegroundRefresh()
-            val getReq = harness.pendingGets().single()
-
-            // Second delta arrives within the throttle window, so it stays buffered in
-            // PendingDeltaBuffer while the GET is still in flight.
+            // Second delta arrives within the throttle window, staying in PendingDeltaBuffer.
             harness.serverStreamDelta("t1", textDelta = "B", advanceClockMs = 10L)
             assertEquals("A", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
             assertEquals(
@@ -43,14 +39,16 @@ class TabHistorySyncVerificationTest {
                 harness.repo.snapshotStateWithPendingDeltas().messagesByTab["t1"]?.single()?.text,
             )
 
-            // Stale GET response ("A") completes: buffered delta "B" must NOT be dropped.
-            harness.completePendingGet(getReq)
+            // Background flushes buffered delta "B" before sending tab_unsubscribe, then foreground
+            // re-subscribes at seq=3 and receives up_to_date without regressing "AB".
+            harness.backgroundUnsubscribe()
+            harness.foregroundResubscribe()
             harness.settleAndCheck()
 
             assertEquals("AB", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
-                label = "buffered-delta-in-flight-get",
+                label = "buffered-delta-background-resubscribe",
             )
         } finally {
             harness.close()
@@ -58,20 +56,21 @@ class TabHistorySyncVerificationTest {
     }
 
     @Test
-    fun staleRefreshDoesNotResurrectDeletedTab() = runTest {
+    fun staleTabSyncInFifoDoesNotResurrectDeletedTab() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
             harness.serverCreateMessage("t1", status = "done", text = "hello")
 
-            harness.startForegroundRefresh()
-            val getReq = harness.pendingGets().single()
+            // Hold WS FIFO so tab_sync for t1 is queued while tab_deleted arrives.
+            harness.holdWsFifo = true
+            harness.foregroundResubscribe()
+            assertEquals(1, harness.pendingFifoSize())
 
-            // Simulate tab_deleted arriving on the WebSocket thread right after api.getTabMessages
-            // has received its response body and before applyRefreshSuccess acquires socketLock.
-            getReq.onBeforeReturn = { harness.serverDeleteTab("t1", recordStep = false) }
-            harness.completePendingGet(getReq)
+            harness.serverDeleteTab("t1")
+            // Deliver the stale in-flight tab_sync for deleted tab t1.
+            harness.deliverAllFifo()
 
             val ui = harness.repo.state.value
             assertFalse("Deleted tab must not be in syncedTabIds", "t1" in ui.syncedTabIds)
@@ -80,7 +79,7 @@ class TabHistorySyncVerificationTest {
 
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
-                label = "stale-refresh-deleted-tab",
+                label = "stale-tab-sync-deleted-tab",
             )
         } finally {
             harness.close()
@@ -88,30 +87,26 @@ class TabHistorySyncVerificationTest {
     }
 
     @Test
-    fun thinkingOnlyDeltaNotRegressedWhenInFlightRefreshCompletes() = runTest {
+    fun thinkingOnlyDeltaNotRegressedAcrossTabSwitchAndResubscribe() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1"))
+        val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
-            harness.connectInitial(listOf("t1"))
+            harness.connectInitial(listOf("t1", "t2"))
             harness.serverCreateMessage("t1", status = "streaming")
             harness.serverStreamDelta("t1", thinkingDelta = "T1", advanceClockMs = 100L)
+            harness.serverStreamDelta("t1", thinkingDelta = "T2", advanceClockMs = 10L)
 
-            // GET captures thinking="T1", text="".
-            harness.startForegroundRefresh()
-            val getReq = harness.pendingGets().single()
-
-            // Newer thinking delta arrives and is flushed while text is still empty.
-            harness.serverStreamDelta("t1", thinkingDelta = "T2", advanceClockMs = 100L)
-            assertEquals("T1T2", harness.repo.state.value.messagesByTab["t1"]?.single()?.thinking)
-
-            // Older GET response must not overwrite newer thinking with "T1".
-            harness.completePendingGet(getReq)
+            // Switch away to t2 (must flush buffered thinking delta T2 on t1), stream T3 on t1 in
+            // background, then switch back to t1 -> atomic delta sync catches up cleanly to T1T2T3.
+            harness.selectTab("t2")
+            harness.serverStreamDelta("t1", thinkingDelta = "T3", advanceClockMs = 100L)
+            harness.selectTab("t1")
             harness.settleAndCheck()
 
-            assertEquals("T1T2", harness.repo.state.value.messagesByTab["t1"]?.single()?.thinking)
+            assertEquals("T1T2T3", harness.repo.state.value.messagesByTab["t1"]?.single()?.thinking)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
-                label = "thinking-only-delta-in-flight-get",
+                label = "thinking-only-delta-switch-resubscribe",
             )
         } finally {
             harness.close()
@@ -124,15 +119,12 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
-            // Disconnect while server creates > 1 page of messages so initial sync has
-            // hasMore=true.
+            // Disconnect while server creates > 1 page of messages so tab_sync sets hasMore=true.
             harness.disconnect()
             repeat(MESSAGES_PAGE_SIZE + 2) {
                 harness.serverCreateMessage("t1", status = "done", text = "x")
             }
             harness.reconnectSnapshot()
-            val initialGet = harness.pendingGets().single()
-            harness.completePendingGet(initialGet)
             assertTrue(harness.repo.state.value.hasMoreBeforeByTab["t1"] == true)
 
             harness.startLoadOlder("t1")
@@ -157,21 +149,20 @@ class TabHistorySyncVerificationTest {
     }
 
     @Test
-    fun multiTabBackgroundDeltaBufferingSwitchAndReconnectValidatedByTlc() = runTest {
+    fun backgroundTabSilenceSwitchDeltaAndReconnectValidatedByTlc() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
             assertEquals("t1", harness.repo.state.value.selectedTabId)
 
-            // Background tab t2 streams deltas (buffered in PendingDeltaBuffer, not yet in UI
-            // state).
+            // Background tab t2 streams while unsubscribed -> zero live frames arrive on client.
             harness.serverCreateMessage("t2", status = "streaming")
             harness.serverStreamDelta("t2", textDelta = "bg1", advanceClockMs = 10L)
             harness.serverStreamDelta("t2", thinkingDelta = "th1", advanceClockMs = 10L)
-            assertEquals("", harness.repo.state.value.messagesByTab["t2"]?.single()?.text)
+            assertTrue(harness.repo.state.value.messagesByTab["t2"].isNullOrEmpty())
 
-            // Switching to t2 must flush buffered deltas immediately.
+            // Switching to t2 sends tab_subscribe -> atomic tab_sync delivers coalesced state.
             harness.selectTab("t2")
             assertEquals("bg1", harness.repo.state.value.messagesByTab["t2"]?.single()?.text)
             assertEquals("th1", harness.repo.state.value.messagesByTab["t2"]?.single()?.thinking)
@@ -182,16 +173,13 @@ class TabHistorySyncVerificationTest {
             harness.serverFinishMessage("t2")
             harness.serverCreateMessage("t2", status = "done", text = "second")
             harness.reconnectSnapshot()
-
-            // Incremental catch-up for selected tab t2 settles cleanly to daemon truth.
-            val refreshGet = harness.pendingGets().single()
-            harness.completePendingGet(refreshGet)
             harness.settleAndCheck()
 
             assertEquals(2, harness.repo.state.value.messagesByTab["t2"]?.size)
+            assertEquals("bg1+off", harness.repo.state.value.messagesByTab["t2"]?.first()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
-                label = "multi-tab-buffering-and-reconnect",
+                label = "background-silence-switch-and-reconnect",
             )
         } finally {
             harness.close()
@@ -199,36 +187,32 @@ class TabHistorySyncVerificationTest {
     }
 
     @Test
-    fun staleTabWithLiveWsMessageDoesNotSkipOfflineGap() = runTest {
+    fun rapidAbaTabSwitchWithInFlightFifoConvergesWithoutCorruption() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
-            harness.serverCreateMessage("t2", status = "done", text = "m1")
+            harness.serverCreateMessage("t1", status = "streaming", text = "a")
 
-            // Disconnect while daemon appends m2 on background tab t2.
-            harness.disconnect()
-            harness.serverCreateMessage("t2", status = "done", text = "m2-offline")
-            harness.reconnectSnapshot()
-
-            // Before t2 is selected (so t2 is still stale), a live WS message m3 arrives on t2.
-            harness.serverCreateMessage("t2", status = "done", text = "m3-live")
-
-            // Switching to t2 must fetch from the preserved pre-gap anchor m1 (not m3),
-            // recovering m2-offline without duplicates or gaps.
+            // Hold WS FIFO and execute rapid t1 -> t2 -> t1 switch while live events interleave.
+            harness.holdWsFifo = true
             harness.selectTab("t2")
-            val catchUpGet = harness.pendingGets().single()
-            assertEquals("m1", catchUpGet.after)
-            harness.completePendingGet(catchUpGet)
+            harness.serverCreateMessage("t2", status = "done", text = "b1")
+            harness.selectTab("t1")
+            harness.serverStreamDelta("t1", textDelta = "2", advanceClockMs = 100L)
+            harness.serverFinishMessage("t1")
+
+            // Deliver FIFO frames one by one: stale tab_sync(t2) + live(t2) are dropped,
+            // matching tab_sync(t1) applies cleanly, then live delta+finish apply in order.
+            harness.deliverAllFifo()
             harness.settleAndCheck()
 
-            assertEquals(
-                listOf("m1", "m2-offline", "m3-live"),
-                harness.repo.state.value.messagesByTab["t2"]?.map { it.text },
-            )
+            assertEquals("a2", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
+            assertEquals("done", harness.repo.state.value.messagesByTab["t1"]?.single()?.status)
+            assertEquals("b1", harness.repo.state.value.messagesByTab["t2"]?.single()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
-                label = "stale-tab-live-ws-gap",
+                label = "rapid-aba-tab-switch-fifo",
             )
         } finally {
             harness.close()
@@ -241,6 +225,7 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
+            harness.selectTab("t2")
             harness.serverCreateMessage("t2", status = "done", text = "stale")
 
             harness.disconnect()
@@ -267,73 +252,6 @@ class TabHistorySyncVerificationTest {
     }
 
     @Test
-    fun unknownStreamingMessageDeltaTriggersFollowUpRefresh() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1"))
-        try {
-            harness.connectInitial(listOf("t1"))
-            harness.serverCreateMessage("t1", status = "done", text = "m1")
-
-            // Offline, daemon creates streaming m2.
-            harness.disconnect()
-            harness.serverCreateMessage("t1", status = "streaming", text = "")
-            harness.reconnectSnapshot()
-            val firstGet = harness.pendingGets().single()
-
-            // While initial catch-up GET (which captured m2 with text="") is in flight,
-            // live WS delivers a delta for m2 before m2 exists locally.
-            harness.serverStreamDelta("t1", textDelta = "live", advanceClockMs = 100L)
-
-            // First GET completes and triggers a single follow-up refresh to catch up "live".
-            harness.completePendingGet(firstGet)
-            val followUpGet = harness.pendingGets().single()
-            harness.completePendingGet(followUpGet)
-            harness.settleAndCheck()
-
-            assertEquals("live", harness.repo.state.value.messagesByTab["t1"]?.last()?.text)
-            TlcTraceValidator.validateTrace(
-                harness.recorder.toTlaModule(),
-                label = "unknown-streaming-delta-followup",
-            )
-        } finally {
-            harness.close()
-        }
-    }
-
-    @Test
-    fun staleInFlightRefreshCannotDowngradeFinalizedMessage() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1"))
-        try {
-            harness.connectInitial(listOf("t1"))
-            harness.serverCreateMessage("t1", status = "streaming")
-            harness.serverStreamDelta("t1", textDelta = "part1", advanceClockMs = 100L)
-
-            // GET captures streaming "part1".
-            harness.startForegroundRefresh()
-            val staleGet = harness.pendingGets().single()
-
-            // While GET is in flight, message streams more text and finalizes via WS.
-            harness.serverStreamDelta("t1", textDelta = "+part2", advanceClockMs = 100L)
-            harness.serverFinishMessage("t1")
-
-            // Stale GET response ("part1", streaming) must not downgrade the finalized message.
-            harness.completePendingGet(staleGet)
-            harness.settleAndCheck()
-
-            val msg = harness.repo.state.value.messagesByTab["t1"]?.single()
-            assertEquals("done", msg?.status)
-            assertEquals("part1+part2", msg?.text)
-            TlcTraceValidator.validateTrace(
-                harness.recorder.toTlaModule(),
-                label = "stale-refresh-no-downgrade",
-            )
-        } finally {
-            harness.close()
-        }
-    }
-
-    @Test
     fun randomizedInterleavingsAcrossSeedsValidatedByTlc() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val allTabs = listOf("t1", "t2")
@@ -350,7 +268,7 @@ class TabHistorySyncVerificationTest {
                 )
             try {
                 harness.connectInitial(listOf("t1"))
-                runRandomizedScenario(harness, rng, steps = 28)
+                runRandomizedScenario(harness, rng, steps = 32)
                 if (!harness.connected) {
                     harness.reconnectSnapshot()
                 }
@@ -456,7 +374,12 @@ class TabHistorySyncVerificationTest {
                 .filter { it != selected }
                 .forEach { other -> add { harness.selectTab(other) } }
             if (selected != null) {
-                add { harness.startForegroundRefresh() }
+                add { harness.backgroundUnsubscribe() }
+                add { harness.foregroundResubscribe() }
+            }
+            add { harness.holdWsFifo = !harness.holdWsFifo }
+            if (harness.pendingFifoSize() > 0) {
+                add { harness.deliverNextFifoFrame() }
             }
             add { harness.flushPendingTimer() }
             add { harness.disconnect() }

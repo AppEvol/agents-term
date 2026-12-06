@@ -128,6 +128,7 @@ impl TabArtifactsCache {
 
 pub(super) struct WsClientHandle {
     pub(super) tx: mpsc::Sender<String>,
+    pub(super) subscribed_tab_id: Option<String>,
     evicted: Arc<AtomicBool>,
     disconnect: Arc<Notify>,
 }
@@ -151,29 +152,45 @@ impl AppState {
         is_authorized_request(self.token_hash, headers)
     }
 
-    fn broadcast_raw(&self, raw: String) {
+    pub(super) fn clear_tab_subscriptions(&self, tab_id: &str) {
+        let mut clients = lock_or_recover(&self.ws_clients);
+        for client in clients.values_mut() {
+            if client.subscribed_tab_id.as_deref() == Some(tab_id) {
+                client.subscribed_tab_id = None;
+            }
+        }
+    }
+
+    fn broadcast_raw_filtered(&self, raw: String, target_tab: Option<&str>) {
         let mut span = trace::span("ws.broadcast");
         span.arg_int("bytes", raw.len() as i64);
         let mut dropped = Vec::new();
         {
             let mut clients = lock_or_recover(&self.ws_clients);
             span.arg_int("clients", clients.len() as i64);
-            clients.retain(|id, client| match client.tx.try_send(raw.clone()) {
-                Ok(()) => true,
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    log_warn(&format!(
-                        "Disconnecting lagging /ws client c{id} (outbound queue full at {WS_CLIENT_QUEUE_CAPACITY})"
-                    ));
-                    client.evicted.store(true, Ordering::Release);
-                    client.disconnect.notify_one();
-                    dropped.push(*id);
-                    false
+            clients.retain(|id, client| {
+                if let Some(tab_id) = target_tab {
+                    if client.subscribed_tab_id.as_deref() != Some(tab_id) {
+                        return true;
+                    }
                 }
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    client.evicted.store(true, Ordering::Release);
-                    client.disconnect.notify_one();
-                    dropped.push(*id);
-                    false
+                match client.tx.try_send(raw.clone()) {
+                    Ok(()) => true,
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        log_warn(&format!(
+                            "Disconnecting lagging /ws client c{id} (outbound queue full at {WS_CLIENT_QUEUE_CAPACITY})"
+                        ));
+                        client.evicted.store(true, Ordering::Release);
+                        client.disconnect.notify_one();
+                        dropped.push(*id);
+                        false
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        client.evicted.store(true, Ordering::Release);
+                        client.disconnect.notify_one();
+                        dropped.push(*id);
+                        false
+                    }
                 }
             });
         }
@@ -181,9 +198,20 @@ impl AppState {
             self.app_state.remove_socket(id);
         }
     }
+
     pub(super) fn broadcast_event(&self, event: &WsServerEvent) {
+        let target_tab = event.subscribed_tab_filter();
+        if let Some(tab_id) = target_tab {
+            // Skip JSON serialization entirely when no connected client is viewing this tab.
+            let has_subscriber = lock_or_recover(&self.ws_clients)
+                .values()
+                .any(|c| c.subscribed_tab_id.as_deref() == Some(tab_id));
+            if !has_subscriber {
+                return;
+            }
+        }
         if let Ok(raw) = serde_json::to_string(event) {
-            self.broadcast_raw(raw);
+            self.broadcast_raw_filtered(raw, target_tab);
         }
     }
 
@@ -702,6 +730,7 @@ mod tests {
             slow_id,
             WsClientHandle {
                 tx: slow_tx,
+                subscribed_tab_id: None,
                 evicted: slow_evicted.clone(),
                 disconnect: slow_disconnect.clone(),
             },
@@ -716,6 +745,7 @@ mod tests {
             fast_id,
             WsClientHandle {
                 tx: fast_tx,
+                subscribed_tab_id: None,
                 evicted: fast_evicted.clone(),
                 disconnect: fast_disconnect,
             },
@@ -735,7 +765,7 @@ mod tests {
         let notified = slow_disconnect.notified();
         tokio::pin!(notified);
         for i in 0..(WS_CLIENT_QUEUE_CAPACITY + 5) {
-            state.broadcast_raw(format!(r#"{{"seq":{i}}}"#));
+            state.broadcast_raw_filtered(format!(r#"{{"seq":{i}}}"#), None);
             tokio::task::yield_now().await;
         }
 

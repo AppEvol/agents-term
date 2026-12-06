@@ -107,6 +107,7 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         session_usage: prior_session_usage.clone(),
         message_count: 0,
         last_message_id: None,
+        seq: 0,
     };
     TurnRequest {
         tab,

@@ -225,6 +225,10 @@ pub struct ReviveTabResponse {
     pub has_more: bool,
     #[serde(default)]
     pub total_count: usize,
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
+    pub stream_epoch: String,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -239,9 +243,19 @@ pub struct TabMessagesResponse {
     pub has_more: bool,
     #[serde(default)]
     pub total_count: usize,
-    /// True when the response is an incremental delta strictly after the requested `after` ID.
+    /// True when the response is an incremental catch-up after the requested `afterSeq`.
     #[serde(default)]
     pub incremental: bool,
+    /// Tab sequence number captured atomically with `messages`.
+    #[serde(default)]
+    pub seq: u64,
+    /// Daemon process stream epoch matching `WsServerEvent::Snapshot.stream_epoch`.
+    #[serde(default)]
+    pub stream_epoch: String,
+    /// ID of the message immediately preceding `messages[0]` when `incremental == true`
+    /// (or the newest message when `messages` is empty), used as an exact splice anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_message_id: Option<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

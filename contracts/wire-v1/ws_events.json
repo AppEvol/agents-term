@@ -21,6 +21,7 @@
       "title": "Build Metrics Dashboard",
       "updatedAt": 1700000009000
     },
+    "seq": 5,
     "tabId": "tab_abc123",
     "type": "artifact_created"
   },
@@ -38,6 +39,7 @@
       "title": "Build Metrics Dashboard",
       "updatedAt": 1700000009000
     },
+    "seq": 6,
     "tabId": "tab_abc123",
     "type": "artifact_updated"
   },
@@ -94,11 +96,13 @@
       "updatedAt": 1700000003000,
       "usage": null
     },
+    "seq": 1,
     "tabId": "tab_abc123",
     "type": "message_created"
   },
   "message_delta": {
     "messageId": "msg_a1",
+    "seq": 2,
     "tabId": "tab_abc123",
     "textDelta": "All checks ",
     "thinkingDelta": "Checking...",
@@ -174,6 +178,7 @@
         "thinkingTokens": 2150000000
       }
     },
+    "seq": 4,
     "tabId": "tab_abc123",
     "type": "message_updated"
   },
@@ -278,6 +283,7 @@
       "tailscaleIp": "100.64.0.10",
       "version": "0.3.0"
     },
+    "streamEpoch": "epoch_0123456789ab",
     "tabs": [
       {
         "agent": "claude",
@@ -313,6 +319,7 @@
             "text": "Follow up after tests"
           }
         ],
+        "seq": 5,
         "sessionRef": {
           "kind": "claude",
           "value": "sess-claude-42"
@@ -336,6 +343,7 @@
         "permissionMode": "full-access",
         "pinned": false,
         "queuedMessages": [],
+        "seq": 0,
         "sessionRef": null,
         "shellMode": "pty",
         "status": "idle",
@@ -393,6 +401,7 @@
           "text": "Follow up after tests"
         }
       ],
+      "seq": 5,
       "sessionRef": {
         "kind": "claude",
         "value": "sess-claude-42"
@@ -431,6 +440,150 @@
     "type": "tab_status",
     "updatedAt": 1700000010500
   },
+  "tab_sync": {
+    "artifacts": [
+      {
+        "bytes": 12345,
+        "createdAt": 1700000004000,
+        "gistId": "a1b2c3d4e5f60718",
+        "gistUrl": "https://gist.github.com/octocat/a1b2c3d4e5f60718",
+        "id": "art_0123456789abcdef",
+        "messageId": "msg_a1",
+        "mimeType": "text/html",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "tabId": "tab_abc123",
+        "title": "Build Metrics Dashboard",
+        "updatedAt": 1700000009000
+      }
+    ],
+    "hasMore": true,
+    "messages": [
+      {
+        "artifacts": [
+          {
+            "bytes": 12345,
+            "createdAt": 1700000004000,
+            "gistId": "a1b2c3d4e5f60718",
+            "gistUrl": "https://gist.github.com/octocat/a1b2c3d4e5f60718",
+            "id": "art_0123456789abcdef",
+            "messageId": "msg_a1",
+            "mimeType": "text/html",
+            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "tabId": "tab_abc123",
+            "title": "Build Metrics Dashboard",
+            "updatedAt": 1700000009000
+          }
+        ],
+        "createdAt": 1700000003100,
+        "deniedActions": [
+          {
+            "action": "Write",
+            "detail": "/etc/hosts",
+            "displayName": "Write file"
+          }
+        ],
+        "error": null,
+        "exitCode": 0,
+        "id": "msg_a1",
+        "model": "sonnet",
+        "permissionMode": "full-access",
+        "role": "assistant",
+        "segments": [
+          {
+            "text": "Ran the suite. ",
+            "type": "text"
+          },
+          {
+            "toolCallId": "tool_1",
+            "type": "tool"
+          },
+          {
+            "text": "All checks passed.",
+            "type": "text"
+          }
+        ],
+        "status": "complete",
+        "tabId": "tab_abc123",
+        "text": "Ran the suite. All checks passed.",
+        "thinking": "Let me run cargo test first.",
+        "toolCalls": [
+          {
+            "durationMs": 1420,
+            "hasDetails": true,
+            "id": "tool_1",
+            "inputSummary": "cargo test",
+            "name": "Bash",
+            "status": "complete"
+          }
+        ],
+        "updatedAt": 1700000006550,
+        "usage": {
+          "cachedInputTokens": 2300000000,
+          "costUsd": 0.1234,
+          "durationMs": 3450,
+          "inputTokens": 2500000000,
+          "outputTokens": 2200000000,
+          "sessionCostUsd": 1.5678,
+          "thinkingTokens": 2150000000
+        }
+      }
+    ],
+    "mode": "delta",
+    "prevMessageId": "msg_u1",
+    "seq": 5,
+    "streamEpoch": "epoch_0123456789ab",
+    "syncId": 7,
+    "tab": {
+      "agent": "claude",
+      "createdAt": 1700000000000,
+      "cwd": "/home/dev/repo",
+      "id": "tab_abc123",
+      "lastMessageId": "msg_a1",
+      "lastMessagePreview": "All checks passed.",
+      "messageCount": 2,
+      "model": "sonnet",
+      "permissionMode": "full-access",
+      "pinned": true,
+      "queuedMessages": [
+        {
+          "attachments": [
+            {
+              "bytes": 4096,
+              "id": "att_0123456789abcdef",
+              "mimeType": "image/png",
+              "name": "att_0123456789abcdef.png",
+              "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
+            }
+          ],
+          "createdAt": 1700000005000,
+          "id": "q_001",
+          "overridePermissionMode": "plan",
+          "skills": [
+            {
+              "id": "html-artifacts",
+              "name": "HTML Artifacts"
+            }
+          ],
+          "text": "Follow up after tests"
+        }
+      ],
+      "seq": 5,
+      "sessionRef": {
+        "kind": "claude",
+        "value": "sess-claude-42"
+      },
+      "status": "idle",
+      "statusDetail": null,
+      "systemPrompt": "Keep replies concise",
+      "taskSummary": "Add typed wire models",
+      "title": "Claude · repo",
+      "unread": true,
+      "updatedAt": 1700000010000
+    },
+    "tabId": "tab_abc123",
+    "totalCount": 2,
+    "type": "tab_sync"
+  },
   "tab_updated": {
     "tab": {
       "agent": "claude",
@@ -466,6 +619,7 @@
           "text": "Follow up after tests"
         }
       ],
+      "seq": 5,
       "sessionRef": {
         "kind": "claude",
         "value": "sess-claude-42"
@@ -482,6 +636,7 @@
   },
   "tool_update": {
     "messageId": "msg_a1",
+    "seq": 3,
     "tabId": "tab_abc123",
     "toolCall": {
       "durationMs": 1420,
