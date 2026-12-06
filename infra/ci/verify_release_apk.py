@@ -54,14 +54,14 @@ _ATTR_RE = re.compile(
 )
 _QUOTED_STRING_RE = re.compile(r'^"([^"]*)"')
 _V2_OR_V3_VERIFIED_RE = re.compile(
-    r"Verified using v(?:2|3(?:\.1)?) scheme \(APK Signature Scheme v(?:2|3(?:\.1)?)\):\s*true\b"
+    r"Verified using v(?:2|3(?:\.[12])?) scheme \(APK Signature Scheme v(?:2|3(?:\.[12])?)\):\s*true\b"
 )
 _SIGNER_DN_RE = re.compile(
-    r"^\s*Signer\s+(?:#\d+(?:\s+\([^)]+\))?|\([^)]+\))\s+certificate DN:\s*(.+)$",
+    r"^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+(?:#\d+|\([^)]+\)))*:?\s+certificate DN:\s*(.+)$",
     re.MULTILINE,
 )
 _SIGNER_SHA256_RE = re.compile(
-    r"^\s*Signer\s+(?:#\d+(?:\s+\([^)]+\))?|\([^)]+\))\s+certificate SHA-256 digest:\s*([0-9a-fA-F]+)$",
+    r"^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+(?:#\d+|\([^)]+\)))*:?\s+certificate SHA-256 digest:\s*([0-9a-fA-F]+)$",
     re.MULTILINE,
 )
 

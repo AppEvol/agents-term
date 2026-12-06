@@ -152,6 +152,16 @@ E: activity (line=100)
         self.assertIn("CN=AgentsTerm, O=AppEvol", v3_summary)
         self.assertIn("0123456789abcdef", v3_summary)
 
+        # Android SDK build-tools 37.0.0 prefixes signer lines with "V2 Signer:" / "V3 Signer:".
+        bt37_stdout = (
+            VALID_APKSIGNER_STDOUT.replace("Signer #1", "V2 Signer:")
+            + "Source Stamp Signer certificate DN: CN=Android Debug, O=Stamp\n"
+        )
+        bt37_signer = self._make_fake_tool("apksigner-bt37", bt37_stdout)
+        bt37_summary = v.verify_signature(self.apk, bt37_signer)
+        self.assertIn("CN=AgentsTerm, O=AppEvol", bt37_summary)
+        self.assertIn("0123456789abcdef", bt37_summary)
+
         v1_only_signer = self._make_fake_tool(
             "apksigner-v1",
             VALID_APKSIGNER_STDOUT.replace("v2): true", "v2): false").replace("v3): true", "v3): false"),

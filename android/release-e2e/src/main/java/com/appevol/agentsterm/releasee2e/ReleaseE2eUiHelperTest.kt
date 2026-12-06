@@ -22,6 +22,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -177,16 +178,34 @@ class ReleaseE2eUiHelperTest {
     private fun confirmHostKeyAndWaitForWorkspace() {
         // Compose Dialog windows do not inherit testTagsAsResourceId from MainActivity's root Box,
         // so locate the host-key fingerprint and confirmation button by visible text.
+        // Also handle already-trusted retries cleanly when the app jumps directly to Workspace.
         val confirmSelector = By.text("Trust & Connect")
-        waitForObject(confirmSelector, HOST_KEY_WAIT_MS)
-        val fingerprintText = device.findObject(By.textContains("SHA256:"))?.text
-        assertNotNull("Expected SHA256 host key fingerprint in host-key dialog", fingerprintText)
-        assertTrue(
-            "Expected SHA256 host key fingerprint, got: $fingerprintText",
-            fingerprintText.orEmpty().contains("SHA256:"),
+        val workspaceSelector = By.res("top_new_tab_button")
+        val deadline = SystemClock.uptimeMillis() + BOOTSTRAP_WAIT_MS
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (device.findObject(confirmSelector) != null) {
+                val fingerprintText = device.findObject(By.textContains("SHA256:"))?.text
+                assertNotNull(
+                    "Expected SHA256 host key fingerprint in host-key dialog",
+                    fingerprintText,
+                )
+                assertTrue(
+                    "Expected SHA256 host key fingerprint, got: $fingerprintText",
+                    fingerprintText.orEmpty().contains("SHA256:"),
+                )
+                clickSafely(confirmSelector, maxSwipes = 0, waitMs = HOST_KEY_WAIT_MS)
+                waitForObject(workspaceSelector, BOOTSTRAP_WAIT_MS)
+                return
+            }
+            if (device.findObject(workspaceSelector) != null) {
+                return
+            }
+            SystemClock.sleep(POLL_MS)
+        }
+        throw AssertionError(
+            "Timed out after ${BOOTSTRAP_WAIT_MS}ms waiting for host-key dialog or workspace.\n" +
+                summarizeVisibleHierarchy(),
         )
-        clickSafely(confirmSelector, maxSwipes = 0, waitMs = HOST_KEY_WAIT_MS)
-        waitForObject(By.res("top_new_tab_button"), BOOTSTRAP_WAIT_MS)
     }
 
     private fun enableRemoteInspectionAndControl() {
@@ -208,12 +227,20 @@ class ReleaseE2eUiHelperTest {
         val selector = By.res(resId)
         repeat(STALE_RETRIES) { attempt ->
             try {
-                val toggle = scrollUntilFound(selector, maxSwipes = 10)
-                if (toggle.visibleBounds.bottom > device.displayHeight - NAV_BAR_MARGIN_PX) {
+                val toggle = scrollUntilFound(selector, maxSwipes = 14)
+                val bounds = toggle.visibleBounds
+                if (bounds.bottom > device.displayHeight - NAV_BAR_MARGIN_PX) {
                     val x = device.displayWidth / 2
-                    val startY = (device.displayHeight * 0.65f).toInt()
-                    val endY = (device.displayHeight * 0.40f).toInt()
+                    val startY = (device.displayHeight * 0.62f).toInt()
+                    val endY = (device.displayHeight * 0.42f).toInt()
                     device.swipe(x, startY, x, endY, SWIPE_STEPS)
+                    SystemClock.sleep(SETTLE_MS)
+                } else if (bounds.top < TOP_BAR_MARGIN_PX) {
+                    val x = device.displayWidth / 2
+                    val startY = (device.displayHeight * 0.42f).toInt()
+                    val endY = (device.displayHeight * 0.62f).toInt()
+                    device.swipe(x, startY, x, endY, SWIPE_STEPS)
+                    SystemClock.sleep(SETTLE_MS)
                 }
                 val current = waitForObject(selector, SHORT_WAIT_MS)
                 if (current.isChecked) return
@@ -283,16 +310,53 @@ class ReleaseE2eUiHelperTest {
         val width = device.displayWidth
         val height = device.displayHeight
         val startX = width / 2
-        val startY = (height * 0.72f).toInt()
-        val endY = (height * 0.28f).toInt()
+        // Use a gentle ~30% viewport drag at SWIPE_STEPS=80 (~400ms) so Android does not trigger
+        // a fast fling that overshoots items between scroll checks.
+        val lowerY = (height * 0.65f).toInt()
+        val upperY = (height * 0.35f).toInt()
         repeat(maxSwipes) {
-            device.swipe(startX, startY, startX, endY, SWIPE_STEPS)
+            device.swipe(startX, lowerY, startX, upperY, SWIPE_STEPS)
             device.wait(Until.findObject(selector), QUICK_FIND_MS)?.let {
                 return it
             }
         }
-        throw AssertionError("Could not find UI element matching $selector after $maxSwipes scrolls")
+        // Fallback: if the target was already scrolled above the viewport, walk back upward.
+        repeat(maxSwipes) {
+            device.swipe(startX, upperY, startX, lowerY, SWIPE_STEPS)
+            device.wait(Until.findObject(selector), QUICK_FIND_MS)?.let {
+                return it
+            }
+        }
+        throw AssertionError(
+            "Could not find UI element matching $selector after $maxSwipes down + $maxSwipes up scrolls.\n" +
+                summarizeVisibleHierarchy(),
+        )
     }
+
+    private fun summarizeVisibleHierarchy(): String =
+        runCatching {
+                val out = ByteArrayOutputStream()
+                device.dumpWindowHierarchy(out)
+                val xml = out.toString(Charsets.UTF_8.name())
+                val resIds =
+                    Regex("""resource-id="([^"]+)"""")
+                        .findAll(xml)
+                        .map { it.groupValues[1] }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(30)
+                        .toList()
+                val texts =
+                    Regex("""text="([^"]+)"""")
+                        .findAll(xml)
+                        .map { it.groupValues[1] }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .take(20)
+                        .toList()
+                "Visible resource-ids: $resIds\nVisible texts: $texts"
+            }
+            .getOrElse { "Failed to dump hierarchy: ${it.message}" }
 
     private fun waitForObject(selector: BySelector, timeoutMs: Long): UiObject2 {
         val found = device.wait(Until.findObject(selector), timeoutMs)
@@ -377,8 +441,9 @@ class ReleaseE2eUiHelperTest {
         const val SHARE_CHOOSER_WAIT_MS = 10_000L
         const val SETTLE_MS = 400L
         const val POLL_MS = 250L
-        const val SWIPE_STEPS = 20
+        const val SWIPE_STEPS = 80
         const val STALE_RETRIES = 4
-        const val NAV_BAR_MARGIN_PX = 120
+        const val TOP_BAR_MARGIN_PX = 240
+        const val NAV_BAR_MARGIN_PX = 160
     }
 }
