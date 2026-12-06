@@ -26,6 +26,7 @@ Our testing strategy is built around three core principles:
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon/src/`, `daemon/tests/`) and POSIX `install.sh` tests (`daemon/installer/test_install.py`) | `cargo test --manifest-path daemon/Cargo.toml` & `python3 -m unittest discover -s daemon/installer` | `rust-daemon-build-and-test`, `installer-tests` |
 | Multi-distro Docker VM E2E | Headless daemon install/runtime matrix across 7 Linux distros (`e2e/docker-vm/`) | `python3 -W error::ResourceWarning -m unittest discover -s e2e/docker-vm -v` | `docker-vm-e2e` |
 | Android Emulator instrumented E2E | Compose UI + mock & real Docker VM SSH bootstrap/PTY flows (`android/app/src/androidTest/`) | Rely on CI; target single tests locally only when debugging | `e2e-tests` |
+| Release APK E2E (R8-minified, non-debuggable) | Host-driven Python + UiAutomator + real Docker VM & `agents_term_app_cli` against `:app:releaseE2e` (`e2e/release-apk/`, `android/release-e2e/`) | Rely on CI (emulator + Docker VM job) | `release-apk-e2e` |
 | Jetpack Microbenchmarks & Macrobenchmarks | `core-markdown`/`core-data` latency & allocations (`android/benchmarks/micro/src/androidTest/`), cold startup/scrolling/PTY/Baseline Profile (`android/benchmarks/macro/src/main/`) | Rely on CI (emulator/device benchmark jobs) | `android-microbenchmark`, `android-macrobenchmark` |
 | CI, infra & viewer Python tests | Unit tests for `scripts/`, `infra/`, and `artifact-viewer/` | `python3 -W error::ResourceWarning -m unittest discover -s scripts/tests -v` (and `infra/tests`, `artifact-viewer/tests`) | `script-tests` |
 
@@ -66,7 +67,7 @@ gradle testDebugUnitTest               # runs :app and all :core-* unit test sui
 - **Java 21 requirement:** Robolectric requires JDK 21 for its Android SDK 36 sandbox. `android/app/build.gradle.kts` requests a Java 21 toolchain automatically for test tasks even when the default JDK is older — do not switch `JAVA_HOME` to work around a test failure.
 - **Native `libghostty-vt` JNI unit tests:** `buildGhosttyVtHostNative` compiles a host Linux shared library (`android/app/build/ghostty-vt/host/libghostty_vt_jni.so`) wired into JVM test tasks so `GhosttyVtEngineTest` exercises the real terminal engine without an emulator (see [Interactive PTY Architecture](pty-architecture.md#testing--ci-coverage)).
 - **Shared wire contracts (`contracts/wire-v1/`):** Both the Android app (`WireContractTest.kt`) and the Rust daemon validate against shared JSON fixtures under `contracts/wire-v1/` to ensure REST responses, client requests, WebSocket envelopes, and PTY control messages stay in sync. Because the app and daemon always run matching commit versions, update both sides and the shared fixtures together when changing the contract.
-- **CI note:** CI executes Android unit tests via `:app:testDebugUnitTest`, so new JVM tests for `:core-data` or `:core-markdown` code that must run in CI should live under `android/app/src/test/` unless a separate module test task is wired into `ci-gate`.
+- **CI note:** CI executes Android unit tests across `:app` and all unit-testable `:core-*` modules via `python3 -m infra android-retries android-unit`, so pure library unit tests can live directly under `android/core/<module>/src/test/`.
 
 ---
 
@@ -219,7 +220,15 @@ See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for target details a
 
 The `androidTest` source set (`android/app/src/androidTest/`) runs full Compose UI + mock daemon (`AgentsTermE2ETest`, `WorkspaceFeaturesE2ETest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`).
 
-**Local guidance:** Avoid running the full Android instrumented E2E suite (`android-e2e`, `python3 -m infra android-e2e`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `python3 -m infra android-retries android-e2e` serializes runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
+### Release APK E2E — R8-Minified, Non-Debuggable (`e2e/release-apk/`, `android/release-e2e/`)
+
+Because `:app:connectedDebugAndroidTest` exercises the unminified debug APK (`debuggable=true`), a dedicated `release-apk-e2e` CI job tests the R8-minified, resource-shrunk, non-debuggable `:app:releaseE2e` variant (which inherits `release` with `OFFICIAL_RELEASE_BUILD=true` and signs with the debug keystore so PRs run without `RELEASE_KEYSTORE_BASE64`):
+
+- **Packaging & R8 invariants:** Verifies `package=com.appevol.agentsterm`, `android:debuggable=false` (manifest + live `dumpsys package`), R8 obfuscation active alongside required Moshi / `GhosttyVtNative` / JSch keep rules in `mapping.txt`, and packaged `libghostty_vt_jni.so`.
+- **Self-instrumenting UiAutomator helper (`android/release-e2e/`):** Performs OS-level interactions (`agentsterm://ssh?...` launch, real JSch SSH handshake + host-key confirm against Docker `sshd`, enabling Settings > Debug sharing + remote inspection/control, clipboard image paste via `FileProvider`, and dismissing the Android Share Sheet chooser).
+- **Host-driven `agents_term_app_cli` & runtime matrix (`e2e/release-apk/test_release_apk_e2e.py`):** Runs the real static Rust `agentsterm-daemon app` CLI against the live minified APK across `status`, `ping`, `state`, `logs`, `logcat`, `crash`, `screenshot`, `ui`, `dump`, `record status`, `artifact-preview`, and UI control (`tap`/`type`/`scroll`/`key`), covering Moshi REST/WS streaming & tool calls, `libghostty-vt` JNI PTY output & resize, image attachment upload/download, HTML artifact WebView preview & `.html` share, Official channel `official-release-tag.txt` update check (against a local mock HTTP server), daemon update/rollback parsing, and clean crash-free logcat.
+
+**Local guidance:** Avoid running the full Android instrumented E2E suites (`android-e2e`, `python3 -m infra android-e2e`, `python3 -m infra android-release-e2e`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `python3 -m infra android-retries android-e2e` and `python3 -m infra android-release-e2e` serialize runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
 
 ---
 
@@ -240,7 +249,9 @@ Every CI run captures Perfetto traces (7-day artifact retention, uploaded even o
 | `daemon-traces-rust-tests` | `daemon/tests/` | Test helpers pass `serve --trace-dir` (set `AGENTSTERM_TEST_TRACE_DIR=<dir>` locally). |
 | `daemon-traces-docker-vm-<target>` | `e2e/docker-vm/` (per distro) | VM polls `agentsterm-daemon trace start` every 2s so restarted daemons re-attach (set `E2E_TRACE_DIR=<dir>` locally). |
 | `daemon-traces-android-e2e` | Real-VM daemon in `e2e-tests` | Same as the Linux VM suite. |
+| `daemon-traces-release-apk-e2e` | Real-VM daemon in `release-apk-e2e` | Same as the Linux VM suite. |
 | `app-traces-android-e2e` | `:app:connectedDebugAndroidTest` | `adb shell perfetto` 24 MB ring buffer around the E2E suite. |
+| `app-traces-release-apk-e2e` | `e2e/release-apk/` (`:app:releaseE2e`) | `adb shell perfetto` 24 MB ring buffer around the Release APK E2E suite. |
 | `app-traces-macrobenchmark` | `:macrobenchmark:connectedBenchmarkAndroidTest` | Full Perfetto + Jetpack Compose composable tracing (`TraceSectionMetric`). |
 | `app-traces-microbenchmark` | `:microbenchmark:connectedReleaseAndroidTest` | `MicrobenchmarkConfig(traceAppTagEnabled = true)` capturing `core-markdown` / `core-data` sections. |
 

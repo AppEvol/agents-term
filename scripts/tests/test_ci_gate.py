@@ -22,6 +22,7 @@ ALL_GREEN_ENV: Dict[str, str] = {
     "INSTALLER_TESTS": "success",
     "DOCKER_VM_E2E": "success",
     "E2E_TESTS": "success",
+    "RELEASE_APK_E2E": "success",
     "ANDROID_MICROBENCHMARK": "success",
     "ANDROID_MACROBENCHMARK": "success",
     "ALLURE_REPORT": "success",
@@ -52,6 +53,7 @@ class CiGateTest(unittest.TestCase):
             RUN_ANDROID_BUILD="false",
             BUILD_AND_UNIT_TEST="skipped",
             E2E_TESTS="skipped",
+            RELEASE_APK_E2E="skipped",
             ANDROID_MICROBENCHMARK="skipped",
             ANDROID_MACROBENCHMARK="skipped",
             RUST_DAEMON="skipped",
@@ -65,6 +67,7 @@ class CiGateTest(unittest.TestCase):
         for var, job in (
             ("BUILD_AND_UNIT_TEST", "build-and-unit-test"),
             ("E2E_TESTS", "e2e-tests"),
+            ("RELEASE_APK_E2E", "release-apk-e2e"),
             ("ANDROID_MICROBENCHMARK", "android-microbenchmark"),
             ("ANDROID_MACROBENCHMARK", "android-macrobenchmark"),
         ):

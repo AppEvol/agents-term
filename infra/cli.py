@@ -25,6 +25,7 @@ from infra.reporters.merger import merge_results
 from infra.runners.android_e2e import main as android_e2e_main
 from infra.runners.android_macrobenchmark import main as android_macrobenchmark_main
 from infra.runners.android_microbenchmark import main as android_microbenchmark_main
+from infra.runners.android_release_e2e import main as android_release_e2e_main
 from infra.runners.android_retries import main as android_retries_main
 from infra.runners.cargo_runner import parse_cargo_test_output, run_cargo_tests
 from infra.runners.native_retries import main as native_retries_main
@@ -37,6 +38,10 @@ DELEGATED_SUBCOMMANDS: Dict[str, Tuple[str, DelegatedHandler]] = {
     "native-retries": ("Run Python unittest or Cargo suite with per-case isolated retries", native_retries_main),
     "android-retries": ("Run Android Gradle unit/E2E suite with isolated retries and lock", android_retries_main),
     "android-e2e": ("Configure ADB tunnels, record Perfetto trace, and run Android E2E", android_e2e_main),
+    "android-release-e2e": (
+        "Run R8-minified, non-debuggable Release APK E2E verification on emulator",
+        android_release_e2e_main,
+    ),
     "android-microbenchmark": (
         "Run Android Jetpack Microbenchmarks on emulator or device",
         android_microbenchmark_main,

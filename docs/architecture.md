@@ -35,6 +35,7 @@ Top-level directories separate runtime code, cross-component contracts and forma
 │   ├── benchmarks/           # Jetpack performance benchmarks
 │   │   ├── micro/            # Microbenchmarks (:microbenchmark) for core-markdown & core-data
 │   │   └── macro/            # Macrobenchmarks (:macrobenchmark) & Baseline Profile generator
+│   ├── release-e2e/          # Self-instrumenting UiAutomator helper (:release-e2e) for R8 release APK E2E
 │   └── build-logic/          # Included Gradle build for shared Android convention plugins & build tasks
 ├── daemon/                   # Static Rust VM daemon (`agentsterm-daemon`), benchmarks, cargo-fuzz, & POSIX installer
 │   ├── src/                  # Modular daemon crate (`protocol/`, `runner/`, `server/`, `store/`, `pty/`, `harnesses/`, `bench_support/`, ...)
@@ -44,7 +45,7 @@ Top-level directories separate runtime code, cross-component contracts and forma
 │   └── tests/                # Integration (`daemon_integration/`), CLI, self-update, soak, security, & corpus replay tests
 ├── contracts/                # Shared cross-language wire contracts (`wire-v1/` JSON fixtures verified by app & daemon)
 ├── specs/                    # Formal verification specifications (`tla/` TLA+ models & TLC configs)
-├── e2e/                      # End-to-end test harnesses outside Android (`docker-vm/` 7-distro Linux VM suite)
+├── e2e/                      # End-to-end test harnesses outside Android (`docker-vm/` 7-distro VM & `release-apk/` R8 E2E)
 ├── infra/                    # Stdlib-only Python 3 CLI (`python3 -m infra`) for CI automation, retries, & reporting
 ├── scripts/                  # Executable shell scripts, git hooks, and standalone non-infra Python helpers
 ├── config/                   # Shared tool configuration (`allure/allurerc.json`, `detekt/detekt.yml`)
@@ -168,7 +169,7 @@ GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](https://githu
 ### Script & Infrastructure Utilities Layout (`infra/`, `scripts/`, `scripts/ci/`)
 
 - **`infra/` — Stdlib-only Python 3 package & unified CLI (`python3 -m infra <subcommand>`) for CI automation, test runners, retries, Allure 3 reporting, and analytics:**
-  - `infra/cli.py` & `infra/__main__.py` — Single CLI entrypoint dispatching all built-in (`unittest`, `junit`, `cargo`, `merge`, `summary`, `badges`, `ci-report`, `outcomes`) and delegated (`report`, `native-retries`, `android-retries`, `android-e2e`, `android-microbenchmark`, `android-macrobenchmark`, `process-benchmarks`, `ci-timing`, `cleanup-releases`, `stage-daemon-traces`, `test-roi`, `verify-release-apk`) subcommands.
+  - `infra/cli.py` & `infra/__main__.py` — Single CLI entrypoint dispatching all built-in (`unittest`, `junit`, `cargo`, `merge`, `summary`, `badges`, `ci-report`, `outcomes`) and delegated (`report`, `native-retries`, `android-retries`, `android-e2e`, `android-release-e2e`, `android-microbenchmark`, `android-macrobenchmark`, `process-benchmarks`, `ci-timing`, `cleanup-releases`, `stage-daemon-traces`, `test-roi`, `verify-release-apk`) subcommands.
   - `infra/ci/` — Core CI automation modules (`benchmarks.py` for Jetpack micro/macrobenchmark normalization & rolling history, `baseline_profile.py`, `ci_timing.py` for workflow Gantt/critical-path timing reports, `cleanup_releases.py` for pruning non-major GitHub Releases older than 48 hours, `daemon_traces.py` for staging daemon & app Perfetto traces into GitHub Pages `/traces/`, `sync_test_roi.py` for the Test ROI ledger & dashboard, and `verify_release_apk.py` for release APK signature/manifest/profile/R8 verification).
   - `infra/process.py` — Streaming subprocess execution and checkout/VM-wide `flock` serialization.
   - `infra/retry.py` — Shared isolated-retry policy (two consecutive isolated passes within five retries to recover).

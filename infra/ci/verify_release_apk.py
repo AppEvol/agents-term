@@ -54,10 +54,16 @@ _ATTR_RE = re.compile(
 )
 _QUOTED_STRING_RE = re.compile(r'^"([^"]*)"')
 _V2_OR_V3_VERIFIED_RE = re.compile(
-    r"Verified using v(?:2|3(?:\.1)?) scheme \(APK Signature Scheme v(?:2|3(?:\.1)?)\):\s*true\b"
+    r"Verified using v(?:2|3(?:\.[12])?) scheme \(APK Signature Scheme v(?:2|3(?:\.[12])?)\):\s*true\b"
 )
-_SIGNER_DN_RE = re.compile(r"^Signer #\d+ certificate DN:\s*(.+)$", re.MULTILINE)
-_SIGNER_SHA256_RE = re.compile(r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)$", re.MULTILINE)
+_SIGNER_DN_RE = re.compile(
+    r"^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+(?:#\d+|\([^)]+\)))*:?\s+certificate DN:\s*(.+)$",
+    re.MULTILINE,
+)
+_SIGNER_SHA256_RE = re.compile(
+    r"^\s*(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+(?:#\d+|\([^)]+\)))*:?\s+certificate SHA-256 digest:\s*([0-9a-fA-F]+)$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -256,8 +262,8 @@ def verify_baseline_profile(apk_path: Path) -> int:
         return info.file_size
 
 
-def verify_signature(apk_path: Path, apksigner: str) -> str:
-    """Verify the APK signature via ``apksigner`` and reject Android Debug certificates."""
+def verify_signature(apk_path: Path, apksigner: str, *, allow_debug_signer: bool = False) -> str:
+    """Verify the APK signature via ``apksigner`` and reject Android Debug certificates by default."""
     proc = subprocess.run(
         [apksigner, "verify", "--verbose", "--print-certs", str(apk_path)],
         capture_output=True,
@@ -273,11 +279,12 @@ def verify_signature(apk_path: Path, apksigner: str) -> str:
 
     dns = [match.group(1).strip() for match in _SIGNER_DN_RE.finditer(proc.stdout)]
     if not dns:
-        raise ValueError(f"apksigner did not report a signer certificate DN for {apk_path}")
+        raise ValueError(f"apksigner did not report a signer certificate DN for {apk_path}:\n{combined}")
 
-    for dn in dns:
-        if "cn=android debug" in dn.lower():
-            raise ValueError(f"APK {apk_path} is signed with an Android Debug certificate ({dn})")
+    if not allow_debug_signer:
+        for dn in dns:
+            if "cn=android debug" in dn.lower():
+                raise ValueError(f"APK {apk_path} is signed with an Android Debug certificate ({dn})")
 
     sha256_match = _SIGNER_SHA256_RE.search(proc.stdout)
     digest_suffix = f" (SHA-256: {sha256_match.group(1)})" if sha256_match else ""
@@ -318,6 +325,7 @@ def verify_release_apk(
     *,
     expected_package: str = DEFAULT_EXPECTED_PACKAGE,
     require_baseline_profile: bool = False,
+    allow_debug_signer: bool = False,
     mapping_file: Optional[Path] = None,
     apksigner: Optional[str] = None,
     aapt2: Optional[str] = None,
@@ -333,7 +341,7 @@ def verify_release_apk(
         summary.append(f"Verified packaged Baseline Profile: {BASELINE_PROFILE_ENTRY} ({profile_size} bytes)")
 
     apksigner_bin = find_build_tool("apksigner", explicit=apksigner)
-    signer_summary = verify_signature(apk_path, apksigner_bin)
+    signer_summary = verify_signature(apk_path, apksigner_bin, allow_debug_signer=allow_debug_signer)
     summary.append(f"Verified release APK signature: {signer_summary}")
 
     aapt2_bin = find_build_tool("aapt2", explicit=aapt2)
@@ -367,6 +375,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Fail if {BASELINE_PROFILE_ENTRY} is missing or empty",
     )
     parser.add_argument(
+        "--allow-debug-signer",
+        action="store_true",
+        help="Allow an Android Debug signing certificate (for PR releaseE2e test builds only).",
+    )
+    parser.add_argument(
         "--mapping-file",
         type=Path,
         default=None,
@@ -384,6 +397,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.apk,
             expected_package=args.expected_package,
             require_baseline_profile=args.require_baseline_profile,
+            allow_debug_signer=args.allow_debug_signer,
             mapping_file=args.mapping_file,
             apksigner=args.apksigner,
             aapt2=args.aapt2,

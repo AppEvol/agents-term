@@ -10,11 +10,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.metrics.performance.JankStats
 import androidx.metrics.performance.PerformanceMetricsState
@@ -56,7 +61,11 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
                 CompositionLocalProvider(
                     LocalAttachmentImages provides viewModel.attachmentImages,
                 ) {
-                    AgentsTermApp(viewModel = viewModel)
+                    Box(
+                        modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },
+                    ) {
+                        AgentsTermApp(viewModel = viewModel)
+                    }
                 }
             }
         }
