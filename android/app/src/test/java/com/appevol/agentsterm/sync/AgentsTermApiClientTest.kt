@@ -3,6 +3,8 @@ package com.appevol.agentsterm.sync
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
+import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
 import com.appevol.agentsterm.updates.GitHubAppReleaseFetcher
@@ -304,6 +306,72 @@ class AgentsTermApiClientTest {
             )
             assertEquals("Bearer tok&with#special=chars", req?.getHeader("Authorization"))
             assertNull("Native client must not send browser Origin", req?.getHeader("Origin"))
+        } finally {
+            ws.cancel()
+        }
+    }
+
+    @Test
+    fun openWebSocketNegotiatesPermessageDeflateAndDecodesCompressedFrames() {
+        val recorder = DebugRecorder()
+        val api = AgentsTermApiClient(debugRecorder = recorder)
+        val opened = CountDownLatch(1)
+        val received = CountDownLatch(1)
+        var decoded: WsServerEnvelope? = null
+        val largeDelta = buildString {
+            repeat(40) { idx ->
+                append("### Section $idx: compressed WebSocket Markdown delta payload.\n")
+            }
+        }
+        val expectedEnvelope =
+            WsServerEnvelope(
+                type = "message_delta",
+                tabId = "tab_1",
+                seq = 7L,
+                messageId = "msg_1",
+                textDelta = largeDelta,
+            )
+        val negotiatedHeader = "permessage-deflate; client_no_context_takeover"
+        server.enqueue(
+            MockResponse()
+                .setHeader("Sec-WebSocket-Extensions", negotiatedHeader)
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(encodeAgentsTermJson(expectedEnvelope))
+                            webSocket.close(1000, "done")
+                        }
+                    },
+                ),
+        )
+
+        val ws =
+            api.openWebSocket(
+                config = config,
+                onOpen = { opened.countDown() },
+                onEvent = { env ->
+                    decoded = env
+                    received.countDown()
+                },
+                onClosed = { _, _ -> },
+            )
+        try {
+            assertTrue("WebSocket should open", opened.await(3, TimeUnit.SECONDS))
+            assertTrue("Compressed WS envelope should decode", received.await(3, TimeUnit.SECONDS))
+            val req = server.takeRequest(2, TimeUnit.SECONDS)
+            assertTrue(
+                "OkHttp should advertise permessage-deflate",
+                req?.getHeader("Sec-WebSocket-Extensions")?.contains("permessage-deflate") == true,
+            )
+            assertEquals("message_delta", decoded?.type)
+            assertEquals("tab_1", decoded?.tabId)
+            assertEquals(7L, decoded?.seq)
+            assertEquals(largeDelta, decoded?.textDelta)
+            val openEvent = recorder.snapshot().firstOrNull { it.event == "ws_open" }
+            assertTrue(
+                "ws_open should record negotiated extension: ${openEvent?.detail}",
+                openEvent?.detail?.contains("ext=$negotiatedHeader") == true,
+            )
         } finally {
             ws.cancel()
         }
