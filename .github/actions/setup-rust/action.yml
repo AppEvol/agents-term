@@ -1,0 +1,31 @@
+name: Set up Rust toolchain and Cargo cache
+description: >-
+  Install the pinned Rust toolchain, lint components, and Linux musl targets
+  declared in rust-toolchain.toml, and restore the Cargo cache.
+
+inputs:
+  key-prefix:
+    description: Cache key prefix passed to ./.github/actions/cache-cargo.
+    required: false
+    default: cargo
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust toolchain and musl targets
+      shell: bash
+      run: |
+        set -euo pipefail
+        rust_channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+        if [ -z "${rust_channel}" ]; then
+          echo "Failed to read Rust channel from rust-toolchain.toml" >&2
+          exit 1
+        fi
+        rustup toolchain install "${rust_channel}" --profile minimal --no-self-update
+        rustup component add --toolchain "${rust_channel}" rustfmt clippy
+        rustup target add --toolchain "${rust_channel}" x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+
+    - name: Cache Cargo registry and build artifacts
+      uses: ./.github/actions/cache-cargo
+      with:
+        key-prefix: ${{ inputs.key-prefix }}
