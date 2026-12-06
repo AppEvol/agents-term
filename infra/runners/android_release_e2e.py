@@ -260,6 +260,8 @@ def build_unittest_command(
     repo_root: Path = Path("."),
 ) -> List[str]:
     """Build the ``native_test_retries.py unittest`` command for ``e2e/release-apk``."""
+    # Omit --top-level-dir so unittest treats `e2e/release-apk` as the discovery root
+    # (hyphenated directory names without __init__.py are not importable as packages).
     return [
         sys.executable,
         "-W",
@@ -268,8 +270,6 @@ def build_unittest_command(
         "unittest",
         "--start-dir",
         "e2e/release-apk",
-        "--top-level-dir",
-        ".",
         "--output",
         str(allure_dir),
         "--parent-suite",

@@ -111,8 +111,14 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         unittest_cmd = r.build_unittest_command(allure_dir=Path("allure-results/release-apk-e2e"))
         self.assertIn("unittest", unittest_cmd)
         self.assertIn("e2e/release-apk", unittest_cmd)
+        self.assertNotIn("--top-level-dir", unittest_cmd)
         self.assertIn("--tag", unittest_cmd)
         self.assertIn("release-apk-e2e", unittest_cmd)
+
+    def test_release_apk_e2e_suite_is_discoverable_by_unittest(self) -> None:
+        suite_dir = Path(__file__).resolve().parents[2] / "e2e" / "release-apk"
+        suite = unittest.TestLoader().discover(start_dir=str(suite_dir))
+        self.assertGreaterEqual(suite.countTestCases(), 8)
 
     def test_verify_signature_allow_debug_signer_is_opt_in(self) -> None:
         debug_cert_stdout = (
