@@ -323,8 +323,8 @@ class ReleaseApkE2ETest(unittest.TestCase):
                 data = json.loads(proc.stdout)
                 if data.get("ready") and data.get("controlReady"):
                     state = self._app_cli_json("state")
-                    route = state["result"]["ui"].get("route", "")
-                    if route == "settings":
+                    screen = state["result"]["ui"].get("screen", "")
+                    if screen == "settings":
                         self._app_cli_json("tap", "--tag", "settings_back_button")
                         self._wait_for_tag("top_new_tab_button")
                     return data
@@ -393,8 +393,8 @@ class ReleaseApkE2ETest(unittest.TestCase):
         status = self._bootstrap_over_real_ssh()
         self.assertTrue(status.get("ready"), status)
         self.assertTrue(status.get("controlReady"), status)
-        app_version = str(status.get("reporter", {}).get("appVersion", ""))
-        self.assertIn("debug=false", app_version, f"Expected non-debug build in appVersion: {app_version!r}")
+        app_version = str((status.get("activeClient") or {}).get("appVersion", ""))
+        self.assertIn("debug=false", app_version, f"Expected non-debug build in appVersion: {status!r}")
 
         token = self._read_daemon_token()
         state_json = json.dumps(self._app_cli_json("state"))
@@ -412,7 +412,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
 
         state = self._app_cli_json("state")
         self.assertEqual(state["result"]["workspace"]["connectionState"], "CONNECTED")
-        self.assertEqual(state["result"]["ui"]["route"], "workspace")
+        self.assertEqual(state["result"]["ui"]["screen"], "workspace")
 
         logs = self._app_cli_json("logs", "--limit", "25")
         self.assertGreater(logs["result"]["returnedCount"], 0, logs)
@@ -462,7 +462,8 @@ class ReleaseApkE2ETest(unittest.TestCase):
         tab_id = self._create_tab("claude", "Release Claude")
         self._wait_for_tag("composer_input")
 
-        self._app_cli_json("type", "--tag", "composer_input", "Verify release R8 streaming")
+        self._app_cli_json("type", "--tag", "composer_input", "--replace", "Verify release R8 streaming")
+        self._wait_for_tag("send_button", timeout=10.0)
         self._app_cli_json("tap", "--tag", "send_button")
 
         def _assistant_done() -> Optional[Dict[str, Any]]:
@@ -546,7 +547,8 @@ class ReleaseApkE2ETest(unittest.TestCase):
         expected_bytes = int(match.group(1))
         self.assertGreater(expected_bytes, 0)
 
-        self._app_cli_json("type", "--tag", "composer_input", "Inspect attached release screenshot")
+        self._app_cli_json("type", "--tag", "composer_input", "--replace", "Inspect attached release screenshot")
+        self._wait_for_tag("send_button", timeout=10.0)
         self._app_cli_json("tap", "--tag", "send_button")
 
         expected_marker = f".png:{expected_bytes}"
@@ -664,8 +666,14 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self.assertIsInstance(rb_body, dict, rb_body)
 
         # Verify Official channel in-app update check against local mock `official-release-tag.txt`.
-        channel_node = self._scroll_to_tag("settings_app_update_channel", max_scrolls=6)
-        self.assertIn("Official", str(channel_node.get("text", "")), channel_node)
+        # UpdateChannelBadge puts `testTag("settings_app_update_channel")` on the outer Surface,
+        # while the "Official" label sits on its child Text node.
+        self._scroll_to_tag("settings_app_update_channel", max_scrolls=6)
+        self._wait_until(
+            "Official update channel badge text",
+            lambda: bool(self._ui_nodes(text="Official")),
+            timeout=10.0,
+        )
 
         self._scroll_to_tag("settings_app_update_check_button", max_scrolls=4)
         self._app_cli_json("tap", "--tag", "settings_app_update_check_button")
