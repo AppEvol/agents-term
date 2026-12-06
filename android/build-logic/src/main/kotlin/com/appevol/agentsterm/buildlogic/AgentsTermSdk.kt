@@ -4,7 +4,6 @@ import com.android.build.api.dsl.CommonExtension
 import com.android.build.gradle.internal.tasks.DeviceProviderInstrumentTestTask
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
-import org.gradle.kotlin.dsl.withType
 
 object AgentsTermSdk {
     const val COMPILE_SDK_MAJOR = 36
@@ -56,8 +55,8 @@ fun Project.configureUtpAdditionalTestOutputToggle() {
 
     afterEvaluate {
         if (disableUtpAdditionalTestOutput.get()) {
-            tasks.withType<DeviceProviderInstrumentTestTask>().configureEach {
-                additionalTestOutputEnabled.set(false)
+            tasks.withType(DeviceProviderInstrumentTestTask::class.java).configureEach { task ->
+                task.additionalTestOutputEnabled.set(false)
             }
         }
     }

@@ -5,7 +5,6 @@ import org.gradle.api.Project
 import org.gradle.api.file.Directory
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.ProviderFactory
-import org.gradle.kotlin.dsl.of
 
 object RepoBuildMetadata {
     private val VERSION_LINE_REGEX = Regex("^\\s*version\\s*=(.*)$")
@@ -36,7 +35,9 @@ object RepoBuildMetadata {
     /** Computes the 40-char daemon build hash using [DaemonBuildHashValueSource]. */
     fun computeDaemonBuildHash(providers: ProviderFactory, daemonDir: Directory): String =
         providers
-            .of(DaemonBuildHashValueSource::class) { parameters.daemonDir.set(daemonDir) }
+            .of(DaemonBuildHashValueSource::class.java) { spec ->
+                spec.parameters.daemonDir.set(daemonDir)
+            }
             .get()
 
     /** Extracts a pinned release tag from a GitHub Releases download base URL, if present. */

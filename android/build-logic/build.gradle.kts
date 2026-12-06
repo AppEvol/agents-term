@@ -1,4 +1,7 @@
-plugins { `kotlin-dsl` }
+plugins {
+    `java-gradle-plugin`
+    alias(libs.plugins.kotlin.jvm)
+}
 
 group = "com.appevol.agentsterm.buildlogic"
 
