@@ -16,6 +16,25 @@ Android app for running persistent coding agents (**Antigravity (`agy`)**, **Cla
 
 Sessions run inside a lightweight daemon on your VM, so agents keep working even when you leave the app or lock your phone.
 
+<table align="center">
+  <tr>
+    <td align="center" width="220">
+      <a href="https://github.com/AppEvol/agents-term/releases/download/official/AgentsTerm-release.apk">
+        <img src="android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Download AgentsTerm Official Release APK" width="88" /><br />
+        <strong>Official APK (Recommended)</strong>
+      </a><br />
+      <sub>Stable release channel</sub>
+    </td>
+    <td align="center" width="220">
+      <a href="https://github.com/AppEvol/agents-term/releases/latest/download/AgentsTerm-debug.apk">
+        <img src="android/app/src/debug/res/mipmap-xxxhdpi/ic_launcher.png" alt="Download AgentsTerm Nightly Debug APK" width="88" /><br />
+        <strong>Debug APK (Nightly)</strong>
+      </a><br />
+      <sub>Latest from <code>main</code> · installs side-by-side</sub>
+    </td>
+  </tr>
+</table>
+
 <p align="center">
   <img src="docs/images/app-demo.gif" alt="AgentsTerm Android app demo showing persistent Claude Code, Codex, and Antigravity tabs running in parallel, live theme switching, mid-tab model switching and usage limits, live debug-dump performance analysis, and an interactive Shell PTY terminal" width="320" />
 </p>
