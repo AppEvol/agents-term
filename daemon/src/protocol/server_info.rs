@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::default_true;
+use super::{default_true, deserialize_opt_lenient_enum, AgentKind, DaemonUpdatePhase, WhenBusy};
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,8 +19,11 @@ pub struct AgentModelOption {
 #[serde(rename_all = "camelCase")]
 pub struct AvailableAgentInfo {
     #[serde(rename = "type")]
-    pub agent_type: String,
+    pub agent_type: AgentKind,
     pub name: String,
+    /// Short display label used on tab badges (falls back to `name` on older daemons).
+    #[serde(default)]
+    pub label: String,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -39,7 +42,7 @@ pub struct AvailableAgentInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelsResponse {
-    pub agent: String,
+    pub agent: AgentKind,
     #[serde(default)]
     pub default_model: Option<String>,
     #[serde(default)]
@@ -70,7 +73,7 @@ pub struct AgentUsageItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsageResponse {
-    pub agent: String,
+    pub agent: AgentKind,
     #[serde(default)]
     pub fetched_at: i64,
     #[serde(default)]
@@ -185,7 +188,7 @@ pub struct DaemonSelfUpdateInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DaemonUpdateStatus {
-    pub state: String,
+    pub state: DaemonUpdatePhase,
     #[serde(default)]
     pub target_version: Option<String>,
     #[serde(default)]
@@ -194,8 +197,8 @@ pub struct DaemonUpdateStatus {
     #[serde(default)]
     pub active_tab_ids: Vec<String>,
     pub active_turns_count: usize,
-    #[serde(default)]
-    pub when_busy: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_lenient_enum")]
+    pub when_busy: Option<WhenBusy>,
     #[serde(default)]
     pub detail: Option<String>,
     #[serde(default)]
@@ -241,7 +244,7 @@ pub struct ServerInfo {
 impl Default for DaemonUpdateStatus {
     fn default() -> Self {
         Self {
-            state: "idle".to_string(),
+            state: DaemonUpdatePhase::Idle,
             target_version: None,
             target_build_hash: None,
             current_build_hash: String::new(),

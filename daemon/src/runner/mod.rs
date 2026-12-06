@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::protocol::{ChatMessage, WsServerEvent};
+use crate::protocol::{ChatMessage, MessageRole, MessageStatus, WsServerEvent};
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{StateStore, TabStatusUpdate};
 use crate::sys::util::{now_ms, rand_hex, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter};
@@ -269,22 +269,22 @@ impl AgentRunner {
 
     pub(super) fn new_message(
         tab_id: &str,
-        role: &str,
+        role: MessageRole,
         text: &str,
-        status: &str,
+        status: MessageStatus,
         ts: i64,
     ) -> ChatMessage {
         ChatMessage {
             id: format!("msg_{}", rand_hex(6)),
             tab_id: tab_id.to_string(),
-            role: role.to_string(),
+            role,
             text: text.to_string(),
             thinking: None,
             tool_calls: Vec::new(),
             segments: Vec::new(),
             denied_actions: Vec::new(),
             permission_mode: None,
-            status: status.to_string(),
+            status,
             error: None,
             usage: None,
             created_at: ts,

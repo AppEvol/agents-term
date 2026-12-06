@@ -56,7 +56,7 @@
         "inputSummary": "cargo test",
         "name": "Bash",
         "output": "test result: ok",
-        "status": "complete"
+        "status": "done"
       }
     ],
     "updatedAt": 1700000006550,

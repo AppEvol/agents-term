@@ -2,8 +2,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    ChatMessage, ClosedTabSummary, HtmlArtifact, MessageAttachment, MessageSkillInput, PatchOption,
-    QueuedMessage, TabRecord, ToolCallItem,
+    deserialize_opt_trimmed_enum, AgentKind, ChatMessage, ClosedTabSummary, HtmlArtifact,
+    MessageAttachment, MessageSkillInput, PatchOption, PermissionMode, QueuedMessage, ShellMode,
+    TabRecord, TabStatus, ToolCallItem, WhenBusy,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -46,8 +47,8 @@ pub struct DaemonUpdateRequest {
     pub version: Option<String>,
     #[serde(default)]
     pub expected_hash: Option<String>,
-    #[serde(default)]
-    pub when_busy: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub when_busy: Option<WhenBusy>,
     #[serde(default)]
     pub force: Option<bool>,
     // The three custom-URL fields are for the CLI and are not part of the app's wire models.
@@ -74,8 +75,8 @@ impl DaemonUpdateRequest {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonRollbackRequest {
-    #[serde(default)]
-    pub when_busy: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub when_busy: Option<WhenBusy>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -83,19 +84,19 @@ pub struct DaemonRollbackRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CreateTabRequest {
     #[serde(default)]
-    pub agent: Option<String>,
+    pub agent: Option<AgentKind>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
-    #[serde(default)]
-    pub permission_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    #[serde(default)]
-    pub shell_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub shell_mode: Option<ShellMode>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -106,14 +107,14 @@ pub struct UpdateTabRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
-    #[serde(default)]
-    pub permission_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub model: PatchOption<String>,
     #[serde(default)]
     pub system_prompt: PatchOption<String>,
-    #[serde(default)]
-    pub status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub status: Option<TabStatus>,
     #[serde(default)]
     pub pinned: Option<bool>,
 }
@@ -147,8 +148,8 @@ pub fn normalize_client_mutation_id(raw: Option<&str>) -> Result<Option<String>,
 pub struct SendMessageRequest {
     #[serde(default)]
     pub text: Option<String>,
-    #[serde(default)]
-    pub override_permission_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub override_permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub attachments: Option<Vec<String>>,
     #[serde(default)]
@@ -186,8 +187,8 @@ pub struct InterruptTabRequest {
     pub process_queue: Option<bool>,
     #[serde(default)]
     pub text: Option<String>,
-    #[serde(default)]
-    pub override_permission_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub override_permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub attachments: Option<Vec<String>>,
     #[serde(default)]

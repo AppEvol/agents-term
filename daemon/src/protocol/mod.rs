@@ -15,6 +15,7 @@
 //! - The app reads `ServerInfo` and `DaemonUpdateStatus` from an older daemon in order to update
 //!   it, so every field of those stays optional when read (see `ServerInfo`).
 
+mod enums;
 mod http;
 mod server_info;
 mod tabs;
@@ -25,28 +26,17 @@ mod contract_tests;
 #[cfg(test)]
 mod kotlin_codegen;
 
+pub use enums::{
+    AgentKind, DaemonUpdatePhase, MessageRole, MessageSegmentType, MessageStatus, PermissionMode,
+    ShellMode, TabStatus, TabSyncMode, ToolCallStatus, WhenBusy,
+};
 pub use http::*;
 pub use server_info::*;
 pub use tabs::*;
 pub use ws::*;
 
+use enums::{deserialize_opt_lenient_enum, deserialize_opt_trimmed_enum};
 use serde::{Deserialize, Deserializer};
-
-pub(super) fn default_permission_mode() -> String {
-    "full-access".to_string()
-}
-
-pub(super) fn default_tab_status() -> String {
-    "idle".to_string()
-}
-
-pub(super) fn default_tool_status() -> String {
-    "running".to_string()
-}
-
-pub(super) fn default_msg_status() -> String {
-    "complete".to_string()
-}
 
 pub(super) fn default_true() -> bool {
     true

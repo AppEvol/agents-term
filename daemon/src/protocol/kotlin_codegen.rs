@@ -1,38 +1,48 @@
 //! Generates the Android app's Kotlin wire models from the Rust wire types in this module.
 //!
 //! The Rust types are the single definition of the app ↔ daemon JSON contract. The test below
-//! derives a JSON Schema from them, turns it into Moshi data classes, and fails when the file
-//! checked in under `android/` differs. Run it with `UPDATE_CONTRACT_FIXTURES=1` to rewrite the
-//! file. See "Wire Contract" in `docs/testing.md`.
+//! derives a JSON Schema from them, turns it into Moshi data classes, sealed envelopes, enums,
+//! and adapter registration helpers, and fails when the file checked in under `android/` differs.
+//! Run it with `UPDATE_CONTRACT_FIXTURES=1` to rewrite the file. See "Wire Contract" in
+//! `docs/testing.md`.
 //!
-//! How a Rust field becomes a Kotlin property:
-//! - A field serde requires has no default value, so the Kotlin caller must pass it.
-//! - A field with `#[serde(default)]` gets the same default value in Kotlin.
-//! - `#[serde(default)]` on a whole struct gives every property its `Default` value.
-//! - `Option<T>` becomes `T?` and defaults to `null`.
-//! - An enum whose variants are JSON objects becomes one class holding every variant's fields.
-//!   A field is non-null there only when every variant requires it (the `type` tag).
+//! How a Rust definition becomes Kotlin:
+//! - A struct (or untagged enum like `SendMessageResponse`) becomes a `@JsonClass(generateAdapter = true)`
+//!   `data class`. Required fields have no default; `#[serde(default)]` fields get matching Kotlin defaults;
+//!   `Option<T>` becomes `T? = null`.
+//! - An internally tagged enum (`#[serde(tag = "type")]`) becomes a `sealed interface` with nested
+//!   `@JsonClass(generateAdapter = true) data class` variants (omitting `"type"`, which Moshi's
+//!   `PolymorphicJsonAdapterFactory` reads and writes automatically). Server→client envelopes listed
+//!   in [`SERVER_ENVELOPES_WITH_UNKNOWN`] also emit a forward-compatible `data class Unknown(val type: String)`.
+//! - A closed string enum becomes a `@JsonClass(generateAdapter = false) enum class` with `@Json(name = ...)`
+//!   on every constant (required for R8 keep rules in `moshi.pro`), `val wireValue: String`, and
+//!   `fromWireValue(raw)`.
+//! - An open wire type (`x-open-enum` schema metadata, e.g. `DaemonUpdatePhase` and `AgentKind`)
+//!   becomes a `sealed interface` with `data object` known constants, a fallback `data class` for
+//!   unrecognized strings, and a reflection-free Moshi `JsonAdapter`.
 
 use super::*;
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, SchemaGenerator};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
 const KOTLIN_FILE: &str =
     "../android/core/data/src/main/java/com/appevol/agentsterm/data/WireModels.kt";
+const KOTLIN_PACKAGE: &str = "com.appevol.agentsterm.data";
 
 const MAX_LINE: usize = 100;
 
-/// Kotlin class names that differ from the Rust type name. These are the enums that become one
-/// flat class in Kotlin, which the app names after what the class holds.
-const KOTLIN_NAMES: &[(&str, &str)] = &[
-    ("WsServerEvent", "WsServerEnvelope"),
-    ("PtyServerControl", "PtyServerControlMessage"),
-];
+/// Server→client sealed wire envelopes that tolerate unrecognized `"type"` values via an
+/// `Unknown(val type: String)` fallback variant.
+const SERVER_ENVELOPES_WITH_UNKNOWN: &[&str] = &["WsServerEvent", "PtyServerControl"];
+
+/// Closed enums that appear on cross-version responses (`DaemonUpdateStatus`) and therefore
+/// register a reflection-free adapter that decodes unrecognized wire values as `null`.
+const LENIENT_CLOSED_ENUMS: &[&str] = &["WhenBusy"];
 
 /// Registers a wire type the app sends or receives, and records the order of its fields.
 ///
@@ -106,7 +116,9 @@ fn register_app_wire_types(
     add::<FsDirectoryEntry>(generator, field_orders);
     add::<DebugDumpUploadRequest>(generator, field_orders);
     add::<DebugDumpUploadResponse>(generator, field_orders);
+    add::<AppHelloReporter>(generator, field_orders);
     add::<WsServerEvent>(generator, field_orders);
+    add::<WsClientMessage>(generator, field_orders);
     add::<PtyServerControl>(generator, field_orders);
     add::<PtyClientCommand>(generator, field_orders);
 }
@@ -150,6 +162,28 @@ struct Property {
     doc: Option<String>,
 }
 
+struct TaggedVariant<'a> {
+    wire_tag: &'a str,
+    kotlin_name: String,
+    schema: &'a Value,
+}
+
+struct SealedEnvelopeSpec<'a> {
+    name: &'a str,
+    variants: Vec<(&'a str, String)>,
+    has_unknown: bool,
+}
+
+enum DefinitionKind<'a> {
+    DataClass(Vec<&'a Value>),
+    SealedEnvelope(Vec<TaggedVariant<'a>>),
+    ClosedEnum(Vec<&'a str>),
+    OpenEnum {
+        values: Vec<&'a str>,
+        unknown_variant: &'a str,
+    },
+}
+
 struct Emitter {
     definitions: Map<String, Value>,
     /// Field names in declaration order, by Rust type name. Empty for enums.
@@ -171,37 +205,75 @@ impl Emitter {
         }
     }
 
-    fn kotlin_name(rust_name: &str) -> &str {
-        KOTLIN_NAMES
-            .iter()
-            .find(|(rust, _)| *rust == rust_name)
-            .map_or(rust_name, |(_, kotlin)| kotlin)
-    }
-
-    /// The object variants of a definition: one for a struct, several for an enum. `None` for a
-    /// definition that is not a class (for example a nullable string).
-    fn variants<'a>(&self, definition: &'a Value) -> Option<Vec<&'a Value>> {
-        if definition.get("properties").is_some() {
-            return Some(vec![definition]);
+    fn classify<'a>(&self, definition: &'a Value) -> Option<DefinitionKind<'a>> {
+        if let Some(open) = definition.get("x-open-enum").and_then(Value::as_object) {
+            let values: Vec<&'a str> = open
+                .get("values")
+                .and_then(Value::as_array)
+                .expect("x-open-enum.values array")
+                .iter()
+                .map(|v| v.as_str().expect("x-open-enum value string"))
+                .collect();
+            let unknown_variant = open
+                .get("unknownVariant")
+                .and_then(Value::as_str)
+                .expect("x-open-enum.unknownVariant string");
+            return Some(DefinitionKind::OpenEnum {
+                values,
+                unknown_variant,
+            });
         }
-        let variants = definition
+        if let Some(items) = definition.get("enum").and_then(Value::as_array) {
+            if !items.is_empty() && items.iter().all(Value::is_string) {
+                let values = items.iter().filter_map(Value::as_str).collect();
+                return Some(DefinitionKind::ClosedEnum(values));
+            }
+        }
+        if definition.get("properties").is_some() {
+            return Some(DefinitionKind::DataClass(vec![definition]));
+        }
+        if let Some(variants) = definition
             .get("oneOf")
-            .or_else(|| definition.get("anyOf"))?
-            .as_array()?;
-        variants
-            .iter()
-            .all(|variant| variant.get("properties").is_some())
-            .then(|| variants.iter().collect())
+            .or_else(|| definition.get("anyOf"))
+            .and_then(Value::as_array)
+        {
+            if !variants.is_empty() && variants.iter().all(|v| v.get("properties").is_some()) {
+                let tagged: Option<Vec<TaggedVariant<'a>>> = variants
+                    .iter()
+                    .map(|variant| {
+                        let wire_tag = variant
+                            .get("properties")?
+                            .get("type")?
+                            .get("const")?
+                            .as_str()?;
+                        Some(TaggedVariant {
+                            wire_tag,
+                            kotlin_name: to_pascal_case(wire_tag),
+                            schema: variant,
+                        })
+                    })
+                    .collect();
+                if let Some(tagged) = tagged {
+                    return Some(DefinitionKind::SealedEnvelope(tagged));
+                }
+                return Some(DefinitionKind::DataClass(variants.iter().collect()));
+            }
+        }
+        if definition.get("type") == Some(&"object".into()) {
+            return Some(DefinitionKind::DataClass(vec![definition]));
+        }
+        None
     }
 
-    fn is_class(&self, definition: &Value) -> bool {
-        self.variants(definition).is_some() || definition.get("type") == Some(&"object".into())
+    fn is_named_kotlin_type(&self, definition: &Value) -> bool {
+        self.classify(definition).is_some()
     }
 
     /// Returns the Kotlin type of a property schema and whether it accepts `null`.
     fn kotlin_type(&self, schema: &Value) -> (String, bool) {
-        // `true` is the schema of `serde_json::Value`: any JSON.
-        if schema == &Value::Bool(true) {
+        // `true` (or an unconstrained metadata-only schema, e.g. `Option<serde_json::Value>`)
+        // represents arbitrary JSON.
+        if schema == &Value::Bool(true) || is_unconstrained_schema(schema) {
             return ("Any".to_string(), true);
         }
         if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
@@ -209,20 +281,24 @@ impl Emitter {
                 .strip_prefix("#/$defs/")
                 .unwrap_or_else(|| panic!("unsupported $ref {reference}"));
             let definition = &self.definitions[name];
-            return if self.is_class(definition) {
-                (Self::kotlin_name(name).to_string(), false)
+            return if self.is_named_kotlin_type(definition) {
+                (name.to_string(), false)
             } else {
                 self.kotlin_type(definition)
             };
         }
-        if let Some(options) = schema.get("anyOf").and_then(Value::as_array) {
+        if let Some(options) = schema
+            .get("anyOf")
+            .or_else(|| schema.get("oneOf"))
+            .and_then(Value::as_array)
+        {
             let non_null: Vec<&Value> = options
                 .iter()
                 .filter(|option| option.get("type") != Some(&"null".into()))
                 .collect();
             assert!(
                 non_null.len() == 1 && options.len() == 2,
-                "unsupported anyOf (only `Option<T>` is handled): {schema}"
+                "unsupported union (only `Option<T>` is handled): {schema}"
             );
             return (self.kotlin_type(non_null[0]).0, true);
         }
@@ -259,8 +335,38 @@ impl Emitter {
         (kotlin, nullable)
     }
 
+    /// Formats a wire-string default value for a closed enum, open enum, or plain `String`.
+    fn format_string_default(&self, kotlin_type: &str, value: &str) -> String {
+        if let Some(def) = self.definitions.get(kotlin_type) {
+            match self.classify(def) {
+                Some(DefinitionKind::ClosedEnum(values)) => {
+                    assert!(
+                        values.contains(&value),
+                        "default {value:?} is not a valid variant of closed enum {kotlin_type}"
+                    );
+                    return format!("{kotlin_type}.{}", to_screaming_snake_case(value));
+                }
+                Some(DefinitionKind::OpenEnum {
+                    values,
+                    unknown_variant,
+                }) => {
+                    return if values.contains(&value) {
+                        format!("{kotlin_type}.{}", to_pascal_case(value))
+                    } else {
+                        format!(
+                            "{kotlin_type}.{unknown_variant}({})",
+                            kotlin_string_literal(value)
+                        )
+                    };
+                }
+                _ => {}
+            }
+        }
+        kotlin_string_literal(value)
+    }
+
     /// The Kotlin default for a property serde does not require.
-    fn default_value(schema: &Value, kotlin_type: &str, nullable: bool) -> String {
+    fn default_value(&self, schema: &Value, kotlin_type: &str, nullable: bool) -> String {
         let fallback = Value::Null;
         let default = schema.get("default").unwrap_or(&fallback);
         match default {
@@ -276,7 +382,7 @@ impl Emitter {
                 other => panic!("no Kotlin default for an optional {other}: {schema}"),
             },
             Value::Bool(value) => value.to_string(),
-            Value::String(value) => format!("{:?}", value).replace('$', "\\$"),
+            Value::String(value) => self.format_string_default(kotlin_type, value),
             Value::Number(value) => match kotlin_type {
                 "Long" => format!("{value}L"),
                 "Double" if value.is_f64() => value.to_string(),
@@ -290,22 +396,15 @@ impl Emitter {
         }
     }
 
-    /// Properties in Rust declaration order. For an enum: variant by variant, each variant's
-    /// required fields first.
-    fn properties(&self, rust_name: &str, definition: &Value) -> Vec<Property> {
-        let class_name = Self::kotlin_name(rust_name);
-        let variants = self.variants(definition).expect("class definition");
+    /// Properties of a flat data class (struct or untagged union) in Rust declaration order.
+    fn data_class_properties(&self, rust_name: &str, variants: &[&Value]) -> Vec<Property> {
         let is_union = variants.len() > 1;
         let field_order = self.field_orders.get(rust_name).unwrap_or_else(|| {
             panic!("{rust_name} is a wire type: add it to register_app_wire_types")
         });
         let mut properties: Vec<Property> = Vec::new();
-        for variant in &variants {
-            let required: Vec<&str> = variant
-                .get("required")
-                .and_then(Value::as_array)
-                .map(|names| names.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+        for variant in variants {
+            let required = required_names(variant);
             let mut fields: Vec<(&String, &Value)> = variant["properties"]
                 .as_object()
                 .expect("properties")
@@ -317,11 +416,7 @@ impl Emitter {
                 (declared, required_at.is_none(), required_at)
             });
             for (name, schema) in fields {
-                assert!(
-                    name.chars().all(|c| c.is_ascii_alphanumeric())
-                        && name.starts_with(|c: char| c.is_ascii_lowercase()),
-                    "{class_name}.{name}: JSON names must be camelCase to be Kotlin properties"
-                );
+                assert_camel_case(rust_name, name);
                 let (kotlin_type, nullable) = self.kotlin_type(schema);
                 let required_everywhere = required.contains(&name.as_str())
                     && variants.iter().all(|other| {
@@ -342,7 +437,7 @@ impl Emitter {
                     Property {
                         name: name.clone(),
                         default: (!required_everywhere)
-                            .then(|| Self::default_value(schema, &kotlin_type, nullable)),
+                            .then(|| self.default_value(schema, &kotlin_type, nullable)),
                         kotlin_type,
                         nullable,
                         doc: schema
@@ -355,7 +450,7 @@ impl Emitter {
                     Some(known) => assert_eq!(
                         (&known.kotlin_type, known.nullable),
                         (&property.kotlin_type, property.nullable),
-                        "{class_name}.{name} has a different type in two variants"
+                        "{rust_name}.{name} has a different type in two variants"
                     ),
                     None => properties.push(property),
                 }
@@ -364,34 +459,47 @@ impl Emitter {
         properties
     }
 
-    /// The `type` tag values of an internally tagged enum, in declaration order.
-    fn tag_values(&self, definition: &Value) -> Vec<String> {
-        self.variants(definition)
-            .unwrap_or_default()
+    /// Properties of one internally tagged sealed-interface variant (omitting `"type"`).
+    /// Required properties come first, then defaulted properties, alphabetically within each group.
+    fn variant_properties(
+        &self,
+        parent_name: &str,
+        variant_name: &str,
+        variant_schema: &Value,
+        shadowed_names: &HashSet<String>,
+    ) -> Vec<Property> {
+        let required = required_names(variant_schema);
+        let mut fields: Vec<(&String, &Value)> = variant_schema["properties"]
+            .as_object()
+            .expect("variant properties")
             .iter()
-            .filter_map(|variant| variant["properties"]["type"]["const"].as_str())
-            .map(str::to_string)
+            .filter(|(name, _)| name.as_str() != "type")
+            .collect();
+        fields.sort_by_key(|(name, _)| {
+            let is_req = required.contains(&name.as_str());
+            (!is_req, *name)
+        });
+        let qualified_owner = format!("{parent_name}.{variant_name}");
+        fields
+            .into_iter()
+            .map(|(name, schema)| {
+                assert_camel_case(&qualified_owner, name);
+                let (raw_type, nullable) = self.kotlin_type(schema);
+                let is_req = required.contains(&name.as_str());
+                let raw_default =
+                    (!is_req).then(|| self.default_value(schema, &raw_type, nullable));
+                Property {
+                    name: name.clone(),
+                    kotlin_type: qualify_shadowed_type(&raw_type, shadowed_names),
+                    nullable,
+                    default: raw_default.map(|def| qualify_shadowed_default(&def, shadowed_names)),
+                    doc: schema
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                }
+            })
             .collect()
-    }
-
-    fn class_doc(&self, definition: &Value) -> Option<String> {
-        let mut doc = definition
-            .get("description")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let tags = self.tag_values(definition);
-        if tags.len() > 1 {
-            let tags: Vec<String> = tags.iter().map(|tag| format!("`{tag}`")).collect();
-            let note = format!(
-                "Every variant in one class: `type` is one of {}, and the properties the variant does not have are null.",
-                tags.join(", ")
-            );
-            doc = Some(match doc {
-                Some(doc) => format!("{doc}\n\n{note}"),
-                None => note,
-            });
-        }
-        doc
     }
 
     fn emit(&self) -> String {
@@ -409,41 +517,489 @@ impl Emitter {
              \n\
              package com.appevol.agentsterm.data\n\
              \n\
-             import com.squareup.moshi.JsonClass\n",
+             import com.squareup.moshi.Json\n\
+             import com.squareup.moshi.JsonAdapter\n\
+             import com.squareup.moshi.JsonClass\n\
+             import com.squareup.moshi.JsonReader\n\
+             import com.squareup.moshi.JsonWriter\n\
+             import com.squareup.moshi.Moshi\n\
+             import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory\n",
         );
-        let classes: BTreeMap<&str, (&String, &Value)> = self
+
+        let mut sealed_envelopes: Vec<SealedEnvelopeSpec<'_>> = Vec::new();
+        let mut open_enums: Vec<&str> = Vec::new();
+        let mut lenient_enums: Vec<&str> = Vec::new();
+
+        let defs: BTreeMap<&str, &Value> = self
             .definitions
             .iter()
-            .filter(|(_, definition)| self.is_class(definition))
-            .map(|(name, definition)| (Self::kotlin_name(name), (name, definition)))
+            .filter(|(_, definition)| self.is_named_kotlin_type(definition))
+            .map(|(name, definition)| (name.as_str(), definition))
             .collect();
-        for (class_name, (rust_name, definition)) in classes {
+
+        for (name, definition) in defs {
             out.push('\n');
-            if let Some(doc) = self.class_doc(definition) {
-                out.push_str(&kdoc(&doc, ""));
+            if let Some(doc) = definition.get("description").and_then(Value::as_str) {
+                out.push_str(&kdoc(doc, ""));
             }
-            out.push_str("@JsonClass(generateAdapter = true)\n");
-            writeln!(out, "data class {class_name}(").unwrap();
-            for property in self.properties(rust_name, definition) {
-                if let Some(doc) = &property.doc {
-                    out.push_str(&kdoc(doc, "    "));
+            match self.classify(definition).expect("named definition") {
+                DefinitionKind::ClosedEnum(values) => {
+                    emit_closed_enum(&mut out, name, &values);
+                    if LENIENT_CLOSED_ENUMS.contains(&name) {
+                        lenient_enums.push(name);
+                    }
                 }
-                let marker = if property.nullable { "?" } else { "" };
-                let default = property
-                    .default
-                    .map(|value| format!(" = {value}"))
-                    .unwrap_or_default();
-                writeln!(
-                    out,
-                    "    val {}: {}{marker}{default},",
-                    property.name, property.kotlin_type
-                )
-                .unwrap();
+                DefinitionKind::OpenEnum {
+                    values,
+                    unknown_variant,
+                } => {
+                    emit_open_enum(&mut out, name, &values, unknown_variant);
+                    open_enums.push(name);
+                }
+                DefinitionKind::DataClass(variants) => {
+                    let props = self.data_class_properties(name, &variants);
+                    emit_data_class(&mut out, name, &props, "", None);
+                }
+                DefinitionKind::SealedEnvelope(variants) => {
+                    let has_unknown = SERVER_ENVELOPES_WITH_UNKNOWN.contains(&name);
+                    let mut shadowed: HashSet<String> =
+                        variants.iter().map(|v| v.kotlin_name.clone()).collect();
+                    if has_unknown {
+                        shadowed.insert("Unknown".to_string());
+                    }
+                    writeln!(out, "sealed interface {name} {{").unwrap();
+                    let mut tag_pairs = Vec::with_capacity(variants.len());
+                    for (idx, variant) in variants.iter().enumerate() {
+                        if idx > 0 {
+                            out.push('\n');
+                        }
+                        if let Some(doc) = variant.schema.get("description").and_then(Value::as_str)
+                        {
+                            out.push_str(&kdoc(doc, "    "));
+                        }
+                        let props = self.variant_properties(
+                            name,
+                            &variant.kotlin_name,
+                            variant.schema,
+                            &shadowed,
+                        );
+                        emit_data_class(&mut out, &variant.kotlin_name, &props, "    ", Some(name));
+                        tag_pairs.push((variant.wire_tag, variant.kotlin_name.clone()));
+                    }
+                    if has_unknown {
+                        out.push('\n');
+                        out.push_str(&kdoc(
+                            "Forward-compatible fallback for unrecognized `type` values sent by the daemon.",
+                            "    ",
+                        ));
+                        writeln!(out, "    data class Unknown(val type: String) : {name}").unwrap();
+                    }
+                    out.push_str("}\n");
+                    sealed_envelopes.push(SealedEnvelopeSpec {
+                        name,
+                        variants: tag_pairs,
+                        has_unknown,
+                    });
+                }
             }
-            out.push_str(")\n");
         }
+
+        emit_raw_json_and_adapters(&mut out, &sealed_envelopes, &open_enums, &lenient_enums);
         out
     }
+}
+
+fn emit_closed_enum(out: &mut String, name: &str, values: &[&str]) {
+    out.push_str("@JsonClass(generateAdapter = false)\n");
+    writeln!(out, "enum class {name}(val wireValue: String) {{").unwrap();
+    for (idx, wire) in values.iter().enumerate() {
+        let ident = to_screaming_snake_case(wire);
+        let lit = kotlin_string_literal(wire);
+        let sep = if idx + 1 == values.len() { ";" } else { "," };
+        writeln!(out, "    @Json(name = {lit}) {ident}({lit}){sep}").unwrap();
+    }
+    out.push('\n');
+    out.push_str("    companion object {\n");
+    let single = format!(
+        "        fun fromWireValue(raw: String): {name}? = entries.firstOrNull {{ it.wireValue == raw }}"
+    );
+    if single.chars().count() <= MAX_LINE {
+        writeln!(out, "{single}").unwrap();
+    } else {
+        writeln!(
+            out,
+            "        fun fromWireValue(raw: String): {name}? = entries.firstOrNull {{"
+        )
+        .unwrap();
+        out.push_str("            it.wireValue == raw\n");
+        out.push_str("        }\n");
+    }
+    out.push_str("    }\n");
+    out.push_str("}\n");
+}
+
+fn emit_open_enum(out: &mut String, name: &str, values: &[&str], unknown_variant: &str) {
+    writeln!(out, "sealed interface {name} {{").unwrap();
+    out.push_str("    val wireValue: String\n");
+    for wire in values {
+        let ident = to_pascal_case(wire);
+        let lit = kotlin_string_literal(wire);
+        out.push('\n');
+        writeln!(out, "    data object {ident} : {name} {{").unwrap();
+        writeln!(out, "        override val wireValue: String = {lit}").unwrap();
+        out.push_str("    }\n");
+    }
+    out.push('\n');
+    writeln!(
+        out,
+        "    data class {unknown_variant}(override val wireValue: String) : {name}"
+    )
+    .unwrap();
+    out.push('\n');
+    out.push_str("    companion object {\n");
+    writeln!(out, "        fun fromWireValue(raw: String): {name} =").unwrap();
+    out.push_str("            when (raw) {\n");
+    for wire in values {
+        let ident = to_pascal_case(wire);
+        let lit = kotlin_string_literal(wire);
+        writeln!(out, "                {lit} -> {ident}").unwrap();
+    }
+    writeln!(out, "                else -> {unknown_variant}(raw)").unwrap();
+    out.push_str("            }\n");
+    out.push_str("    }\n");
+    out.push_str("}\n");
+}
+
+fn emit_data_class(
+    out: &mut String,
+    class_name: &str,
+    properties: &[Property],
+    indent: &str,
+    super_type: Option<&str>,
+) {
+    writeln!(out, "{indent}@JsonClass(generateAdapter = true)").unwrap();
+    writeln!(out, "{indent}data class {class_name}(").unwrap();
+    let prop_indent = format!("{indent}    ");
+    for property in properties {
+        if let Some(doc) = &property.doc {
+            out.push_str(&kdoc(doc, &prop_indent));
+        }
+        let marker = if property.nullable { "?" } else { "" };
+        let default = property
+            .default
+            .as_ref()
+            .map(|value| format!(" = {value}"))
+            .unwrap_or_default();
+        let line = format!(
+            "{prop_indent}val {}: {}{marker}{default},",
+            property.name, property.kotlin_type
+        );
+        if line.chars().count() <= MAX_LINE {
+            writeln!(out, "{line}").unwrap();
+        } else {
+            writeln!(
+                out,
+                "{prop_indent}val {}: {}{marker} =",
+                property.name, property.kotlin_type
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "{prop_indent}    {},",
+                property.default.as_deref().unwrap_or("")
+            )
+            .unwrap();
+        }
+    }
+    match super_type {
+        Some(parent) => writeln!(out, "{indent}) : {parent}").unwrap(),
+        None => writeln!(out, "{indent})").unwrap(),
+    }
+}
+
+fn emit_raw_json_and_adapters(
+    out: &mut String,
+    sealed_envelopes: &[SealedEnvelopeSpec<'_>],
+    open_enums: &[&str],
+    lenient_enums: &[&str],
+) {
+    out.push('\n');
+    out.push_str(&kdoc(
+        "Pre-encoded JSON text embedded verbatim when serialized by Moshi.",
+        "",
+    ));
+    out.push_str("data class RawJson(val json: String)\n");
+
+    out.push('\n');
+    out.push_str(&kdoc(
+        "Registers all Moshi adapters required by the generated wire models: polymorphic factories \
+         for sealed wire envelopes, reflection-free adapters for open wire types and lenient \
+         cross-version enums, and [RawJson] passthrough serialization.",
+        "",
+    ));
+    out.push_str("fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder =\n");
+
+    let mut calls: Vec<String> = Vec::new();
+    for env in sealed_envelopes {
+        calls.push(format!(
+            "add({}AdapterFactory())",
+            lower_camel_first(env.name)
+        ));
+    }
+    for name in open_enums.iter().chain(lenient_enums.iter()) {
+        calls.push(format!(
+            "add({name}::class.java, stringWireAdapter({name}::fromWireValue) {{ it.wireValue }})"
+        ));
+    }
+    calls.push("add(RawJson::class.java, RawJsonJsonAdapter)".to_string());
+
+    for (idx, call) in calls.iter().enumerate() {
+        let prefix = if idx == 0 { "    " } else { "        ." };
+        let single = format!("{prefix}{call}");
+        if single.chars().count() <= MAX_LINE {
+            writeln!(out, "{single}").unwrap();
+        } else if let Some(inner) = call.strip_prefix("add(").and_then(|s| s.strip_suffix(')')) {
+            let (first_arg, second_arg) = inner.split_once(", ").expect("two-arg add call");
+            writeln!(out, "{prefix}add(").unwrap();
+            let arg_indent = if idx == 0 { "        " } else { "            " };
+            writeln!(out, "{arg_indent}{first_arg},").unwrap();
+            writeln!(out, "{arg_indent}{second_arg},").unwrap();
+            let close_indent = if idx == 0 { "    " } else { "        " };
+            writeln!(out, "{close_indent})").unwrap();
+        } else {
+            writeln!(out, "{single}").unwrap();
+        }
+    }
+
+    out.push('\n');
+    out.push_str(&kdoc(
+        "Returns the base wire envelope class when [value] is a sealed wire envelope subtype, or \
+         `null` otherwise. Pass this to [Moshi.adapter] when encoding so Moshi writes the \
+         `\"type\"` discriminator even when the caller's static type is a concrete variant.",
+        "",
+    ));
+    out.push_str("fun wireEnvelopeClassFor(value: Any?): Class<*>? =\n");
+    out.push_str("    when (value) {\n");
+    for env in sealed_envelopes {
+        writeln!(out, "        is {} -> {}::class.java", env.name, env.name).unwrap();
+    }
+    out.push_str("        else -> null\n");
+    out.push_str("    }\n");
+
+    for env in sealed_envelopes {
+        let name = env.name;
+        out.push('\n');
+        let fn_name = format!("{}AdapterFactory", lower_camel_first(name));
+        let header = format!("private fun {fn_name}(): PolymorphicJsonAdapterFactory<{name}> =");
+        if header.chars().count() <= MAX_LINE {
+            writeln!(out, "{header}").unwrap();
+        } else {
+            writeln!(out, "private fun {fn_name}():").unwrap();
+            writeln!(out, "    PolymorphicJsonAdapterFactory<{name}> =").unwrap();
+        }
+        writeln!(
+            out,
+            "    PolymorphicJsonAdapterFactory.of({name}::class.java, \"type\")"
+        )
+        .unwrap();
+        for (wire_tag, variant_name) in &env.variants {
+            let lit = kotlin_string_literal(wire_tag);
+            writeln!(
+                out,
+                "        .withSubtype({name}.{variant_name}::class.java, {lit})"
+            )
+            .unwrap();
+        }
+        if env.has_unknown {
+            writeln!(
+                out,
+                "        .withFallbackJsonAdapter(unknownEnvelopeAdapter({name}::Unknown))"
+            )
+            .unwrap();
+        }
+    }
+
+    out.push_str(
+        r#"
+private fun <T> stringWireAdapter(
+    fromWire: (String) -> T?,
+    toWire: (T) -> String,
+): JsonAdapter<T> =
+    object : JsonAdapter<T>() {
+        override fun fromJson(reader: JsonReader): T? {
+            if (reader.peek() == JsonReader.Token.NULL) {
+                return reader.nextNull()
+            }
+            return fromWire(reader.nextString())
+        }
+
+        override fun toJson(writer: JsonWriter, value: T?) {
+            if (value == null) {
+                writer.nullValue()
+            } else {
+                writer.value(toWire(value))
+            }
+        }
+    }
+
+private fun unknownEnvelopeAdapter(create: (String) -> Any): JsonAdapter<Any> =
+    object : JsonAdapter<Any>() {
+        override fun fromJson(reader: JsonReader): Any {
+            if (reader.peek() != JsonReader.Token.BEGIN_OBJECT) {
+                reader.skipValue()
+                return create("")
+            }
+            var unknownType = ""
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "type" && reader.peek() == JsonReader.Token.STRING) {
+                    unknownType = reader.nextString()
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endObject()
+            return create(unknownType)
+        }
+
+        override fun toJson(writer: JsonWriter, value: Any?) {
+            throw UnsupportedOperationException("Cannot serialize unknown envelope value: $value")
+        }
+    }
+
+private object RawJsonJsonAdapter : JsonAdapter<RawJson>() {
+    override fun fromJson(reader: JsonReader): RawJson? {
+        if (reader.peek() == JsonReader.Token.NULL) {
+            return reader.nextNull()
+        }
+        return RawJson(reader.nextSource().use { it.readUtf8() })
+    }
+
+    override fun toJson(writer: JsonWriter, value: RawJson?) {
+        if (value == null) {
+            writer.nullValue()
+        } else {
+            writer.valueSink().use { it.writeUtf8(value.json) }
+        }
+    }
+}
+"#,
+    );
+}
+
+fn required_names(variant: &Value) -> Vec<&str> {
+    variant
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn is_unconstrained_schema(schema: &Value) -> bool {
+    let Some(obj) = schema.as_object() else {
+        return false;
+    };
+    !obj.contains_key("type")
+        && !obj.contains_key("$ref")
+        && !obj.contains_key("anyOf")
+        && !obj.contains_key("oneOf")
+        && !obj.contains_key("enum")
+        && !obj.contains_key("const")
+        && !obj.contains_key("properties")
+}
+
+fn assert_camel_case(owner: &str, name: &str) {
+    assert!(
+        name.chars().all(|c| c.is_ascii_alphanumeric())
+            && name.starts_with(|c: char| c.is_ascii_lowercase()),
+        "{owner}.{name}: JSON names must be camelCase to be Kotlin properties"
+    );
+}
+
+fn kotlin_string_literal(value: &str) -> String {
+    format!("{value:?}").replace('$', "\\$")
+}
+
+fn to_pascal_case(wire: &str) -> String {
+    let mut out = String::new();
+    for part in wire.split(['_', '-']).filter(|p| !p.is_empty()) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    assert!(
+        !out.is_empty(),
+        "cannot convert empty wire value to PascalCase"
+    );
+    out
+}
+
+fn to_screaming_snake_case(wire: &str) -> String {
+    let out: String = wire
+        .chars()
+        .map(|c| {
+            if c == '-' {
+                '_'
+            } else {
+                c.to_ascii_uppercase()
+            }
+        })
+        .collect();
+    assert!(
+        !out.is_empty()
+            && out
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'),
+        "cannot convert wire value {wire:?} to Kotlin enum constant"
+    );
+    out
+}
+
+fn lower_camel_first(pascal: &str) -> String {
+    let mut chars = pascal.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = String::with_capacity(pascal.len());
+    out.extend(first.to_lowercase());
+    out.push_str(chars.as_str());
+    out
+}
+
+/// Qualifies top-level type references that would otherwise be shadowed by a sibling nested
+/// variant inside a `sealed interface` (for example `WsServerEvent.TabStatus` vs `TabStatus`).
+fn qualify_shadowed_type(kotlin_type: &str, shadowed: &HashSet<String>) -> String {
+    if let Some(inner) = kotlin_type
+        .strip_prefix("List<")
+        .and_then(|s| s.strip_suffix('>'))
+    {
+        let (base, suffix) = match inner.strip_suffix('?') {
+            Some(b) => (b, "?"),
+            None => (inner, ""),
+        };
+        return format!("List<{}{suffix}>", qualify_shadowed_type(base, shadowed));
+    }
+    if shadowed.contains(kotlin_type) {
+        format!("{KOTLIN_PACKAGE}.{kotlin_type}")
+    } else {
+        kotlin_type.to_string()
+    }
+}
+
+fn qualify_shadowed_default(default: &str, shadowed: &HashSet<String>) -> String {
+    if let Some((head, tail)) = default.split_once('.') {
+        if shadowed.contains(head) {
+            return format!("{KOTLIN_PACKAGE}.{head}.{tail}");
+        }
+    }
+    if let Some(head) = default.strip_suffix("()") {
+        if shadowed.contains(head) {
+            return format!("{KOTLIN_PACKAGE}.{head}()");
+        }
+    }
+    default.to_string()
 }
 
 /// Formats a doc comment the way ktfmt does, so the generated file passes the format check.
@@ -517,4 +1073,145 @@ fn kotlin_wire_models_match_the_rust_wire_types() {
          UPDATE_CONTRACT_FIXTURES=1 cargo test --manifest-path daemon/Cargo.toml protocol::\n",
         path.display()
     );
+}
+
+/// Guards the cross-version compatibility invariant in `AGENTS.md`: `ServerInfo` and
+/// `DaemonUpdateStatus` are read from older/newer daemons during self-update, so no type
+/// reachable from them may use a strict closed enum (only open enums or nullable enums listed in
+/// `LENIENT_CLOSED_ENUMS`).
+#[test]
+fn cross_version_wire_types_have_no_strict_closed_enums() {
+    let emitter = Emitter::new();
+
+    for name in SERVER_ENVELOPES_WITH_UNKNOWN {
+        let def = emitter
+            .definitions
+            .get(*name)
+            .unwrap_or_else(|| panic!("missing {name} in definitions"));
+        assert!(
+            matches!(
+                emitter.classify(def),
+                Some(DefinitionKind::SealedEnvelope(_))
+            ),
+            "{name} must be a sealed envelope"
+        );
+    }
+    for name in LENIENT_CLOSED_ENUMS {
+        let def = emitter
+            .definitions
+            .get(*name)
+            .unwrap_or_else(|| panic!("missing {name} in definitions"));
+        assert!(
+            matches!(emitter.classify(def), Some(DefinitionKind::ClosedEnum(_))),
+            "{name} must be a closed enum"
+        );
+    }
+
+    fn walk_schema(
+        emitter: &Emitter,
+        path: &str,
+        schema: &Value,
+        nullable: bool,
+        visited: &mut BTreeSet<String>,
+    ) {
+        if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+            let name = reference.strip_prefix("#/$defs/").expect("$defs ref");
+            let def = &emitter.definitions[name];
+            match emitter.classify(def) {
+                Some(DefinitionKind::ClosedEnum(_)) => {
+                    assert!(
+                        nullable && LENIENT_CLOSED_ENUMS.contains(&name),
+                        "cross-version field {path} uses strict closed enum {name}; \
+                         use an open wire type (x-open-enum) or a nullable lenient enum instead"
+                    );
+                }
+                Some(DefinitionKind::OpenEnum { .. }) => {}
+                Some(DefinitionKind::DataClass(variants)) => {
+                    if visited.insert(name.to_string()) {
+                        for variant in variants {
+                            if let Some(props) =
+                                variant.get("properties").and_then(Value::as_object)
+                            {
+                                for (field, fschema) in props {
+                                    walk_schema(
+                                        emitter,
+                                        &format!("{path}.{field}"),
+                                        fschema,
+                                        false,
+                                        visited,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => panic!("unexpected type {name} reachable from cross-version path {path}"),
+            }
+            return;
+        }
+        if let Some(options) = schema
+            .get("anyOf")
+            .or_else(|| schema.get("oneOf"))
+            .and_then(Value::as_array)
+        {
+            let has_null = options
+                .iter()
+                .any(|o| o.get("type") == Some(&"null".into()));
+            for opt in options {
+                if opt.get("type") != Some(&"null".into()) {
+                    walk_schema(emitter, path, opt, nullable || has_null, visited);
+                }
+            }
+            return;
+        }
+        if let Some(items) = schema.get("items") {
+            walk_schema(emitter, &format!("{path}[]"), items, false, visited);
+        }
+    }
+
+    for root in ["ServerInfo", "DaemonUpdateStatus"] {
+        let mut visited = BTreeSet::new();
+        walk_schema(
+            &emitter,
+            root,
+            &serde_json::json!({ "$ref": format!("#/$defs/{root}") }),
+            false,
+            &mut visited,
+        );
+    }
+}
+
+#[test]
+fn generated_kotlin_preserves_r8_enum_annotations_and_disambiguates_shadowed_variants() {
+    let generated = Emitter::new().emit();
+    for closed in [
+        "TabStatus",
+        "MessageRole",
+        "MessageStatus",
+        "ToolCallStatus",
+        "PermissionMode",
+        "ShellMode",
+        "TabSyncMode",
+        "MessageSegmentType",
+        "WhenBusy",
+    ] {
+        let needle = format!("@JsonClass(generateAdapter = false)\nenum class {closed}(");
+        assert!(
+            generated.contains(&needle),
+            "closed enum {closed} missing @JsonClass(generateAdapter = false) for R8 keep rules"
+        );
+    }
+    // Shadowed types and defaults inside `sealed interface WsServerEvent` must be package-qualified.
+    assert!(generated.contains("val status: com.appevol.agentsterm.data.TabStatus,"));
+    assert!(
+        generated.contains("val throughput: List<com.appevol.agentsterm.data.ModelThroughput>,")
+    );
+    assert!(generated.contains(
+        "val update: com.appevol.agentsterm.data.DaemonUpdateStatus =\n            com.appevol.agentsterm.data.DaemonUpdateStatus(),"
+    ));
+    assert!(generated.contains("fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder"));
+    assert!(generated.contains("fun wireEnvelopeClassFor(value: Any?): Class<*>?"));
+    // Legacy Kotlin names must not remain.
+    assert!(!generated.contains("WsServerEnvelope"));
+    assert!(!generated.contains("PtyServerControlMessage"));
 }

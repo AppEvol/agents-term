@@ -165,7 +165,7 @@
           "id": "tool_1",
           "inputSummary": "cargo test",
           "name": "Bash",
-          "status": "complete"
+          "status": "done"
         }
       ],
       "updatedAt": 1700000006550,
@@ -216,6 +216,7 @@
           "binaryPath": "/usr/local/bin/claude",
           "defaultModel": "sonnet",
           "description": "Claude Code CLI",
+          "label": "Claude",
           "models": [
             {
               "description": "Balanced Claude model alias",
@@ -224,7 +225,7 @@
               "name": "Sonnet"
             }
           ],
-          "name": "Claude",
+          "name": "Claude Code",
           "type": "claude"
         },
         {
@@ -233,6 +234,7 @@
           "binaryPath": "/bin/bash",
           "defaultModel": null,
           "description": "Persistent bash shell",
+          "label": "Shell",
           "models": [],
           "name": "Shell",
           "type": "shell"
@@ -516,7 +518,7 @@
             "id": "tool_1",
             "inputSummary": "cargo test",
             "name": "Bash",
-            "status": "complete"
+            "status": "done"
           }
         ],
         "updatedAt": 1700000006550,
@@ -649,7 +651,7 @@
       "id": "tool_1",
       "inputSummary": "cargo test",
       "name": "Bash",
-      "status": "complete"
+      "status": "done"
     },
     "type": "tool_update"
   }

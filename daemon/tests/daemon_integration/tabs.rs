@@ -626,6 +626,59 @@ fn patch_tab_rejects_non_string_title_and_permission_mode() {
         "expected 400 for non-string permissionMode: {err_body}"
     );
 
+    // Unrecognized enum strings must return HTTP 400 (never fall back silently).
+    let (st, err_body) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(
+            json!({ "agent": "claude", "cwd": home.to_string_lossy(), "permissionMode": "bogus" }),
+        ),
+    );
+    assert_eq!(
+        st, 400,
+        "expected 400 for invalid permissionMode: {err_body}"
+    );
+
+    let (st, err_body) = daemon.api(
+        "POST",
+        "/api/tabs",
+        Some(json!({ "agent": "shell", "cwd": home.to_string_lossy(), "shellMode": "bogus" })),
+    );
+    assert_eq!(st, 400, "expected 400 for invalid shellMode: {err_body}");
+
+    let (st, err_body) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "status": "bogus" })),
+    );
+    assert_eq!(st, 400, "expected 400 for invalid status: {err_body}");
+
+    let (st, err_body) = daemon.api(
+        "POST",
+        &format!("/api/tabs/{tab_id}/messages"),
+        Some(json!({ "text": "hello", "overridePermissionMode": "bogus" })),
+    );
+    assert_eq!(
+        st, 400,
+        "expected 400 for invalid overridePermissionMode: {err_body}"
+    );
+
+    // `/api/info` exposes short tab-badge `label` alongside full `name`.
+    let (st, info) = daemon.api("GET", "/api/info", None);
+    assert_eq!(st, 200, "GET /api/info failed: {info}");
+    let agents = info["agents"].as_array().expect("agents array");
+    let find_agent = |kind: &str| {
+        agents
+            .iter()
+            .find(|a| a["type"].as_str() == Some(kind))
+            .unwrap_or_else(|| panic!("missing agent {kind} in {info}"))
+    };
+    assert_eq!(find_agent("agy")["label"], "Antigravity");
+    assert_eq!(find_agent("claude")["name"], "Claude Code");
+    assert_eq!(find_agent("claude")["label"], "Claude");
+    assert_eq!(find_agent("codex")["label"], "Codex");
+    assert_eq!(find_agent("shell")["label"], "Shell");
+
     // Valid trimmed strings still succeed.
     let (st, patched) = daemon.api(
         "PATCH",

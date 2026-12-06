@@ -577,7 +577,7 @@ pub fn ensure_debugging_docs() {
     );
 }
 
-pub fn default_system_prompt(permission_mode: Option<&str>) -> String {
+pub fn default_system_prompt(permission_mode: Option<crate::protocol::PermissionMode>) -> String {
     let root = agents_term_home();
     let doc_path = live_debugging_doc_path();
     let dumps_latest = debug_dumps_root().join("latest");
@@ -594,7 +594,7 @@ only `agentsterm-daemon` manages files in that directory.",
         doc_path.display(),
         root.display(),
     );
-    if permission_mode == Some("full-access") {
+    if permission_mode == Some(crate::protocol::PermissionMode::FullAccess) {
         format!("{base}\n\n{FULL_ACCESS_COMPLETION_INSTRUCTION}")
     } else {
         base
@@ -976,14 +976,16 @@ pub fn resolve_binary(binary: &str) -> Option<String> {
 pub struct AgentSpec {
     pub kind: &'static str,
     pub name: &'static str,
+    pub label: &'static str,
     pub description: &'static str,
     pub binary: &'static str,
 }
 
 /// The shell agent; coding-agent harnesses come from [`crate::harnesses`].
 const SHELL_SPEC: AgentSpec = AgentSpec {
-    kind: "shell",
+    kind: crate::protocol::AgentKind::SHELL,
     name: "Shell",
+    label: "Shell",
     description: "Persistent bash (keeps directory, env vars, and stdin)",
     binary: "bash",
 };
@@ -995,6 +997,7 @@ pub fn agent_specs() -> Vec<AgentSpec> {
         .map(|h| AgentSpec {
             kind: h.kind(),
             name: h.name(),
+            label: h.label(),
             description: h.description(),
             binary: h.binary(),
         })
@@ -1006,6 +1009,7 @@ pub fn agent_specs() -> Vec<AgentSpec> {
 pub struct ResolvedAgentBinary {
     pub kind: &'static str,
     pub name: &'static str,
+    pub label: &'static str,
     pub description: &'static str,
     pub binary: &'static str,
     pub binary_path: Option<String>,
@@ -1043,6 +1047,7 @@ pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
             ResolvedAgentBinary {
                 kind: spec.kind,
                 name: spec.name,
+                label: spec.label,
                 description: spec.description,
                 binary,
                 binary_path,
@@ -1064,8 +1069,9 @@ fn available_agents_from_binaries(
                 crate::harnesses::ModelList::default()
             };
             crate::protocol::AvailableAgentInfo {
-                agent_type: spec.kind.to_string(),
+                agent_type: crate::protocol::AgentKind::from(spec.kind),
                 name: spec.name.to_string(),
+                label: spec.label.to_string(),
                 description: spec.description.to_string(),
                 binary: spec.binary.to_string(),
                 available,
@@ -1210,8 +1216,12 @@ pub fn build_server_info_with_probes(
         hostname: hostname(),
         tailscale_ip,
         default_cwd: home_dir().to_string_lossy().into_owned(),
-        default_system_prompt: default_system_prompt(Some("default")),
-        default_system_prompt_full_access: default_system_prompt(Some("full-access")),
+        default_system_prompt: default_system_prompt(Some(
+            crate::protocol::PermissionMode::Default,
+        )),
+        default_system_prompt_full_access: default_system_prompt(Some(
+            crate::protocol::PermissionMode::FullAccess,
+        )),
         agents: available_agents_from_binaries(&probes.agent_binaries),
         attachments: crate::protocol::AttachmentLimits {
             max_bytes: MAX_ATTACHMENT_BYTES as u64,

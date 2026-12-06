@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use proptest::prelude::*;
 
 use super::*;
-use crate::protocol::{DeniedAction, MessageSkillInput, QueuedMessage, TabPatch};
+use crate::protocol::{
+    DeniedAction, MessageRole, MessageSkillInput, MessageStatus, PermissionMode, QueuedMessage,
+    TabPatch, TabStatus,
+};
 use crate::store::MAX_QUEUED_MESSAGES_PER_TAB;
 use crate::sys::util::{
     TaskSummaryStreamFilter, WorkDoneStreamFilter, TASK_SUMMARY_CLOSE_TAG, TASK_SUMMARY_OPEN_TAG,
@@ -92,7 +95,7 @@ fn arb_line_stream() -> impl Strategy<Value = String> {
 enum RunnerAction {
     Enqueue {
         text: String,
-        override_mode: Option<String>,
+        override_mode: Option<PermissionMode>,
         skill_id: Option<String>,
         mutation_slot: Option<u8>,
     },
@@ -118,13 +121,18 @@ fn arb_runner_action() -> impl Strategy<Value = RunnerAction> {
     prop_oneof![
         4 => (
             prop::sample::select(vec!["msg a", "msg b", "check tests", ""]),
-            prop::sample::select(vec![None, Some("plan"), Some("full-access"), Some("accept-edits")]),
+            prop::sample::select(vec![
+                None,
+                Some(PermissionMode::Plan),
+                Some(PermissionMode::FullAccess),
+                Some(PermissionMode::AcceptEdits),
+            ]),
             prop::sample::select(vec![None, Some("s1"), Some("s2")]),
             prop::sample::select(vec![None, Some(0u8), Some(1u8), Some(2u8), Some(3u8)]),
         )
             .prop_map(|(t, o, s, m)| RunnerAction::Enqueue {
                 text: t.to_string(),
-                override_mode: o.map(str::to_string),
+                override_mode: o,
                 skill_id: s.map(str::to_string),
                 mutation_slot: m,
             }),
@@ -370,7 +378,12 @@ proptest! {
         items in prop::collection::vec(
             (
                 prop::sample::select(vec!["", "   ", "first", "second", "third"]),
-                prop::sample::select(vec![None, Some("plan"), Some("accept-edits"), Some("full-access")]),
+                prop::sample::select(vec![
+                    None,
+                    Some(PermissionMode::Plan),
+                    Some(PermissionMode::AcceptEdits),
+                    Some(PermissionMode::FullAccess),
+                ]),
                 prop::sample::select(vec![None, Some(("s1", "S1", "inst1")), Some(("s2", "S2", "inst2"))]),
             ),
             1..8,
@@ -392,7 +405,7 @@ proptest! {
                 let q = QueuedMessage {
                     id: format!("q_{i}"),
                     text: (*text).to_string(),
-                    override_permission_mode: ov.map(str::to_string),
+                    override_permission_mode: *ov,
                     created_at: i as i64 + 1,
                     attachments: Vec::new(),
                     skills: crate::content::skills::skill_summaries(&skills),
@@ -411,9 +424,11 @@ proptest! {
             .collect();
         prop_assert_eq!(combined_text, expected_texts.join("\n\n"));
 
-        let any_full_access = items.iter().any(|(_, ov, _)| *ov == Some("full-access"));
+        let any_full_access = items
+            .iter()
+            .any(|(_, ov, _)| *ov == Some(PermissionMode::FullAccess));
         if any_full_access {
-            prop_assert_eq!(combined_override.as_deref(), Some("full-access"));
+            prop_assert_eq!(combined_override, Some(PermissionMode::FullAccess));
         }
         // No duplicate skill IDs after merge.
         let mut seen = HashSet::new();
@@ -478,7 +493,7 @@ proptest! {
                         let _ = runner.enqueue_message(
                             &tab_id,
                             &text,
-                            override_mode.as_deref(),
+                            override_mode,
                             &[],
                             &skills,
                             mut_id.as_deref(),
@@ -502,7 +517,13 @@ proptest! {
                     }
                     RunnerAction::StartTurn => {
                         if !runner.is_running(&tab_id) && store.get_tab(&tab_id).is_some() {
-                            let msg = AgentRunner::new_message(&tab_id, "assistant", "hello", "streaming", now_ms());
+                            let msg = AgentRunner::new_message(
+                                &tab_id,
+                                MessageRole::Assistant,
+                                "hello",
+                                MessageStatus::Streaming,
+                                now_ms(),
+                            );
                             store.add_message(&tab_id, msg.clone());
                             let msg_arc = Arc::new(Mutex::new(msg.clone()));
                             let turn = Arc::new(Mutex::new(ActiveTurn::new(
@@ -514,7 +535,7 @@ proptest! {
                             let _ = store.update_tab(
                                 &tab_id,
                                 TabPatch {
-                                    status: Some("working".to_string()),
+                                    status: Some(TabStatus::Working),
                                     ..Default::default()
                                 },
                             );
@@ -628,8 +649,20 @@ proptest! {
             // Stale finalize_turn regression check: killing turn 1 and starting turn 2, then
             // letting turn 1's finalize_turn run must NOT remove turn 2 from runner.active!
             runner.kill_if_running(&tab_id).await;
-            let m1 = AgentRunner::new_message(&tab_id, "assistant", "old", "streaming", now_ms());
-            let m2 = AgentRunner::new_message(&tab_id, "assistant", "new", "streaming", now_ms() + 1);
+            let m1 = AgentRunner::new_message(
+                &tab_id,
+                MessageRole::Assistant,
+                "old",
+                MessageStatus::Streaming,
+                now_ms(),
+            );
+            let m2 = AgentRunner::new_message(
+                &tab_id,
+                MessageRole::Assistant,
+                "new",
+                MessageStatus::Streaming,
+                now_ms() + 1,
+            );
             store.add_message(&tab_id, m1.clone());
             store.add_message(&tab_id, m2.clone());
             let m1_arc = Arc::new(Mutex::new(m1));

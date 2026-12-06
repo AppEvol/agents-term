@@ -12,7 +12,7 @@ use yawc::frame::{Frame, OpCode};
 use yawc::{CompressionLevel, DeflateOptions, HttpWebSocket, IncomingUpgrade, Options};
 
 use crate::protocol::{
-    PtyClientCommand, PtyServerControl, TabRecord, WsClientMessage, WsServerEvent,
+    PtyClientCommand, PtyServerControl, TabRecord, TabSyncMode, WsClientMessage, WsServerEvent,
 };
 use crate::pty::{encode_output_frame, PtyServerEvent, PTY_DEFAULT_COLS, PTY_DEFAULT_ROWS};
 use crate::store::DEFAULT_MESSAGES_PAGE_LIMIT;
@@ -284,15 +284,15 @@ async fn handle_tab_subscribe(
                 && snap.page.messages.is_empty()
                 && effective_after_seq == Some(snap.seq);
             let mode = if !snap.page.incremental {
-                "reset"
+                TabSyncMode::Reset
             } else if is_up_to_date {
-                "up_to_date"
+                TabSyncMode::UpToDate
             } else {
-                "delta"
+                TabSyncMode::Delta
             };
             let sync_event = WsServerEvent::TabSync {
                 tab_id: tab_id.to_string(),
-                mode: mode.to_string(),
+                mode,
                 sync_id,
                 tab: snap.tab,
                 messages: if is_up_to_date {

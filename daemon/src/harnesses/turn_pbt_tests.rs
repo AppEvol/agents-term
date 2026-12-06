@@ -318,7 +318,11 @@ proptest! {
         let agent = agents[agent_idx];
         let env = TestTurnEnv::new(agent);
         let harness = crate::harnesses::get(agent).expect("harness exists");
-        let prepared = harness.prepare_turn(test_request(test_tab(Some("m1"), None), "default", false));
+        let prepared = harness.prepare_turn(test_request(
+            test_tab(Some("m1"), None),
+            crate::protocol::PermissionMode::Default,
+            false,
+        ));
         let mut parser = prepared.parser;
 
         for ev in &events {
@@ -340,7 +344,7 @@ proptest! {
         let seg_tool_ids: HashSet<&str> = msg
             .segments
             .iter()
-            .filter(|s| s.seg_type == "tool")
+            .filter(|s| s.seg_type == crate::protocol::MessageSegmentType::Tool)
             .filter_map(|s| s.tool_call_id.as_deref())
             .collect();
         prop_assert_eq!(

@@ -6,6 +6,7 @@ use proptest::prelude::*;
 
 use super::throughput::Throughput;
 use super::*;
+use crate::protocol::ToolCallStatus;
 use crate::protocol::{HtmlArtifact, MessageSkillInput};
 
 const THROUGHPUT_WINDOW_MS: i64 = 2 * 60 * 60 * 1000;
@@ -226,7 +227,7 @@ fn make_message(id: String, tab_id: &str, streaming: bool, has_tool: bool, ts: i
             input_summary: "ls".to_string(),
             input_json: None,
             output: None,
-            status: "running".to_string(),
+            status: ToolCallStatus::Running,
             duration_ms: None,
             has_details: false,
         });
@@ -235,7 +236,11 @@ fn make_message(id: String, tab_id: &str, streaming: bool, has_tool: bool, ts: i
     ChatMessage {
         id: id.clone(),
         tab_id: tab_id.to_string(),
-        role: if streaming { "assistant" } else { "user" }.to_string(),
+        role: if streaming {
+            MessageRole::Assistant
+        } else {
+            MessageRole::User
+        },
         text: if has_tool {
             String::new()
         } else {
@@ -246,7 +251,11 @@ fn make_message(id: String, tab_id: &str, streaming: bool, has_tool: bool, ts: i
         segments,
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: if streaming { "streaming" } else { "complete" }.to_string(),
+        status: if streaming {
+            MessageStatus::Streaming
+        } else {
+            MessageStatus::Complete
+        },
         error: None,
         usage: None,
         created_at: ts,
@@ -454,8 +463,18 @@ fn run_store_actions(actions: &[StoreAction]) {
     let mut next_msg_seq = 1usize;
     let mut next_ts = 10_000i64;
     let agents = ["claude", "codex", "agy", "shell"];
-    let statuses = ["idle", "working", "blocked", "done"];
-    let overrides = [None, Some("full-access"), Some("plan"), Some("   ")];
+    let statuses = [
+        TabStatus::Idle,
+        TabStatus::Working,
+        TabStatus::Blocked,
+        TabStatus::Done,
+    ];
+    let overrides = [
+        None,
+        Some(PermissionMode::FullAccess),
+        Some(PermissionMode::Plan),
+        None,
+    ];
 
     for action in actions {
         let open_tabs = store.list_tabs().tabs;
@@ -476,11 +495,11 @@ fn run_store_actions(actions: &[StoreAction]) {
                 unread,
             } => {
                 if let Some(tab) = open_tabs.get(tab_idx % open_tabs.len().max(1)) {
-                    let status = statuses[(*status_idx as usize) % statuses.len()].to_string();
+                    let status = statuses[(*status_idx as usize) % statuses.len()];
                     let updated = store.update_tab(
                         &tab.id,
                         TabPatch {
-                            status: Some(status.clone()),
+                            status: Some(status),
                             unread: Some(*unread),
                             ..Default::default()
                         },
@@ -494,8 +513,8 @@ fn run_store_actions(actions: &[StoreAction]) {
                     assert!(archived.is_some());
                     if let Some(msgs) = model_msgs.get_mut(&tab.id) {
                         for m in msgs.iter_mut() {
-                            if m.status == "streaming" {
-                                m.status = "interrupted".to_string();
+                            if m.status == MessageStatus::Streaming {
+                                m.status = MessageStatus::Interrupted;
                             }
                         }
                     }
@@ -562,7 +581,11 @@ fn run_store_actions(actions: &[StoreAction]) {
                             input_summary: format!("cmd {tool_num}"),
                             input_json: Some(format!(r#"{{"cmd":{tool_num}}}"#)),
                             output: done.then(|| format!("out_{tool_num}")),
-                            status: if *done { "done" } else { "running" }.to_string(),
+                            status: if *done {
+                                ToolCallStatus::Done
+                            } else {
+                                ToolCallStatus::Running
+                            },
                             duration_ms: done.then_some(42),
                             has_details: false,
                         };
@@ -576,7 +599,7 @@ fn run_store_actions(actions: &[StoreAction]) {
                 if let Some(tab) = open_tabs.get(tab_idx % open_tabs.len().max(1)) {
                     if let Some(last) = model_msgs.get_mut(&tab.id).and_then(|v| v.last_mut()) {
                         if *finalize {
-                            last.status = "complete".to_string();
+                            last.status = MessageStatus::Complete;
                         }
                         last.text.push('!');
                         store.replace_message(&tab.id, last.clone());
@@ -704,12 +727,14 @@ fn run_store_actions(actions: &[StoreAction]) {
                 let resp = reloaded.list_tabs();
                 for tab in &resp.tabs {
                     assert_ne!(
-                        tab.status, "working",
+                        tab.status,
+                        TabStatus::Working,
                         "reloaded tab must not remain working"
                     );
                     for msg in reloaded.get_messages(&tab.id) {
                         assert_ne!(
-                            msg.status, "streaming",
+                            msg.status,
+                            MessageStatus::Streaming,
                             "reloaded message must not remain streaming"
                         );
                     }
@@ -717,8 +742,8 @@ fn run_store_actions(actions: &[StoreAction]) {
                 // Sync model statuses for restarted messages.
                 for msgs in model_msgs.values_mut() {
                     for m in msgs.iter_mut() {
-                        if m.status == "streaming" {
-                            m.status = "interrupted".to_string();
+                        if m.status == MessageStatus::Streaming {
+                            m.status = MessageStatus::Interrupted;
                         }
                     }
                 }

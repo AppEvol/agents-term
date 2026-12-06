@@ -9,7 +9,9 @@ use crate::harnesses::turn::{
     validate_session_id, value_as_u64, GenerationSample, PreparedTurn, SessionUsageBaseline,
     TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
-use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
+use crate::protocol::{
+    AgentSessionRef, DeniedAction, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats,
+};
 use crate::sys::util::{is_finite_number, now_ms, BlockBreaks};
 
 /// Builds the CLI arguments for one turn and the parser for its output.
@@ -32,17 +34,17 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         "--verbose".to_string(),
         "--include-partial-messages".to_string(),
     ];
-    match permission_mode.as_str() {
-        "full-access" => args.push("--dangerously-skip-permissions".to_string()),
-        "accept-edits" => {
+    match permission_mode {
+        PermissionMode::FullAccess => args.push("--dangerously-skip-permissions".to_string()),
+        PermissionMode::AcceptEdits => {
             args.push("--permission-mode".to_string());
             args.push("acceptEdits".to_string());
         }
-        "plan" => {
+        PermissionMode::Plan => {
             args.push("--permission-mode".to_string());
             args.push("plan".to_string());
         }
-        _ => {
+        PermissionMode::Default => {
             args.push("--permission-mode".to_string());
             args.push("default".to_string());
         }
@@ -258,7 +260,11 @@ impl TurnParser for ClaudeTurn {
                                     .unwrap_or_default(),
                                 input_json: existing.and_then(|e| e.input_json),
                                 output: out_text,
-                                status: if is_err { "error" } else { "done" }.to_string(),
+                                status: if is_err {
+                                    ToolCallStatus::Error
+                                } else {
+                                    ToolCallStatus::Done
+                                },
                                 duration_ms: dur,
                                 has_details: false,
                             });
@@ -432,7 +438,7 @@ mod tests {
     #[test]
     fn fallback_model_runs_only_when_the_tab_has_no_model() {
         let model_arg = |tab_model: Option<&str>, fallback: Option<&str>| {
-            let mut req = test_request(test_tab(tab_model, None), "plan", false);
+            let mut req = test_request(test_tab(tab_model, None), PermissionMode::Plan, false);
             req.fallback_model = fallback.map(str::to_string);
             let args = prepare_turn(req).args;
             args.iter()
@@ -453,7 +459,11 @@ mod tests {
 
     #[test]
     fn new_session_arguments() {
-        let turn = prepare_turn(test_request(test_tab(None, None), "accept-edits", false));
+        let turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::AcceptEdits,
+            false,
+        ));
         assert_eq!(
             turn.args,
             [
@@ -475,7 +485,7 @@ mod tests {
     #[test]
     fn resume_ignores_another_harness_session() {
         let tab = test_tab(Some("opus"), Some(("claude", "sess-1")));
-        let turn = prepare_turn(test_request(tab, "full-access", false));
+        let turn = prepare_turn(test_request(tab, PermissionMode::FullAccess, false));
         assert_eq!(
             turn.args,
             [
@@ -496,14 +506,14 @@ mod tests {
             ]
         );
         let other = test_tab(None, Some(("codex", "t-1")));
-        let turn = prepare_turn(test_request(other, "default", false));
+        let turn = prepare_turn(test_request(other, PermissionMode::Default, false));
         assert!(!turn.args.iter().any(|a| a == "--resume"));
     }
 
     #[test]
     fn dash_prefixed_prompts_follow_end_of_options_marker() {
         for prompt in ["- fix bug", "--dangerously-skip-permissions"] {
-            let mut req = test_request(test_tab(None, None), "plan", false);
+            let mut req = test_request(test_tab(None, None), PermissionMode::Plan, false);
             req.prompt = prompt.to_string();
             let turn = prepare_turn(req);
             let tail = &turn.args[turn.args.len() - 2..];
@@ -526,7 +536,7 @@ mod tests {
             Some("--dangerously-skip-permissions"),
             Some(("claude", "--bad-session")),
         );
-        let turn = prepare_turn(test_request(tab, "plan", false));
+        let turn = prepare_turn(test_request(tab, PermissionMode::Plan, false));
         assert!(!turn.args.iter().any(|a| a == "--model"));
         assert!(!turn.args.iter().any(|a| a == "--resume"));
         assert!(!turn
@@ -538,7 +548,11 @@ mod tests {
     #[test]
     fn accumulates_multiple_results_and_uses_api_duration_for_throughput() {
         let env = TestTurnEnv::new("claude");
-        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let mut turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
         // First sub-turn: 20 minutes wall time (mostly tools), 25s API time, 2000 output tokens.
         turn.parser.handle_line(
             r#"{"type":"result","session_id":"s1","duration_ms":1200000,"duration_api_ms":25000,"total_cost_usd":0.75,"usage":{"input_tokens":10,"output_tokens":2000,"output_tokens_details":{"thinking_tokens":400}}}"#,
@@ -601,7 +615,11 @@ mod tests {
         let env = TestTurnEnv::new("claude");
 
         // Turn 1: fresh session, cumulative cost $0.01, 2 uncached + 100 cache read + 10 cache creation.
-        let mut turn1 = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let mut turn1 = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
         turn1.parser.handle_line(
             r#"{"type":"result","session_id":"s1","duration_ms":1000,"total_cost_usd":0.01,"usage":{"input_tokens":2,"cache_read_input_tokens":100,"cache_creation_input_tokens":10,"output_tokens":50}}"#,
             &env.sink,
@@ -619,7 +637,11 @@ mod tests {
         assert!(baseline1.valid);
 
         // Turn 2: resumed session with prior baseline, cumulative cost $0.03 -> per-message $0.02.
-        let mut req2 = test_request(test_tab(None, Some(("claude", "s1"))), "full-access", false);
+        let mut req2 = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
         req2.prior_session_usage = Some(baseline1);
         let mut turn2 = prepare_turn(req2);
         turn2.parser.handle_line(
@@ -648,7 +670,7 @@ mod tests {
         // Resumed turn with no prior baseline (e.g. upgraded from older daemon state).
         let mut turn1 = prepare_turn(test_request(
             test_tab(None, Some(("claude", "s-old"))),
-            "full-access",
+            PermissionMode::FullAccess,
             false,
         ));
         turn1.parser.handle_line(
@@ -667,7 +689,7 @@ mod tests {
         // Following turn now has a valid baseline and reports exact per-message delta.
         let mut req2 = test_request(
             test_tab(None, Some(("claude", "s-old"))),
-            "full-access",
+            PermissionMode::FullAccess,
             false,
         );
         req2.prior_session_usage = Some(baseline1);
@@ -686,7 +708,7 @@ mod tests {
         // Interrupted turn without a result invalidates the baseline.
         let mut req3 = test_request(
             test_tab(None, Some(("claude", "s-old"))),
-            "full-access",
+            PermissionMode::FullAccess,
             false,
         );
         req3.prior_session_usage = Some(baseline2);
@@ -698,7 +720,7 @@ mod tests {
         // Next turn after invalidation withholds per-message cost and shows session total.
         let mut req4 = test_request(
             test_tab(None, Some(("claude", "s-old"))),
-            "full-access",
+            PermissionMode::FullAccess,
             false,
         );
         req4.prior_session_usage = Some(invalidated);
@@ -717,7 +739,11 @@ mod tests {
     #[test]
     fn multi_result_resumed_turn_subtracts_prior_baseline_once_and_sums_cached_tokens() {
         let env = TestTurnEnv::new("claude");
-        let mut req = test_request(test_tab(None, Some(("claude", "s1"))), "full-access", false);
+        let mut req = test_request(
+            test_tab(None, Some(("claude", "s1"))),
+            PermissionMode::FullAccess,
+            false,
+        );
         req.prior_session_usage = Some(SessionUsageBaseline {
             session_id: "s1".to_string(),
             input_tokens: None,
@@ -747,7 +773,11 @@ mod tests {
     #[test]
     fn multi_block_stream_events_insert_exact_separators() {
         let env = TestTurnEnv::new("claude");
-        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let mut turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
         let lines = [
             r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"step 1"}}}"#,

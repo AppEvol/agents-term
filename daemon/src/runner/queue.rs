@@ -6,7 +6,8 @@ use std::time::Duration;
 use crate::content::attachments::remove_attachment_files_async;
 use crate::content::skills::merge_queued_skills;
 use crate::protocol::{
-    MessageAttachment, MessageSkillInput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord,
+    MessageAttachment, MessageSkillInput, MessageStatus, PermissionMode, QueuedMessage,
+    SendMessageResponse, TabPatch, TabRecord, TabStatus,
 };
 use crate::pty::shell::signal_process_group;
 use crate::store::{EnqueueMessageError, MutationOutcome, RESTART_INTERRUPTED_REASON};
@@ -58,8 +59,10 @@ impl AgentRunner {
                 // Persist explicit restart interruption reason before daemon exits (#61).
                 let mut msgs = self.store.get_messages(&tab_id);
                 if let Some(m) = msgs.iter_mut().find(|m| m.id == msg_id) {
-                    if m.status == "streaming" || (m.status == "interrupted" && m.error.is_none()) {
-                        m.status = "interrupted".to_string();
+                    if m.status == MessageStatus::Streaming
+                        || (m.status == MessageStatus::Interrupted && m.error.is_none())
+                    {
+                        m.status = MessageStatus::Interrupted;
                         m.error = Some(RESTART_INTERRUPTED_REASON.to_string());
                         m.updated_at = now_ms();
                         self.store.replace_message(&tab_id, m.clone());
@@ -68,7 +71,7 @@ impl AgentRunner {
                 let _ = self.store.update_tab(
                     &tab_id,
                     TabPatch {
-                        status: Some("idle".to_string()),
+                        status: Some(TabStatus::Idle),
                         status_detail: Some(None),
                         ..Default::default()
                     },
@@ -100,7 +103,7 @@ impl AgentRunner {
         &self,
         tab: &TabRecord,
         prompt_text: &str,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
         client_mutation_id: Option<&str>,
@@ -161,7 +164,7 @@ impl AgentRunner {
         &self,
         tab_id: &str,
         prompt_text: &str,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
         client_mutation_id: Option<&str>,
@@ -186,7 +189,7 @@ impl AgentRunner {
         &self,
         tab_id: &str,
         prompt_text: &str,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
         client_mutation_id: Option<&str>,
@@ -231,7 +234,7 @@ impl AgentRunner {
         items: &[(QueuedMessage, Vec<MessageSkillInput>)],
     ) -> (
         String,
-        Option<String>,
+        Option<PermissionMode>,
         Vec<MessageAttachment>,
         Vec<MessageSkillInput>,
     ) {
@@ -244,15 +247,14 @@ impl AgentRunner {
             .map(|(m, _)| m.text.trim())
             .filter(|s| !s.is_empty())
             .collect();
-        let overrides: Vec<&str> = items
+        let overrides: Vec<PermissionMode> = items
             .iter()
-            .filter_map(|(m, _)| m.override_permission_mode.as_deref().map(str::trim))
-            .filter(|s| !s.is_empty())
+            .filter_map(|(m, _)| m.override_permission_mode)
             .collect();
-        let combined_override = if overrides.contains(&"full-access") {
-            Some("full-access".to_string())
+        let combined_override = if overrides.contains(&PermissionMode::FullAccess) {
+            Some(PermissionMode::FullAccess)
         } else {
-            overrides.last().map(|s| (*s).to_string())
+            overrides.last().copied()
         };
         let combined_skills = merge_queued_skills(items.iter().map(|(_, s)| s.clone()));
         (
@@ -275,12 +277,7 @@ impl AgentRunner {
                 let (updated_tab, item, item_skills) =
                     self.store.pop_next_queued_message(tab_id)?;
                 let text = item.text.trim().to_string();
-                let override_mode = item
-                    .override_permission_mode
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
+                let override_mode = item.override_permission_mode;
                 let mutation_ids: Vec<String> = item.client_mutation_id.into_iter().collect();
                 self.broadcast_tab_updated(updated_tab.clone(), false);
                 if text.is_empty() && item.attachments.is_empty() {
@@ -290,7 +287,7 @@ impl AgentRunner {
                 return Some(self.start_turn_with_mutations(
                     &updated_tab,
                     &text,
-                    override_mode.as_deref(),
+                    override_mode,
                     &item.attachments,
                     &item_skills,
                     &mutation_ids,
@@ -315,7 +312,7 @@ impl AgentRunner {
         Some(self.start_turn_with_mutations(
             &updated_tab,
             &combined_text,
-            combined_override.as_deref(),
+            combined_override,
             &attachments,
             &skills,
             &mutation_ids,
@@ -360,7 +357,7 @@ impl AgentRunner {
         tab_id: &str,
         process_queue: bool,
         text: Option<&str>,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
         client_mutation_id: Option<&str>,
@@ -411,7 +408,7 @@ impl AgentRunner {
             if let Some(idle) = self.store.update_tab(
                 tab_id,
                 TabPatch {
-                    status: Some("idle".to_string()),
+                    status: Some(TabStatus::Idle),
                     status_detail: Some(None),
                     ..Default::default()
                 },
@@ -492,10 +489,11 @@ impl AgentRunner {
             "Stopping…"
         };
         self.clear_pending_status_detail(tab_id, false);
-        if let Some(update) =
-            self.store
-                .set_tab_status_and_detail(tab_id, "working", Some(detail.to_string()))
-        {
+        if let Some(update) = self.store.set_tab_status_and_detail(
+            tab_id,
+            TabStatus::Working,
+            Some(detail.to_string()),
+        ) {
             self.broadcast_tab_status(update);
         }
         Ok(true)

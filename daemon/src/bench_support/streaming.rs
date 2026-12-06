@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use crate::harnesses;
 use crate::harnesses::turn::{TurnRequest, TurnSink};
-use crate::protocol::{ChatMessage, MessageSegment, TabPatch, TabRecord, ToolCallItem};
+use crate::protocol::{
+    AgentKind, ChatMessage, MessageRole, MessageSegment, MessageStatus, PermissionMode, TabPatch,
+    TabRecord, TabStatus, ToolCallItem, ToolCallStatus,
+};
 use crate::runner::AgentRunner;
 use crate::store::StateStore;
 use crate::sys::config::write_atomic_file;
@@ -38,7 +41,7 @@ fn make_populated_message(
     thinking_bytes: usize,
     tool_count: usize,
     tool_output_bytes: usize,
-    status: &str,
+    status: MessageStatus,
 ) -> ChatMessage {
     let text = "x".repeat(text_bytes);
     let thinking = (thinking_bytes > 0).then(|| "t".repeat(thinking_bytes));
@@ -52,7 +55,7 @@ fn make_populated_message(
             input_summary: format!("cargo test part {i}"),
             input_json: Some(format!(r#"{{"command":"cargo test --part {i}"}}"#)),
             output: Some("o".repeat(tool_output_bytes)),
-            status: "done".to_string(),
+            status: ToolCallStatus::Done,
             duration_ms: Some(120),
             has_details: true,
         });
@@ -64,14 +67,14 @@ fn make_populated_message(
     ChatMessage {
         id: id.to_string(),
         tab_id: tab_id.to_string(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text,
         thinking,
         tool_calls,
         segments,
         denied_actions: Vec::new(),
-        permission_mode: Some("full-access".to_string()),
-        status: status.to_string(),
+        permission_mode: Some(PermissionMode::FullAccess),
+        status,
         error: None,
         usage: None,
         created_at: 1,
@@ -154,11 +157,12 @@ pub fn run_streaming_io_window(
                 0,
                 1,
                 tool_part,
-                "complete",
+                MessageStatus::Complete,
             ),
         );
     }
-    let active_msg = make_populated_message("active_1", &tab_id, 0, 0, 0, 0, "streaming");
+    let active_msg =
+        make_populated_message("active_1", &tab_id, 0, 0, 0, 0, MessageStatus::Streaming);
     store.add_message(&tab_id, active_msg);
     store.save_now().expect("seed save_now");
 
@@ -262,13 +266,13 @@ impl SaveSnapshotBench {
                     0,
                     1,
                     tool_part,
-                    "complete",
+                    MessageStatus::Complete,
                 ),
             );
         }
         store.add_message(
             &tab_id,
-            make_populated_message("active_1", &tab_id, 64, 0, 0, 0, "streaming"),
+            make_populated_message("active_1", &tab_id, 64, 0, 0, 0, MessageStatus::Streaming),
         );
         store.save_now().expect("seed save_now");
         Self {
@@ -372,13 +376,13 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
     let tab = TabRecord {
         id: "tab_bench".to_string(),
         title: "Bench".to_string(),
-        agent: agent.to_string(),
+        agent: AgentKind::from(agent),
         cwd: "/work".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         model: Some("bench-model".to_string()),
         system_prompt: None,
         shell_mode: None,
-        status: "working".to_string(),
+        status: TabStatus::Working,
         status_detail: None,
         session_ref: None,
         unread: false,
@@ -399,7 +403,7 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
         tab,
         prompt: "bench".to_string(),
         cwd: "/work".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         system_prompt: "SYS".to_string(),
         system_prompt_dirty: false,
         attachments_dir: None,
@@ -412,7 +416,7 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
         0,
         0,
         0,
-        "streaming",
+        MessageStatus::Streaming,
     )));
     let sink = TurnSink::in_memory(Arc::clone(&msg));
     for line in lines {
@@ -455,7 +459,7 @@ impl ToolUpsertBench {
             base_thinking_bytes,
             prior_tools,
             prior_tool_output_bytes,
-            "streaming",
+            MessageStatus::Streaming,
         );
         store.add_message(&tab_id, msg.clone());
         store.save_now().expect("seed save_now");
@@ -482,7 +486,7 @@ impl ToolUpsertBench {
                     input_summary: format!("echo step {i}"),
                     input_json: Some(format!(r#"{{"command":"echo step {i}"}}"#)),
                     output: None,
-                    status: "running".to_string(),
+                    status: ToolCallStatus::Running,
                     duration_ms: None,
                     has_details: false,
                 },
@@ -496,7 +500,7 @@ impl ToolUpsertBench {
                     input_summary: format!("echo step {i}"),
                     input_json: Some(format!(r#"{{"command":"echo step {i}"}}"#)),
                     output: Some("r".repeat(1024)),
-                    status: "done".to_string(),
+                    status: ToolCallStatus::Done,
                     duration_ms: Some(45),
                     has_details: false,
                 },

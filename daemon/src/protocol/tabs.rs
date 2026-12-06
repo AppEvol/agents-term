@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    default_msg_status, default_permission_mode, default_tab_status, default_tool_status,
-    default_true, HtmlArtifact, MessageSkill,
+    default_true, deserialize_opt_trimmed_enum, AgentKind, HtmlArtifact, MessageRole,
+    MessageSegmentType, MessageSkill, MessageStatus, PermissionMode, ShellMode, TabStatus,
+    ToolCallStatus,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -34,8 +35,8 @@ pub struct AgentSessionRef {
 pub struct QueuedMessage {
     pub id: String,
     pub text: String,
-    #[serde(default)]
-    pub override_permission_mode: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_trimmed_enum")]
+    pub override_permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -80,19 +81,23 @@ pub struct TabRecord {
     #[serde(default)]
     pub title: String,
     #[serde(default)]
-    pub agent: String,
+    pub agent: AgentKind,
     #[serde(default)]
     pub cwd: String,
-    #[serde(default = "default_permission_mode")]
-    pub permission_mode: String,
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shell_mode: Option<String>,
-    #[serde(default = "default_tab_status")]
-    pub status: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_trimmed_enum"
+    )]
+    pub shell_mode: Option<ShellMode>,
+    #[serde(default)]
+    pub status: TabStatus,
     #[serde(default)]
     pub status_detail: Option<String>,
     #[serde(default)]
@@ -135,12 +140,16 @@ pub struct TabRecord {
 pub struct ClosedTabSummary {
     pub id: String,
     pub title: String,
-    pub agent: String,
+    pub agent: AgentKind,
     pub cwd: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shell_mode: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_trimmed_enum"
+    )]
+    pub shell_mode: Option<ShellMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -157,7 +166,7 @@ impl From<&TabRecord> for ClosedTabSummary {
             agent: tab.agent.clone(),
             cwd: tab.cwd.clone(),
             model: tab.model.clone(),
-            shell_mode: tab.shell_mode.clone(),
+            shell_mode: tab.shell_mode,
             last_message_preview: tab.last_message_preview.clone(),
             task_summary: tab.task_summary.clone(),
             closed_at: tab.closed_at,
@@ -167,11 +176,11 @@ impl From<&TabRecord> for ClosedTabSummary {
 
 impl TabRecord {
     pub fn is_shell(&self) -> bool {
-        self.agent == "shell"
+        self.agent.is_shell()
     }
 
     pub fn is_pty_shell(&self) -> bool {
-        self.agent == "shell" && self.shell_mode.as_deref() == Some("pty")
+        self.agent.is_shell() && self.shell_mode == Some(ShellMode::Pty)
     }
 }
 
@@ -189,10 +198,10 @@ pub struct PersistedTab<'a> {
 pub struct TabPatch {
     pub title: Option<String>,
     pub cwd: Option<String>,
-    pub permission_mode: Option<String>,
+    pub permission_mode: Option<PermissionMode>,
     pub model: Option<Option<String>>,
     pub system_prompt: Option<Option<String>>,
-    pub status: Option<String>,
+    pub status: Option<TabStatus>,
     pub status_detail: Option<Option<String>>,
     pub session_ref: Option<Option<AgentSessionRef>>,
     pub session_usage: Option<Option<SessionUsageBaseline>>,
@@ -215,8 +224,8 @@ pub struct ToolCallItem {
     pub input_json: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
-    #[serde(default = "default_tool_status")]
-    pub status: String,
+    #[serde(default)]
+    pub status: ToolCallStatus,
     #[serde(default)]
     pub duration_ms: Option<i64>,
     /// True when the daemon stores non-empty `input_json` or `output` that can be loaded on expand.
@@ -252,7 +261,7 @@ impl ToolCallItem {
             input_summary,
             input_json: None,
             output: None,
-            status: self.status.clone(),
+            status: self.status,
             duration_ms: self.duration_ms,
             has_details: self.compute_has_details(),
         }
@@ -309,7 +318,7 @@ pub struct UsageStats {
 #[serde(rename_all = "camelCase")]
 pub struct MessageSegment {
     #[serde(rename = "type")]
-    pub seg_type: String,
+    pub seg_type: MessageSegmentType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,7 +328,7 @@ pub struct MessageSegment {
 impl MessageSegment {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
-            seg_type: "text".to_string(),
+            seg_type: MessageSegmentType::Text,
             text: Some(text.into()),
             tool_call_id: None,
         }
@@ -327,7 +336,7 @@ impl MessageSegment {
 
     pub fn tool(tool_call_id: impl Into<String>) -> Self {
         Self {
-            seg_type: "tool".to_string(),
+            seg_type: MessageSegmentType::Tool,
             text: None,
             tool_call_id: Some(tool_call_id.into()),
         }
@@ -342,7 +351,7 @@ pub struct ChatMessage {
     #[serde(default)]
     pub tab_id: String,
     #[serde(default)]
-    pub role: String,
+    pub role: MessageRole,
     #[serde(default)]
     pub text: String,
     #[serde(default)]
@@ -353,10 +362,14 @@ pub struct ChatMessage {
     pub segments: Vec<MessageSegment>,
     #[serde(default)]
     pub denied_actions: Vec<DeniedAction>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission_mode: Option<String>,
-    #[serde(default = "default_msg_status")]
-    pub status: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_trimmed_enum"
+    )]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub status: MessageStatus,
     #[serde(default)]
     pub error: Option<String>,
     #[serde(default)]
@@ -403,7 +416,7 @@ impl ChatMessage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelThroughput {
-    pub agent: String,
+    pub agent: AgentKind,
     pub model: String,
     pub tokens_per_second: f64,
     pub expires_at: i64,

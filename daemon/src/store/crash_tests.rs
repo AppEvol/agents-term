@@ -30,18 +30,18 @@ fn create_tab(store: &StateStore) -> String {
         .id
 }
 
-fn sample_msg(id: &str, text: &str, status: &str) -> ChatMessage {
+fn sample_msg(id: &str, text: &str, status: MessageStatus) -> ChatMessage {
     ChatMessage {
         id: id.to_string(),
         tab_id: String::new(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: text.to_string(),
         thinking: None,
         tool_calls: Vec::new(),
         segments: Vec::new(),
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: status.to_string(),
+        status,
         error: None,
         usage: None,
         created_at: 1,
@@ -188,7 +188,7 @@ fn simulated_sigkill_torn_write_leaves_temp_file_that_startup_recovery_sweeps() 
     let home = CrashHome::new("sigkill-torn");
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_id = create_tab(&store);
-    let m1 = sample_msg("m1", "committed message", "complete");
+    let m1 = sample_msg("m1", "committed message", MessageStatus::Complete);
     store.add_message(&tab_id, m1.clone());
     store.save_now().unwrap();
 
@@ -211,7 +211,7 @@ fn simulated_sigkill_torn_write_leaves_temp_file_that_startup_recovery_sweeps() 
     );
     store.add_message(
         &tab_id,
-        sample_msg("m2", "uncommitted crash write", "complete"),
+        sample_msg("m2", "uncommitted crash write", MessageStatus::Complete),
     );
     let _ = store.update_tab(
         &tab_id,
@@ -264,7 +264,7 @@ fn multi_file_save_faults_preserve_dirty_revisions_and_never_delete_referenced_t
         let home = CrashHome::new("mf-throughput");
         let store = StateStore::open(home.files(), write_atomic_file);
         let tab_id = create_tab(&store);
-        store.add_message(&tab_id, sample_msg("m1", "hi", "complete"));
+        store.add_message(&tab_id, sample_msg("m1", "hi", MessageStatus::Complete));
         store.record_throughput("codex", "m", 100, 1000);
 
         let guard = failpoint::arm(
@@ -296,8 +296,8 @@ fn multi_file_save_faults_preserve_dirty_revisions_and_never_delete_referenced_t
         let tab_b = create_tab(&store);
         store.save_now().unwrap();
 
-        let msg_a = sample_msg("ma", "alpha", "complete");
-        let msg_b = sample_msg("mb", "beta", "complete");
+        let msg_a = sample_msg("ma", "alpha", MessageStatus::Complete);
+        let msg_b = sample_msg("mb", "beta", MessageStatus::Complete);
         store.add_message(&tab_a, msg_a.clone());
         store.add_message(&tab_b, msg_b.clone());
 
@@ -357,7 +357,7 @@ fn multi_file_save_faults_preserve_dirty_revisions_and_never_delete_referenced_t
         let home = CrashHome::new("mf-index-guards-deletions");
         let store = StateStore::open(home.files(), write_atomic_file);
         let tab_a = create_tab(&store);
-        store.add_message(&tab_a, sample_msg("m1", "keep me", "complete"));
+        store.add_message(&tab_a, sample_msg("m1", "keep me", MessageStatus::Complete));
         store.save_now().unwrap();
 
         // Mark tab_a closed with an expired timestamp so `prune_closed_tabs_locked` schedules its
@@ -433,8 +433,8 @@ fn writer_backoff_retries_transient_enospc_and_preserves_concurrent_mutations() 
     let home = CrashHome::new("writer-retry");
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_id = create_tab(&store);
-    let m1 = sample_msg("m1", "first before enospc", "complete");
-    let m2 = sample_msg("m2", "second during enospc", "complete");
+    let m1 = sample_msg("m1", "first before enospc", MessageStatus::Complete);
+    let m2 = sample_msg("m2", "second during enospc", MessageStatus::Complete);
     store.add_message(&tab_id, m1.clone());
 
     let fail_active = Arc::new(AtomicBool::new(true));
@@ -483,7 +483,7 @@ fn unreadable_or_corrupt_tabs_jsonl_never_wipes_existing_tab_directories() {
         let home = CrashHome::new("corrupt-index-eio");
         let store = StateStore::open(home.files(), write_atomic_file);
         let tab_id = create_tab(&store);
-        let msg = sample_msg("m1", "precious history", "complete");
+        let msg = sample_msg("m1", "precious history", MessageStatus::Complete);
         store.add_message(&tab_id, msg.clone());
         store.save_now().unwrap();
         let tab_dir = tab_dir_under(&home.files().root, &tab_id).unwrap();
@@ -521,8 +521,8 @@ fn unreadable_or_corrupt_tabs_jsonl_never_wipes_existing_tab_directories() {
         let store = StateStore::open(home.files(), write_atomic_file);
         let tab_a = create_tab(&store);
         let tab_b = create_tab(&store);
-        let msg_a = sample_msg("ma", "keep A", "complete");
-        let msg_b = sample_msg("mb", "keep B", "complete");
+        let msg_a = sample_msg("ma", "keep A", MessageStatus::Complete);
+        let msg_b = sample_msg("mb", "keep B", MessageStatus::Complete);
         store.add_message(&tab_a, msg_a.clone());
         store.add_message(&tab_b, msg_b);
         store.save_now().unwrap();
@@ -562,7 +562,10 @@ fn unreadable_or_corrupt_tabs_jsonl_never_wipes_existing_tab_directories() {
         let home = CrashHome::new("corrupt-index-utf8");
         let store = StateStore::open(home.files(), write_atomic_file);
         let tab_id = create_tab(&store);
-        store.add_message(&tab_id, sample_msg("m1", "survive", "complete"));
+        store.add_message(
+            &tab_id,
+            sample_msg("m1", "survive", MessageStatus::Complete),
+        );
         store.save_now().unwrap();
         drop(store);
 
@@ -583,7 +586,7 @@ fn unreadable_or_corrupt_tabs_jsonl_never_wipes_existing_tab_directories() {
         let tab_id = create_tab(&store);
         store.add_message(
             &tab_id,
-            sample_msg("m1", "survive missing index", "complete"),
+            sample_msg("m1", "survive missing index", MessageStatus::Complete),
         );
         store.save_now().unwrap();
         drop(store);
@@ -604,14 +607,14 @@ fn corrupt_workspace_messages_and_throughput_recover_without_panic_or_silent_los
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_a = create_tab(&store);
     let tab_b = create_tab(&store);
-    let m_streaming = sample_msg("ms", "half-streamed", "streaming");
-    let m_good = sample_msg("mg", "intact tab B", "complete");
+    let m_streaming = sample_msg("ms", "half-streamed", MessageStatus::Streaming);
+    let m_good = sample_msg("mg", "intact tab B", MessageStatus::Complete);
     store.add_message(&tab_a, m_streaming);
     store.add_message(&tab_b, m_good.clone());
     let _ = store.update_tab(
         &tab_b,
         TabPatch {
-            status: Some("working".to_string()),
+            status: Some(TabStatus::Working),
             status_detail: Some(Some("running tool".to_string())),
             ..Default::default()
         },
@@ -647,7 +650,7 @@ fn corrupt_workspace_messages_and_throughput_recover_without_panic_or_silent_los
     );
     assert_eq!(reopened.get_messages(&tab_b), [m_good]);
     let tab_b_rec = reopened.get_tab(&tab_b).unwrap();
-    assert_eq!(tab_b_rec.status, "idle");
+    assert_eq!(tab_b_rec.status, TabStatus::Idle);
     assert_eq!(tab_b_rec.status_detail, None);
     assert_eq!(tab_b_rec.message_count, 1);
     assert_eq!(tab_b_rec.last_message_id.as_deref(), Some("mg"));
@@ -676,11 +679,14 @@ fn streaming_message_and_working_tab_heal_atomically_on_restart() {
     let home = CrashHome::new("streaming-heal");
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_id = create_tab(&store);
-    store.add_message(&tab_id, sample_msg("m_stream", "partial", "streaming"));
+    store.add_message(
+        &tab_id,
+        sample_msg("m_stream", "partial", MessageStatus::Streaming),
+    );
     let _ = store.update_tab(
         &tab_id,
         TabPatch {
-            status: Some("working".to_string()),
+            status: Some(TabStatus::Working),
             status_detail: Some(Some("thinking".to_string())),
             ..Default::default()
         },
@@ -690,11 +696,11 @@ fn streaming_message_and_working_tab_heal_atomically_on_restart() {
 
     let reopened = StateStore::open(home.files(), write_atomic_file);
     let tab = reopened.get_tab(&tab_id).unwrap();
-    assert_eq!(tab.status, "idle");
+    assert_eq!(tab.status, TabStatus::Idle);
     assert_eq!(tab.status_detail, None);
     let msgs = reopened.get_messages(&tab_id);
     assert_eq!(msgs.len(), 1);
-    assert_eq!(msgs[0].status, "interrupted");
+    assert_eq!(msgs[0].status, MessageStatus::Interrupted);
     assert_eq!(msgs[0].error.as_deref(), Some(RESTART_INTERRUPTED_REASON));
 }
 
@@ -703,7 +709,7 @@ fn zero_byte_persisted_files_never_panic_and_heal_cleanly() {
     let home = CrashHome::new("zero-byte-files");
     let store = StateStore::open(home.files(), write_atomic_file);
     let tab_id = create_tab(&store);
-    store.add_message(&tab_id, sample_msg("m1", "hello", "complete"));
+    store.add_message(&tab_id, sample_msg("m1", "hello", MessageStatus::Complete));
     store.record_throughput("codex", "m", 100, 1000);
     store.save_now().unwrap();
     drop(store);

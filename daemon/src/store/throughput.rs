@@ -1,4 +1,4 @@
-use crate::protocol::ModelThroughput;
+use crate::protocol::{AgentKind, ModelThroughput};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -102,7 +102,7 @@ impl Throughput {
                 let duration: f64 = samples.iter().map(|s| s.duration_ms as f64).sum();
                 if duration > 0.0 {
                     rates.push(ModelThroughput {
-                        agent: agent.clone(),
+                        agent: AgentKind::from(agent),
                         model: model.clone(),
                         tokens_per_second: tokens * 1000.0 / duration,
                         expires_at: expires,

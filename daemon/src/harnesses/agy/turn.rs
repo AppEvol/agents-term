@@ -8,7 +8,9 @@ use crate::harnesses::turn::{
     validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
     TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
-use crate::protocol::{AgentSessionRef, DeniedAction, ToolCallItem, UsageStats};
+use crate::protocol::{
+    AgentSessionRef, DeniedAction, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats,
+};
 use crate::sys::util::{
     block_separator, is_finite_number, json_pretty, json_scalar_string, now_ms, rand_hex,
     summarize_tool_input, BlockBreaks,
@@ -27,17 +29,17 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
     } = req;
 
     let mut args = vec!["--output-format".to_string(), "stream-json".to_string()];
-    match permission_mode.as_str() {
-        "full-access" => args.push("--dangerously-skip-permissions".to_string()),
-        "accept-edits" => {
+    match permission_mode {
+        PermissionMode::FullAccess => args.push("--dangerously-skip-permissions".to_string()),
+        PermissionMode::AcceptEdits => {
             args.push("--mode".to_string());
             args.push("accept-edits".to_string());
         }
-        "plan" => {
+        PermissionMode::Plan => {
             args.push("--mode".to_string());
             args.push("plan".to_string());
         }
-        _ => {
+        PermissionMode::Default => {
             args.push("--mode".to_string());
             args.push("auto".to_string());
         }
@@ -378,7 +380,7 @@ impl TurnParser for AgyTurn {
                             input_summary,
                             input_json,
                             output,
-                            status: "running".to_string(),
+                            status: ToolCallStatus::Running,
                             duration_ms: None,
                             has_details: false,
                         });
@@ -433,12 +435,12 @@ impl TurnParser for AgyTurn {
                         let final_input_json = existing
                             .and_then(|e| e.input_json)
                             .or_else(|| params.filter(|v| !v.is_null()).map(json_pretty));
-                        let status_str = if is_denied {
-                            "denied"
+                        let status = if is_denied {
+                            ToolCallStatus::Denied
                         } else if is_err {
-                            "error"
+                            ToolCallStatus::Error
                         } else {
-                            "done"
+                            ToolCallStatus::Done
                         };
                         sink.upsert_tool_call(ToolCallItem {
                             id: tool_id,
@@ -446,7 +448,7 @@ impl TurnParser for AgyTurn {
                             input_summary: final_summary,
                             input_json: final_input_json,
                             output: out_text,
-                            status: status_str.to_string(),
+                            status,
                             duration_ms: dur,
                             has_details: false,
                         });
@@ -693,7 +695,11 @@ impl TurnParser for AgyTurn {
                     input_summary,
                     input_json,
                     output: out_text,
-                    status: if is_err { "error" } else { "done" }.to_string(),
+                    status: if is_err {
+                        ToolCallStatus::Error
+                    } else {
+                        ToolCallStatus::Done
+                    },
                     duration_ms: dur,
                     has_details: false,
                 });
@@ -791,7 +797,11 @@ mod tests {
 
     #[test]
     fn new_session_sends_system_prompt_in_the_print_argument() {
-        let turn = prepare_turn(test_request(test_tab(None, None), "default", false));
+        let turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::Default,
+            false,
+        ));
         assert_eq!(
             turn.args,
             [
@@ -807,7 +817,7 @@ mod tests {
     #[test]
     fn resume_passes_the_conversation_and_skips_an_unchanged_system_prompt() {
         let tab = test_tab(Some("gemini-x"), Some(("agy", "conv-1")));
-        let turn = prepare_turn(test_request(tab.clone(), "plan", false));
+        let turn = prepare_turn(test_request(tab.clone(), PermissionMode::Plan, false));
         assert_eq!(
             turn.args,
             [
@@ -822,7 +832,7 @@ mod tests {
                 "--print=hello",
             ]
         );
-        let dirty = prepare_turn(test_request(tab, "full-access", true));
+        let dirty = prepare_turn(test_request(tab, PermissionMode::FullAccess, true));
         assert_eq!(dirty.args[2], "--dangerously-skip-permissions");
         assert!(dirty
             .args
@@ -835,7 +845,7 @@ mod tests {
     fn dash_prefixed_prompts_are_bound_via_print_equals() {
         for prompt in ["- fix bug", "--dangerously-skip-permissions"] {
             let tab = test_tab(None, Some(("agy", "conv-1")));
-            let mut req = test_request(tab, "plan", false);
+            let mut req = test_request(tab, PermissionMode::Plan, false);
             req.prompt = prompt.to_string();
             let turn = prepare_turn(req);
             assert_eq!(turn.args.last().unwrap(), &format!("--print={prompt}"));
@@ -852,7 +862,7 @@ mod tests {
             Some("--dangerously-skip-permissions"),
             Some(("agy", "--continue")),
         );
-        let turn = prepare_turn(test_request(tab, "plan", false));
+        let turn = prepare_turn(test_request(tab, PermissionMode::Plan, false));
         assert!(!turn.args.iter().any(|a| a == "--model"));
         assert!(!turn.args.iter().any(|a| a == "--conversation"));
         assert!(!turn
@@ -865,7 +875,7 @@ mod tests {
     fn sums_per_step_agent_response_usage_and_ignores_cumulative_result() {
         let env = TestTurnEnv::new("agy");
         let tab = test_tab(None, Some(("agy", "conv-1")));
-        let mut turn = prepare_turn(test_request(tab, "full-access", false));
+        let mut turn = prepare_turn(test_request(tab, PermissionMode::FullAccess, false));
         // Step 6 (first LLM call in resumed turn 2) updates twice with same step_index; deduplicated.
         turn.parser.handle_line(
             r#"{"event":"step_update","conversation_id":"conv-1","step_update":{"step_index":6,"step_type":"agent_response","state":"DONE","duration_seconds":4.0,"usage":{"input_tokens":5000,"output_tokens":300,"thinking_tokens":200}}}"#,
@@ -910,7 +920,11 @@ mod tests {
     #[test]
     fn sums_cached_input_tokens_across_agy_steps() {
         let env = TestTurnEnv::new("agy");
-        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let mut turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
         turn.parser.handle_line(
             r#"{"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","state":"DONE","usage":{"input_tokens":100,"cache_read_input_tokens":400,"cache_creation_input_tokens":50,"output_tokens":20}}}"#,
             &env.sink,
@@ -929,7 +943,11 @@ mod tests {
     #[test]
     fn multi_block_stream_events_insert_exact_separators() {
         let env = TestTurnEnv::new("agy");
-        let mut turn = prepare_turn(test_request(test_tab(None, None), "full-access", false));
+        let mut turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::FullAccess,
+            false,
+        ));
         let lines = [
             r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#,
             r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"thought 1"}}}"#,

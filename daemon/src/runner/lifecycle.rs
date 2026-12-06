@@ -6,8 +6,9 @@ use crate::content::skills::{prompt_with_skills, skill_summaries};
 use crate::harnesses;
 use crate::harnesses::turn::{validate_model_name, GenerationSample, SessionUsageBaseline};
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageSegment,
-    MessageSkillInput, SendMessageResponse, TabPatch, TabRecord, UsageStats, WsServerEvent,
+    AgentKind, AgentSessionRef, ChatMessage, DeniedAction, MessageAttachment, MessageRole,
+    MessageSegment, MessageSegmentType, MessageSkillInput, MessageStatus, PermissionMode,
+    SendMessageResponse, TabPatch, TabRecord, TabStatus, UsageStats, WsServerEvent,
 };
 use crate::pty::shell::signal_process_group;
 use crate::store::RESTART_INTERRUPTED_REASON;
@@ -27,7 +28,7 @@ impl AgentRunner {
         &self,
         tab: &TabRecord,
         prompt_text: &str,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
     ) -> SendMessageResponse {
@@ -45,7 +46,7 @@ impl AgentRunner {
         &self,
         tab: &TabRecord,
         prompt_text: &str,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
         mutation_ids: &[String],
@@ -57,19 +58,20 @@ impl AgentRunner {
             let trimmed = m.text.trim();
             let has_text = !trimmed.is_empty() && !model_cmd_re().is_match(trimmed);
             let has_images = !m.attachments.is_empty();
-            m.role == "user" && (has_text || has_images)
+            m.role == MessageRole::User && (has_text || has_images)
         });
         let is_first_task_prompt = !has_prior_task;
 
-        let effective_mode = override_permission_mode
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .or_else(|| (!tab.permission_mode.is_empty()).then_some(tab.permission_mode.as_str()))
-            .unwrap_or("full-access")
-            .to_string();
+        let effective_mode = override_permission_mode.unwrap_or(tab.permission_mode);
 
         let now = now_ms();
-        let mut user_message = Self::new_message(&tab_id, "user", prompt_text, "complete", now);
+        let mut user_message = Self::new_message(
+            &tab_id,
+            MessageRole::User,
+            prompt_text,
+            MessageStatus::Complete,
+            now,
+        );
         if !attachments.is_empty() {
             user_message.attachments = attachments.to_vec();
         }
@@ -86,15 +88,20 @@ impl AgentRunner {
         if distinct_muts.len() > 1 {
             user_message.merged_client_mutation_ids = distinct_muts[1..].to_vec();
         }
-        let mut assistant_message =
-            Self::new_message(&tab_id, "assistant", "", "streaming", now + 1);
-        if agent != "shell" {
+        let mut assistant_message = Self::new_message(
+            &tab_id,
+            MessageRole::Assistant,
+            "",
+            MessageStatus::Streaming,
+            now + 1,
+        );
+        if !agent.is_shell() {
             assistant_message.model = tab.model.clone().or_else(|| {
                 crate::harnesses::models::get_cached_agent_models(&agent).default_model
             });
-            assistant_message.permission_mode = Some(effective_mode.clone());
+            assistant_message.permission_mode = Some(effective_mode);
         }
-        if agent != "shell" {
+        if !agent.is_shell() {
             if let Some(caps) = model_cmd_re().captures(prompt_text.trim()) {
                 let arg = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
                 return self.handle_model_command(
@@ -146,7 +153,7 @@ impl AgentRunner {
             self.store.update_tab(
                 &tab_id,
                 TabPatch {
-                    status: Some("working".to_string()),
+                    status: Some(TabStatus::Working),
                     status_detail: Some(Some(format!("Starting {agent}…"))),
                     last_message_preview: Some(Some(preview)),
                     unread: Some(false),
@@ -205,7 +212,9 @@ impl AgentRunner {
         ));
 
         match agent.as_str() {
-            "shell" => self.run_shell_turn(tab.clone(), msg_arc, prompt_text.to_string(), raw_cwd),
+            AgentKind::SHELL => {
+                self.run_shell_turn(tab.clone(), msg_arc, prompt_text.to_string(), raw_cwd)
+            }
             other => match harnesses::get(other) {
                 Some(harness) => self.run_harness_turn(
                     harness,
@@ -254,7 +263,7 @@ impl AgentRunner {
                     tab_id,
                     TabPatch {
                         model: Some(None),
-                        status: Some("idle".to_string()),
+                        status: Some(TabStatus::Idle),
                         status_detail: Some(None),
                         last_message_preview: Some(Some("Model reset to default".to_string())),
                         unread: Some(false),
@@ -271,7 +280,7 @@ impl AgentRunner {
                     tab_id,
                     TabPatch {
                         model: Some(Some(arg.to_string())),
-                        status: Some("idle".to_string()),
+                        status: Some(TabStatus::Idle),
                         status_detail: Some(None),
                         last_message_preview: Some(Some(format!("Model: {arg}"))),
                         unread: Some(false),
@@ -286,7 +295,7 @@ impl AgentRunner {
 
         assistant_message.text = reply.clone();
         assistant_message.segments = vec![MessageSegment::text(reply)];
-        assistant_message.status = "complete".to_string();
+        assistant_message.status = MessageStatus::Complete;
         assistant_message.updated_at = now_ms();
         {
             let _pub_guard = self.store.lock_publish();
@@ -330,7 +339,7 @@ impl AgentRunner {
         let (msg_id, final_msg) = {
             let mut m = msg_arc.lock_recovered();
             let msg_id = m.id.clone();
-            m.status = "error".to_string();
+            m.status = MessageStatus::Error;
             m.error = Some(error_text.to_string());
             m.updated_at = now_ms();
             (msg_id, m.clone())
@@ -352,7 +361,7 @@ impl AgentRunner {
             self.store.update_tab(
                 tab_id,
                 TabPatch {
-                    status: Some("error".to_string()),
+                    status: Some(TabStatus::Error),
                     status_detail: Some(None),
                     unread: Some(true),
                     ..Default::default()
@@ -441,7 +450,7 @@ impl AgentRunner {
             let mut m = msg_arc.lock_recovered();
             m.text = m.text.trim_end().to_string();
             if let Some(last) = m.segments.last_mut() {
-                if last.seg_type == "text" {
+                if last.seg_type == MessageSegmentType::Text {
                     let trimmed = last
                         .text
                         .as_deref()
@@ -475,7 +484,7 @@ impl AgentRunner {
                 m.text.clone(),
                 m.error.clone(),
                 m.denied_actions.clone(),
-                m.permission_mode.clone(),
+                m.permission_mode,
             )
         };
         let denied = if !denied_actions.is_empty() {
@@ -483,16 +492,14 @@ impl AgentRunner {
         } else {
             existing_denied
         };
-        let turn_permission_mode = msg_permission_mode
-            .or_else(|| (!tab.permission_mode.is_empty()).then(|| tab.permission_mode.clone()))
-            .unwrap_or_else(|| "full-access".to_string());
-        let denied_under_full_access = turn_permission_mode == "full-access";
+        let turn_permission_mode = msg_permission_mode.unwrap_or(tab.permission_mode);
+        let denied_under_full_access = turn_permission_mode == PermissionMode::FullAccess;
 
         let is_shell = tab.is_shell();
         let failed = exit_code.map(|c| c != 0).unwrap_or(false);
-        let mut final_status = "complete";
+        let mut final_status = MessageStatus::Complete;
         let mut final_error = existing_err;
-        let mut tab_status = "idle";
+        let mut tab_status = TabStatus::Idle;
         let mut status_detail: Option<String> = None;
         let sign_in = sign_in_required
             .then(|| harnesses::get(&tab.agent))
@@ -503,14 +510,14 @@ impl AgentRunner {
         if let Some(harness) = sign_in {
             // The CLI's own output (a sign-in URL it waited on, or a 401) is noise once the
             // app offers to sign in, so it is replaced with a short explanation.
-            final_status = "error";
+            final_status = MessageStatus::Error;
             final_error = Some(format!("{} is not signed in on this VM.", harness.name()));
             sign_in_command = Some(harness.sign_in_command().to_string());
-            tab_status = "blocked";
+            tab_status = TabStatus::Blocked;
             status_detail = Some("Sign-in required".to_string());
         } else if interrupted {
-            final_status = "interrupted";
-            tab_status = "idle";
+            final_status = MessageStatus::Interrupted;
+            tab_status = TabStatus::Idle;
             if final_error.is_none() {
                 if let Some(reason) = shutdown_reason {
                     final_error = Some(reason);
@@ -521,31 +528,31 @@ impl AgentRunner {
         } else if is_shell {
             match exit_code {
                 Some(0) => {
-                    final_status = "complete";
+                    final_status = MessageStatus::Complete;
                     final_error = None;
-                    tab_status = "idle";
+                    tab_status = TabStatus::Idle;
                 }
                 Some(code) => {
-                    final_status = "error";
+                    final_status = MessageStatus::Error;
                     final_error = Some(format!("Exited with code {code}"));
-                    tab_status = "idle";
+                    tab_status = TabStatus::Idle;
                 }
                 None => {
-                    final_status = "error";
+                    final_status = MessageStatus::Error;
                     final_error = Some(if !stderr_text.trim().is_empty() {
                         truncate(stderr_text.trim(), 240)
                     } else {
                         "Shell process terminated unexpectedly".to_string()
                     });
-                    tab_status = "idle";
+                    tab_status = TabStatus::Idle;
                 }
             }
         } else if !denied.is_empty() && !denied_under_full_access {
-            final_status = "complete";
-            tab_status = "blocked";
+            final_status = MessageStatus::Complete;
+            tab_status = TabStatus::Blocked;
             status_detail = Some("Waiting for approval".to_string());
         } else if failed && msg_text.trim().is_empty() {
-            final_status = "error";
+            final_status = MessageStatus::Error;
             // An error the CLI reported in its output (e.g. an unsupported model) explains the
             // failure better than stderr chatter or the exit code.
             final_error = final_error.or_else(|| {
@@ -555,7 +562,7 @@ impl AgentRunner {
                     format!("Process exited with code {}", exit_code.unwrap_or(-1))
                 })
             });
-            tab_status = "error";
+            tab_status = TabStatus::Error;
         } else if failed && final_error.is_none() && !stderr_text.trim().is_empty() {
             final_error = Some(format!(
                 "Exited with code {}: {}",
@@ -563,14 +570,14 @@ impl AgentRunner {
                 truncate(stderr_text.trim(), 240)
             ));
         } else if !failed && (work_done_detected || is_task_finished_response(Some(&msg_text))) {
-            tab_status = "done";
+            tab_status = TabStatus::Done;
             status_detail = Some("Task finished".to_string());
         }
 
         let final_msg = {
             let mut m = msg_arc.lock_recovered();
             m.denied_actions = denied;
-            m.status = final_status.to_string();
+            m.status = final_status;
             m.error = final_error;
             m.sign_in_command = sign_in_command;
             if is_shell && !interrupted {
@@ -587,7 +594,7 @@ impl AgentRunner {
             "Turn finished tab={tab_id} msg={msg_id} status={final_status} tab_status={tab_status} exit_code={exit_code:?} interrupted={interrupted} duration_ms={duration_ms}"
         ));
 
-        if !interrupted && !failed && final_status == "complete" {
+        if !interrupted && !failed && final_status == MessageStatus::Complete {
             if let (Some(model), Some(sample)) = (final_msg.model.as_deref(), throughput) {
                 if let Some(rates) = self.store.record_throughput(
                     &tab.agent,
@@ -612,7 +619,7 @@ impl AgentRunner {
                 None
             } else {
                 let mut patch = TabPatch {
-                    status: Some(tab_status.to_string()),
+                    status: Some(tab_status),
                     status_detail: Some(status_detail),
                     unread: Some(true),
                     session_ref: session_ref.map(Some),
@@ -622,7 +629,7 @@ impl AgentRunner {
                     ..Default::default()
                 };
                 if let Some(mut su) = session_usage {
-                    if interrupted || failed || final_status != "complete" {
+                    if interrupted || failed || final_status != MessageStatus::Complete {
                         su.valid = false;
                     }
                     patch.session_usage = Some(Some(su));
@@ -649,7 +656,8 @@ impl AgentRunner {
             let has_queue = updated_tab
                 .as_ref()
                 .is_some_and(|t| !t.queued_messages.is_empty());
-            let should_drain = (!interrupted && matches!(tab_status, "idle" | "done"))
+            let should_drain = (!interrupted
+                && matches!(tab_status, TabStatus::Idle | TabStatus::Done))
                 || (interrupted && drain_queue_on_exit);
             if should_drain && has_queue {
                 self.drain_and_start_queued(tab_id);
