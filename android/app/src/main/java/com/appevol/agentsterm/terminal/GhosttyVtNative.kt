@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Thin JNI declaration class bound to `app/src/main/jni/ghostty_vt_jni.c`. */
-object GhosttyVtNative {
+private object GhosttyVtNative {
     private val loaded = AtomicBoolean(false)
 
     fun ensureLoaded() {
@@ -84,7 +84,7 @@ object GhosttyVtNative {
 }
 
 /** Selection, plain-text formatting, and hyperlink JNI entry points for `libghostty-vt`. */
-object GhosttyVtSelectionNative {
+private object GhosttyVtSelectionNative {
     @JvmStatic external fun nativeSelectWord(handle: Long, col: Int, row: Int): Boolean
 
     @JvmStatic external fun nativeSelectLine(handle: Long, col: Int, row: Int): Boolean
@@ -136,7 +136,7 @@ class GhosttyTerminalEngine(
 ) : AutoCloseable {
     private val captureLock = Any()
     private val lock = Any()
-    private val decoder = TerminalFrameDecoder(initialCols = initialCols, initialRows = initialRows)
+    private val decoder: TerminalFrameDecoder
     private var handle: Long
     private var lastPalette: TerminalThemePalette? = null
 
@@ -147,6 +147,7 @@ class GhosttyTerminalEngine(
             "Failed to create libghostty-vt terminal (${initialCols}x$initialRows)"
         }
         handle = created
+        decoder = TerminalFrameDecoder(initialCols = initialCols, initialRows = initialRows)
     }
 
     fun writeVt(

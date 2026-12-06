@@ -122,7 +122,12 @@ case "$HOST_ARCH" in
     ;;
 esac
 
-mkdir -p "$CACHE_DIR/downloads" "$CACHE_DIR/built-$GHOSTTY_VT_VERSION"
+mkdir -p "$(dirname "$CACHE_DIR")"
+(
+  umask 077
+  mkdir -p "$CACHE_DIR" "$CACHE_DIR/downloads" "$CACHE_DIR/built-$GHOSTTY_VT_VERSION"
+)
+chmod 0700 "$CACHE_DIR"
 
 CACHE_LOCK_FILE="$CACHE_DIR/.lock"
 with_cache_lock() {
@@ -148,9 +153,13 @@ download_verified() {
     fi
     rm -f "$dest"
   fi
-  local tmp="${dest}.tmp.$$"
+  local tmp
+  tmp="$(mktemp "${dest}.tmp.XXXXXX")"
   echo "==> Downloading $(basename "$dest")"
-  curl -fsSL --retry 3 -o "$tmp" "$url"
+  if ! curl -fsSL --retry 3 -o "$tmp" "$url"; then
+    rm -f "$tmp"
+    exit 1
+  fi
   local actual_sha
   actual_sha="$(sha256sum "$tmp" | awk '{print $1}')"
   if [ "$actual_sha" != "$expected_sha" ]; then
@@ -258,6 +267,7 @@ build_libghostty_static() {
 }
 
 JNI_SHA="$(sha256sum "$JNI_SRC" | awk '{print $1}')"
+SCRIPT_SHA="$(sha256sum "$0" | awk '{print $1}')"
 
 build_android_abi() {
   local abi="$1"
@@ -269,7 +279,7 @@ build_android_abi() {
   local out_dir="$OUT_ROOT/jniLibs/$abi"
   local out_so="$out_dir/libghostty_vt_jni.so"
   local stamp_file="$out_dir/.libghostty_vt_jni.stamp"
-  local expected_stamp="$GHOSTTY_VT_VERSION:$zig_target:$JNI_SHA"
+  local expected_stamp="$GHOSTTY_VT_VERSION:$zig_target:$JNI_SHA:$SCRIPT_SHA"
 
   if [ -f "$out_so" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$expected_stamp" ]; then
     return 0
@@ -287,10 +297,13 @@ build_android_abi() {
   echo "==> Compiling Android JNI library ($abi)"
   "$cc" \
     -shared -fPIC -O2 -Wall -Wextra -Werror \
+    -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 \
     -I"$lib_prefix/include" \
     "$JNI_SRC" \
     "$lib_prefix/lib/libghostty-vt.a" \
     -lm -llog \
+    -Wl,-z,relro,-z,now \
+    -Wl,-z,noexecstack \
     -Wl,-z,max-page-size=16384 \
     -Wl,--gc-sections \
     -Wl,--exclude-libs,ALL \
@@ -304,7 +317,7 @@ build_host_jni() {
   local out_dir="$OUT_ROOT/host"
   local out_so="$out_dir/libghostty_vt_jni.so"
   local stamp_file="$out_dir/.libghostty_vt_jni.stamp"
-  local expected_stamp="$GHOSTTY_VT_VERSION:$HOST_ZIG_TARGET:$JNI_SHA"
+  local expected_stamp="$GHOSTTY_VT_VERSION:$HOST_ZIG_TARGET:$JNI_SHA:$SCRIPT_SHA"
 
   if [ -f "$out_so" ] && [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$expected_stamp" ]; then
     return 0
@@ -318,11 +331,14 @@ build_host_jni() {
   echo "==> Compiling host Linux JNI library ($HOST_ZIG_TARGET)"
   cc \
     -shared -fPIC -O2 -Wall -Wextra -Werror \
+    -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 \
     -I"$jdk_inc" -I"$jdk_inc/linux" \
     -I"$lib_prefix/include" \
     "$JNI_SRC" \
     "$lib_prefix/lib/libghostty-vt.a" \
     -lm -lpthread \
+    -Wl,-z,relro,-z,now \
+    -Wl,-z,noexecstack \
     -o "$out_so"
   printf '%s' "$expected_stamp" > "$stamp_file"
 }

@@ -1,10 +1,15 @@
 package com.appevol.agentsterm.terminal
 
+import java.lang.reflect.Modifier
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.CRC32C
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -354,5 +359,237 @@ class GhosttyVtEngineTest {
             // Frame toPlainText trims trailing blank rows while preserving interior lines.
             assertEquals("plain ascii line: /tmp/ok\n日本語 🚀 café", frame.toPlainText())
         }
+    }
+
+    @Test
+    fun enforcesMaxGridBoundsOnCreateResizeAndSnapshotDecode() {
+        // nativeCreate rejects dimensions outside 1..1024 x 1..512.
+        for ((cols, rows) in
+            listOf(
+                0 to 24,
+                -1 to 24,
+                80 to 0,
+                80 to -1,
+                1025 to 24,
+                80 to 513,
+                65_535 to 65_535,
+            )) {
+            assertThrows(
+                "Expected create rejection for ${cols}x$rows",
+                IllegalArgumentException::class.java,
+            ) {
+                GhosttyTerminalEngine(initialCols = cols, initialRows = rows).close()
+            }
+        }
+
+        // Exact maximum grid dimensions (1024x512) are accepted.
+        GhosttyTerminalEngine(initialCols = 1024, initialRows = 512).use { maxEngine ->
+            val maxFrame = maxEngine.captureFrame(forceFull = true)!!
+            assertEquals(1024, maxFrame.cols)
+            assertEquals(512, maxFrame.rows)
+        }
+
+        // nativeResize enforces the exact same 1..1024 x 1..512 cap.
+        GhosttyTerminalEngine(initialCols = 40, initialRows = 10).use { engine ->
+            engine.writeVt("preserved".encodeToByteArray())
+            for ((cols, rows) in
+                listOf(
+                    0 to 10,
+                    -5 to 10,
+                    40 to 0,
+                    40 to -5,
+                    1025 to 10,
+                    40 to 513,
+                    65_535 to 65_535,
+                )) {
+                assertFalse(
+                    "Expected resize rejection for ${cols}x$rows",
+                    engine.resize(cols, rows),
+                )
+            }
+            val unchanged = engine.captureFrame(forceFull = true)!!
+            assertEquals(40, unchanged.cols)
+            assertEquals(10, unchanged.rows)
+            assertEquals("preserved", unchanged.grid[0].toPlainText())
+
+            // Valid resize up to the cap and back succeeds.
+            assertTrue(engine.resize(cols = 1024, rows = 512))
+            val resized = engine.captureFrame(forceFull = true)!!
+            assertEquals(1024, resized.cols)
+            assertEquals(512, resized.rows)
+            assertTrue(engine.resize(cols = 40, rows = 10))
+
+            // nativeSnapshotDecode rejects crafted snapshots declaring out-of-bounds dimensions
+            // without crashing or replacing the active terminal state.
+            val validSnapshot = engine.snapshotEncode()!!
+            for ((cols, rows) in
+                listOf(
+                    0 to 10,
+                    40 to 0,
+                    1025 to 10,
+                    40 to 513,
+                    65_535 to 65_535,
+                )) {
+                val oversized = patchSnapshotV1Dimensions(validSnapshot, cols = cols, rows = rows)
+                assertFalse(
+                    "Expected snapshotDecode rejection for ${cols}x$rows",
+                    engine.snapshotDecode(oversized),
+                )
+            }
+            val stillIntact = engine.captureFrame(forceFull = true)!!
+            assertEquals(40, stillIntact.cols)
+            assertEquals(10, stillIntact.rows)
+            assertEquals("preserved", stillIntact.grid[0].toPlainText())
+            assertTrue(engine.snapshotDecode(validSnapshot))
+        }
+    }
+
+    @Test
+    fun clampsScrollbackBytesSafelyAcross32And64BitBounds() {
+        val defaultScrollback = 4L * 1024L * 1024L
+        val minScrollback = 64L * 1024L
+        val maxScrollback = 64L * 1024L * 1024L
+
+        val cases =
+            listOf(
+                0L to defaultScrollback,
+                -1L to defaultScrollback,
+                Long.MIN_VALUE to defaultScrollback,
+                1L to minScrollback,
+                (minScrollback - 1L) to minScrollback,
+                (512L * 1024L) to (512L * 1024L),
+                (1L shl 32) to maxScrollback,
+                ((1L shl 32) + 123L) to maxScrollback,
+                Long.MAX_VALUE to maxScrollback,
+            )
+
+        for ((requested, expected) in cases) {
+            GhosttyTerminalEngine(
+                    initialCols = 40,
+                    initialRows = 4,
+                    maxScrollbackBytes = requested,
+                )
+                .use { engine ->
+                    val snapshot = engine.snapshotEncode()!!
+                    assertEquals(
+                        "Scrollback mismatch for requested=$requested",
+                        expected,
+                        readSnapshotV1MaxScrollbackBytes(snapshot),
+                    )
+                }
+        }
+
+        // 4 GiB must clamp to 64 MiB (not truncate to 0 on 32-bit or disable scrollback).
+        GhosttyTerminalEngine(
+                initialCols = 40,
+                initialRows = 4,
+                maxScrollbackBytes = 1L shl 32,
+            )
+            .use { engine ->
+                for (i in 1..12) {
+                    engine.writeVt("line-$i\r\n".encodeToByteArray())
+                }
+                val frame = engine.captureFrame(forceFull = true)!!
+                assertTrue("Expected retained scrollback rows", frame.scrollbar.scrollbackRows > 0)
+            }
+    }
+
+    @Test
+    fun capsPtyReplyBurstAtomicallyWithoutPartialEscapeSequences() {
+        GhosttyTerminalEngine(initialCols = 80, initialRows = 24).use { engine ->
+            // At cursor (1, 1), each DSR query (CSI 6 n) generates a 6-byte reply: "\u001b[1;1R".
+            val dsr = "\u001b[6n"
+            val expectedReply = "\u001b[1;1R"
+            val maxRepliesIn256KiB = (256 * 1024) / expectedReply.length // 43,690 * 6 = 262,140
+
+            // Large burst within the 256 KiB cap (and above the 16 KiB shrink threshold) succeeds
+            // completely and drains cleanly.
+            val atCap = engine.writeVt(dsr.repeat(maxRepliesIn256KiB).encodeToByteArray())
+            assertNotNull("Reply burst within 256 KiB cap must succeed", atCap)
+            assertEquals(maxRepliesIn256KiB * expectedReply.length, atCap!!.size)
+            val atCapText = atCap.decodeToString()
+            assertTrue(atCapText.startsWith(expectedReply))
+            assertTrue(atCapText.endsWith(expectedReply))
+
+            // One extra query crosses 256 KiB (262,146 > 262,144): the entire reply batch must be
+            // dropped atomically so no partial escape sequence is ever sent to the shell.
+            val overByOne = engine.writeVt(dsr.repeat(maxRepliesIn256KiB + 1).encodeToByteArray())
+            assertNull(
+                "Reply burst exceeding 256 KiB must drop atomically without partial replies",
+                overByOne,
+            )
+
+            val hugeBurst = engine.writeVt(dsr.repeat(60_000).encodeToByteArray())
+            assertNull("Huge query burst must drop atomically", hugeBurst)
+
+            // Subsequent normal writes continue generating exact replies cleanly.
+            val recovered = engine.writeVt(dsr.encodeToByteArray())
+            assertNotNull("Terminal replies must recover cleanly after overflow drop", recovered)
+            assertEquals(expectedReply, recovered!!.decodeToString())
+        }
+    }
+
+    @Test
+    fun restrictsRawJniClassesToNonPublicVisibilityWithExpectedNativeSurface() {
+        val vtClass = Class.forName("com.appevol.agentsterm.terminal.GhosttyVtNative")
+        val selClass = Class.forName("com.appevol.agentsterm.terminal.GhosttyVtSelectionNative")
+
+        assertFalse(
+            "GhosttyVtNative must not be public",
+            Modifier.isPublic(vtClass.modifiers),
+        )
+        assertFalse(
+            "GhosttyVtSelectionNative must not be public",
+            Modifier.isPublic(selClass.modifiers),
+        )
+
+        val vtNativeCount = vtClass.declaredMethods.count { Modifier.isNative(it.modifiers) }
+        val selNativeCount = selClass.declaredMethods.count { Modifier.isNative(it.modifiers) }
+        assertEquals(14, vtNativeCount)
+        assertEquals(11, selNativeCount)
+    }
+
+    private fun findSnapshotV1TerminalRecordOffset(snapshot: ByteArray): Pair<Int, Int> {
+        assertTrue("Snapshot shorter than envelope", snapshot.size >= 10)
+        assertEquals("GHOSTSNP", snapshot.decodeToString(0, 8))
+        val version = ByteBuffer.wrap(snapshot, 8, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt()
+        assertEquals(1, version)
+
+        var pos = 10
+        while (snapshot.size - pos >= 10) {
+            val header = ByteBuffer.wrap(snapshot, pos, 10).order(ByteOrder.LITTLE_ENDIAN)
+            val tag = header.short.toInt() and 0xFFFF
+            val payloadLen = header.int
+            if (tag == 1) {
+                return pos to payloadLen
+            }
+            pos += 10 + payloadLen
+        }
+        error("TERMINAL record not found in snapshot")
+    }
+
+    private fun readSnapshotV1MaxScrollbackBytes(snapshot: ByteArray): Long {
+        val (recordOffset, payloadLen) = findSnapshotV1TerminalRecordOffset(snapshot)
+        assertTrue(payloadLen >= 95)
+        return ByteBuffer.wrap(snapshot, recordOffset + 10 + 87, 8)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .long
+    }
+
+    private fun patchSnapshotV1Dimensions(snapshot: ByteArray, cols: Int, rows: Int): ByteArray {
+        val copy = snapshot.copyOf()
+        val (recordOffset, payloadLen) = findSnapshotV1TerminalRecordOffset(copy)
+        val payloadOffset = recordOffset + 10
+        ByteBuffer.wrap(copy, payloadOffset, 4)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(cols.toShort())
+            .putShort(rows.toShort())
+        val crc = CRC32C()
+        crc.update(copy, recordOffset, 6)
+        crc.update(copy, payloadOffset, payloadLen)
+        ByteBuffer.wrap(copy, recordOffset + 6, 4)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(crc.value.toInt())
+        return copy
     }
 }
