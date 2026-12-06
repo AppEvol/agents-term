@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from infra.ci import verify_release_apk as v
+from infra.release import verify_apk as v
 from infra.runners import android_release_e2e as r
 
 
@@ -130,7 +130,7 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         apk = self.tmp / "app-releaseE2e.apk"
         apk.write_bytes(b"fake")
         fake_proc = mock.Mock(returncode=0, stdout=debug_cert_stdout, stderr="")
-        with mock.patch("infra.ci.verify_release_apk.subprocess.run", return_value=fake_proc):
+        with mock.patch("infra.release.verify_apk.subprocess.run", return_value=fake_proc):
             with self.assertRaises(ValueError):
                 v.verify_signature(apk, "apksigner")
             summary = v.verify_signature(apk, "apksigner", allow_debug_signer=True)

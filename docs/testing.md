@@ -20,7 +20,7 @@ Our testing strategy is built around three core principles:
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `build-and-unit-test` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `build-and-unit-test` |
-| Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay` (stable) / `scripts/ci/run_rust_fuzz.sh` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
+| Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
 | Crash-consistency & fault injection (`daemon`) | `#[cfg(test)]` path-scoped failpoints (`daemon/src/sys/failpoint.rs`) for persistence (`store/crash_tests.rs`) & self-update (`update/crash_tests.rs`, `tests/self_update.rs`) | `cargo test --manifest-path daemon/Cargo.toml crash_tests` & `cargo test --manifest-path daemon/Cargo.toml --test self_update` | `rust-daemon-build-and-test` |
 | Resource-leak soak tests | Long-cycle FD, child/zombie PID, RSS, and repository/cache/PTY retention checks (`daemon/tests/resource_leak_soak.rs`, `ResourceLeakSoakTest.kt`) | `cargo test --manifest-path daemon/Cargo.toml --test resource_leak_soak` & `gradle :app:testDebugUnitTest --tests '*ResourceLeakSoakTest*'` | `rust-daemon-build-and-test`, `build-and-unit-test` |
 | Rust daemon & POSIX installer tests | Daemon unit/integration/CLI suites (`daemon/src/`, `daemon/tests/`) and POSIX `install.sh` tests (`daemon/installer/test_install.py`) | `cargo test --manifest-path daemon/Cargo.toml` & `python3 -m unittest discover -s daemon/installer` | `rust-daemon-build-and-test`, `installer-tests` |
@@ -93,7 +93,7 @@ Doc comments on Rust types and fields are copied to the Kotlin classes. What the
 **What keeps the files in sync in CI.**
 
 - The daemon test `protocol::kotlin_codegen::kotlin_wire_models_match_the_rust_wire_types` regenerates `WireModels.kt` in memory and fails when the checked-in file differs. The fixture tests in `daemon/src/protocol/contract_tests.rs` do the same for the JSON fixtures. Both run in the `rust-daemon-build-and-test` job.
-- That job runs whenever the daemon's sources change, and also whenever `WireModels.kt` or anything under `contracts/` changes (`scripts/ci/daemon_change_check.sh`), so a hand edit of a generated file fails CI even in a pull request that touches nothing else.
+- That job runs whenever the daemon's sources change, and also whenever `WireModels.kt` or anything under `contracts/` changes (`infra/policy/change_check.py`), so a hand edit of a generated file fails CI even in a pull request that touches nothing else.
 - `scripts/static-checks.sh` runs ktfmt over `WireModels.kt` like any other Kotlin file. The generator writes ktfmt's format, so the file must not be reformatted by hand.
 
 **The one compatibility rule.** The app and the daemon run matching versions, with one exception: right after an app update, the app talks to the previous daemon just long enough to update it. For that it reads the older daemon's `ServerInfo` and `DaemonUpdateStatus`, so both structs (and the capability structs inside `ServerInfo`) carry `#[serde(default)]` on the struct, which makes every generated Kotlin property optional. Keep it that way when adding fields to them. A field added to any other type the WebSocket `snapshot` carries (`TabRecord`, `ClosedTabSummary`, `ModelThroughput`) should also get `#[serde(default)]`, or the app cannot read an older daemon's snapshot and cannot offer the update.
@@ -202,8 +202,8 @@ Because a panic in `agentsterm-daemon` terminates every active coding agent sess
 cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay
 
 # Full coverage-guided fuzzing locally (requires optional nightly + cargo-fuzz from install_deps.sh)
-scripts/ci/run_rust_fuzz.sh                         # all 9 targets
-FUZZ_SECONDS_PER_TARGET=60 scripts/ci/run_rust_fuzz.sh stream_filters
+python3 -m infra rust-fuzz                          # all 9 targets
+FUZZ_SECONDS_PER_TARGET=60 python3 -m infra rust-fuzz stream_filters
 ```
 
 ---
@@ -318,14 +318,14 @@ These run unconditionally in the `script-tests` CI job and hard-block PR merges 
 
 ## CI Pipeline, Gating, Retries, & Reporting
 
-GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), with shared runner setup in composite actions under `.github/actions/` (`setup-python`, `setup-android`, `cache-cargo`, `run-android-emulator`) and Python runner/reporter infrastructure in `infra/`.
+GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), delegating to reusable workflows (`_checks.yml`, `_daemon.yml`, `_android-build.yml`, `_android-emulator.yml`, `_pages.yml`, `_release.yml`), shared composite actions under `.github/actions/`, and domain-organized Python automation in `infra/`.
 
 ### Job Topology & Change-Aware Gating
 
-1. **Always-run jobs:** `static-checks`, `tla-verification`, `script-tests`, `daemon-change-check`, and `allure-report` run on every PR, `merge_group`, push to `main`, and manual dispatch.
-2. **Change-aware daemon jobs:** On PRs and `merge_group` runs, `daemon-change-check` (`scripts/ci/daemon_change_check.sh`) checks whether the signed `latest` GitHub Release daemon binaries already match `scripts/daemon_build_hash.py`. When unchanged, it reuses them and skips `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `docker-vm-e2e` unless their test paths, fuzzing files, or shared test runners changed (or `force_daemon_tests` is enabled). Pushes to `main` always compile fresh daemon binaries.
+1. **Always-run jobs:** `checks` (`static-checks`, `tla-verification`, `script-tests`), `daemon-change-check`, and `allure-report` run on every PR, `merge_group`, push to `main`, and manual dispatch.
+2. **Change-aware daemon jobs:** On PRs and `merge_group` runs, `daemon-change-check` (`python3 -m infra change-check`) checks whether the signed `latest` GitHub Release daemon binaries already match `scripts/daemon_build_hash.py`. When unchanged, it reuses them and skips `rust-daemon-build-and-test`, `rust-daemon-fuzz`, `installer-tests`, and `docker-vm-e2e` unless their test paths, fuzzing files, or shared test runners changed (or `force_daemon_tests` is enabled). Pushes to `main` always compile fresh daemon binaries.
 3. **Documentation-only fast path:** PRs (and their `merge_group` runs) that modify only `docs/` and top-level `*.md` files — **excluding** `docs/live-debugging.md` and `docs/agents_debugging_tips.md`, which `daemon/build.rs` embeds in the daemon binary — skip Android builds, unit tests, emulator E2E, and benchmark jobs. Keep documentation updates in their own PR to take this fast path.
-4. **Hard merge gate (`ci-gate` / `All Required CI Checks`):** Runs `scripts/ci/ci_gate.sh` to require that every applicable job succeeded and optional jobs were only skipped when permitted.
+4. **Hard merge gate (`ci-gate` / `All Required CI Checks`):** Runs `python3 -m infra ci-gate` (`infra/policy/ci_gate.py`) to require that every applicable workflow succeeded and optional workflows were only skipped when permitted.
 
 ### Isolated Retry Policy
 
