@@ -166,7 +166,7 @@ official_release=0.4
 ```
 
 - `version` is the `<major>.<minor>` series that `main` builds.
-- `official_release` is the series that gets the official release APK: the `release` build type, which is not debuggable, is profileable, and is signed with the release keystore. It may be behind `version` but not ahead of it (`scripts/ci/is_official_release_build.sh` fails otherwise).
+- `official_release` is the series that gets the official release APK: the `release` build type, which is not debuggable, is profileable, and is signed with the release keystore. It may be behind `version` but not ahead of it (`python3 -m infra is-official-release` fails otherwise).
 
 While the two are equal, every green `main` build also attaches `AgentsTerm-release.apk`, `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-release.apk`, and the R8 `AgentsTerm-v<major>.<minor>.<run_number>-<short_sha>-mapping.txt` file to its versioned release (and uploads a 90-day `app-release-mapping` CI artifact so obfuscated crash traces remain retraceable), and moves the rolling `official` release to that build. After `version` moves on (say to `0.5`) and `official_release` stays at `0.4`, `main` publishes debug APKs only and the last `0.4` build remains the official one. Set `official_release=0.5` to promote the new series. The release cleanup job keeps the newest official build of every series.
 
@@ -197,7 +197,7 @@ Keep a backup of the keystore and its passwords outside GitHub. Android only ins
 
 ### Release Signing Key (`release-signing` Environment)
 
-The `publish-apk` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `scripts/ci/publish_versioned_releases.sh` verifies that the private key derives the exact public key committed in `daemon/src/release_signing.pub` (and mirrored in `daemon/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
+The `publish-apk` job runs in the `main`-only GitHub Environment `release-signing` and reads the Ed25519 PKCS#8 PEM private key from the `DAEMON_RELEASE_SIGNING_KEY` environment secret. `python3 -m infra publish-releases` (`infra/release/publish.py`) verifies that the private key derives the exact public key committed in `daemon/src/release_signing.pub` (and mirrored in `daemon/installer/install.sh`) before signing and uploading `.sha256.sig` assets.
 
 To generate or rotate the signing keypair:
 

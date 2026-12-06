@@ -1,4 +1,4 @@
-"""Unit tests for infra.ci.cleanup_releases and `python3 -m infra cleanup-releases`."""
+"""Unit tests for infra.release.cleanup and `python3 -m infra cleanup-releases`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from infra import REPO_ROOT
-from infra.ci.cleanup_releases import (
+from infra.release.cleanup import (
     ReleaseRecord,
     fetch_latest_release,
     fetch_official_release_tag,

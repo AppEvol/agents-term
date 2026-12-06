@@ -15,7 +15,7 @@ from typing import Dict, Optional
 from unittest import mock
 
 from infra import REPO_ROOT
-from infra.ci import daemon_traces
+from infra.reporting import daemon_traces
 
 PAGES_URL = "https://example.github.io/repo"
 RUN = {

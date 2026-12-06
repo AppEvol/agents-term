@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from infra import REPO_ROOT
-from infra.analytics.badges import generate_badges
-from infra.reporters.allure_cli import (
+from infra.reporting.allure_cli import (
     ALLURE_LOCK_DIR,
     ALLURE_VERSION,
     LOCK_STAMP_FILENAME,
@@ -25,9 +24,10 @@ from infra.reporters.allure_cli import (
     lockfile_fingerprint,
     parse_node_version,
 )
-from infra.reporters.junit_converter import convert_junit_xml
-from infra.reporters.markdown import build_markdown_summary
-from infra.reporters.merger import merge_results
+from infra.reporting.badges import generate_badges
+from infra.reporting.junit_converter import convert_junit_xml
+from infra.reporting.markdown import build_markdown_summary
+from infra.reporting.merger import merge_results
 from infra.runners.cargo_runner import parse_cargo_test_output
 
 ALLURERC_JSON = REPO_ROOT / "config" / "allure" / "allurerc.json"

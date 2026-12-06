@@ -9,13 +9,9 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-from infra.ci.baseline_profile import (
-    StagedBaselineProfiles,
-    stage_baseline_profiles,
-)
-from infra.ci.benchmarks import find_benchmark_json_files
 from infra.process import acquire_file_lock, stream_command
-from infra.reporters.junit_converter import convert_junit_xml
+from infra.reporting.benchmarks import find_benchmark_json_files
+from infra.reporting.junit_converter import convert_junit_xml
 from infra.runners.android_benchmark_outputs import (
     BENCHMARK_OUTPUT_SUFFIXES,
     BENCHMARK_PROFILE_SUFFIXES,
@@ -29,6 +25,10 @@ from infra.runners.android_microbenchmark import (
     wait_for_device,
 )
 from infra.runners.android_perfetto import collect_benchmark_traces, resolve_app_trace_dir
+from infra.runners.baseline_profile import (
+    StagedBaselineProfiles,
+    stage_baseline_profiles,
+)
 from infra.runners.emulator_diagnostics import (
     EmulatorBaseline,
     capture_failure_diagnostics,

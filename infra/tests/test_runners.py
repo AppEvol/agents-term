@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 
 from infra import REPO_ROOT
 from infra.process import stream_command
-from infra.reporters.allure_model import read_results
+from infra.reporting.allure_model import read_results
 from infra.runners.cargo_runner import parse_cargo_test_output
 from infra.runners.native_retries import cargo_failed_targets
 
