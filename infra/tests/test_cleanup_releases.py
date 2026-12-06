@@ -16,6 +16,7 @@ from infra import REPO_ROOT
 from infra.ci.cleanup_releases import (
     ReleaseRecord,
     fetch_latest_release,
+    fetch_official_release_tag,
     fetch_releases,
     format_bytes,
     is_major_release_tag,
@@ -172,32 +173,132 @@ class CleanupReleasesUnitTest(unittest.TestCase):
         self.assertEqual(delete_tags, ["v0.3.343-aca03fe-preview", "v0.3.470-bbbbbbb"])
         self.assertEqual(plan.bytes_to_reclaim, 30_000_000)
 
-    def test_plan_keeps_official_alias_and_newest_official_build_of_each_series(self) -> None:
+    def test_plan_keeps_official_releases_for_30_days_and_newest_per_series_forever(self) -> None:
         now = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
-        old = now - timedelta(days=10)
+        ten_days_ago = now - timedelta(days=10)
+        just_inside_window = now - timedelta(days=29, hours=23, minutes=59)
+        exact_cutoff = now - timedelta(days=30)
+        forty_days_ago = now - timedelta(days=40)
 
-        def official(release_id: int, tag: str) -> ReleaseRecord:
-            return _make_release(release_id=release_id, tag_name=tag, published_at=old, has_official_apk=True)
+        def official(release_id: int, tag: str, published_at: datetime) -> ReleaseRecord:
+            return _make_release(release_id=release_id, tag_name=tag, published_at=published_at, has_official_apk=True)
 
         releases = [
-            _make_release(release_id=1, tag_name="official", published_at=old, has_official_apk=True),
-            official(2, "v0.4.700-aaaaaaa"),
+            _make_release(release_id=1, tag_name="official", published_at=forty_days_ago, has_official_apk=True),
+            # Older v0.4 official builds past the 30-day window -> superseded ones deleted, newest kept forever.
+            official(2, "v0.4.700-aaaaaaa", forty_days_ago),
             # Run numbers compare as numbers: 1002 is newer than 998.
-            official(3, "v0.4.998-bbbbbbb"),
-            official(4, "v0.4.1002-ccccccc"),
-            official(5, "v0.5.1100-ddddddd"),
-            official(6, "v0.5.1150-eeeeeee"),
-            _make_release(release_id=7, tag_name="v0.5.1160-fffffff", published_at=old),
+            official(3, "v0.4.998-bbbbbbb", exact_cutoff),
+            official(4, "v0.4.1002-ccccccc", forty_days_ago),
+            # v0.5 official builds: older patches within 30 days MUST be kept even when a newer patch exists.
+            official(5, "v0.5.1090-1111111", forty_days_ago),
+            official(6, "v0.5.1095-2222222", just_inside_window),
+            official(7, "v0.5.1100-ddddddd", ten_days_ago),
+            official(8, "v0.5.1150-eeeeeee", ten_days_ago),
+            # Non-official debug build older than 48h -> still deleted at 10 days.
+            _make_release(release_id=9, tag_name="v0.5.1160-fffffff", published_at=ten_days_ago),
         ]
         plan = plan_release_cleanup(releases, now=now)
 
         kept = {d.release.tag_name for d in plan.kept}
-        self.assertEqual(kept, {"official", "v0.4.1002-ccccccc", "v0.5.1150-eeeeeee"})
+        self.assertEqual(
+            kept,
+            {
+                "official",
+                "v0.4.1002-ccccccc",
+                "v0.5.1095-2222222",
+                "v0.5.1100-ddddddd",
+                "v0.5.1150-eeeeeee",
+            },
+        )
         self.assertTrue(all(d.reason for d in plan.kept))
         self.assertEqual(
             [d.release.tag_name for d in plan.to_delete],
-            ["v0.4.700-aaaaaaa", "v0.4.998-bbbbbbb", "v0.5.1100-ddddddd", "v0.5.1160-fffffff"],
+            [
+                "v0.4.700-aaaaaaa",
+                "v0.5.1090-1111111",
+                "v0.4.998-bbbbbbb",
+                "v0.5.1160-fffffff",
+            ],
         )
+
+        # Official retention is never shorter than general retention_hours.
+        recent_official = official(10, "v0.5.1140-9999999", now - timedelta(hours=12))
+        zero_day_plan = plan_release_cleanup(
+            [recent_official, official(11, "v0.5.1150-eeeeeee", now - timedelta(hours=1))],
+            now=now,
+            retention_hours=48.0,
+            official_retention_days=0.0,
+        )
+        self.assertEqual({d.release.tag_name for d in zero_day_plan.kept}, {"v0.5.1140-9999999", "v0.5.1150-eeeeeee"})
+        self.assertEqual(zero_day_plan.to_delete, [])
+
+    def test_plan_protects_pinned_official_release_tag_even_after_rollback(self) -> None:
+        now = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
+        old = now - timedelta(days=60)
+        releases = [
+            _make_release(release_id=1, tag_name="official", published_at=old, has_official_apk=True),
+            _make_release(release_id=2, tag_name="v0.5.1000-aaaaaaa", published_at=old, has_official_apk=True),
+            # Rolled-back target: older than 30 days AND superseded by newer broken v0.5.1020.
+            _make_release(release_id=3, tag_name="v0.5.1010-bbbbbbb", published_at=old, has_official_apk=True),
+            _make_release(release_id=4, tag_name="v0.5.1020-ccccccc", published_at=old, has_official_apk=True),
+        ]
+
+        plan = plan_release_cleanup(
+            releases,
+            now=now,
+            official_release_tag="v0.5.1010-bbbbbbb",
+        )
+
+        kept_by_tag = {d.release.tag_name: d.reason for d in plan.kept}
+        self.assertEqual(
+            set(kept_by_tag),
+            {"official", "v0.5.1010-bbbbbbb", "v0.5.1020-ccccccc"},
+        )
+        self.assertIn("official-release-tag.txt", kept_by_tag["v0.5.1010-bbbbbbb"])
+        self.assertEqual([d.release.tag_name for d in plan.to_delete], ["v0.5.1000-aaaaaaa"])
+
+    def test_fetch_official_release_tag_handles_valid_missing_and_error_responses(self) -> None:
+        def fake_ok(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+            self.assertEqual(
+                list(cmd),
+                [
+                    "gh",
+                    "release",
+                    "download",
+                    "official",
+                    "--repo",
+                    "AppEvol/agents-term",
+                    "--pattern",
+                    "official-release-tag.txt",
+                    "--output",
+                    "-",
+                ],
+            )
+            return subprocess.CompletedProcess(list(cmd), 0, stdout="  v0.5.1010-bbbbbbb\r\n", stderr="")
+
+        self.assertEqual(fetch_official_release_tag("AppEvol/agents-term", run_cmd=fake_ok), "v0.5.1010-bbbbbbb")
+
+        for missing_err in (
+            "release not found",
+            "no assets match the file pattern",
+            "gh: Not Found (HTTP 404)",
+        ):
+            with self.subTest(missing_err=missing_err):
+                self.assertIsNone(
+                    fetch_official_release_tag(
+                        "AppEvol/agents-term",
+                        run_cmd=lambda cmd, err=missing_err: subprocess.CompletedProcess(list(cmd), 1, "", err),
+                    )
+                )
+
+        with self.assertRaises(RuntimeError):
+            fetch_official_release_tag(
+                "AppEvol/agents-term",
+                run_cmd=lambda cmd: subprocess.CompletedProcess(
+                    list(cmd), 1, "", "gh: Internal Server Error (HTTP 500)"
+                ),
+            )
 
     def test_parse_release_record_detects_official_apk_asset(self) -> None:
         debug_only = parse_release_record({"id": 1, "tag_name": "v0.4.1-abcdef0", "assets": [{"name": "x.apk"}]})
@@ -350,6 +451,125 @@ class CleanupReleasesUnitTest(unittest.TestCase):
             [["gh", "release", "delete", "v0.3.10-0000000", "--repo", "AppEvol/agents-term", "--yes"]],
         )
 
+    def test_main_reads_official_pinned_tag_and_official_retention_days(self) -> None:
+        now = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
+        api_releases: List[List[Dict[str, Any]]] = [
+            [
+                {
+                    "id": 1,
+                    "tag_name": "official",
+                    "published_at": "2026-10-01T00:00:00Z",
+                    "assets": [
+                        {"name": "AgentsTerm-release.apk", "size": 1000},
+                        {"name": "official-release-tag.txt", "size": 20},
+                    ],
+                },
+                # 60d old, NOT pinned, NOT newest -> DELETE
+                {
+                    "id": 2,
+                    "tag_name": "v0.5.1000-aaaaaaa",
+                    "published_at": "2026-10-21T00:00:00Z",
+                    "assets": [{"name": "AgentsTerm-release.apk", "size": 2048}],
+                },
+                # 60d old, rolled-back pinned target -> KEEP
+                {
+                    "id": 3,
+                    "tag_name": "v0.5.1010-bbbbbbb",
+                    "published_at": "2026-10-21T00:00:00Z",
+                    "assets": [{"name": "AgentsTerm-release.apk", "size": 2048}],
+                },
+                # 10d old official release -> KEEP under default 30d window, DELETE under --official-retention-days 7
+                {
+                    "id": 4,
+                    "tag_name": "v0.5.1015-ccccccc",
+                    "published_at": "2026-12-10T00:00:00Z",
+                    "assets": [{"name": "AgentsTerm-release.apk", "size": 2048}],
+                },
+                # Newest of v0.5 series -> KEEP forever
+                {
+                    "id": 5,
+                    "tag_name": "v0.5.1020-ddddddd",
+                    "published_at": "2026-12-15T00:00:00Z",
+                    "assets": [{"name": "AgentsTerm-release.apk", "size": 2048}],
+                },
+            ]
+        ]
+
+        deleted_tags: List[str] = []
+
+        def fake_run(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+            cmd_list = list(cmd)
+            if "--slurp" in cmd_list:
+                return subprocess.CompletedProcess(cmd_list, 0, stdout=json.dumps(api_releases), stderr="")
+            if cmd_list[-1].endswith("/releases/latest"):
+                return subprocess.CompletedProcess(cmd_list, 1, stdout="", stderr="HTTP 404 Not Found")
+            if cmd_list[:3] == ["gh", "release", "download"]:
+                return subprocess.CompletedProcess(cmd_list, 0, stdout="v0.5.1010-bbbbbbb\n", stderr="")
+            if cmd_list[:3] == ["gh", "release", "delete"]:
+                deleted_tags.append(cmd_list[3])
+                return subprocess.CompletedProcess(cmd_list, 0, stdout="", stderr="")
+            raise AssertionError(f"Unexpected command: {cmd_list}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_file = Path(tmp) / "summary.md"
+            rc = main(
+                ["--repo", "AppEvol/agents-term", "--summary-file", str(summary_file)],
+                now=now,
+                run_cmd=fake_run,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(deleted_tags, ["v0.5.1000-aaaaaaa"])
+            summary = summary_file.read_text(encoding="utf-8")
+            self.assertIn("Official release retention window:** 30d", summary)
+            self.assertIn("v0.5.1010-bbbbbbb", summary)
+            self.assertIn("pinned by official/official-release-tag.txt", summary)
+
+        # CLI flag overrides default 30d window and deletes the 10d-old superseded official release,
+        # while still protecting the 60d-old pinned target.
+        deleted_tags.clear()
+        rc_custom = main(
+            ["--repo", "AppEvol/agents-term", "--official-retention-days", "7"],
+            now=now,
+            run_cmd=fake_run,
+        )
+        self.assertEqual(rc_custom, 0)
+        self.assertEqual(deleted_tags, ["v0.5.1000-aaaaaaa", "v0.5.1015-ccccccc"])
+
+        # Environment variable OFFICIAL_RETENTION_DAYS works when CLI flag is omitted.
+        deleted_tags.clear()
+        prev_env = os.environ.get("OFFICIAL_RETENTION_DAYS")
+        try:
+            os.environ["OFFICIAL_RETENTION_DAYS"] = "7"
+            rc_env = main(["--repo", "AppEvol/agents-term"], now=now, run_cmd=fake_run)
+            self.assertEqual(rc_env, 0)
+            self.assertEqual(deleted_tags, ["v0.5.1000-aaaaaaa", "v0.5.1015-ccccccc"])
+
+            os.environ["OFFICIAL_RETENTION_DAYS"] = "not-a-number"
+            rc_bad_env = main(["--repo", "AppEvol/agents-term"], now=now, run_cmd=fake_run)
+            self.assertEqual(rc_bad_env, 2)
+        finally:
+            if prev_env is None:
+                os.environ.pop("OFFICIAL_RETENTION_DAYS", None)
+            else:
+                os.environ["OFFICIAL_RETENTION_DAYS"] = prev_env
+
+        # Fail-safe: API error while reading official-release-tag.txt aborts with zero deletions.
+        deleted_tags.clear()
+
+        def fake_run_official_error(cmd: Sequence[str]) -> subprocess.CompletedProcess:
+            cmd_list = list(cmd)
+            if "--slurp" in cmd_list:
+                return subprocess.CompletedProcess(cmd_list, 0, stdout=json.dumps(api_releases), stderr="")
+            if cmd_list[-1].endswith("/releases/latest"):
+                return subprocess.CompletedProcess(cmd_list, 1, stdout="", stderr="HTTP 404 Not Found")
+            if cmd_list[:3] == ["gh", "release", "download"]:
+                return subprocess.CompletedProcess(cmd_list, 1, stdout="", stderr="HTTP 500 Internal Server Error")
+            raise AssertionError(f"Must not delete when pinned official tag cannot be read: {cmd_list}")
+
+        rc_err = main(["--repo", "AppEvol/agents-term"], now=now, run_cmd=fake_run_official_error)
+        self.assertEqual(rc_err, 1)
+        self.assertEqual(deleted_tags, [])
+
     def test_thin_wrapper_help_and_missing_repo_validation(self) -> None:
         wrapper = REPO_ROOT / "scripts" / "ci" / "cleanup_old_releases.py"
         env = dict(os.environ)
@@ -364,6 +584,7 @@ class CleanupReleasesUnitTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("--retention-hours", proc.stdout)
+        self.assertIn("--official-retention-days", proc.stdout)
 
         proc_missing = subprocess.run(
             [sys.executable, str(wrapper)],

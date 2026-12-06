@@ -2,7 +2,8 @@ name: Cleanup Old Releases
 
 on:
   schedule:
-    # Run daily at 03:17 UTC to prune CI releases older than 48 hours.
+    # Run daily at 03:17 UTC to prune debug CI releases older than 48 hours
+    # (official releases are retained for 30 days, plus the newest per series).
     - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
@@ -12,10 +13,15 @@ on:
         required: false
         default: false
       retention_hours:
-        description: 'Keep non-major releases published within this many hours'
+        description: 'Keep non-major debug releases published within this many hours'
         type: string
         required: false
         default: '48'
+      official_retention_days:
+        description: 'Keep older official releases published within this many days'
+        type: string
+        required: false
+        default: '30'
 
 permissions:
   contents: read
@@ -49,9 +55,10 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run || false }}
           RETENTION_HOURS: ${{ inputs.retention_hours || '48' }}
+          OFFICIAL_RETENTION_DAYS: ${{ inputs.official_retention_days || '30' }}
         run: |
           set -euo pipefail
-          args=(--retention-hours "${RETENTION_HOURS}")
+          args=(--retention-hours "${RETENTION_HOURS}" --official-retention-days "${OFFICIAL_RETENTION_DAYS}")
           if [ "${DRY_RUN}" = "true" ]; then
             args+=(--dry-run)
           fi

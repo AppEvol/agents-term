@@ -20,8 +20,8 @@ if [ ! -s "${AGENTSTERM_BASELINE_PROFILE_DIR}/baseline-prof.txt" ]; then
 fi
 
 export KEYSTORE_PATH="${RUNNER_TEMP}/release-keystore.jks"
-(umask 077 && printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_PATH}")
 trap 'rm -f "${KEYSTORE_PATH}"' EXIT
+(umask 077 && printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d ' \t\r\n' | base64 -d > "${KEYSTORE_PATH}")
 
 SHORT_SHA="${GITHUB_SHA_FULL::7}"
 export APP_VERSION_NAME="${APP_MAJOR_MINOR}.${APP_VERSION_CODE}-${SHORT_SHA}"
