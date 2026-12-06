@@ -1,0 +1,179 @@
+"""Supply-chain security invariant tests for CI workflows, actions, and tool installers."""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+from typing import Dict, List
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
+ACTIONS_DIR = REPO_ROOT / ".github" / "actions"
+GRADLE_WRAPPER_PROPS = REPO_ROOT / "gradle" / "wrapper" / "gradle-wrapper.properties"
+INSTALL_DEPS_SH = REPO_ROOT / "install_deps.sh"
+STATIC_CHECKS_SH = REPO_ROOT / "scripts" / "static-checks.sh"
+
+SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+USES_RE = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)(?:\s*(#.*))?$")
+
+# Workflows that intentionally persist git credentials for `git push` operations.
+CREDENTIALED_CHECKOUT_WORKFLOWS = {"cleanup-merged-branches.yml"}
+
+
+def _top_level_permissions(text: str) -> Dict[str, str]:
+    """Parse top-level `permissions:` mapping from a GitHub Actions workflow YAML."""
+    perms: Dict[str, str] = {}
+    in_perms = False
+    for line in text.splitlines():
+        if not in_perms:
+            if line == "permissions:":
+                in_perms = True
+            elif line.startswith("permissions:"):
+                val = line.split(":", 1)[1].strip()
+                perms["*"] = val
+                break
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith("  "):
+            break
+        key, _, val = line.strip().partition(":")
+        perms[key.strip()] = val.strip()
+    return perms
+
+
+def _iter_yaml_steps_with_uses(path: Path) -> List[tuple[int, str, str, List[str]]]:
+    """Return (line_no, uses_target, comment, following_step_lines) for every `uses:` step."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    results: List[tuple[int, str, str, List[str]]] = []
+    for idx, line in enumerate(lines):
+        m = USES_RE.match(line)
+        if not m:
+            continue
+        uses_target = m.group(1)
+        comment = (m.group(2) or "").strip()
+        indent = len(line) - len(line.lstrip())
+        block: List[str] = []
+        for next_line in lines[idx + 1 :]:
+            stripped = next_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            next_indent = len(next_line) - len(next_line.lstrip())
+            if next_indent < indent or (next_indent == indent and stripped.startswith("- ")):
+                break
+            if stripped.startswith(("- name:", "- uses:", "- run:")):
+                break
+            block.append(next_line)
+        results.append((idx + 1, uses_target, comment, block))
+    return results
+
+
+class SupplyChainInvariantsTest(unittest.TestCase):
+    def test_all_workflows_default_to_read_only_top_level_permissions(self) -> None:
+        workflow_files = sorted(WORKFLOWS_DIR.glob("*.yml"))
+        self.assertTrue(workflow_files, "Expected at least one workflow under .github/workflows/")
+        for wf in workflow_files:
+            perms = _top_level_permissions(wf.read_text(encoding="utf-8"))
+            self.assertEqual(
+                perms,
+                {"contents": "read"},
+                f"{wf.name} must declare least-privilege top-level `permissions: contents: read` (got {perms!r})",
+            )
+
+    def test_all_third_party_actions_pinned_to_full_commit_sha_with_version_comment(self) -> None:
+        yaml_files = sorted(WORKFLOWS_DIR.glob("*.yml")) + sorted(ACTIONS_DIR.glob("*/action.yml"))
+        self.assertTrue(yaml_files)
+        for path in yaml_files:
+            for line_no, target, comment, _block in _iter_yaml_steps_with_uses(path):
+                if target.startswith("./"):
+                    continue
+                self.assertIn("@", target, f"{path}:{line_no} missing @ref in uses: {target}")
+                _action, ref = target.rsplit("@", 1)
+                self.assertRegex(
+                    ref,
+                    SHA40_RE,
+                    f"{path}:{line_no} must pin {target} to a 40-char commit SHA, not {ref!r}",
+                )
+                self.assertRegex(
+                    comment,
+                    r"^#\s*v\d+\.\d+\.\d+",
+                    f"{path}:{line_no} pinned action {target} must include a `# vX.Y.Z` comment",
+                )
+
+    def test_non_pushing_checkouts_disable_persist_credentials(self) -> None:
+        for wf in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            if wf.name in CREDENTIALED_CHECKOUT_WORKFLOWS:
+                continue
+            for line_no, target, _comment, block in _iter_yaml_steps_with_uses(wf):
+                if not target.startswith("actions/checkout@"):
+                    continue
+                block_text = "\n".join(block)
+                self.assertIn(
+                    "persist-credentials: false",
+                    block_text,
+                    f"{wf.name}:{line_no} actions/checkout must set `persist-credentials: false`",
+                )
+
+    def test_release_caches_do_not_use_broad_restore_keys(self) -> None:
+        # 1. Cargo cache used by rust-daemon-build-and-test must not have prefix restore-keys.
+        cache_cargo = (ACTIONS_DIR / "cache-cargo" / "action.yml").read_text(encoding="utf-8")
+        self.assertNotIn("restore-keys:", cache_cargo)
+
+        # 2. libghostty-vt caches (linked into debug/release APKs) must not have prefix restore-keys.
+        for path in (ACTIONS_DIR / "setup-android" / "action.yml", WORKFLOWS_DIR / "ci.yml"):
+            for line_no, target, _comment, block in _iter_yaml_steps_with_uses(path):
+                if not target.startswith("actions/cache@"):
+                    continue
+                block_text = "\n".join(block)
+                if "agentsterm-ghostty-vt" in block_text or "ghostty-vt-" in block_text:
+                    self.assertNotIn(
+                        "restore-keys:",
+                        block_text,
+                        f"{path}:{line_no} libghostty-vt cache must not use broad restore-keys",
+                    )
+
+    def test_allure_ci_cache_key_hashes_package_lock(self) -> None:
+        ci_text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("infra/reporters/allure-cli/package-lock.json", ci_text)
+        self.assertIn("infra/reporters/allure-cli/package.json", ci_text)
+
+    def test_gradle_wrapper_and_install_deps_share_verified_sha256(self) -> None:
+        props: Dict[str, str] = {}
+        for line in GRADLE_WRAPPER_PROPS.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                props[k.strip()] = v.strip()
+
+        wrapper_sha = props.get("distributionSha256Sum", "")
+        self.assertRegex(wrapper_sha, SHA256_RE, "gradle-wrapper.properties missing valid distributionSha256Sum")
+
+        install_text = INSTALL_DEPS_SH.read_text(encoding="utf-8")
+        m_ver = re.search(r"^GRADLE_VERSION=(.+)$", install_text, re.MULTILINE)
+        m_sha = re.search(r"^GRADLE_SHA256=([0-9a-f]+)$", install_text, re.MULTILINE)
+        self.assertIsNotNone(m_ver)
+        self.assertIsNotNone(m_sha)
+        assert m_ver is not None and m_sha is not None
+        self.assertIn(f"gradle-{m_ver.group(1)}-bin.zip", props.get("distributionUrl", ""))
+        self.assertEqual(m_sha.group(1), wrapper_sha)
+
+    def test_tool_installers_pin_valid_sha256_and_avoid_unverified_downloads(self) -> None:
+        install_text = INSTALL_DEPS_SH.read_text(encoding="utf-8")
+        self.assertNotIn("https://sh.rustup.rs", install_text)
+        self.assertNotIn("\nfetch() {", install_text)
+        install_hashes = re.findall(r"^[A-Z0-9_]+SHA256[A-Z0-9_]*=([^\s#]+)$", install_text, re.MULTILINE)
+        self.assertGreaterEqual(len(install_hashes), 4)
+        for digest in install_hashes:
+            self.assertRegex(digest, SHA256_RE)
+
+        static_text = STATIC_CHECKS_SH.read_text(encoding="utf-8")
+        self.assertNotIn("\nfetch() {", static_text)
+        static_hashes = re.findall(r"^[A-Z0-9_]+SHA256[A-Z0-9_]*=([^\s#]+)$", static_text, re.MULTILINE)
+        self.assertGreaterEqual(len(static_hashes), 10)
+        for digest in static_hashes:
+            self.assertRegex(digest, SHA256_RE)
+
+
+if __name__ == "__main__":
+    unittest.main()

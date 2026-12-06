@@ -1251,6 +1251,7 @@ class AndroidBenchmarkOutputsTests(unittest.TestCase):
             paths, error = android_benchmark_outputs.list_device_benchmark_outputs(
                 ["/sdcard/Android/media/pkg/"],
                 wait_fn=fake_wait,
+                sleep_fn=lambda _seconds: None,
             )
 
         self.assertIsNone(error)
@@ -1295,6 +1296,7 @@ class AndroidBenchmarkOutputsTests(unittest.TestCase):
                     ["/sdcard/Android/media/pkg"],
                     dest,
                     wait_fn=fake_wait,
+                    sleep_fn=lambda _seconds: None,
                 )
 
             self.assertEqual(result.failed, ())
@@ -1337,6 +1339,7 @@ class AndroidBenchmarkOutputsTests(unittest.TestCase):
                     ["/sdcard/Android/media/pkg"],
                     dest,
                     wait_fn=fake_wait,
+                    sleep_fn=lambda _seconds: None,
                     max_attempts=3,
                 )
 
@@ -1346,6 +1349,38 @@ class AndroidBenchmarkOutputsTests(unittest.TestCase):
             self.assertIn("protocol fault", result.failed[0][1])
             self.assertEqual(wait_calls["count"], 2)
             self.assertFalse((dest / "bad.perfetto-trace").exists())
+
+    def test_pull_benchmark_outputs_outlasts_device_drop_that_wait_for_device_does_not_see(self) -> None:
+        # Issue #338: adbd dropped for about two seconds while `adb wait-for-device` kept returning
+        # at once, so three back-to-back attempts all failed. Model the drop with a fake clock.
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "out"
+            clock = {"now": 0.0}
+            device_back_at = 3.0
+
+            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                if cmd[:2] == ["adb", "shell"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout="/sdcard/Android/media/pkg/a.perfetto-trace\n", stderr=""
+                    )
+                if clock["now"] < device_back_at:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="adb: error: device offline")
+                Path(cmd[3]).write_bytes(b"complete-payload")
+                return subprocess.CompletedProcess(cmd, 0, stdout="1 file pulled", stderr="")
+
+            def fake_sleep(seconds: float) -> None:
+                clock["now"] += seconds
+
+            with mock.patch.object(android_benchmark_outputs.subprocess, "run", side_effect=fake_run):
+                result = android_benchmark_outputs.pull_benchmark_outputs(
+                    ["/sdcard/Android/media/pkg"],
+                    dest,
+                    wait_fn=lambda: None,
+                    sleep_fn=fake_sleep,
+                )
+
+            self.assertEqual(result.failed, ())
+            self.assertEqual([p.name for p in result.pulled], ["a.perfetto-trace"])
 
     def test_clean_device_benchmark_outputs_uses_single_shell_arg_and_handles_timeout(self) -> None:
         seen_cmds: list[list[str]] = []

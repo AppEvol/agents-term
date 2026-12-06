@@ -5,6 +5,7 @@ from __future__ import annotations
 import shlex
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -28,6 +29,9 @@ DEFAULT_PULL_ATTEMPTS = 3
 DEFAULT_PULL_TIMEOUT_SECONDS = 120
 DEFAULT_LIST_ATTEMPTS = 2
 DEFAULT_SHELL_TIMEOUT_SECONDS = 20
+# Pause before each retry. `adb wait-for-device` returns at once while the transport flaps between
+# `device` and `offline`, so without a pause every attempt can land inside the same short drop.
+RETRY_BACKOFF_SECONDS: Tuple[float, ...] = (2.0, 5.0, 10.0)
 
 
 def _build_clean_shell_cmd(dirs: Sequence[str]) -> str:
@@ -71,6 +75,20 @@ def _default_wait_for_device() -> None:
     subprocess.run(["adb", "wait-for-device"], check=False, timeout=60)
 
 
+def _recover_before_retry(
+    attempt: int,
+    *,
+    wait_fn: Callable[[], None],
+    sleep_fn: Callable[[float], None],
+) -> None:
+    """Back off after failed ``attempt`` (1-based), then wait for the device to come back."""
+    sleep_fn(RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS)) - 1])
+    try:
+        wait_fn()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def clean_device_benchmark_outputs(
     device_dirs: Sequence[str],
     *,
@@ -97,6 +115,7 @@ def list_device_benchmark_outputs(
     *,
     suffixes: Sequence[str] = BENCHMARK_OUTPUT_SUFFIXES,
     wait_fn: Optional[Callable[[], None]] = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
     max_attempts: int = DEFAULT_LIST_ATTEMPTS,
     timeout_seconds: int = DEFAULT_SHELL_TIMEOUT_SECONDS,
 ) -> Tuple[List[str], Optional[str]]:
@@ -142,10 +161,7 @@ def list_device_benchmark_outputs(
                 f"{last_error}; waiting for device and retrying.",
                 file=sys.stderr,
             )
-            try:
-                wait()
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+            _recover_before_retry(attempt, wait_fn=wait, sleep_fn=sleep_fn)
 
     return [], last_error
 
@@ -155,6 +171,7 @@ def _pull_single_file(
     local_path: Path,
     *,
     wait_fn: Callable[[], None],
+    sleep_fn: Callable[[float], None],
     max_attempts: int,
     timeout_seconds: int,
 ) -> Optional[str]:
@@ -190,10 +207,7 @@ def _pull_single_file(
                 f"{last_error}; waiting for device and retrying.",
                 file=sys.stderr,
             )
-            try:
-                wait_fn()
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+            _recover_before_retry(attempt, wait_fn=wait_fn, sleep_fn=sleep_fn)
 
     return last_error
 
@@ -204,6 +218,7 @@ def pull_benchmark_outputs(
     *,
     suffixes: Sequence[str] = BENCHMARK_OUTPUT_SUFFIXES,
     wait_fn: Optional[Callable[[], None]] = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
     max_attempts: int = DEFAULT_PULL_ATTEMPTS,
     pull_timeout_seconds: int = DEFAULT_PULL_TIMEOUT_SECONDS,
 ) -> BenchmarkOutputPullResult:
@@ -213,6 +228,7 @@ def pull_benchmark_outputs(
         device_dirs,
         suffixes=suffixes,
         wait_fn=wait,
+        sleep_fn=sleep_fn,
     )
     if list_error is not None:
         return BenchmarkOutputPullResult(
@@ -237,6 +253,7 @@ def pull_benchmark_outputs(
             remote_path,
             local_path,
             wait_fn=wait,
+            sleep_fn=sleep_fn,
             max_attempts=max_attempts,
             timeout_seconds=pull_timeout_seconds,
         )

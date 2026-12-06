@@ -17,8 +17,12 @@ from typing import Any, Dict, List
 from infra import REPO_ROOT
 from infra.analytics.badges import generate_badges
 from infra.reporters.allure_cli import (
+    ALLURE_LOCK_DIR,
     ALLURE_VERSION,
+    LOCK_STAMP_FILENAME,
+    ensure_allure_bin,
     generate_report,
+    lockfile_fingerprint,
     parse_node_version,
 )
 from infra.reporters.junit_converter import convert_junit_xml
@@ -91,7 +95,7 @@ out.mkdir(parents=True, exist_ok=True)
                 encoding="utf-8",
             )
             allure_bin.chmod(0o755)
-            (cache_dir / ".allure-version").write_text(f"{ALLURE_VERSION}\n", encoding="utf-8")
+            (cache_dir / LOCK_STAMP_FILENAME).write_text(f"{lockfile_fingerprint()}\n", encoding="utf-8")
 
             prev_path = os.environ.get("PATH", "")
             prev_cache = os.environ.get("ALLURE_CACHE_DIR")
@@ -115,6 +119,69 @@ out.mkdir(parents=True, exist_ok=True)
             cli_args = json.loads(recorded.read_text(encoding="utf-8"))
             self.assertEqual(cli_args[0], "generate")
             self.assertIn("--clean", cli_args)
+
+    def test_allure_cli_installs_from_lockfile_with_npm_ci_ignore_scripts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="agentsterm-allure-lock-") as tmp:
+            root = Path(tmp)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            calls_log = root / "npm-calls.jsonl"
+            fake_npm = fake_bin / "npm"
+            fake_npm.write_text(
+                f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+cwd = Path.cwd()
+assert (cwd / "package.json").is_file(), "package.json must be staged before npm ci"
+assert (cwd / "package-lock.json").is_file(), "package-lock.json must be staged before npm ci"
+with open({str(calls_log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\\n")
+allure_bin = cwd / "node_modules" / ".bin" / "allure"
+allure_bin.parent.mkdir(parents=True, exist_ok=True)
+allure_bin.write_text("#!/usr/bin/env bash\\necho 3.33.0\\n", encoding="utf-8")
+allure_bin.chmod(0o755)
+""",
+                encoding="utf-8",
+            )
+            fake_npm.chmod(0o755)
+
+            cache_dir = root / "cache"
+            prev_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = f"{fake_bin}:{prev_path}"
+            try:
+                bin_path = ensure_allure_bin(cache_dir=cache_dir)
+                self.assertEqual(bin_path, cache_dir / "node_modules" / ".bin" / "allure")
+                self.assertTrue(bin_path.is_file())
+
+                # Second call with matching lockfile stamp must not re-run npm ci.
+                ensure_allure_bin(cache_dir=cache_dir)
+
+                # Stale stamp must trigger a clean npm ci reinstall.
+                (cache_dir / LOCK_STAMP_FILENAME).write_text("stale-hash\n", encoding="utf-8")
+                ensure_allure_bin(cache_dir=cache_dir)
+            finally:
+                os.environ["PATH"] = prev_path
+
+            invocations = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(invocations), 2)
+            for args in invocations:
+                self.assertEqual(args[0], "ci")
+                self.assertIn("--ignore-scripts", args)
+                self.assertNotIn("install", args)
+
+    def test_allure_cli_lockfile_pins_exact_version_and_integrity(self) -> None:
+        package_json = json.loads((ALLURE_LOCK_DIR / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(package_json["dependencies"]["allure"], ALLURE_VERSION)
+
+        package_lock = json.loads((ALLURE_LOCK_DIR / "package-lock.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(package_lock.get("lockfileVersion", 0), 3)
+        packages = package_lock["packages"]
+        self.assertEqual(packages["node_modules/allure"]["version"], ALLURE_VERSION)
+        missing_integrity = [
+            name for name, meta in packages.items() if name != "" and not meta.get("link") and not meta.get("integrity")
+        ]
+        self.assertEqual(missing_integrity, [], f"Packages missing integrity hashes: {missing_integrity}")
 
 
 class JunitConverterTest(unittest.TestCase):

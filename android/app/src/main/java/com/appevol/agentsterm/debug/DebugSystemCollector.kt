@@ -142,18 +142,40 @@ private fun encodeScreenshotBase64(rawBitmap: Bitmap): String? {
 }
 
 /**
+ * True when the Activity window or any visible overlay window (dialog, sheet, popup) currently has
+ * [WindowManager.LayoutParams.FLAG_SECURE] set.
+ */
+internal fun hasSecureWindow(activity: Activity): Boolean {
+    val activityFlags = activity.window?.attributes?.flags ?: 0
+    if (activityFlags and WindowManager.LayoutParams.FLAG_SECURE != 0) return true
+    return appWindowRoots(activity).any { root ->
+        val flags = (root.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0
+        flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+    }
+}
+
+/**
  * Captures the app (the Activity window plus any dialog, sheet or menu on top of it) as a
  * downscaled Base64 PNG for visual glitch inspection. Returns null safely if no Activity is
- * attached or capture fails.
+ * attached, a visible window has [WindowManager.LayoutParams.FLAG_SECURE] set, or capture fails.
  */
 suspend fun captureWindowScreenshotBase64(activity: Activity?): String? {
     if (activity == null || activity.isFinishing || activity.isDestroyed) return null
     val window = activity.window ?: return null
     val decorView = window.decorView
-    if (decorView.width <= 0 || decorView.height <= 0) return null
+    val width = decorView.width
+    val height = decorView.height
+    if (width <= 0 || height <= 0) return null
+    val isSecure =
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            hasSecureWindow(activity)
+        } else {
+            withContext(Dispatchers.Main.immediate) { hasSecureWindow(activity) }
+        }
+    if (isSecure) return null
 
     return runCatching {
-        val rawBitmap = createBitmap(decorView.width, decorView.height)
+        val rawBitmap = createBitmap(width, height)
         val copied = copyWindowWithPixelCopy(window, rawBitmap)
 
         withContext(Dispatchers.Main) {

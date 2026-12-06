@@ -1,0 +1,7 @@
+{
+  "name": "agentsterm-allure-cli",
+  "private": true,
+  "dependencies": {
+    "allure": "3.33.0"
+  }
+}

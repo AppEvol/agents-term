@@ -2,9 +2,10 @@
 # Static checks for the whole repo. CI runs exactly this script; run it
 # locally before pushing.
 #
-#   scripts/static-checks.sh          check everything, exit non-zero on findings
-#   scripts/static-checks.sh --fix    apply the automatic fixes (formatting,
-#                                     import order, safe lint fixes) first
+#   scripts/static-checks.sh                 check everything, exit non-zero on findings
+#   scripts/static-checks.sh --fix           apply the automatic fixes (formatting,
+#                                            import order, safe lint fixes) first
+#   scripts/static-checks.sh --ensure-tools  download/verify cached tools only
 #
 # Checks:
 #   Python   ruff (lint, import order, formatting), ty (type checking),
@@ -28,16 +29,28 @@ RUFF_VERSION=0.17.6
 TY_VERSION=1.0.0
 VULTURE_VERSION=2.16
 KTFMT_VERSION=0.65.1
+KTFMT_SHA256=97caf2a7f78fe4d129e96b53d6df238d00540c2fc35cb930a86548ebfeb36da1
 DETEKT_VERSION=1.23.8
+DETEKT_SHA256=2ce2ff952e150baf28a29cda70a363b0340b3e81a55f43e51ec5edffc3d066c1
 SHELLCHECK_VERSION=0.11.0
+SHELLCHECK_SHA256_LINUX_X86_64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+SHELLCHECK_SHA256_LINUX_AARCH64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
+SHELLCHECK_SHA256_DARWIN_X86_64=3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6
+SHELLCHECK_SHA256_DARWIN_AARCH64=56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79
 ACTIONLINT_VERSION=1.7.12
+ACTIONLINT_SHA256_LINUX_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+ACTIONLINT_SHA256_LINUX_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+ACTIONLINT_SHA256_DARWIN_AMD64=5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644
+ACTIONLINT_SHA256_DARWIN_ARM64=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f
 
 fix=false
+ensure_tools_only=false
 case "${1:-}" in
   "") ;;
   --fix) fix=true ;;
+  --ensure-tools) ensure_tools_only=true ;;
   *)
-    echo "usage: $0 [--fix]" >&2
+    echo "usage: $0 [--fix|--ensure-tools]" >&2
     exit 2
     ;;
 esac
@@ -48,62 +61,157 @@ bin="$cache/bin"
 mkdir -p "$bin"
 
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) sc_platform=linux.x86_64 al_platform=linux_amd64 ;;
-  Linux-aarch64) sc_platform=linux.aarch64 al_platform=linux_arm64 ;;
-  Darwin-x86_64) sc_platform=darwin.x86_64 al_platform=darwin_amd64 ;;
-  Darwin-arm64) sc_platform=darwin.aarch64 al_platform=darwin_arm64 ;;
+  Linux-x86_64)
+    sc_platform=linux.x86_64
+    sc_sha256="$SHELLCHECK_SHA256_LINUX_X86_64"
+    al_platform=linux_amd64
+    al_sha256="$ACTIONLINT_SHA256_LINUX_AMD64"
+    ;;
+  Linux-aarch64)
+    sc_platform=linux.aarch64
+    sc_sha256="$SHELLCHECK_SHA256_LINUX_AARCH64"
+    al_platform=linux_arm64
+    al_sha256="$ACTIONLINT_SHA256_LINUX_ARM64"
+    ;;
+  Darwin-x86_64)
+    sc_platform=darwin.x86_64
+    sc_sha256="$SHELLCHECK_SHA256_DARWIN_X86_64"
+    al_platform=darwin_amd64
+    al_sha256="$ACTIONLINT_SHA256_DARWIN_AMD64"
+    ;;
+  Darwin-arm64)
+    sc_platform=darwin.aarch64
+    sc_sha256="$SHELLCHECK_SHA256_DARWIN_AARCH64"
+    al_platform=darwin_arm64
+    al_sha256="$ACTIONLINT_SHA256_DARWIN_ARM64"
+    ;;
   *)
     echo "unsupported platform: $(uname -s)-$(uname -m)" >&2
     exit 2
     ;;
 esac
 
-fetch() { # fetch <url> <destination>
-  echo "  downloading $1" >&2
-  curl -fsSL --retry 3 -o "$2.tmp" "$1"
-  mv "$2.tmp" "$2"
+compute_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "error: neither sha256sum nor shasum found on PATH" >&2
+    exit 1
+  fi
+}
+
+with_cache_lock() {
+  local lock_file="$cache/.lock"
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x 9
+      "$@"
+    ) 9>"$lock_file"
+  else
+    "$@"
+  fi
+}
+
+fetch_verified() { # fetch_verified <url> <destination> <expected_sha256>
+  local url="$1"
+  local dest="$2"
+  local expected_sha="$3"
+  local tmp="${dest}.tmp.$$"
+  echo "  downloading $url" >&2
+  curl -fsSL --retry 3 -o "$tmp" "$url"
+  local actual_sha
+  actual_sha="$(compute_sha256 "$tmp")"
+  if [ "$actual_sha" != "$expected_sha" ]; then
+    rm -f "$tmp"
+    echo "error: SHA-256 mismatch for $url (expected $expected_sha, got $actual_sha)" >&2
+    exit 1
+  fi
+  mv "$tmp" "$dest"
+}
+
+ensure_verified_file() { # ensure_verified_file <url> <destination> <expected_sha256>
+  local url="$1"
+  local dest="$2"
+  local expected_sha="$3"
+  if [ -f "$dest" ]; then
+    local actual_sha
+    actual_sha="$(compute_sha256 "$dest")"
+    if [ "$actual_sha" = "$expected_sha" ]; then
+      return 0
+    fi
+    echo "warning: cached $dest checksum mismatch ($actual_sha); re-downloading" >&2
+    rm -f "$dest"
+  fi
+  fetch_verified "$url" "$dest" "$expected_sha"
 }
 
 # Python tools live in a private virtualenv so they never touch the daemon's
 # standard-library-only runtime.
 venv="$cache/venv-ruff$RUFF_VERSION-ty$TY_VERSION-vulture$VULTURE_VERSION"
-if [ ! -x "$venv/bin/ruff" ] || [ ! -x "$venv/bin/ty" ] || [ ! -x "$venv/bin/vulture" ]; then
-  rm -rf "$venv"
-  if command -v uv >/dev/null; then
-    uv venv --quiet "$venv"
-    uv pip install --quiet --python "$venv/bin/python" \
-      "ruff==$RUFF_VERSION" "ty==$TY_VERSION" "vulture==$VULTURE_VERSION"
-  else
-    python3 -m venv "$venv"
-    "$venv/bin/pip" install --quiet --disable-pip-version-check \
-      "ruff==$RUFF_VERSION" "ty==$TY_VERSION" "vulture==$VULTURE_VERSION"
-  fi
-fi
-
 ktfmt="$bin/ktfmt-$KTFMT_VERSION-with-dependencies.jar"
-if [ ! -f "$ktfmt" ]; then
-  fetch "https://github.com/Kotlin/ktfmt/releases/download/v$KTFMT_VERSION/ktfmt-$KTFMT_VERSION-with-dependencies.jar" "$ktfmt"
-fi
-
 detekt="$bin/detekt-cli-$DETEKT_VERSION-all.jar"
-if [ ! -f "$detekt" ]; then
-  fetch "https://github.com/detekt/detekt/releases/download/v$DETEKT_VERSION/detekt-cli-$DETEKT_VERSION-all.jar" "$detekt"
-fi
-
 shellcheck="$bin/shellcheck-$SHELLCHECK_VERSION"
-if [ ! -x "$shellcheck" ]; then
-  fetch "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.$sc_platform.tar.xz" "$shellcheck.tar.xz"
-  tar -xJf "$shellcheck.tar.xz" -C "$bin" --strip-components=1 "shellcheck-v$SHELLCHECK_VERSION/shellcheck"
-  mv "$bin/shellcheck" "$shellcheck"
-  rm "$shellcheck.tar.xz"
-fi
-
 actionlint="$bin/actionlint-$ACTIONLINT_VERSION"
-if [ ! -x "$actionlint" ]; then
-  fetch "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_$al_platform.tar.gz" "$actionlint.tar.gz"
-  tar -xzf "$actionlint.tar.gz" -C "$bin" actionlint
-  mv "$bin/actionlint" "$actionlint"
-  rm "$actionlint.tar.gz"
+
+ensure_tools_locked() {
+  if [ ! -x "$venv/bin/ruff" ] || [ ! -x "$venv/bin/ty" ] || [ ! -x "$venv/bin/vulture" ]; then
+    rm -rf "$venv"
+    if command -v uv >/dev/null; then
+      uv venv --quiet "$venv"
+      uv pip install --quiet --python "$venv/bin/python" \
+        "ruff==$RUFF_VERSION" "ty==$TY_VERSION" "vulture==$VULTURE_VERSION"
+    else
+      python3 -m venv "$venv"
+      "$venv/bin/pip" install --quiet --disable-pip-version-check \
+        "ruff==$RUFF_VERSION" "ty==$TY_VERSION" "vulture==$VULTURE_VERSION"
+    fi
+  fi
+
+  ensure_verified_file \
+    "https://github.com/Kotlin/ktfmt/releases/download/v$KTFMT_VERSION/ktfmt-$KTFMT_VERSION-with-dependencies.jar" \
+    "$ktfmt" \
+    "$KTFMT_SHA256"
+
+  ensure_verified_file \
+    "https://github.com/detekt/detekt/releases/download/v$DETEKT_VERSION/detekt-cli-$DETEKT_VERSION-all.jar" \
+    "$detekt" \
+    "$DETEKT_SHA256"
+
+  if [ ! -x "$shellcheck" ]; then
+    local sc_archive="$bin/shellcheck-$SHELLCHECK_VERSION.tar.xz.$$"
+    local sc_stage="$bin/.extract-sc.$$"
+    fetch_verified \
+      "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.$sc_platform.tar.xz" \
+      "$sc_archive" \
+      "$sc_sha256"
+    rm -rf "$sc_stage"
+    mkdir -p "$sc_stage"
+    tar -xJf "$sc_archive" -C "$sc_stage" --strip-components=1 "shellcheck-v$SHELLCHECK_VERSION/shellcheck"
+    mv "$sc_stage/shellcheck" "$shellcheck"
+    rm -rf "$sc_stage" "$sc_archive"
+  fi
+
+  if [ ! -x "$actionlint" ]; then
+    local al_archive="$bin/actionlint-$ACTIONLINT_VERSION.tar.gz.$$"
+    local al_stage="$bin/.extract-al.$$"
+    fetch_verified \
+      "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_$al_platform.tar.gz" \
+      "$al_archive" \
+      "$al_sha256"
+    rm -rf "$al_stage"
+    mkdir -p "$al_stage"
+    tar -xzf "$al_archive" -C "$al_stage" actionlint
+    mv "$al_stage/actionlint" "$actionlint"
+    rm -rf "$al_stage" "$al_archive"
+  fi
+}
+
+with_cache_lock ensure_tools_locked
+
+if $ensure_tools_only; then
+  exit 0
 fi
 
 failed=()
