@@ -1,0 +1,4 @@
+- **WebSocket `permessage-deflate` compression for `/ws` chat streaming** ([#408](https://github.com/AppEvol/agents-term/issues/408)):
+  - Migrated the Rust VM daemon's WebSocket endpoints (`/ws` and `/api/tabs/:id/pty`) from `axum::extract::ws` (`tokio-tungstenite`) to pure-Rust `yawc` (`zlib-rs` backend, zero C dependencies for `x86_64`/`aarch64` static musl builds).
+  - Enabled RFC 7692 `permessage-deflate` on `/ws` with server sliding-window context takeover, `client_no_context_takeover`, fast-balanced deflate level 3, a 64-byte minimum compression threshold, and bounded incremental inflation (`WS_MAX_MESSAGE_BYTES`) against decompression bombs.
+  - Interoperates natively with Android OkHttp 4.12's built-in `permessage-deflate` negotiation (logging the negotiated `Sec-WebSocket-Extensions` header in `ws_open` telemetry) while serving uncompressed frames to clients that do not offer the extension.

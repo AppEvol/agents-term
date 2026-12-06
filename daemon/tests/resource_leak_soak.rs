@@ -278,6 +278,7 @@ impl Drop for SoakDaemon {
 
 struct WsClient {
     stream: TcpStream,
+    inflate: Option<flate2::Decompress>,
 }
 
 enum WsFrame {
@@ -288,10 +289,24 @@ enum WsFrame {
 
 impl WsClient {
     fn connect(port: u16, path_and_query: &str, token: &str) -> Self {
+        Self::connect_with_deflate(port, path_and_query, token, false)
+    }
+
+    fn connect_with_deflate(
+        port: u16,
+        path_and_query: &str,
+        token: &str,
+        enable_deflate: bool,
+    ) -> Self {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect ws");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
+        let ext_header = if enable_deflate {
+            "Sec-WebSocket-Extensions: permessage-deflate\r\n"
+        } else {
+            ""
+        };
         let req = format!(
             "GET {path_and_query} HTTP/1.1\r\n\
              Host: 127.0.0.1:{port}\r\n\
@@ -299,6 +314,7 @@ impl WsClient {
              Connection: Upgrade\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
              Sec-WebSocket-Version: 13\r\n\
+             {ext_header}\
              Authorization: Bearer {token}\r\n\r\n"
         );
         stream.write_all(req.as_bytes()).unwrap();
@@ -323,7 +339,19 @@ impl WsClient {
             status, 101,
             "WS upgrade failed for {path_and_query}: {header_str}"
         );
-        Self { stream }
+        let negotiated = header_str.lines().any(|l| {
+            l.to_ascii_lowercase()
+                .starts_with("sec-websocket-extensions:")
+                && l.contains("permessage-deflate")
+        });
+        if enable_deflate {
+            assert!(
+                negotiated,
+                "expected permessage-deflate negotiation for {path_and_query}: {header_str}"
+            );
+        }
+        let inflate = negotiated.then(|| flate2::Decompress::new(false));
+        Self { stream, inflate }
     }
 
     fn send_frame(&mut self, opcode: u8, payload: &[u8]) {
@@ -363,6 +391,7 @@ impl WsClient {
             if self.stream.read_exact(&mut hdr).is_err() {
                 return None;
             }
+            let rsv1 = (hdr[0] & 0x40) != 0;
             let opcode = hdr[0] & 0x0F;
             let masked = (hdr[1] & 0x80) != 0;
             let mut len = (hdr[1] & 0x7F) as u64;
@@ -390,6 +419,32 @@ impl WsClient {
                 for (i, byte) in payload.iter_mut().enumerate() {
                     *byte ^= m[i % 4];
                 }
+            }
+            if rsv1 && (opcode == 0x1 || opcode == 0x2) {
+                let inflate = self.inflate.as_mut().expect("permessage-deflate inflater");
+                payload.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
+                let mut inflated = Vec::with_capacity(payload.len() * 4 + 64);
+                let mut offset = 0usize;
+                let mut chunk = [0u8; 8192];
+                while offset < payload.len() {
+                    let before_in = inflate.total_in() as usize;
+                    let before_out = inflate.total_out() as usize;
+                    inflate
+                        .decompress(
+                            &payload[offset..],
+                            &mut chunk,
+                            flate2::FlushDecompress::Sync,
+                        )
+                        .expect("inflate ws frame");
+                    let consumed = inflate.total_in() as usize - before_in;
+                    let produced = inflate.total_out() as usize - before_out;
+                    offset += consumed;
+                    inflated.extend_from_slice(&chunk[..produced]);
+                    if consumed == 0 && produced == 0 {
+                        break;
+                    }
+                }
+                payload = inflated;
             }
             match opcode {
                 0x1 => {
@@ -630,8 +685,14 @@ fn wait_for_quiesce(
 fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
     let cwd = work.to_string_lossy().into_owned();
 
-    // Main /ws client connects, receives snapshot, and stays open during part of the batch.
-    let mut main_ws = WsClient::connect(daemon.port, "/ws", &daemon.token);
+    // Main /ws client connects (alternating compressed permessage-deflate and plain),
+    // receives snapshot, and stays open during part of the batch so deflate state is soaked too.
+    let mut main_ws = WsClient::connect_with_deflate(
+        daemon.port,
+        "/ws",
+        &daemon.token,
+        batch_idx.is_multiple_of(2),
+    );
     let snapshot_frame = main_ws.read_frame();
     assert!(
         matches!(snapshot_frame, Some(WsFrame::Text(ref s)) if s.contains("\"snapshot\"")),
