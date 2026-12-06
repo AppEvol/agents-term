@@ -3,10 +3,12 @@ use base64::Engine;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::env;
+use std::ffi::{CString, OsStr};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -391,6 +393,24 @@ pub fn acquire_daemon_lock() -> Result<DaemonLock, String> {
     let _ = writeln!(f_ref, "{}", std::process::id());
     let _ = f_ref.sync_all();
     Ok(DaemonLock { _file: file })
+}
+
+/// Returns true iff another process currently holds the exclusive `flock` on `path`.
+pub(crate) fn is_daemon_lock_held(path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+    else {
+        return false;
+    };
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        let _ = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        false
+    } else {
+        std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock
+    }
 }
 
 /// Fsyncs a directory so newly created, renamed, or unlinked entries survive power loss.
@@ -810,7 +830,8 @@ pub fn detect_tailscale_ip(use_cache: bool) -> Option<String> {
 }
 
 fn detect_tailscale_ip_uncached() -> Option<String> {
-    if let Ok(out) = Command::new("tailscale").args(["ip", "-4"]).output() {
+    let tailscale = resolve_system_binary("tailscale")?;
+    if let Ok(out) = Command::new(tailscale).args(["ip", "-4"]).output() {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             for line in stdout.lines() {
@@ -824,10 +845,90 @@ fn detect_tailscale_ip_uncached() -> Option<String> {
     None
 }
 
-pub fn enriched_path() -> String {
-    let home = home_dir();
+const TRUSTED_SYSTEM_BIN_DIRS: &[&str] =
+    &["/usr/bin", "/bin", "/usr/local/bin", "/usr/sbin", "/sbin"];
+
+fn is_valid_binary_name(binary: &str) -> bool {
+    !binary.is_empty()
+        && binary != "."
+        && binary != ".."
+        && !binary.contains('/')
+        && !binary.bytes().any(|b| b == 0 || b < 0x20 || b == 0x7f)
+}
+
+pub(crate) fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::access(cpath.as_ptr(), libc::X_OK) == 0 }
+}
+
+fn resolve_system_binary_in(
+    binary: &str,
+    trusted_dirs: &[&Path],
+    path_env: Option<&OsStr>,
+) -> Option<String> {
+    if !is_valid_binary_name(binary) {
+        return None;
+    }
+
+    let path_dirs: Vec<PathBuf> = path_env
+        .map(|raw| {
+            env::split_paths(raw)
+                .filter(|d| !d.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Search trusted system directories ahead of user-writable directories whenever PATH is
+    // unset/empty or includes any standard system directory. When a caller explicitly sets an
+    // isolated PATH containing no system directories (e.g. a sandboxed test harness), honor
+    // only that isolated PATH.
+    let use_trusted_first = path_dirs.is_empty()
+        || path_dirs
+            .iter()
+            .any(|d| trusted_dirs.contains(&d.as_path()));
+
+    if use_trusted_first {
+        for dir in trusted_dirs {
+            let candidate = dir.join(binary);
+            if is_executable_file(&candidate) {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+
+    for dir in path_dirs {
+        if use_trusted_first && trusted_dirs.contains(&dir.as_path()) {
+            continue;
+        }
+        let candidate = dir.join(binary);
+        if is_executable_file(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+
+    None
+}
+
+/// Resolves standard OS utilities (`curl`, `wget`, `bash`, `sh`, `systemctl`, `systemd-run`,
+/// `crontab`, `loginctl`, `tailscale`, etc.) by searching trusted system directories ahead of
+/// user-writable package directories (`~/.local/bin`, `~/.npm-global/bin`, `~/.cargo/bin`).
+pub fn resolve_system_binary(binary: &str) -> Option<String> {
+    let trusted: Vec<&Path> = TRUSTED_SYSTEM_BIN_DIRS.iter().map(Path::new).collect();
+    let path_var = env::var_os("PATH");
+    resolve_system_binary_in(binary, &trusted, path_var.as_deref())
+}
+
+fn enriched_path_with(home: &Path, app_bin_dir: &Path, existing_path: &str) -> String {
     let extra = [
-        bin_dir().to_string_lossy().to_string(),
+        app_bin_dir.to_string_lossy().to_string(),
         home.join(".local/bin").to_string_lossy().to_string(),
         home.join(".npm-global/bin").to_string_lossy().to_string(),
         home.join(".cargo/bin").to_string_lossy().to_string(),
@@ -835,11 +936,10 @@ pub fn enriched_path() -> String {
         "/usr/bin".to_string(),
         "/bin".to_string(),
     ];
-    let existing = env::var("PATH").unwrap_or_default();
     let mut seen = HashSet::new();
     let mut combined = Vec::new();
     for d in extra.into_iter().chain(
-        existing
+        existing_path
             .split(':')
             .filter(|s| !s.is_empty())
             .map(str::to_string),
@@ -851,16 +951,26 @@ pub fn enriched_path() -> String {
     combined.join(":")
 }
 
-pub fn resolve_binary(binary: &str) -> Option<String> {
-    for d in enriched_path().split(':') {
+pub fn enriched_path() -> String {
+    let existing = env::var("PATH").unwrap_or_default();
+    enriched_path_with(&home_dir(), &bin_dir(), &existing)
+}
+
+fn resolve_binary_in(binary: &str, search_path: &str) -> Option<String> {
+    if !is_valid_binary_name(binary) {
+        return None;
+    }
+    for d in search_path.split(':') {
         let candidate = Path::new(d).join(binary);
-        if let Ok(meta) = fs::metadata(&candidate) {
-            if meta.is_file() && (meta.permissions().mode() & 0o111 != 0) {
-                return Some(candidate.to_string_lossy().to_string());
-            }
+        if is_executable_file(&candidate) {
+            return Some(candidate.to_string_lossy().to_string());
         }
     }
     None
+}
+
+pub fn resolve_binary(binary: &str) -> Option<String> {
+    resolve_binary_in(binary, &enriched_path())
 }
 
 pub struct AgentSpec {
@@ -905,12 +1015,13 @@ pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
     let search_path = enriched_path();
     let dirs: Vec<&Path> = search_path.split(':').map(Path::new).collect();
     let resolve_in = |binary: &str| -> Option<String> {
+        if !is_valid_binary_name(binary) {
+            return None;
+        }
         for d in &dirs {
             let candidate = d.join(binary);
-            if let Ok(meta) = fs::metadata(&candidate) {
-                if meta.is_file() && (meta.permissions().mode() & 0o111 != 0) {
-                    return Some(candidate.to_string_lossy().to_string());
-                }
+            if is_executable_file(&candidate) {
+                return Some(candidate.to_string_lossy().to_string());
             }
         }
         None
@@ -919,9 +1030,9 @@ pub fn probe_agent_binaries() -> Vec<ResolvedAgentBinary> {
         .into_iter()
         .map(|spec| {
             let (binary, binary_path) = if spec.kind == "shell" {
-                if let Some(p) = resolve_in(spec.binary) {
+                if let Some(p) = resolve_system_binary(spec.binary) {
                     (spec.binary, Some(p))
-                } else if let Some(p) = resolve_in("sh") {
+                } else if let Some(p) = resolve_system_binary("sh") {
                     ("sh", Some(p))
                 } else {
                     (spec.binary, None)
@@ -1384,6 +1495,148 @@ mod tests {
         let err = ensure_dir_0700_with_uid(&loose, foreign_uid).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_system_binary_prefers_system_dirs_over_user_package_dirs() {
+        let base = std::env::temp_dir().join(format!(
+            "agentsterm-sysbin-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        let fake_home = base.join("home");
+        let cargo_bin = fake_home.join(".cargo/bin");
+        let local_bin = fake_home.join(".local/bin");
+        let npm_bin = fake_home.join(".npm-global/bin");
+        let sys_bin = base.join("sys-usr-bin");
+        let fallback_bin = base.join("fallback-bin");
+        for d in [&cargo_bin, &local_bin, &npm_bin, &sys_bin, &fallback_bin] {
+            fs::create_dir_all(d).unwrap();
+        }
+
+        let make_exec = |path: &Path| {
+            fs::write(path, b"#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+
+        // 1. Pure helper: trusted system dir wins even when user dirs precede it in PATH.
+        make_exec(&cargo_bin.join("curl"));
+        make_exec(&local_bin.join("curl"));
+        make_exec(&npm_bin.join("curl"));
+        make_exec(&sys_bin.join("curl"));
+        make_exec(&fallback_bin.join("custom-only"));
+
+        let shadowed_path =
+            env::join_paths([&cargo_bin, &local_bin, &npm_bin, &sys_bin, &fallback_bin]).unwrap();
+        let trusted = [sys_bin.as_path()];
+        assert_eq!(
+            resolve_system_binary_in("curl", &trusted, Some(shadowed_path.as_os_str())),
+            Some(sys_bin.join("curl").to_string_lossy().into_owned())
+        );
+
+        // Falls back to PATH when absent from trusted system dirs.
+        assert_eq!(
+            resolve_system_binary_in("custom-only", &trusted, Some(shadowed_path.as_os_str())),
+            Some(
+                fallback_bin
+                    .join("custom-only")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
+
+        // Unset/empty PATH still searches trusted system dirs.
+        assert_eq!(
+            resolve_system_binary_in("curl", &trusted, None),
+            Some(sys_bin.join("curl").to_string_lossy().into_owned())
+        );
+
+        // Explicitly isolated PATH containing no trusted dirs honors only that isolated PATH.
+        let isolated_path = env::join_paths([&fallback_bin]).unwrap();
+        assert_eq!(
+            resolve_system_binary_in("curl", &trusted, Some(isolated_path.as_os_str())),
+            None
+        );
+
+        // Invalid names, paths with slashes, directories, and non-executables are rejected.
+        let non_exec = sys_bin.join("not-exec");
+        fs::write(&non_exec, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&non_exec, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::create_dir_all(sys_bin.join("a-dir")).unwrap();
+        for bad in [
+            "", ".", "..", "/bin/sh", "a/b", "sh\0bad", "not-exec", "a-dir",
+        ] {
+            assert_eq!(
+                resolve_system_binary_in(bad, &trusted, Some(shadowed_path.as_os_str())),
+                None,
+                "expected {bad:?} to be rejected"
+            );
+        }
+
+        // 2. Real `/usr/bin` / `/bin` check without mutating process-global env vars:
+        //    shadowed `sh` in `~/.cargo/bin` and `~/.local/bin` is resolved by `enriched_path` /
+        //    `resolve_binary`, while `resolve_system_binary` prefers `/usr/bin` or `/bin`.
+        make_exec(&cargo_bin.join("sh"));
+        make_exec(&local_bin.join("sh"));
+        let real_shadowed_path = env::join_paths([
+            &cargo_bin,
+            &local_bin,
+            Path::new("/usr/bin"),
+            Path::new("/bin"),
+        ])
+        .unwrap();
+        let enriched = enriched_path_with(
+            &fake_home,
+            &fake_home.join(".agents-term/bin"),
+            &real_shadowed_path.to_string_lossy(),
+        );
+        let user_resolved = resolve_binary_in("sh", &enriched).expect("resolve_binary_in(sh)");
+        assert!(
+            user_resolved.starts_with(fake_home.to_str().unwrap()),
+            "expected enriched resolve_binary to search user dirs first, got {user_resolved}"
+        );
+        let real_trusted: Vec<&Path> = TRUSTED_SYSTEM_BIN_DIRS.iter().map(Path::new).collect();
+        let sys_resolved =
+            resolve_system_binary_in("sh", &real_trusted, Some(real_shadowed_path.as_os_str()))
+                .expect("resolve_system_binary_in(sh)");
+        assert!(
+            sys_resolved == "/usr/bin/sh" || sys_resolved == "/bin/sh",
+            "expected resolve_system_binary to prefer /usr/bin or /bin over user dirs, got {sys_resolved}"
+        );
+        let live_sh = resolve_system_binary("sh").expect("live resolve_system_binary(sh)");
+        assert!(
+            live_sh == "/usr/bin/sh" || live_sh == "/bin/sh",
+            "unexpected live sh path: {live_sh}"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_daemon_lock_held_reflects_live_flock_state() {
+        let _guard = failpoint::env_lock();
+        let base = std::env::temp_dir().join(format!(
+            "agentsterm-lock-held-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let prev = env::var_os("AGENTSTERM_HOME");
+        env::set_var("AGENTSTERM_HOME", &base);
+
+        let lock_path = daemon_lock_path();
+        assert!(!is_daemon_lock_held(&lock_path));
+        {
+            let _lock = acquire_daemon_lock().expect("acquire daemon lock");
+            assert!(is_daemon_lock_held(&lock_path));
+        }
+        assert!(!is_daemon_lock_held(&lock_path));
+
+        match prev {
+            Some(v) => env::set_var("AGENTSTERM_HOME", v),
+            None => env::remove_var("AGENTSTERM_HOME"),
+        }
         let _ = fs::remove_dir_all(&base);
     }
 }

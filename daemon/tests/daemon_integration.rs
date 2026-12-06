@@ -97,7 +97,13 @@ impl TestDaemon {
     ) -> Self {
         let trace_args = common::trace_args();
         let trace_args: Vec<&str> = trace_args.iter().filter_map(|a| a.to_str()).collect();
-        Self::spawn(home, app_home_override, extra_bin, &trace_args)
+        Self::spawn_with_path(home, app_home_override, extra_bin, false, &trace_args)
+    }
+
+    fn start_with_isolated_path(home: &Path, isolated_bin: &Path) -> Self {
+        let trace_args = common::trace_args();
+        let trace_args: Vec<&str> = trace_args.iter().filter_map(|a| a.to_str()).collect();
+        Self::spawn_with_path(home, None, Some(isolated_bin), true, &trace_args)
     }
 
     /// Starts a daemon with exactly `extra_args` after the usual `serve` arguments.
@@ -105,6 +111,16 @@ impl TestDaemon {
         home: &Path,
         app_home_override: Option<&Path>,
         extra_bin: Option<&Path>,
+        extra_args: &[&str],
+    ) -> Self {
+        Self::spawn_with_path(home, app_home_override, extra_bin, false, extra_args)
+    }
+
+    fn spawn_with_path(
+        home: &Path,
+        app_home_override: Option<&Path>,
+        extra_bin: Option<&Path>,
+        isolate_path: bool,
         extra_args: &[&str],
     ) -> Self {
         common::stub_gh(home);
@@ -121,8 +137,12 @@ impl TestDaemon {
             cmd.env_remove("AGENTSTERM_HOME");
         }
         if let Some(bin) = extra_bin {
-            let cur_path = std::env::var("PATH").unwrap_or_default();
-            cmd.env("PATH", format!("{}:{cur_path}", bin.display()));
+            if isolate_path {
+                cmd.env("PATH", bin);
+            } else {
+                let cur_path = std::env::var("PATH").unwrap_or_default();
+                cmd.env("PATH", format!("{}:{cur_path}", bin.display()));
+            }
         }
         let mut child = cmd.spawn().expect("spawn daemon");
         let stdout = child.stdout.take().unwrap();
@@ -905,8 +925,9 @@ esac
 #[test]
 fn agent_usage_endpoint_returns_parsed_usage_and_errors() {
     let home = make_temp_dir("agentsterm-usage");
-    // enriched_path() searches $HOME/.local/bin before /usr/bin, so place the mock curl there.
-    let fake_bin = home.join(".local/bin");
+    // `resolve_system_binary("curl")` searches `/usr/bin` before user dirs when system dirs are
+    // on PATH, so run the test daemon with an isolated PATH containing only the mock `curl`.
+    let fake_bin = home.join("fake-bin");
     fs::create_dir_all(&fake_bin).unwrap();
 
     // Write fake credentials for agy, claude, and codex.
@@ -939,6 +960,7 @@ fn agent_usage_endpoint_returns_parsed_usage_and_errors() {
     write_exec(
         &fake_curl,
         r#"#!/bin/sh
+export PATH="/usr/bin:/bin"
 cat >/dev/null
 URL=""
 for arg in "$@"; do
@@ -963,7 +985,7 @@ esac
 "#,
     );
 
-    let daemon = TestDaemon::start(&home, Some(&fake_bin));
+    let daemon = TestDaemon::start_with_isolated_path(&home, &fake_bin);
 
     // 1) agy usage
     let (st, agy) = daemon.api("GET", "/api/agents/agy/usage", None);

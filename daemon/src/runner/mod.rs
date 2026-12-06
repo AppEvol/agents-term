@@ -9,7 +9,8 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::unix::AsyncFd;
+use tokio::io::{AsyncRead, AsyncReadExt, Interest};
 use tokio::process::Command;
 
 use crate::content::attachments::{
@@ -26,6 +27,7 @@ use crate::protocol::{
     MessageSkillInput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord, ToolCallItem,
     UsageStats, WsServerEvent,
 };
+use crate::pty::open_pidfd;
 use crate::pty::shell::{signal_process_group, PersistentShell, StdinState};
 use crate::store::{
     apply_message_delta, apply_tool_call_upsert, validate_working_dir, validate_working_dir_async,
@@ -84,7 +86,9 @@ impl ActiveTurn {
 
     fn send_signal(&mut self, sig: libc::c_int) {
         if let Some(pid) = self.pid {
-            signal_process_group(pid, sig);
+            if pid > 1 {
+                signal_process_group(pid, sig);
+            }
         } else {
             self.signal_on_spawn = Some(sig);
         }
@@ -1669,6 +1673,7 @@ impl AgentRunner {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
+                active_arc.lock_recovered().cancel_escalation();
                 {
                     let mut map = runner.active.lock_recovered();
                     if map
@@ -1689,6 +1694,12 @@ impl AgentRunner {
         };
 
         let child_pid = child.id();
+        // Open a pidfd before waiting so we can observe child exit, cancel escalation, and sweep
+        // any surviving interrupted grandchildren BEFORE `child.wait()` reaps and releases the PID.
+        let pidfd_wait = child_pid.and_then(open_pidfd).and_then(|fd| {
+            // SAFETY: `fd` is an `OwnedFd` kept alive by the `AsyncFd` until dropped.
+            unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.ok()
+        });
         {
             let mut turn = active_arc.lock_recovered();
             turn.pid = child_pid;
@@ -1748,10 +1759,36 @@ impl AgentRunner {
             }
         }
 
+        let wait_active = Arc::clone(&active_arc);
+        let wait_child = async move {
+            if let Some(pidfd_async) = pidfd_wait {
+                let _ = pidfd_async.readable().await;
+                let (interrupted, pid) = {
+                    let mut turn = wait_active.lock_recovered();
+                    turn.cancel_escalation();
+                    (turn.interrupted, turn.pid.take())
+                };
+                if interrupted {
+                    if let Some(p) = pid {
+                        // Sweep any surviving grandchildren in the child's process group before
+                        // `child.wait()` reaps and frees the leader PID.
+                        signal_process_group(p, libc::SIGKILL);
+                    }
+                }
+                child.wait().await
+            } else {
+                let status = child.wait().await;
+                let mut turn = wait_active.lock_recovered();
+                turn.cancel_escalation();
+                turn.pid = None;
+                status
+            }
+        };
+
         let (_, _, status) = tokio::join!(
             pump_utf8(stdout, on_stdout),
             pump_utf8(stderr, on_stderr),
-            child.wait()
+            wait_child
         );
 
         let code = status.ok().and_then(|s| s.code());
@@ -2000,16 +2037,24 @@ impl AgentRunner {
             };
 
             let stdin_tx_ready = stdin_tx.clone();
+            let active_for_interrupt = Arc::clone(&active_arc);
+            let active_for_reap = Arc::clone(&active_arc);
             let outcome = {
                 let mut shell = entry.shell.lock().await;
                 let res = shell
-                    .run_command(
+                    .run_command_with_hooks(
                         &command,
                         move |stdin_handle| {
                             let _ = stdin_tx_ready.send(StdinState::Ready(stdin_handle));
                         },
                         on_stdout,
                         on_stderr,
+                        move || active_for_interrupt.lock_recovered().interrupted,
+                        move || {
+                            let mut turn = active_for_reap.lock_recovered();
+                            turn.cancel_escalation();
+                            turn.pid = None;
+                        },
                     )
                     .await;
                 let _ = stdin_tx.send(StdinState::Closed);
@@ -2029,6 +2074,11 @@ impl AgentRunner {
                     {
                         map.remove(&tab_id);
                     }
+                }
+                {
+                    let mut turn = active_arc.lock_recovered();
+                    turn.cancel_escalation();
+                    turn.pid = None;
                 }
                 res
             };
@@ -3067,5 +3117,106 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eof() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let env = ScratchRunner::new();
+        fs::create_dir_all(&env.root).unwrap();
+        let tab = env
+            .store
+            .create_tab("claude", None, None, None, None, None, None)
+            .unwrap();
+        let tab_id = tab.id.clone();
+        let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+        env.store.add_message(&tab_id, msg.clone());
+        let msg_arc = Arc::new(Mutex::new(msg.clone()));
+
+        let escalation_fired = Arc::new(AtomicBool::new(false));
+        let fired_bg = Arc::clone(&escalation_fired);
+        let mut active_turn =
+            ActiveTurn::new(msg.id.clone(), msg_arc.clone(), "claude".to_string());
+        // Simulate an active interrupt escalation timer scheduled to fire in 250ms.
+        active_turn.escalation_handle = Some(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            fired_bg.store(true, Ordering::SeqCst);
+        }));
+        let active_arc = Arc::new(Mutex::new(active_turn));
+        env.runner
+            .active
+            .lock_recovered()
+            .insert(tab_id.clone(), active_arc.clone());
+
+        let sh_bin = crate::sys::config::resolve_system_binary("sh")
+            .unwrap_or_else(|| "/bin/sh".to_string());
+        // Child exits immediately while a grandchild keeps stdout open for 600ms (past the 250ms
+        // escalation timer). The timer must be cancelled as soon as the child exits, not at EOF.
+        let argv = vec![
+            sh_bin,
+            "-c".to_string(),
+            "sleep 0.6 & echo child_exiting; exit 0".to_string(),
+        ];
+        let saw_stdout = Arc::new(AtomicBool::new(false));
+        let saw_stdout_bg = Arc::clone(&saw_stdout);
+        let exit_code_seen = Arc::new(Mutex::new(None));
+        let exit_code_bg = Arc::clone(&exit_code_seen);
+        let active_check = Arc::clone(&active_arc);
+
+        let runner_bg = env.runner.clone();
+        let tid_bg = tab_id.clone();
+        let active_bg = Arc::clone(&active_arc);
+        let msg_bg = Arc::clone(&msg_arc);
+        let cwd_bg = env.root.to_string_lossy().into_owned();
+        let started = Instant::now();
+        let proc_task = tokio::spawn(async move {
+            runner_bg
+                .run_spawned_process(
+                    tid_bg,
+                    active_bg,
+                    msg_bg,
+                    argv,
+                    cwd_bg,
+                    "test".to_string(),
+                    move |chunk| {
+                        if chunk.contains("child_exiting") {
+                            saw_stdout_bg.store(true, Ordering::SeqCst);
+                        }
+                    },
+                    |_| {},
+                    move |code, _interrupted| async move {
+                        *exit_code_bg.lock_recovered() = code;
+                    },
+                )
+                .await;
+        });
+
+        let poll_deadline = Instant::now() + Duration::from_secs(2);
+        let mut cleared_at = None;
+        while Instant::now() < poll_deadline {
+            {
+                let t = active_check.lock_recovered();
+                if t.escalation_handle.is_none() && t.pid.is_none() {
+                    cleared_at = Some(started.elapsed());
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let cleared_elapsed =
+            cleared_at.expect("escalation timer and pid must clear immediately when child exits");
+        assert!(
+            cleared_elapsed < Duration::from_millis(450),
+            "expected escalation to cancel before grandchild's 600ms EOF, took {cleared_elapsed:?}"
+        );
+        // Wait for the grandchild holding stdout open to finish and close stdout.
+        proc_task.await.unwrap();
+        assert!(saw_stdout.load(Ordering::SeqCst), "expected child stdout");
+        assert_eq!(*exit_code_seen.lock_recovered(), Some(0));
+        assert!(
+            !escalation_fired.load(Ordering::SeqCst),
+            "cancelled escalation timer must never fire while grandchild holds stdio open"
+        );
     }
 }
