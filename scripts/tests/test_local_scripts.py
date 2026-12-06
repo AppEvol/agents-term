@@ -388,6 +388,70 @@ class LocalScriptsTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, msg=f"stdout={stdout}\nstderr={stderr}")
 
         self.assertTrue((out_dir / "host" / "libghostty_vt_jni.so").is_file())
+        self.assertEqual(cache_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_build_libghostty_vt_host_uses_hardening_flags_and_0700_cache(self) -> None:
+        machine = platform.machine()
+        if machine == "x86_64":
+            host_zig_target = "x86_64-linux-gnu"
+        elif machine in ("aarch64", "arm64"):
+            host_zig_target = "aarch64-linux-gnu"
+        else:
+            self.skipTest(f"unsupported host architecture: {machine}")
+
+        cache_dir = self.tmp / "ghostty-hardened-cache"
+        out_dir = self.tmp / "ghostty-hardened-out"
+        prefix = cache_dir / "built-1.0.2" / f"{host_zig_target}-ReleaseFast"
+        (prefix / "lib").mkdir(parents=True)
+        (prefix / "include" / "ghostty").mkdir(parents=True)
+        (prefix / "lib" / "libghostty-vt.a").write_bytes(b"fake-archive")
+        (prefix / "include" / "ghostty" / "vt.h").write_text("// fake header\n", encoding="utf-8")
+        cache_dir.chmod(0o755)
+
+        fake_jdk = self.tmp / "fake-jdk"
+        (fake_jdk / "include" / "linux").mkdir(parents=True)
+        (fake_jdk / "include" / "jni.h").write_text("// fake jni\n", encoding="utf-8")
+
+        args_log = self.tmp / "cc-args.txt"
+        _write_executable(
+            self.fake_bin / "cc",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env bash
+                set -euo pipefail
+                printf '%s\\n' "$@" > "{args_log}"
+                out=""
+                while [ $# -gt 0 ]; do
+                  if [ "$1" = "-o" ]; then
+                    out="$2"
+                    shift 2
+                    continue
+                  fi
+                  shift
+                done
+                printf 'fake-so' > "$out"
+                """
+            ),
+        )
+
+        proc = subprocess.run(
+            [str(BUILD_GHOSTTY_VT), "--host-only"],
+            env=self._base_env(
+                GHOSTTY_VT_CACHE_DIR=str(cache_dir),
+                GHOSTTY_VT_OUT_DIR=str(out_dir),
+                JAVA_HOME=str(fake_jdk),
+            ),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"stdout={proc.stdout}\nstderr={proc.stderr}")
+        self.assertEqual(cache_dir.stat().st_mode & 0o777, 0o700)
+        cc_args = args_log.read_text(encoding="utf-8").splitlines()
+        self.assertIn("-fstack-protector-strong", cc_args)
+        self.assertIn("-D_FORTIFY_SOURCE=2", cc_args)
+        self.assertIn("-Wl,-z,relro,-z,now", cc_args)
+        self.assertIn("-Wl,-z,noexecstack", cc_args)
 
     def _seed_fake_static_checks_venv(self, cache_dir: Path) -> None:
         script_text = STATIC_CHECKS.read_text(encoding="utf-8")

@@ -14,24 +14,36 @@
 #define JNI_FN(name) JNI_CONCAT(JNI_CLASS_PREFIX, name)
 #define JNI_SEL_FN(name) JNI_CONCAT(JNI_SEL_CLASS_PREFIX, name)
 
+#define MAX_TERMINAL_COLS 1024
+#define MAX_TERMINAL_ROWS 512
+
+#define DEFAULT_SCROLLBACK_BYTES (4u * 1024u * 1024u)
+#define MIN_SCROLLBACK_BYTES (64u * 1024u)
+#define MAX_SCROLLBACK_BYTES (64u * 1024u * 1024u)
+
+#define MAX_PTY_QUERY_REPLY_BYTES (256u * 1024u)
+#define MAX_PTY_PASTE_BYTES (16u * 1024u * 1024u)
+#define PTY_OUT_RETAIN_MAX_BYTES (16u * 1024u)
+
 typedef struct {
   uint8_t* data;
   size_t len;
   size_t cap;
 } ByteBuf;
 
-static bool bytebuf_reserve(ByteBuf* buf, size_t extra) {
-  if (extra > SIZE_MAX - buf->len) return false;
+static bool bytebuf_reserve_capped(ByteBuf* buf, size_t extra, size_t max_cap) {
+  if (extra > max_cap || buf->len > max_cap - extra) return false;
   size_t needed = buf->len + extra;
   if (needed <= buf->cap) return true;
-  size_t new_cap = buf->cap == 0 ? 4096 : buf->cap;
+  size_t new_cap = buf->cap == 0 ? 4096u : buf->cap;
   while (new_cap < needed) {
-    if (new_cap > (SIZE_MAX / 2)) {
-      new_cap = needed;
+    if (new_cap >= max_cap || new_cap > (max_cap / 2u)) {
+      new_cap = max_cap;
       break;
     }
-    new_cap *= 2;
+    new_cap *= 2u;
   }
+  if (new_cap > max_cap) new_cap = max_cap;
   uint8_t* next = (uint8_t*)realloc(buf->data, new_cap);
   if (next == NULL) return false;
   buf->data = next;
@@ -39,11 +51,75 @@ static bool bytebuf_reserve(ByteBuf* buf, size_t extra) {
   return true;
 }
 
-static bool bytebuf_append(ByteBuf* buf, const uint8_t* src, size_t len) {
+static bool bytebuf_append_capped(ByteBuf* buf,
+                                  const uint8_t* src,
+                                  size_t len,
+                                  size_t max_cap) {
   if (len == 0) return true;
-  if (!bytebuf_reserve(buf, len)) return false;
+  if (!bytebuf_reserve_capped(buf, len, max_cap)) return false;
   memcpy(buf->data + buf->len, src, len);
   buf->len += len;
+  return true;
+}
+
+static bool bytebuf_append(ByteBuf* buf, const uint8_t* src, size_t len) {
+  return bytebuf_append_capped(buf, src, len, SIZE_MAX);
+}
+
+static void bytebuf_reset_and_shrink(ByteBuf* buf, size_t max_retained_cap) {
+  buf->len = 0;
+  if (buf->cap > max_retained_cap) {
+    free(buf->data);
+    buf->data = NULL;
+    buf->cap = 0;
+  }
+}
+
+static bool terminal_dims_valid(jint cols, jint rows) {
+  return cols >= 1 && rows >= 1 && cols <= MAX_TERMINAL_COLS && rows <= MAX_TERMINAL_ROWS;
+}
+
+static size_t clamp_scrollback_bytes(jlong max_scrollback_bytes) {
+  if (max_scrollback_bytes <= 0) {
+    return DEFAULT_SCROLLBACK_BYTES;
+  }
+  if (max_scrollback_bytes < (jlong)MIN_SCROLLBACK_BYTES) {
+    return MIN_SCROLLBACK_BYTES;
+  }
+  if (max_scrollback_bytes > (jlong)MAX_SCROLLBACK_BYTES) {
+    return MAX_SCROLLBACK_BYTES;
+  }
+  return (size_t)max_scrollback_bytes;
+}
+
+static uint16_t read_u16_le(const uint8_t* p) {
+  return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t read_u32_le(const uint8_t* p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+         ((uint32_t)p[3] << 24);
+}
+
+/* Fast-fail oversized v1 snapshot headers before libghostty-vt allocates a grid. */
+static bool snapshot_v1_header_dims_allowed(const uint8_t* data, size_t len) {
+  if (len < 10u || memcmp(data, "GHOSTSNP", 8u) != 0) return true;
+  if (read_u16_le(data + 8u) != 1u) return true;
+
+  size_t pos = 10u;
+  while (len - pos >= 10u) {
+    uint16_t tag = read_u16_le(data + pos);
+    uint32_t payload_len = read_u32_le(data + pos + 2u);
+    pos += 10u;
+    if ((size_t)payload_len > len - pos) return true;
+    if (tag == 1u) { /* TERMINAL record */
+      if (payload_len < 4u) return false;
+      uint16_t cols = read_u16_le(data + pos);
+      uint16_t rows = read_u16_le(data + pos + 2u);
+      return terminal_dims_valid((jint)cols, (jint)rows);
+    }
+    pos += (size_t)payload_len;
+  }
   return true;
 }
 
@@ -88,7 +164,9 @@ typedef struct {
   ByteBuf pty_out;
   ByteBuf frame_buf;
   size_t max_scrollback_bytes;
+  size_t pty_out_limit;
   bool suppress_pty_writes;
+  bool pty_out_overflow;
   bool bell_rung;
   bool title_changed;
   bool selection_dirty;
@@ -100,8 +178,14 @@ static void on_write_pty(GhosttyTerminal terminal,
                          size_t len) {
   (void)terminal;
   GhosttyHandle* h = (GhosttyHandle*)userdata;
-  if (h == NULL || h->suppress_pty_writes || data == NULL || len == 0) return;
-  (void)bytebuf_append(&h->pty_out, data, len);
+  if (h == NULL || h->suppress_pty_writes || h->pty_out_overflow || data == NULL || len == 0) {
+    return;
+  }
+  size_t limit = h->pty_out_limit > 0 ? h->pty_out_limit : MAX_PTY_QUERY_REPLY_BYTES;
+  if (!bytebuf_append_capped(&h->pty_out, data, len, limit)) {
+    h->pty_out_overflow = true;
+    h->pty_out.len = 0;
+  }
 }
 
 static void on_bell(GhosttyTerminal terminal, void* userdata) {
@@ -152,7 +236,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeCreate)(JNIEnv* env,
                                              jlong max_scrollback_bytes) {
   (void)env;
   (void)clazz;
-  if (cols <= 0 || rows <= 0 || cols > 1024 || rows > 512) return 0;
+  if (!terminal_dims_valid(cols, rows)) return 0;
 
   GhosttyHandle* h = (GhosttyHandle*)calloc(1, sizeof(GhosttyHandle));
   if (h == NULL) return 0;
@@ -173,8 +257,10 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeCreate)(JNIEnv* env,
     return 0;
   }
 
-  size_t sb = max_scrollback_bytes > 0 ? (size_t)max_scrollback_bytes : (4u * 1024u * 1024u);
+  size_t sb = clamp_scrollback_bytes(max_scrollback_bytes);
   h->max_scrollback_bytes = sb;
+  h->pty_out_limit = MAX_PTY_QUERY_REPLY_BYTES;
+  h->suppress_pty_writes = true;
   configure_terminal_callbacks(h, sb);
   return (jlong)(uintptr_t)h;
 }
@@ -214,8 +300,7 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeResize)(JNIEnv* env,
   (void)env;
   (void)clazz;
   GhosttyHandle* h = from_jlong(handle_ptr);
-  if (h == NULL || h->terminal == NULL || cols <= 0 || rows <= 0 ||
-      cols > UINT16_MAX || rows > UINT16_MAX) {
+  if (h == NULL || h->terminal == NULL || !terminal_dims_valid(cols, rows)) {
     return JNI_FALSE;
   }
   uint32_t cw = cell_width_px > 0 ? (uint32_t)cell_width_px : 10u;
@@ -283,15 +368,21 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeWriteVt)(JNIEnv* env,
   if (ptr == NULL) return NULL;
 
   h->pty_out.len = 0;
+  h->pty_out_overflow = false;
+  h->pty_out_limit = MAX_PTY_QUERY_REPLY_BYTES;
   h->suppress_pty_writes = (suppress_replies == JNI_TRUE);
   ghostty_terminal_vt_write(h->terminal, (const uint8_t*)(ptr + offset), (size_t)length);
-  h->suppress_pty_writes = false;
+  h->suppress_pty_writes = true;
 
   (*env)->ReleaseByteArrayElements(env, data, ptr, JNI_ABORT);
 
-  if (h->pty_out.len == 0) return NULL;
+  if (h->pty_out_overflow || h->pty_out.len == 0) {
+    h->pty_out_overflow = false;
+    bytebuf_reset_and_shrink(&h->pty_out, PTY_OUT_RETAIN_MAX_BYTES);
+    return NULL;
+  }
   jbyteArray out = bytes_to_jbytearray(env, h->pty_out.data, h->pty_out.len);
-  h->pty_out.len = 0;
+  bytebuf_reset_and_shrink(&h->pty_out, PTY_OUT_RETAIN_MAX_BYTES);
   return out;
 }
 
@@ -397,17 +488,21 @@ JNIEXPORT jbyteArray JNICALL JNI_FN(nativeEncodePaste)(JNIEnv* env,
   };
 
   h->pty_out.len = 0;
+  h->pty_out_overflow = false;
+  h->pty_out_limit = MAX_PTY_PASTE_BYTES;
   h->suppress_pty_writes = false;
   bool pasted = false;
   GhosttyResult res = ghostty_terminal_paste(h->terminal, &paste, &pasted);
+  h->suppress_pty_writes = true;
   (*env)->ReleaseByteArrayElements(env, data, ptr, JNI_ABORT);
 
-  if (res != GHOSTTY_SUCCESS || !pasted || h->pty_out.len == 0) {
-    h->pty_out.len = 0;
+  if (res != GHOSTTY_SUCCESS || !pasted || h->pty_out_overflow || h->pty_out.len == 0) {
+    h->pty_out_overflow = false;
+    bytebuf_reset_and_shrink(&h->pty_out, PTY_OUT_RETAIN_MAX_BYTES);
     return NULL;
   }
   jbyteArray out = bytes_to_jbytearray(env, h->pty_out.data, h->pty_out.len);
-  h->pty_out.len = 0;
+  bytebuf_reset_and_shrink(&h->pty_out, PTY_OUT_RETAIN_MAX_BYTES);
   return out;
 }
 
@@ -477,6 +572,11 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeSnapshotDecode)(JNIEnv* env,
   jbyte* ptr = (*env)->GetByteArrayElements(env, data, NULL);
   if (ptr == NULL) return JNI_FALSE;
 
+  if (!snapshot_v1_header_dims_allowed((const uint8_t*)ptr, (size_t)len)) {
+    (*env)->ReleaseByteArrayElements(env, data, ptr, JNI_ABORT);
+    return JNI_FALSE;
+  }
+
   GhosttySnapshotDecoder decoder = NULL;
   GhosttyResult res =
       ghostty_snapshot_decoder_new_buf(NULL, &decoder, (const uint8_t*)ptr, (size_t)len);
@@ -488,6 +588,15 @@ JNIEXPORT jboolean JNICALL JNI_FN(nativeSnapshotDecode)(JNIEnv* env,
   (*env)->ReleaseByteArrayElements(env, data, ptr, JNI_ABORT);
 
   if (res != GHOSTTY_SUCCESS || decoded == NULL) return JNI_FALSE;
+
+  uint16_t decoded_cols = 0;
+  uint16_t decoded_rows = 0;
+  if (ghostty_terminal_get(decoded, GHOSTTY_TERMINAL_DATA_COLS, &decoded_cols) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_get(decoded, GHOSTTY_TERMINAL_DATA_ROWS, &decoded_rows) != GHOSTTY_SUCCESS ||
+      !terminal_dims_valid((jint)decoded_cols, (jint)decoded_rows)) {
+    ghostty_terminal_free(decoded);
+    return JNI_FALSE;
+  }
 
   if (h->terminal != NULL) {
     ghostty_terminal_free(h->terminal);
