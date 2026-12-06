@@ -120,6 +120,7 @@ class AndroidSecretRedactionSecurityTest {
             overridePermissionMode: String?,
             attachmentIds: List<String>,
             skills: List<MessageSkillInput>,
+            clientMutationId: String?,
         ): SendMessageResponse {
             sentMessages += tabId to text
             return SendMessageResponse()
@@ -552,6 +553,7 @@ class AndroidSecretRedactionSecurityTest {
                     overridePermissionMode: String?,
                     attachmentIds: List<String>,
                     skills: List<MessageSkillInput>,
+                    clientMutationId: String?,
                 ): SendMessageResponse = SendMessageResponse()
 
                 override fun openWebSocket(

@@ -15,6 +15,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.OutgoingDeliveryState
+import com.appevol.agentsterm.data.OutgoingTarget
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -216,5 +219,101 @@ class ChatQueueUiTest {
         composeRule.onNodeWithTag("streaming_working_badge").assertIsDisplayed()
         composeRule.onNodeWithText("50 tokens/s").assertIsDisplayed()
         composeRule.onNodeWithTag("streaming_activity_indicator").assertIsDisplayed()
+    }
+
+    @Test
+    fun optimisticSendingAndFailedUserBubblesSupportRetryAndDismiss() {
+        val retried = mutableListOf<String>()
+        val dismissed = mutableListOf<String>()
+        val idleTab = workingTab.copy(status = "idle", statusDetail = null)
+        val pendingSending =
+            PendingOutgoingMessage(
+                clientMutationId = "mut-sending",
+                tabId = "tab_1",
+                text = "Optimistic prompt",
+                target = OutgoingTarget.MESSAGE,
+                deliveryState = OutgoingDeliveryState.SENDING,
+            )
+        val pendingFailed =
+            PendingOutgoingMessage(
+                clientMutationId = "mut-failed",
+                tabId = "tab_1",
+                text = "Failed prompt",
+                target = OutgoingTarget.MESSAGE,
+                deliveryState = OutgoingDeliveryState.FAILED,
+                errorMessage = "Connection timed out",
+                isRetryable = true,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = idleTab,
+                    messages = emptyList(),
+                    pendingOutgoing = listOf(pendingSending, pendingFailed),
+                    isLoading = false,
+                    isConnected = true,
+                    actions =
+                        ChatWorkspaceActions(
+                            onRetryPendingOutgoing = { retried.add(it) },
+                            onDismissPendingOutgoing = { dismissed.add(it) },
+                        ),
+                )
+            }
+        }
+
+        // Empty chat state must be hidden while optimistic messages exist.
+        composeRule.onNodeWithTag("empty_chat_agent_icon").assertDoesNotExist()
+        composeRule.onNodeWithText("Optimistic prompt").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_message_sending_mut-sending").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed prompt").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_message_failed_mut-failed").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("retry_pending_mut-failed").performClick()
+        assertEquals(listOf("mut-failed"), retried)
+
+        composeRule.onNodeWithTag("dismiss_pending_mut-failed").performClick()
+        assertEquals(listOf("mut-failed"), dismissed)
+    }
+
+    @Test
+    fun optimisticQueuedItemRendersInTrayAndAllowsRetryAndDismiss() {
+        val retried = mutableListOf<String>()
+        val dismissed = mutableListOf<String>()
+        val pendingQueued =
+            PendingOutgoingMessage(
+                clientMutationId = "mut-q-fail",
+                tabId = "tab_1",
+                text = "Queued follow-up",
+                target = OutgoingTarget.QUEUE,
+                deliveryState = OutgoingDeliveryState.FAILED,
+                errorMessage = "Queue full",
+                isRetryable = true,
+            )
+
+        composeRule.setContent {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = workingTab,
+                    messages = emptyList(),
+                    pendingOutgoing = listOf(pendingQueued),
+                    isLoading = false,
+                    isConnected = true,
+                    actions =
+                        ChatWorkspaceActions(
+                            onRetryPendingOutgoing = { retried.add(it) },
+                            onDismissPendingOutgoing = { dismissed.add(it) },
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("queued_messages_tray").assertIsDisplayed()
+        composeRule.onNodeWithText("Queued (1)").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_queued_item_mut-q-fail").assertIsDisplayed()
+        composeRule.onNodeWithTag("retry_pending_queued_mut-q-fail").performClick()
+        assertEquals(listOf("mut-q-fail"), retried)
+        composeRule.onNodeWithTag("dismiss_pending_queued_mut-q-fail").performClick()
+        assertEquals(listOf("mut-q-fail"), dismissed)
     }
 }

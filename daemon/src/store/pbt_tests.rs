@@ -257,6 +257,7 @@ fn make_message(id: String, tab_id: &str, streaming: bool, has_tool: bool, ts: i
         exit_code: None,
         model: None,
         sign_in_command: None,
+        client_mutation_id: None,
     }
 }
 
@@ -650,6 +651,7 @@ fn run_store_actions(actions: &[StoreAction]) {
                         overrides[(*override_idx as usize) % overrides.len()],
                         &[],
                         &skills,
+                        None,
                     );
                     if tab.queued_messages.len() >= MAX_QUEUED_MESSAGES_PER_TAB {
                         assert_eq!(res.unwrap_err(), EnqueueMessageError::QueueFull);

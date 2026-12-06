@@ -223,6 +223,10 @@ class WireContractTest {
             )
         assertNull(immediate.queued)
         assertEquals("msg_u1", immediate.userMessage?.id)
+        assertEquals(
+            "550e8400-e29b-41d4-a716-446655440000",
+            immediate.userMessage?.clientMutationId,
+        )
         assertEquals("msg_a1", immediate.assistantMessage?.id)
 
         val queued =
@@ -231,6 +235,10 @@ class WireContractTest {
             )
         assertEquals(true, queued.queued)
         assertEquals("q_001", queued.queuedMessage?.id)
+        assertEquals(
+            "550e8400-e29b-41d4-a716-446655440002",
+            queued.queuedMessage?.clientMutationId,
+        )
         assertEquals("html-artifacts", queued.queuedMessage?.skills?.single()?.id)
         assertEquals("tab_abc123", queued.tab?.id)
 
@@ -407,6 +415,7 @@ class WireContractTest {
                         text = "Check this screenshot",
                         overridePermissionMode = "plan",
                         attachments = listOf("att_0123456789abcdef"),
+                        clientMutationId = "550e8400-e29b-41d4-a716-446655440000",
                     ),
                 ),
             "sendStdin" to encodeAgentsTermJson(SendStdinRequest(data = "yes\n", eof = false)),
@@ -417,6 +426,7 @@ class WireContractTest {
                         text = "Stop and run tests",
                         overridePermissionMode = "full-access",
                         attachments = listOf("att_0123456789abcdef"),
+                        clientMutationId = "550e8400-e29b-41d4-a716-446655440001",
                     ),
                 ),
         )

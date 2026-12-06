@@ -9,7 +9,7 @@ use crate::protocol::{
     MessageAttachment, MessageSkillInput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord,
 };
 use crate::pty::shell::signal_process_group;
-use crate::store::{EnqueueMessageError, RESTART_INTERRUPTED_REASON};
+use crate::store::{EnqueueMessageError, MutationOutcome, RESTART_INTERRUPTED_REASON};
 use crate::sys::log::{log_info, log_warn};
 use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
 
@@ -103,15 +103,26 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        client_mutation_id: Option<&str>,
     ) -> Result<SendMessageResponse, EnqueueMessageError> {
+        let _submit_guard = self.submit_lock.lock_recovered();
         let tab_id = tab.id.as_str();
+        if let Some(mut_id) = client_mutation_id {
+            if let Some(existing) = self.store.resolve_mutation_send_response(tab_id, mut_id) {
+                return Ok(existing);
+            }
+        }
+        let Some(fresh_tab) = self.store.get_tab(tab_id) else {
+            return Err(EnqueueMessageError::NotFound);
+        };
         if self.is_running(tab_id) {
-            return match self.enqueue_message(
+            return match self.enqueue_message_locked(
                 tab_id,
                 prompt_text,
                 override_permission_mode,
                 attachments,
                 skills,
+                client_mutation_id,
             ) {
                 Ok(resp) => Ok(resp),
                 Err(EnqueueMessageError::QueueFull) => Err(EnqueueMessageError::QueueFull),
@@ -120,27 +131,32 @@ impl AgentRunner {
                 }
             };
         }
-        if !tab.queued_messages.is_empty() {
-            self.enqueue_message(
+        if !fresh_tab.queued_messages.is_empty() {
+            self.enqueue_message_locked(
                 tab_id,
                 prompt_text,
                 override_permission_mode,
                 attachments,
                 skills,
+                client_mutation_id,
             )?;
-            if let Some(res) = self.drain_and_start_queued(tab_id) {
+            if let Some(res) = self.drain_and_start_queued_locked(tab_id) {
                 return Ok(res);
             }
         }
-        Ok(self.start_turn(
-            tab,
+        let mutation_ids: Vec<String> =
+            client_mutation_id.map(str::to_string).into_iter().collect();
+        Ok(self.start_turn_with_mutations(
+            &fresh_tab,
             prompt_text,
             override_permission_mode,
             attachments,
             skills,
+            &mutation_ids,
         ))
     }
 
+    #[cfg(test)]
     pub fn enqueue_message(
         &self,
         tab_id: &str,
@@ -148,6 +164,32 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        client_mutation_id: Option<&str>,
+    ) -> Result<SendMessageResponse, EnqueueMessageError> {
+        let _submit_guard = self.submit_lock.lock_recovered();
+        if let Some(mut_id) = client_mutation_id {
+            if let Some(existing) = self.store.resolve_mutation_send_response(tab_id, mut_id) {
+                return Ok(existing);
+            }
+        }
+        self.enqueue_message_locked(
+            tab_id,
+            prompt_text,
+            override_permission_mode,
+            attachments,
+            skills,
+            client_mutation_id,
+        )
+    }
+
+    fn enqueue_message_locked(
+        &self,
+        tab_id: &str,
+        prompt_text: &str,
+        override_permission_mode: Option<&str>,
+        attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
+        client_mutation_id: Option<&str>,
     ) -> Result<SendMessageResponse, EnqueueMessageError> {
         let (updated_tab, queued_item) = self.store.enqueue_message(
             tab_id,
@@ -155,6 +197,7 @@ impl AgentRunner {
             override_permission_mode,
             attachments,
             skills,
+            client_mutation_id,
         )?;
         self.broadcast_tab_updated(updated_tab.clone(), false);
         Ok(SendMessageResponse::Queued {
@@ -221,6 +264,11 @@ impl AgentRunner {
     }
 
     pub fn drain_and_start_queued(&self, tab_id: &str) -> Option<SendMessageResponse> {
+        let _submit_guard = self.submit_lock.lock_recovered();
+        self.drain_and_start_queued_locked(tab_id)
+    }
+
+    fn drain_and_start_queued_locked(&self, tab_id: &str) -> Option<SendMessageResponse> {
         let is_shell = self.store.get_tab(tab_id)?.is_shell();
         if is_shell {
             loop {
@@ -233,16 +281,19 @@ impl AgentRunner {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
+                let mutation_ids: Vec<String> = item.client_mutation_id.into_iter().collect();
                 self.broadcast_tab_updated(updated_tab.clone(), false);
                 if text.is_empty() && item.attachments.is_empty() {
+                    self.store.mark_mutations_removed(tab_id, &mutation_ids);
                     continue;
                 }
-                return Some(self.start_turn(
+                return Some(self.start_turn_with_mutations(
                     &updated_tab,
                     &text,
                     override_mode.as_deref(),
                     &item.attachments,
                     &item_skills,
+                    &mutation_ids,
                 ));
             }
         }
@@ -250,18 +301,24 @@ impl AgentRunner {
         if popped.is_empty() {
             return None;
         }
+        let mutation_ids: Vec<String> = popped
+            .iter()
+            .filter_map(|(m, _)| m.client_mutation_id.clone())
+            .collect();
         let (combined_text, combined_override, attachments, skills) =
             Self::combine_queued_messages(&popped);
         if combined_text.is_empty() && attachments.is_empty() {
+            self.store.mark_mutations_removed(tab_id, &mutation_ids);
             self.broadcast_tab_updated(updated_tab, false);
             return None;
         }
-        Some(self.start_turn(
+        Some(self.start_turn_with_mutations(
             &updated_tab,
             &combined_text,
             combined_override.as_deref(),
             &attachments,
             &skills,
+            &mutation_ids,
         ))
     }
 
@@ -297,6 +354,7 @@ impl AgentRunner {
         }));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn interrupt(
         &self,
         tab_id: &str,
@@ -305,15 +363,49 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        client_mutation_id: Option<&str>,
     ) -> Result<bool, EnqueueMessageError> {
+        let _submit_guard = self.submit_lock.lock_recovered();
         let text = text.map(str::trim).unwrap_or("");
-        if !text.is_empty() || !attachments.is_empty() {
-            self.enqueue_message(tab_id, text, override_permission_mode, attachments, skills)?;
+        let has_prompt = !text.is_empty() || !attachments.is_empty();
+        if has_prompt {
+            if let Some(mut_id) = client_mutation_id {
+                match self.store.lookup_mutation(tab_id, mut_id) {
+                    Some(MutationOutcome::Turn { .. } | MutationOutcome::Removed) => {
+                        // Already dispatched into a turn or explicitly removed: never re-enqueue
+                        // and never interrupt the newly running turn.
+                        return Ok(false);
+                    }
+                    Some(MutationOutcome::Queued { .. }) => {
+                        // Already queued behind the older turn; skip re-enqueue and fall through
+                        // to ensure the older turn is interrupted / drains on exit.
+                    }
+                    None => {
+                        self.enqueue_message_locked(
+                            tab_id,
+                            text,
+                            override_permission_mode,
+                            attachments,
+                            skills,
+                            Some(mut_id),
+                        )?;
+                    }
+                }
+            } else {
+                self.enqueue_message_locked(
+                    tab_id,
+                    text,
+                    override_permission_mode,
+                    attachments,
+                    skills,
+                    None,
+                )?;
+            }
         }
 
         let turn_arc = self.active.lock_recovered().get(tab_id).cloned();
         let Some(turn_arc) = turn_arc else {
-            if process_queue && self.drain_and_start_queued(tab_id).is_some() {
+            if process_queue && self.drain_and_start_queued_locked(tab_id).is_some() {
                 return Ok(true);
             }
             if let Some(idle) = self.store.update_tab(

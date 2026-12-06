@@ -250,6 +250,7 @@ proptest! {
             exit_code: None,
             model: None,
             sign_in_command: None,
+            client_mutation_id: None,
         }));
         let sink = TurnSink::in_memory(msg);
         let mut current: Option<AgentSessionRef> = None;

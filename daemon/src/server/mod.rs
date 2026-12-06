@@ -1047,4 +1047,173 @@ mod tests {
 
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[tokio::test]
+    async fn post_tab_messages_and_interrupt_validate_and_deduplicate_client_mutation_id() {
+        use axum::body::to_bytes;
+        use axum::extract::{Path as AxumPath, State};
+        use axum::http::HeaderValue;
+        use serde_json::json;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "agentsterm-mut-http-test-{}-{}",
+            std::process::id(),
+            next_atomic_seq()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let store = StateStore::open_in(tmp.clone());
+        let app_state = AppStateBroker::new();
+        let (_ws_shutdown_tx, ws_shutdown_rx) = tokio::sync::watch::channel(false);
+        let (restart_tx, _restart_rx) = tokio::sync::oneshot::channel();
+        let noop_broadcast: BroadcastFn = Arc::new(|_| {});
+        let runner = AgentRunner::new(store.clone(), noop_broadcast);
+        let update_manager = UpdateManager::new(
+            "127.0.0.1".to_string(),
+            7599,
+            None,
+            runner.clone(),
+            Arc::new(|_| {}),
+            restart_tx,
+        );
+        let state = Arc::new(AppState {
+            host: "127.0.0.1".to_string(),
+            token_hash: token_digest("secret"),
+            store: store.clone(),
+            app_state,
+            runner,
+            pty: PtyManager::new(),
+            update_manager,
+            info_probe_cache: Arc::new(ServerInfoProbeCache::default()),
+            artifacts_cache: TabArtifactsCache::default(),
+            ws_shutdown: ws_shutdown_rx,
+            ws_clients: Mutex::new(HashMap::new()),
+        });
+
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", HeaderValue::from_static("Bearer secret"));
+        headers.insert("content-type", HeaderValue::from_static("application/json"));
+
+        let tab = store
+            .create_tab(
+                "claude",
+                None,
+                Some(&tmp.to_string_lossy()),
+                None,
+                Some("sonnet"),
+                None,
+                None,
+            )
+            .unwrap();
+
+        // Invalid clientMutationId (too long or control/space chars) returns 400 on both routes.
+        let too_long = "a".repeat(129);
+        for bad in [too_long.as_str(), "has space", "bad\nid", "bad/slash"] {
+            let body = serde_json::to_vec(&json!({
+                "text": "/model opus",
+                "clientMutationId": bad,
+            }))
+            .unwrap();
+            let resp = post_tab_messages(
+                State(state.clone()),
+                headers.clone(),
+                AxumPath(tab.id.clone()),
+                body.into(),
+            )
+            .await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "messages bad={bad:?}"
+            );
+
+            let int_body = serde_json::to_vec(&json!({
+                "processQueue": true,
+                "text": "hi",
+                "clientMutationId": bad,
+            }))
+            .unwrap();
+            let int_resp = post_tab_interrupt(
+                State(state.clone()),
+                headers.clone(),
+                AxumPath(tab.id.clone()),
+                int_body.into(),
+            )
+            .await;
+            assert_eq!(
+                int_resp.status(),
+                StatusCode::BAD_REQUEST,
+                "interrupt bad={bad:?}"
+            );
+        }
+
+        // Validation failure (empty text) must NOT cache clientMutationId.
+        let empty_body = serde_json::to_vec(&json!({
+            "text": "   ",
+            "clientMutationId": "mut-http-1",
+        }))
+        .unwrap();
+        let empty_resp = post_tab_messages(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(tab.id.clone()),
+            empty_body.into(),
+        )
+        .await;
+        assert_eq!(empty_resp.status(), StatusCode::BAD_REQUEST);
+        assert!(store.lookup_mutation(&tab.id, "mut-http-1").is_none());
+
+        // Subsequent valid send with the same ID succeeds and echoes clientMutationId.
+        let ok_body = serde_json::to_vec(&json!({
+            "text": "/model opus",
+            "clientMutationId": "mut-http-1",
+        }))
+        .unwrap();
+        let resp1 = post_tab_messages(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(tab.id.clone()),
+            ok_body.clone().into(),
+        )
+        .await;
+        assert_eq!(resp1.status(), StatusCode::OK);
+        let bytes1 = to_bytes(resp1.into_body(), 1024 * 1024).await.unwrap();
+        let parsed1: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&bytes1).unwrap();
+
+        // Duplicate retry returns the exact same userMessage & assistantMessage.
+        let resp2 = post_tab_messages(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(tab.id.clone()),
+            ok_body.into(),
+        )
+        .await;
+        assert_eq!(resp2.status(), StatusCode::OK);
+        let bytes2 = to_bytes(resp2.into_body(), 1024 * 1024).await.unwrap();
+        let parsed2: crate::protocol::SendMessageResponse =
+            serde_json::from_slice(&bytes2).unwrap();
+        assert_eq!(parsed1, parsed2);
+        assert_eq!(store.get_messages(&tab.id).len(), 2);
+
+        // Retrying POST /interrupt with an already-dispatched clientMutationId returns 200 OK
+        // without failing on missing attachments or re-enqueueing.
+        let int_retry = serde_json::to_vec(&json!({
+            "processQueue": true,
+            "text": "/model opus",
+            "attachments": ["att_missing_after_cleanup"],
+            "clientMutationId": "mut-http-1",
+        }))
+        .unwrap();
+        let int_resp = post_tab_interrupt(
+            State(state.clone()),
+            headers,
+            AxumPath(tab.id.clone()),
+            int_retry.into(),
+        )
+        .await;
+        assert_eq!(int_resp.status(), StatusCode::OK);
+        assert!(store.get_tab(&tab.id).unwrap().queued_messages.is_empty());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

@@ -99,6 +99,12 @@ pub(super) struct StatusDetailSlot {
 pub struct AgentRunner {
     pub(super) store: StateStore,
     pub(super) broadcast: BroadcastFn,
+    /// Serializes synchronous prompt submission, interrupt-with-prompt, and queue drain decisions
+    /// so concurrent identical `clientMutationId` retries cannot spawn duplicate turns/queue items.
+    ///
+    /// Lock ordering: `submit_lock` -> `store.publish_lock` -> `StoreInner` -> `ws_clients` / `active`.
+    /// Never hold this guard across `.await`.
+    pub(super) submit_lock: Arc<Mutex<()>>,
     pub(super) active: Arc<Mutex<HashMap<String, Arc<Mutex<ActiveTurn>>>>>,
     pub(super) shell_sessions: Arc<Mutex<HashMap<String, ShellSessionEntry>>>,
     pub(super) system_prompt_dirty: Arc<Mutex<HashSet<String>>>,
@@ -123,6 +129,7 @@ impl AgentRunner {
         Self {
             store,
             broadcast,
+            submit_lock: Arc::new(Mutex::new(())),
             active: Arc::new(Mutex::new(HashMap::new())),
             shell_sessions: Arc::new(Mutex::new(HashMap::new())),
             system_prompt_dirty: Arc::new(Mutex::new(HashSet::new())),
@@ -288,6 +295,7 @@ impl AgentRunner {
             exit_code: None,
             model: None,
             sign_in_command: None,
+            client_mutation_id: None,
         }
     }
 }

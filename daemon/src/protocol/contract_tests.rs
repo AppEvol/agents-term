@@ -189,6 +189,7 @@ fn sample_queued_message() -> QueuedMessage {
         created_at: 1_700_000_005_000,
         attachments: vec![sample_attachment()],
         skills: vec![sample_skill()],
+        client_mutation_id: Some("550e8400-e29b-41d4-a716-446655440002".to_string()),
     }
 }
 
@@ -335,6 +336,7 @@ fn sample_user_message() -> ChatMessage {
         exit_code: None,
         model: None,
         sign_in_command: None,
+        client_mutation_id: Some("550e8400-e29b-41d4-a716-446655440000".to_string()),
     }
 }
 
@@ -377,6 +379,7 @@ fn sample_assistant_message() -> ChatMessage {
         exit_code: Some(0),
         model: Some("sonnet".to_string()),
         sign_in_command: None,
+        client_mutation_id: None,
     }
 }
 
@@ -828,6 +831,10 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some(vec!["att_0123456789abcdef".to_string()])
     );
     assert_eq!(send_msg.skills, None);
+    assert_eq!(
+        send_msg.client_mutation_id.as_deref(),
+        Some("550e8400-e29b-41d4-a716-446655440000")
+    );
 
     let send_msg_skills: SendMessageRequest =
         serde_json::from_value(root["sendMessageWithSkills"].clone())
@@ -841,6 +848,7 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some("plan")
     );
     assert_eq!(send_msg_skills.attachments, None);
+    assert_eq!(send_msg_skills.client_mutation_id, None);
     assert_eq!(
         send_msg_skills.skills,
         Some(vec![MessageSkillInput {
@@ -870,6 +878,10 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some(vec!["att_0123456789abcdef".to_string()])
     );
     assert_eq!(interrupt.skills, None);
+    assert_eq!(
+        interrupt.client_mutation_id.as_deref(),
+        Some("550e8400-e29b-41d4-a716-446655440001")
+    );
 
     let interrupt_skills: InterruptTabRequest =
         serde_json::from_value(root["interruptTabWithSkills"].clone())
@@ -884,6 +896,7 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some("full-access")
     );
     assert_eq!(interrupt_skills.attachments, None);
+    assert_eq!(interrupt_skills.client_mutation_id, None);
     assert_eq!(
         interrupt_skills.skills,
         Some(vec![MessageSkillInput {

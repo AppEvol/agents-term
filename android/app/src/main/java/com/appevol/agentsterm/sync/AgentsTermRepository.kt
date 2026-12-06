@@ -13,9 +13,15 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
+import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.OutgoingDeliveryState
+import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingDeltaBuffer
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.ReviveTabResponse
+import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
@@ -26,16 +32,22 @@ import com.appevol.agentsterm.data.WsServerEnvelope
 import com.appevol.agentsterm.data.applyDeletedTab
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.hasSameChromeAs
+import com.appevol.agentsterm.data.markPendingOutgoingConfirmedOrReconcile
+import com.appevol.agentsterm.data.markPendingOutgoingFailed
 import com.appevol.agentsterm.data.mergeArtifactLists
 import com.appevol.agentsterm.data.normalizeFsPath
+import com.appevol.agentsterm.data.reconcilePendingOutgoingMap
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
+import com.appevol.agentsterm.data.removePendingOutgoing
 import com.appevol.agentsterm.data.toTabRecord
 import com.appevol.agentsterm.data.upsertArtifactInWorkspace
+import com.appevol.agentsterm.data.upsertPendingOutgoing
 import com.appevol.agentsterm.debug.AppStateRequestHandler
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -152,6 +164,13 @@ private fun applyReplacedTab(
 ): WorkspaceState =
     state.copy(
         tabs = state.tabs.map { if (it.id == tab.id) tab else it },
+        pendingOutgoingByTab =
+            reconcilePendingOutgoingMap(
+                pendingByTab = state.pendingOutgoingByTab,
+                tabId = tab.id,
+                serverMessages = state.messagesByTab[tab.id].orEmpty(),
+                serverQueued = tab.queuedMessages,
+            ),
         lastCwd = updatedLastCwd ?: state.lastCwd,
     )
 
@@ -286,9 +305,17 @@ internal fun applyTabMessagesLoaded(
             existingHasMoreBefore = state.hasMoreBeforeByTab[tabId] == true,
         )
     val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
+    val nextPending =
+        reconcilePendingOutgoingMap(
+            pendingByTab = state.pendingOutgoingByTab,
+            tabId = tabId,
+            serverMessages = mergedMessages,
+            serverQueued = res.tab.queuedMessages,
+        )
     return state.copy(
         tabs = state.tabs.map { if (it.id == res.tab.id) res.tab else it },
         messagesByTab = state.messagesByTab + (tabId to mergedMessages),
+        pendingOutgoingByTab = nextPending,
         artifactsByTab = state.artifactsByTab + (tabId to mergedArtifacts),
         loadingTabIds = state.loadingTabIds - tabId,
         hasMoreBeforeByTab = state.hasMoreBeforeByTab + (tabId to nextHasMore),
@@ -358,6 +385,7 @@ private fun applyConnectingState(
         connectionState = ConnectionState.CONNECTING,
         connectionError = null,
         messagesByTab = if (hostChanged) emptyMap() else current.messagesByTab,
+        pendingOutgoingByTab = if (hostChanged) emptyMap() else current.pendingOutgoingByTab,
         artifactsByTab = if (hostChanged) emptyMap() else current.artifactsByTab,
     )
 
@@ -456,6 +484,7 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
     private val _chromeState = MutableStateFlow(initial.toChromeState())
     private val _activeStatusDetail = MutableStateFlow(initial.activeTab?.statusDetail)
     private val _activeMessages = MutableStateFlow(initial.activeMessages)
+    private val _activePendingOutgoing = MutableStateFlow(initial.activePendingOutgoing)
     private val _activeArtifacts = MutableStateFlow(initial.activeArtifacts)
 
     val value: WorkspaceState
@@ -465,6 +494,8 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
     val chromeState: StateFlow<WorkspaceChromeState> = _chromeState.asStateFlow()
     val activeStatusDetail: StateFlow<String?> = _activeStatusDetail.asStateFlow()
     val activeMessages: StateFlow<List<ChatMessage>> = _activeMessages.asStateFlow()
+    val activePendingOutgoing: StateFlow<List<PendingOutgoingMessage>> =
+        _activePendingOutgoing.asStateFlow()
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = _activeArtifacts.asStateFlow()
 
     fun update(transform: (WorkspaceState) -> WorkspaceState): WorkspaceState =
@@ -494,21 +525,28 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
                 _activeStatusDetail.value = nextDetail
             }
         }
-        if (
-            prev.selectedTabId !== next.selectedTabId ||
-                !tabsChromeSame ||
-                prev.messagesByTab !== next.messagesByTab
-        ) {
+        syncActiveListFlowsLocked(prev, next, tabsChromeSame)
+    }
+
+    private fun syncActiveListFlowsLocked(
+        prev: WorkspaceState,
+        next: WorkspaceState,
+        tabsChromeSame: Boolean,
+    ) {
+        val activeTabChanged = prev.selectedTabId !== next.selectedTabId || !tabsChromeSame
+        if (activeTabChanged || prev.messagesByTab !== next.messagesByTab) {
             val nextActiveMsgs = next.activeMessages
             if (nextActiveMsgs !== _activeMessages.value) {
                 _activeMessages.value = nextActiveMsgs
             }
         }
-        if (
-            prev.selectedTabId !== next.selectedTabId ||
-                !tabsChromeSame ||
-                prev.artifactsByTab !== next.artifactsByTab
-        ) {
+        if (activeTabChanged || prev.pendingOutgoingByTab !== next.pendingOutgoingByTab) {
+            val nextActivePending = next.activePendingOutgoing
+            if (nextActivePending !== _activePendingOutgoing.value) {
+                _activePendingOutgoing.value = nextActivePending
+            }
+        }
+        if (activeTabChanged || prev.artifactsByTab !== next.artifactsByTab) {
             val nextActiveArts = next.activeArtifacts
             if (nextActiveArts !== _activeArtifacts.value) {
                 _activeArtifacts.value = nextActiveArts
@@ -873,6 +911,8 @@ class AgentsTermRepository(
     val chromeState: StateFlow<WorkspaceChromeState> = _state.chromeState
     val activeStatusDetail: StateFlow<String?> = _state.activeStatusDetail
     val activeMessages: StateFlow<List<ChatMessage>> = _state.activeMessages
+    val activePendingOutgoing: StateFlow<List<PendingOutgoingMessage>> =
+        _state.activePendingOutgoing
     val activeArtifacts: StateFlow<List<HtmlArtifact>> = _state.activeArtifacts
 
     private var tabMessageSyncRef: TabMessageSyncTracker? = null
@@ -916,7 +956,18 @@ class AgentsTermRepository(
         api.isAppInForeground = { synchronized(socketLock) { isInForeground } }
     }
 
-    internal fun updateState(transform: (WorkspaceState) -> WorkspaceState): WorkspaceState =
+    val outgoingPrompts: OutgoingPromptController =
+        OutgoingPromptController(
+            api = api,
+            debugRecorder = debugRecorder,
+            clockMs = clockMs,
+            readState = { _state.value },
+            updateState = ::updateState,
+            showBanner = ::showBanner,
+            onOperationalError = onOperationalError,
+        )
+
+    private fun updateState(transform: (WorkspaceState) -> WorkspaceState): WorkspaceState =
         _state.update(transform)
 
     internal fun replaceStateForBenchmark(state: WorkspaceState) {
@@ -1443,25 +1494,18 @@ class AgentsTermRepository(
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
-    ): Result<Unit> {
-        val currentState = _state.value
-        val cfg = currentState.config
-        debugRecorder?.record(
-            "ui",
-            "send_message",
-            "Sending message to tab=$tabId len=${text.length} overrideMode=${overridePermissionMode ?: "none"} skills=${skills.size}",
-            payload = sendMessageDebugPayload(currentState, tabId, text),
+        attachments: List<MessageAttachment> = emptyList(),
+        clientMutationId: String? = null,
+    ): Result<Unit> =
+        outgoingPrompts.sendMessage(
+            tabId = tabId,
+            text = text,
+            overridePermissionMode = overridePermissionMode,
+            attachmentIds = attachmentIds,
+            skills = skills,
+            attachments = attachments,
+            clientMutationId = clientMutationId,
         )
-        return runCatchingCancellable {
-            val resp =
-                api.sendMessage(cfg, tabId, text, overridePermissionMode, attachmentIds, skills)
-            resp.tab?.let { updated -> updateState { applyReplacedTab(it, updated) } }
-            Unit
-        }
-            .onFailure { err ->
-                showBanner(err.message ?: "Failed to send message")
-            }
-    }
 
     suspend fun sendStdin(
         tabId: String,
@@ -1489,26 +1533,19 @@ class AgentsTermRepository(
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
+        clientMutationId: String? = null,
     ) {
-        val cfg = _state.value.config
-        debugRecorder?.record(
-            "ui",
-            "interrupt_tab",
-            "Interrupting tab=$tabId processQueue=$processQueue hasText=${!text.isNullOrBlank()} skills=${skills.size}",
+        outgoingPrompts.interruptTab(
+            tabId = tabId,
+            processQueue = processQueue,
+            text = text,
+            overridePermissionMode = overridePermissionMode,
+            attachmentIds = attachmentIds,
+            skills = skills,
+            attachments = attachments,
+            clientMutationId = clientMutationId,
         )
-        runCatchingCancellable {
-            api.interruptTab(
-                    config = cfg,
-                    tabId = tabId,
-                    processQueue = processQueue,
-                    text = text,
-                    overridePermissionMode = overridePermissionMode,
-                    attachmentIds = attachmentIds,
-                    skills = skills,
-                )
-                ?.let { updated -> updateState { applyReplacedTab(it, updated) } }
-        }
-            .onFailure { err -> showBanner(err.message ?: "Failed to interrupt") }
     }
 
     suspend fun removeQueuedMessage(tabId: String, queuedId: String) {
@@ -1571,6 +1608,275 @@ class AgentsTermRepository(
     companion object {
         const val APP_STATE_REQUEST_TYPE = "app_state_request"
     }
+}
+
+class OutgoingPromptController
+internal constructor(
+    private val api: AgentsTermApiClient,
+    private val debugRecorder: DebugRecorder?,
+    private val clockMs: () -> Long,
+    private val readState: () -> WorkspaceState,
+    private val updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
+    private val showBanner: (String) -> Unit,
+    private val onOperationalError: ((String) -> Unit)?,
+) {
+    suspend fun sendMessage(
+        tabId: String,
+        text: String,
+        overridePermissionMode: String?,
+        attachmentIds: List<String>,
+        skills: List<MessageSkillInput>,
+        attachments: List<MessageAttachment>,
+        clientMutationId: String?,
+    ): Result<Unit> {
+        val currentState = readState()
+        val resolvedAttachments = resolveAttachments(attachments, attachmentIds)
+        val mutationId = normalizeOrCreateMutationId(clientMutationId)
+        val existingPending = findPending(currentState, tabId, mutationId)
+        val target =
+            existingPending?.target
+                ?: if (currentState.tabs.firstOrNull { it.id == tabId }?.status == "working") {
+                    OutgoingTarget.QUEUE
+                } else {
+                    OutgoingTarget.MESSAGE
+                }
+        val pendingItem =
+            PendingOutgoingMessage(
+                clientMutationId = mutationId,
+                tabId = tabId,
+                text = text,
+                overridePermissionMode = overridePermissionMode,
+                attachments = resolvedAttachments,
+                skills = skills.map { MessageSkill(id = it.id, name = it.name) },
+                skillInputs = skills,
+                createdAt = existingPending?.createdAt ?: clockMs(),
+                target = target,
+                deliveryState = OutgoingDeliveryState.SENDING,
+            )
+        updateState { upsertPendingOutgoing(it, pendingItem) }
+        debugRecorder?.record(
+            "ui",
+            "send_message",
+            "Sending message to tab=$tabId len=${text.length} mut=$mutationId overrideMode=${overridePermissionMode ?: "none"} skills=${skills.size}",
+            payload = sendMessageDebugPayload(currentState, tabId, text),
+        )
+        return runCatchingCancellable {
+            val resp =
+                api.sendMessage(
+                    config = currentState.config,
+                    tabId = tabId,
+                    text = text,
+                    overridePermissionMode = overridePermissionMode,
+                    attachmentIds = resolvedAttachments.map { it.id },
+                    skills = skills,
+                    clientMutationId = mutationId,
+                )
+            updateState { applySendMessageResponse(it, tabId, mutationId, resp) }
+            Unit
+        }
+            .onFailure { err ->
+                recordFailure(tabId, mutationId, err, fallbackMessage = "Failed to send message")
+            }
+    }
+
+    suspend fun interruptTab(
+        tabId: String,
+        processQueue: Boolean,
+        text: String?,
+        overridePermissionMode: String?,
+        attachmentIds: List<String>,
+        skills: List<MessageSkillInput>,
+        attachments: List<MessageAttachment>,
+        clientMutationId: String?,
+    ) {
+        val currentState = readState()
+        val resolvedAttachments = resolveAttachments(attachments, attachmentIds)
+        val trimmedText = text?.trim().orEmpty()
+        val hasPrompt = trimmedText.isNotEmpty() || resolvedAttachments.isNotEmpty()
+        val mutationId = if (hasPrompt) normalizeOrCreateMutationId(clientMutationId) else null
+        if (mutationId != null) {
+            upsertPendingInterrupt(
+                currentState = currentState,
+                tabId = tabId,
+                mutationId = mutationId,
+                trimmedText = trimmedText,
+                overridePermissionMode = overridePermissionMode,
+                resolvedAttachments = resolvedAttachments,
+                skills = skills,
+                processQueue = processQueue,
+            )
+        }
+        debugRecorder?.record(
+            "ui",
+            "interrupt_tab",
+            "Interrupting tab=$tabId processQueue=$processQueue hasText=${trimmedText.isNotEmpty()} mut=${mutationId ?: "none"} skills=${skills.size}",
+        )
+        runCatchingCancellable {
+            val updated =
+                api.interruptTab(
+                    config = currentState.config,
+                    tabId = tabId,
+                    processQueue = processQueue,
+                    text = trimmedText.takeIf { it.isNotEmpty() },
+                    overridePermissionMode = overridePermissionMode,
+                    attachmentIds = resolvedAttachments.map { it.id },
+                    skills = skills,
+                    clientMutationId = mutationId,
+                )
+            updateState { cur ->
+                val withTab = if (updated != null) applyReplacedTab(cur, updated) else cur
+                if (mutationId != null) {
+                    markPendingOutgoingConfirmedOrReconcile(withTab, tabId, mutationId)
+                } else {
+                    withTab
+                }
+            }
+        }
+            .onFailure { err ->
+                if (mutationId != null) {
+                    recordFailure(tabId, mutationId, err, fallbackMessage = "Failed to interrupt")
+                } else {
+                    showBanner(err.message ?: "Failed to interrupt")
+                }
+            }
+    }
+
+    suspend fun retry(tabId: String, clientMutationId: String) {
+        val pending = findPending(readState(), tabId, clientMutationId) ?: return
+        if (pending.deliveryState != OutgoingDeliveryState.FAILED) return
+        if (pending.isInterruptWithPrompt) {
+            interruptTab(
+                tabId = pending.tabId,
+                processQueue = pending.processQueue,
+                text = pending.text.takeIf { it.isNotBlank() },
+                overridePermissionMode = pending.overridePermissionMode,
+                attachmentIds = emptyList(),
+                skills = pending.skillInputs,
+                attachments = pending.attachments,
+                clientMutationId = pending.clientMutationId,
+            )
+        } else {
+            sendMessage(
+                tabId = pending.tabId,
+                text = pending.text,
+                overridePermissionMode = pending.overridePermissionMode,
+                attachmentIds = emptyList(),
+                skills = pending.skillInputs,
+                attachments = pending.attachments,
+                clientMutationId = pending.clientMutationId,
+            )
+        }
+    }
+
+    fun dismiss(tabId: String, clientMutationId: String) {
+        updateState { removePendingOutgoing(it, tabId, clientMutationId) }
+    }
+
+    private fun upsertPendingInterrupt(
+        currentState: WorkspaceState,
+        tabId: String,
+        mutationId: String,
+        trimmedText: String,
+        overridePermissionMode: String?,
+        resolvedAttachments: List<MessageAttachment>,
+        skills: List<MessageSkillInput>,
+        processQueue: Boolean,
+    ) {
+        val existingPending = findPending(currentState, tabId, mutationId)
+        val pendingItem =
+            PendingOutgoingMessage(
+                clientMutationId = mutationId,
+                tabId = tabId,
+                text = trimmedText,
+                overridePermissionMode = overridePermissionMode,
+                attachments = resolvedAttachments,
+                skills = skills.map { MessageSkill(id = it.id, name = it.name) },
+                skillInputs = skills,
+                createdAt = existingPending?.createdAt ?: clockMs(),
+                target = OutgoingTarget.QUEUE,
+                isInterruptWithPrompt = true,
+                processQueue = processQueue,
+                deliveryState = OutgoingDeliveryState.SENDING,
+            )
+        updateState { upsertPendingOutgoing(it, pendingItem) }
+    }
+
+    private fun recordFailure(
+        tabId: String,
+        mutationId: String,
+        err: Throwable,
+        fallbackMessage: String,
+    ) {
+        val message = err.message ?: fallbackMessage
+        val retryable = isRetryableSendError(err)
+        debugRecorder?.record(
+            "error",
+            "send_message_failed",
+            "Prompt send failed tab=$tabId mut=$mutationId retryable=$retryable: $message",
+        )
+        var marked = false
+        updateState { cur ->
+            val next = markPendingOutgoingFailed(cur, tabId, mutationId, message, retryable)
+            marked = next !== cur
+            next
+        }
+        if (marked) {
+            onOperationalError?.invoke(message)
+        }
+    }
+
+    private fun resolveAttachments(
+        attachments: List<MessageAttachment>,
+        attachmentIds: List<String>,
+    ): List<MessageAttachment> =
+        if (attachments.isNotEmpty()) attachments
+        else attachmentIds.map { MessageAttachment(id = it) }
+
+    private fun normalizeOrCreateMutationId(clientMutationId: String?): String =
+        clientMutationId?.trim()?.takeIf { it.isNotEmpty() } ?: UUID.randomUUID().toString()
+
+    private fun findPending(
+        state: WorkspaceState,
+        tabId: String,
+        mutationId: String,
+    ): PendingOutgoingMessage? =
+        state.pendingOutgoingByTab[tabId]?.firstOrNull { it.clientMutationId == mutationId }
+}
+
+private fun applySendMessageResponse(
+    state: WorkspaceState,
+    tabId: String,
+    mutationId: String,
+    resp: SendMessageResponse,
+): WorkspaceState {
+    val withTab = resp.tab?.let { applyReplacedTab(state, it) } ?: state
+    val userMessage = resp.userMessage
+    return when {
+        userMessage != null ->
+            markPendingOutgoingConfirmedOrReconcile(
+                state = withTab,
+                tabId = tabId,
+                clientMutationId = mutationId,
+                serverMessageId = userMessage.id,
+            )
+        resp.queued == true && resp.queuedMessage != null ->
+            removePendingOutgoing(withTab, tabId, mutationId)
+        resp.queued == false -> removePendingOutgoing(withTab, tabId, mutationId)
+        else -> withTab
+    }
+}
+
+private const val HTTP_REQUEST_TIMEOUT = 408
+private const val HTTP_CONFLICT = 409
+private const val HTTP_TOO_MANY_REQUESTS = 429
+private const val HTTP_SERVER_ERROR_MIN = 500
+
+private fun isRetryableSendError(err: Throwable): Boolean {
+    if (err !is HttpStatusException) return true
+    return err.statusCode >= HTTP_SERVER_ERROR_MIN ||
+        err.statusCode == HTTP_REQUEST_TIMEOUT ||
+        err.statusCode == HTTP_CONFLICT ||
+        err.statusCode == HTTP_TOO_MANY_REQUESTS
 }
 
 /**

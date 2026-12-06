@@ -67,6 +67,7 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
         exit_code: None,
         model: Some("claude-test".to_string()),
         sign_in_command: None,
+        client_mutation_id: None,
     };
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg));
@@ -134,6 +135,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         exit_code: None,
         model: Some("sonnet".to_string()),
         sign_in_command: None,
+        client_mutation_id: None,
     };
 
     // Turn 1: fresh Claude session, cumulative cost $0.01.
@@ -865,4 +867,404 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
         !escalation_fired.load(Ordering::SeqCst),
         "cancelled escalation timer must never fire while grandchild holds stdio open"
     );
+}
+
+#[tokio::test]
+async fn submit_message_deduplicates_active_turn_and_model_command() {
+    let env = ScratchRunner::new();
+    let claude_tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+
+    // 1. `/model` command retry returns identical Immediate response without duplicating messages.
+    let first = env
+        .runner
+        .submit_message(
+            &claude_tab,
+            "/model opus",
+            None,
+            &[],
+            &[],
+            Some("mut-model-1"),
+        )
+        .unwrap();
+    let retry = env
+        .runner
+        .submit_message(
+            &claude_tab,
+            "/model opus",
+            None,
+            &[],
+            &[],
+            Some("mut-model-1"),
+        )
+        .unwrap();
+    match (first, retry) {
+        (
+            SendMessageResponse::Immediate {
+                user_message: u1,
+                assistant_message: a1,
+            },
+            SendMessageResponse::Immediate {
+                user_message: u2,
+                assistant_message: a2,
+            },
+        ) => {
+            assert_eq!(u1.id, u2.id);
+            assert_eq!(a1.id, a2.id);
+            assert_eq!(u1.client_mutation_id.as_deref(), Some("mut-model-1"));
+        }
+        other => panic!("expected Immediate for /model command and retry, got {other:?}"),
+    }
+    assert_eq!(env.store.get_messages(&claude_tab.id).len(), 2);
+
+    // 2. Active shell turn retry returns identical Immediate response without spawning a second turn.
+    let shell_tab = env
+        .store
+        .create_tab("shell", None, None, None, None, None, Some("command"))
+        .unwrap();
+    let r1 = env
+        .runner
+        .submit_message(
+            &shell_tab,
+            "echo hi_dedup",
+            None,
+            &[],
+            &[],
+            Some("mut-shell-1"),
+        )
+        .unwrap();
+    let r2 = env
+        .runner
+        .submit_message(
+            &shell_tab,
+            "echo hi_dedup",
+            None,
+            &[],
+            &[],
+            Some("mut-shell-1"),
+        )
+        .unwrap();
+    match (r1, r2) {
+        (
+            SendMessageResponse::Immediate {
+                user_message: u1,
+                assistant_message: a1,
+            },
+            SendMessageResponse::Immediate {
+                user_message: u2,
+                assistant_message: a2,
+            },
+        ) => {
+            assert_eq!(u1.id, u2.id);
+            assert_eq!(a1.id, a2.id);
+            assert_eq!(u1.client_mutation_id.as_deref(), Some("mut-shell-1"));
+            assert_eq!(u2.client_mutation_id.as_deref(), Some("mut-shell-1"));
+        }
+        other => panic!("expected Immediate for active turn and retry, got {other:?}"),
+    }
+    assert_eq!(env.store.get_messages(&shell_tab.id).len(), 2);
+    env.runner.shutdown_active_turns("test_end").await;
+}
+
+#[tokio::test]
+async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+
+    // Mark tab as having an active turn so submit_message queues.
+    let active_msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    env.store.add_message(&tab_id, active_msg.clone());
+    let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
+        active_msg.id.clone(),
+        Arc::new(Mutex::new(active_msg)),
+        "claude".to_string(),
+    )));
+    env.runner
+        .active
+        .lock_recovered()
+        .insert(tab_id.clone(), active_arc);
+
+    // Enqueue mut-q-1, then fill remaining 31 slots to reach MAX_QUEUED_MESSAGES_PER_TAB (32).
+    let q1 = env
+        .runner
+        .submit_message(&tab, "first queued", None, &[], &[], Some("mut-q-1"))
+        .unwrap();
+    let q1_id = match &q1 {
+        SendMessageResponse::Queued {
+            queued: true,
+            queued_message,
+            ..
+        } => {
+            assert_eq!(
+                queued_message.client_mutation_id.as_deref(),
+                Some("mut-q-1")
+            );
+            queued_message.id.clone()
+        }
+        other => panic!("expected Queued, got {other:?}"),
+    };
+
+    let q2 = env
+        .runner
+        .submit_message(&tab, "second queued", None, &[], &[], Some("mut-q-2"))
+        .unwrap();
+    let q2_id = match &q2 {
+        SendMessageResponse::Queued { queued_message, .. } => queued_message.id.clone(),
+        other => panic!("expected Queued for q2, got {other:?}"),
+    };
+
+    for i in 2..crate::store::MAX_QUEUED_MESSAGES_PER_TAB {
+        let mut_id = format!("mut-fill-{i}");
+        env.runner
+            .submit_message(&tab, &format!("fill {i}"), None, &[], &[], Some(&mut_id))
+            .unwrap();
+    }
+    assert_eq!(
+        env.store.get_tab(&tab_id).unwrap().queued_messages.len(),
+        crate::store::MAX_QUEUED_MESSAGES_PER_TAB
+    );
+
+    // Retrying mut-q-1 while queue is FULL must still succeed with the original Queued response.
+    let retry_q1 = env
+        .runner
+        .submit_message(&tab, "first queued", None, &[], &[], Some("mut-q-1"))
+        .unwrap();
+    match retry_q1 {
+        SendMessageResponse::Queued {
+            queued: true,
+            queued_message,
+            ..
+        } => assert_eq!(queued_message.id, q1_id),
+        other => panic!("expected deduplicated Queued at full cap, got {other:?}"),
+    }
+
+    // A brand-new mutation ID still fails with QueueFull and is NOT recorded.
+    assert_eq!(
+        env.runner
+            .submit_message(&tab, "overflow", None, &[], &[], Some("mut-overflow"))
+            .unwrap_err(),
+        crate::store::EnqueueMessageError::QueueFull
+    );
+    assert!(env.store.lookup_mutation(&tab_id, "mut-overflow").is_none());
+
+    // Remove q2 explicitly -> late retry must return NotQueued { queued: false } and NOT re-enqueue.
+    env.runner.remove_queued_message(&tab_id, &q2_id).await;
+    let retry_removed = env
+        .runner
+        .submit_message(&tab, "second queued", None, &[], &[], Some("mut-q-2"))
+        .unwrap();
+    assert_eq!(
+        retry_removed,
+        SendMessageResponse::NotQueued { queued: false }
+    );
+    assert!(env
+        .store
+        .get_tab(&tab_id)
+        .unwrap()
+        .queued_messages
+        .iter()
+        .all(|q| q.id != q2_id));
+
+    // Clear active turn and drain remaining queued messages via /model command? Use shell tab to
+    // test real drain_and_start_queued promotion without invoking an external LLM CLI, plus test
+    // multi-item promotion directly on an agent tab with `/model` text!
+    let combine_tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let active_m2 = AgentRunner::new_message(&combine_tab.id, "assistant", "", "streaming", 1);
+    env.store.add_message(&combine_tab.id, active_m2.clone());
+    env.runner.active.lock_recovered().insert(
+        combine_tab.id.clone(),
+        Arc::new(Mutex::new(ActiveTurn::new(
+            active_m2.id.clone(),
+            Arc::new(Mutex::new(active_m2)),
+            "claude".to_string(),
+        ))),
+    );
+    env.runner
+        .submit_message(&combine_tab, "/model", None, &[], &[], Some("comb-1"))
+        .unwrap();
+    env.runner
+        .submit_message(&combine_tab, "opus", None, &[], &[], Some("comb-2"))
+        .unwrap();
+    env.runner.active.lock_recovered().remove(&combine_tab.id);
+
+    // Draining combines comb-1 and comb-2 into a single user message; both IDs promote to Turn!
+    let drained = env
+        .runner
+        .drain_and_start_queued(&combine_tab.id)
+        .expect("drain queued");
+    let (dispatched_user_id, dispatched_asst_id) = match drained {
+        SendMessageResponse::Immediate {
+            user_message,
+            assistant_message,
+        } => {
+            assert_eq!(user_message.client_mutation_id.as_deref(), Some("comb-1"));
+            (user_message.id, assistant_message.id)
+        }
+        other => panic!("expected Immediate after drain, got {other:?}"),
+    };
+    for id in ["comb-1", "comb-2"] {
+        match env
+            .runner
+            .submit_message(&combine_tab, "retry", None, &[], &[], Some(id))
+            .unwrap()
+        {
+            SendMessageResponse::Immediate {
+                user_message,
+                assistant_message,
+            } => {
+                assert_eq!(user_message.id, dispatched_user_id);
+                assert_eq!(assistant_message.id, dispatched_asst_id);
+            }
+            other => panic!("expected Immediate retry for promoted {id}, got {other:?}"),
+        }
+    }
+    env.runner.shutdown_active_turns("test_end").await;
+}
+
+#[tokio::test]
+async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_turn() {
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+
+    // Seed running turn 1.
+    let turn1_msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    env.store.add_message(&tab_id, turn1_msg.clone());
+    let turn1_arc = Arc::new(Mutex::new(ActiveTurn::new(
+        turn1_msg.id.clone(),
+        Arc::new(Mutex::new(turn1_msg)),
+        "claude".to_string(),
+    )));
+    env.runner
+        .active
+        .lock_recovered()
+        .insert(tab_id.clone(), turn1_arc.clone());
+
+    // First interrupt with prompt queues mut-int-1 and marks turn 1 interrupted + drain_queue_on_exit.
+    env.runner
+        .interrupt(
+            &tab_id,
+            true,
+            Some("urgent steer"),
+            None,
+            &[],
+            &[],
+            Some("mut-int-1"),
+        )
+        .unwrap();
+    assert_eq!(env.store.get_tab(&tab_id).unwrap().queued_messages.len(), 1);
+    assert!(turn1_arc.lock_recovered().interrupted);
+    assert!(turn1_arc.lock_recovered().drain_queue_on_exit);
+
+    // Retry while mut-int-1 is still queued must NOT double-enqueue it.
+    env.runner
+        .interrupt(
+            &tab_id,
+            true,
+            Some("urgent steer"),
+            None,
+            &[],
+            &[],
+            Some("mut-int-1"),
+        )
+        .unwrap();
+    assert_eq!(env.store.get_tab(&tab_id).unwrap().queued_messages.len(), 1);
+
+    // Simulate turn 1 exiting and mut-int-1 being dispatched as running turn 2.
+    let _ = env.store.pop_queued_messages(&tab_id);
+    let user2 = AgentRunner::new_message(&tab_id, "user", "urgent steer", "complete", 2);
+    let turn2_msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 3);
+    env.store.add_message(&tab_id, user2.clone());
+    env.store.add_message(&tab_id, turn2_msg.clone());
+    env.store.record_turn_mutations(
+        &tab_id,
+        &["mut-int-1".to_string()],
+        &user2.id,
+        &turn2_msg.id,
+    );
+    let turn2_arc = Arc::new(Mutex::new(ActiveTurn::new(
+        turn2_msg.id.clone(),
+        Arc::new(Mutex::new(turn2_msg)),
+        "claude".to_string(),
+    )));
+    env.runner
+        .active
+        .lock_recovered()
+        .insert(tab_id.clone(), turn2_arc.clone());
+
+    // Late retry of the SAME interrupt-with-prompt must NOT kill turn 2 or re-enqueue!
+    let res = env
+        .runner
+        .interrupt(
+            &tab_id,
+            true,
+            Some("urgent steer"),
+            None,
+            &[],
+            &[],
+            Some("mut-int-1"),
+        )
+        .unwrap();
+    assert!(!res);
+    assert!(
+        !turn2_arc.lock_recovered().interrupted,
+        "duplicate interrupt retry must never kill the dispatched turn"
+    );
+    assert!(env
+        .store
+        .get_tab(&tab_id)
+        .unwrap()
+        .queued_messages
+        .is_empty());
+
+    env.runner.shutdown_active_turns("test_end").await;
+}
+
+#[tokio::test]
+async fn concurrent_submit_message_retries_create_single_turn() {
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let runner = env.runner.clone();
+        let tab_c = tab.clone();
+        let b = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            runner
+                .submit_message(&tab_c, "/model opus", None, &[], &[], Some("mut-race-1"))
+                .unwrap()
+        }));
+    }
+    let mut seen_pairs = Vec::new();
+    for h in handles {
+        match h.join().unwrap() {
+            SendMessageResponse::Immediate {
+                user_message,
+                assistant_message,
+            } => seen_pairs.push((user_message.id, assistant_message.id)),
+            other => panic!("expected Immediate from concurrent submit, got {other:?}"),
+        }
+    }
+    assert_eq!(seen_pairs.len(), 8);
+    for pair in &seen_pairs[1..] {
+        assert_eq!(pair, &seen_pairs[0]);
+    }
+    assert_eq!(env.store.get_messages(&tab.id).len(), 2);
 }

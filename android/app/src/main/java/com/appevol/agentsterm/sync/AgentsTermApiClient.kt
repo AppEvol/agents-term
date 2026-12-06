@@ -445,6 +445,32 @@ open class AgentsTermApiClient(
         return executeJson<ToolCallResponse>(req).toolCall
     }
 
+    private suspend inline fun <reified T> executeIdempotentPost(
+        requestBuilder: Request.Builder,
+        allowRetry: Boolean,
+    ): T {
+        var lastError: IOException? = null
+        val maxAttempts = if (allowRetry) 2 else 1
+        for (attempt in 1..maxAttempts) {
+            val req =
+                requestBuilder
+                    .build()
+                    .newBuilder()
+                    .apply {
+                        if (attempt > 1) header("Connection", "close")
+                    }
+                    .build()
+            try {
+                return executeJson(req)
+            } catch (err: HttpStatusException) {
+                throw err
+            } catch (err: IOException) {
+                lastError = err
+            }
+        }
+        throw lastError ?: IOException("Request failed")
+    }
+
     open suspend fun sendMessage(
         config: ConnectionConfig,
         tabId: String,
@@ -452,7 +478,9 @@ open class AgentsTermApiClient(
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
+        clientMutationId: String? = null,
     ): SendMessageResponse {
+        val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
         val json =
             encodeAgentsTermJson(
                 SendMessageRequest(
@@ -460,15 +488,15 @@ open class AgentsTermApiClient(
                     overridePermissionMode = overridePermissionMode,
                     attachments = attachmentIds.takeIf { it.isNotEmpty() },
                     skills = skills.takeIf { it.isNotEmpty() },
+                    clientMutationId = normalizedMutationId,
                 ),
             )
-        val req =
+        val reqBuilder =
             Request.Builder()
                 .url(buildApiUrl(config, "api", "tabs", tabId, "messages"))
                 .withAuth(config)
                 .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson(req)
+        return executeIdempotentPost(reqBuilder, allowRetry = normalizedMutationId != null)
     }
 
     open suspend fun sendStdin(
@@ -686,7 +714,9 @@ open class AgentsTermApiClient(
         overridePermissionMode: String? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
+        clientMutationId: String? = null,
     ): TabRecord? {
+        val normalizedMutationId = clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
         val json =
             encodeAgentsTermJson(
                 InterruptTabRequest(
@@ -695,15 +725,19 @@ open class AgentsTermApiClient(
                     overridePermissionMode = overridePermissionMode,
                     attachments = attachmentIds.takeIf { it.isNotEmpty() },
                     skills = skills.takeIf { it.isNotEmpty() },
+                    clientMutationId = normalizedMutationId,
                 ),
             )
-        val req =
+        val reqBuilder =
             Request.Builder()
                 .url(buildApiUrl(config, "api", "tabs", tabId, "interrupt"))
                 .withAuth(config)
                 .post(json.toRequestBody(jsonMediaType))
-                .build()
-        return executeJson<QueueActionResponse>(req).tab
+        return executeIdempotentPost<QueueActionResponse>(
+                reqBuilder,
+                allowRetry = normalizedMutationId != null,
+            )
+            .tab
     }
 
     open suspend fun removeQueuedMessage(

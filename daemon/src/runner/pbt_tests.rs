@@ -94,12 +94,14 @@ enum RunnerAction {
         text: String,
         override_mode: Option<String>,
         skill_id: Option<String>,
+        mutation_slot: Option<u8>,
     },
     RemoveQueued(usize),
     StartTurn,
     Interrupt {
         process_queue: bool,
         with_text: bool,
+        mutation_slot: Option<u8>,
     },
     StopForSignIn,
     FinalizeCurrent {
@@ -118,20 +120,28 @@ fn arb_runner_action() -> impl Strategy<Value = RunnerAction> {
             prop::sample::select(vec!["msg a", "msg b", "check tests", ""]),
             prop::sample::select(vec![None, Some("plan"), Some("full-access"), Some("accept-edits")]),
             prop::sample::select(vec![None, Some("s1"), Some("s2")]),
+            prop::sample::select(vec![None, Some(0u8), Some(1u8), Some(2u8), Some(3u8)]),
         )
-            .prop_map(|(t, o, s)| RunnerAction::Enqueue {
+            .prop_map(|(t, o, s, m)| RunnerAction::Enqueue {
                 text: t.to_string(),
                 override_mode: o.map(str::to_string),
                 skill_id: s.map(str::to_string),
+                mutation_slot: m,
             }),
         2 => (0usize..6).prop_map(RunnerAction::RemoveQueued),
         4 => Just(RunnerAction::StartTurn),
-        3 => (any::<bool>(), any::<bool>()).prop_map(|(process_queue, with_text)| {
-            RunnerAction::Interrupt {
-                process_queue,
-                with_text,
-            }
-        }),
+        3 => (
+            any::<bool>(),
+            any::<bool>(),
+            prop::sample::select(vec![None, Some(0u8), Some(1u8), Some(2u8), Some(3u8)]),
+        )
+            .prop_map(|(process_queue, with_text, mutation_slot)| {
+                RunnerAction::Interrupt {
+                    process_queue,
+                    with_text,
+                    mutation_slot,
+                }
+            }),
         1 => Just(RunnerAction::StopForSignIn),
         4 => (
             any::<bool>(),
@@ -386,6 +396,7 @@ proptest! {
                     created_at: i as i64 + 1,
                     attachments: Vec::new(),
                     skills: crate::content::skills::skill_summaries(&skills),
+                    client_mutation_id: None,
                 };
                 (q, skills)
             })
@@ -446,6 +457,7 @@ proptest! {
                         text,
                         override_mode,
                         skill_id,
+                        mutation_slot,
                     } => {
                         let skills = skill_id
                             .map(|id| {
@@ -456,13 +468,30 @@ proptest! {
                                 }]
                             })
                             .unwrap_or_default();
+                        let mut_id = mutation_slot.map(|slot| format!("pbt-mut-{slot}"));
+                        let before_len = store
+                            .get_tab(&tab_id)
+                            .map_or(0, |t| t.queued_messages.len());
+                        let was_known = mut_id
+                            .as_deref()
+                            .is_some_and(|id| store.lookup_mutation(&tab_id, id).is_some());
                         let _ = runner.enqueue_message(
                             &tab_id,
                             &text,
                             override_mode.as_deref(),
                             &[],
                             &skills,
+                            mut_id.as_deref(),
                         );
+                        if was_known {
+                            let after_len = store
+                                .get_tab(&tab_id)
+                                .map_or(0, |t| t.queued_messages.len());
+                            assert_eq!(
+                                after_len, before_len,
+                                "duplicate clientMutationId must never grow queued_messages"
+                            );
+                        }
                     }
                     RunnerAction::RemoveQueued(idx) => {
                         if let Some(tab) = store.get_tab(&tab_id) {
@@ -495,11 +524,21 @@ proptest! {
                     RunnerAction::Interrupt {
                         process_queue,
                         with_text,
+                        mutation_slot,
                     } => {
                         let text = if with_text { Some("steer now") } else { None };
+                        let mut_id = mutation_slot.map(|slot| format!("pbt-mut-{slot}"));
                         // Pass process_queue=false when idle so we don't spawn a real claude CLI binary.
                         let safe_pq = process_queue && runner.is_running(&tab_id);
-                        let _ = runner.interrupt(&tab_id, safe_pq, text, None, &[], &[]);
+                        let _ = runner.interrupt(
+                            &tab_id,
+                            safe_pq,
+                            text,
+                            None,
+                            &[],
+                            &[],
+                            mut_id.as_deref(),
+                        );
                     }
                     RunnerAction::StopForSignIn => {
                         runner.stop_for_sign_in(&tab_id);
@@ -574,6 +613,15 @@ proptest! {
                 }
                 if let Some(tab) = store.get_tab(&tab_id) {
                     assert!(tab.queued_messages.len() <= MAX_QUEUED_MESSAGES_PER_TAB);
+                    let mut seen_mut_ids = HashSet::new();
+                    for q in &tab.queued_messages {
+                        if let Some(ref mid) = q.client_mutation_id {
+                            assert!(
+                                seen_mut_ids.insert(mid.clone()),
+                                "duplicate clientMutationId {mid} in queued_messages"
+                            );
+                        }
+                    }
                 }
             }
 

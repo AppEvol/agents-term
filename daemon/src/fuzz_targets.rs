@@ -144,6 +144,7 @@ fn fuzz_assistant_message() -> Arc<Mutex<ChatMessage>> {
         exit_code: None,
         model: None,
         sign_in_command: None,
+        client_mutation_id: None,
     }))
 }
 

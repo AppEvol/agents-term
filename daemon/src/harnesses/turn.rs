@@ -621,6 +621,7 @@ impl TestTurnEnv {
             exit_code: None,
             model: None,
             sign_in_command: None,
+            client_mutation_id: None,
         };
         store.add_message(&tab_id, msg.clone());
         let runner = Runner::new(store, Arc::new(|_| {}));

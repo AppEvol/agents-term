@@ -132,6 +132,7 @@ impl BenchCounterState {
                     None,
                     &[],
                     &[],
+                    None,
                 );
             }
         }

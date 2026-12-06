@@ -137,6 +137,7 @@ impl BenchHarness {
                     Some("full-access"),
                     &[],
                     &[],
+                    None,
                 );
             }
             if idx < 3 {

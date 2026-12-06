@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.agentLabel
@@ -25,6 +26,11 @@ internal sealed interface ChatFeedItem {
         override val key: String,
         override val addMessageGap: Boolean,
         val message: ChatMessage,
+        val messageId: String = message.id,
+        val deliveryState: OutgoingDeliveryState? = null,
+        val clientMutationId: String? = message.clientMutationId,
+        val errorMessage: String? = null,
+        val isRetryable: Boolean = false,
     ) : ChatFeedItem {
         override val contentType: String
             get() = "user_message"
