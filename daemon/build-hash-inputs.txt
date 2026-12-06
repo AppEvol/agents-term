@@ -5,6 +5,6 @@ Cargo.lock
 build.rs
 ../VERSION
 ../rust-toolchain.toml
-../scripts/ci/build_rust_daemon.sh
+../infra/release/build_daemon.py
 ../docs/live-debugging.md
 ../docs/agents_debugging_tips.md

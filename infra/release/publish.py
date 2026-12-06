@@ -1,0 +1,540 @@
+"""Publish versioned GitHub Releases and rolling ``latest`` / ``official`` aliases.
+
+Python port of ``scripts/ci/publish_versioned_releases.sh``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from infra import REPO_ROOT
+from infra.release.version import format_app_version, is_official_release_build, read_app_major_minor
+
+VERSIONED_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)-[0-9a-f]+$")
+OFFICIAL_APK_ASSET_NAME = "AgentsTerm-release.apk"
+
+CommandRunner = Callable[[Sequence[str], Optional[Mapping[str, str]]], subprocess.CompletedProcess]
+
+
+def _default_run_cmd(
+    cmd: Sequence[str],
+    env: Optional[Mapping[str, str]] = None,
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        list(cmd),
+        env=dict(env) if env is not None else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _require_env(env: Mapping[str, str], name: str, hint: Optional[str] = None) -> str:
+    value = env.get(name, "")
+    if not value:
+        suffix = f" ({hint})" if hint else ""
+        raise ValueError(f"{name} is required{suffix}")
+    return value
+
+
+def _run_checked(
+    cmd: Sequence[str],
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    run_cmd: CommandRunner = _default_run_cmd,
+) -> subprocess.CompletedProcess:
+    proc = run_cmd(cmd, env)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        cmd_str = " ".join(cmd[:4])
+        raise RuntimeError(f"Command failed ({cmd_str}): {detail or f'exit code {proc.returncode}'}")
+    return proc
+
+
+def _extract_existing_releases(
+    raw_output: str,
+) -> List[Tuple[str, bool]]:
+    """Parse ``gh api repos/<repo>/releases?per_page=100`` JSON into ``(tag, has_official_apk)`` pairs."""
+    text = raw_output.strip()
+    if not text:
+        return []
+    parsed: Any = json.loads(text)
+    if not isinstance(parsed, list):
+        return []
+
+    results: List[Tuple[str, bool]] = []
+    for item in parsed:
+        if not isinstance(item, dict) or item.get("draft"):
+            continue
+        tag = str(item.get("tag_name") or "").strip()
+        if not tag:
+            continue
+        assets = item.get("assets")
+        has_official = isinstance(assets, list) and any(
+            isinstance(asset, dict) and asset.get("name") == OFFICIAL_APK_ASSET_NAME for asset in assets
+        )
+        results.append((tag, has_official))
+    return results
+
+
+def compute_release_position(
+    existing_releases: Sequence[Tuple[str, bool]],
+    current_run_number: int,
+) -> Tuple[bool, bool, Optional[str]]:
+    """Compute ``(is_newest, is_newest_official, prev_tag)`` from existing non-draft releases."""
+    existing_versioned: List[Tuple[int, str]] = []
+    existing_official: List[Tuple[int, str]] = []
+
+    for tag, has_official in existing_releases:
+        match = VERSIONED_TAG_RE.match(tag)
+        if match is None:
+            continue
+        run_num = int(match.group(3))
+        existing_versioned.append((run_num, tag))
+        if has_official:
+            existing_official.append((run_num, tag))
+
+    is_newest = not any(run_num > current_run_number for run_num, _ in existing_versioned)
+    is_newest_official = not any(run_num > current_run_number for run_num, _ in existing_official)
+
+    earlier = [(run_num, tag) for run_num, tag in existing_versioned if run_num < current_run_number]
+    prev_tag = max(earlier, key=lambda item: item[0])[1] if earlier else None
+    return is_newest, is_newest_official, prev_tag
+
+
+def _build_versioned_notes(
+    *,
+    is_official: bool,
+    short_sha: str,
+    version: str,
+    run_number: str,
+    repo: str,
+    run_id: str,
+) -> str:
+    if is_official:
+        return (
+            "Verified Android official release & debug APKs and static Linux Rust VM daemon binaries "
+            f"automatically built and tested on green `main` commit `{short_sha}`.\n\n"
+            f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
+            "- **Official release build:** `AgentsTerm-release.apk` "
+            "(non-debug, profileable, signed with the release key)\n"
+            "- **Static Rust VM daemon:** `agentsterm-daemon-linux-x86_64` & "
+            "`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`)\n"
+            "- **Build & unit tests:** passed\n"
+            "- **Android Emulator, Release APK & Docker VM E2E tests:** passed\n"
+            f"- **CI run:** https://github.com/{repo}/actions/runs/{run_id}\n\n"
+            "### Install on Android\n"
+            "1. Download `AgentsTerm-release.apk` directly on your Android phone "
+            f"(always the newest official build: https://github.com/{repo}/releases/download/official/AgentsTerm-release.apk).\n"
+            "2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n\n"
+            "`AgentsTerm-debug.apk` is the debug build of the same commit. "
+            "It installs as a separate app next to the official one.\n"
+        )
+    return (
+        "Verified Android debug APK and static Linux Rust VM daemon binaries "
+        f"automatically built and tested on green `main` commit `{short_sha}`.\n\n"
+        f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
+        "- **Static Rust VM daemon:** `agentsterm-daemon-linux-x86_64` & "
+        "`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`)\n"
+        "- **Build & unit tests:** passed\n"
+        "- **Android Emulator, Release APK & Docker VM E2E tests:** passed\n"
+        f"- **CI run:** https://github.com/{repo}/actions/runs/{run_id}\n\n"
+        "### Install on Android\n"
+        "1. Download `AgentsTerm-debug.apk` directly on your Android phone "
+        f"(always-latest link: https://github.com/{repo}/releases/latest/download/AgentsTerm-debug.apk).\n"
+        "2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n"
+    )
+
+
+def _build_official_alias_notes(
+    *,
+    tag: str,
+    short_sha: str,
+    version: str,
+    run_number: str,
+    repo: str,
+    run_id: str,
+) -> str:
+    return (
+        f"Rolling alias pointing to the newest official release build [`{tag}`](https://github.com/{repo}/releases/tag/{tag}).\n\n"
+        "Verified signed non-debug Android release APK automatically built and tested on green "
+        f"`main` commit `{short_sha}`.\n\n"
+        f"- **Version:** `{version}` (`versionCode={run_number}`)\n"
+        "- **Assets:** `AgentsTerm-release.apk` (non-debug, profileable, signed with the release key) & "
+        "`official-release-tag.txt` (in-app update pointer)\n"
+        "- **Pinned VM daemon:** bootstraps and verifies signed `agentsterm-daemon-linux-x86_64` / "
+        f"`agentsterm-daemon-linux-aarch64` (+ `.sha256` & `.sha256.sig`) from [`{tag}`](https://github.com/{repo}/releases/tag/{tag})\n"
+        "- **Verification:** build & unit tests, Android Emulator E2E, Release APK E2E, and Docker VM E2E passed\n"
+        f"- **CI run:** https://github.com/{repo}/actions/runs/{run_id}\n\n"
+        "### Install on Android\n"
+        "1. Download `AgentsTerm-release.apk` directly on your Android phone "
+        f"(always the newest official build: https://github.com/{repo}/releases/download/official/AgentsTerm-release.apk).\n"
+        "2. Open the downloaded APK and allow installing from your browser/files app if prompted.\n"
+    )
+
+
+def publish_releases(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    run_cmd: CommandRunner = _default_run_cmd,
+) -> int:
+    """Sign checksums, stage APK/daemon assets, and publish versioned + rolling GitHub Releases."""
+    environ: Dict[str, str] = dict(os.environ if env is None else env)
+    try:
+        app_major_minor = read_app_major_minor(env=environ)
+        is_official = is_official_release_build(env=environ)
+        github_sha = _require_env(environ, "GITHUB_SHA")
+        github_run_id = _require_env(environ, "GITHUB_RUN_ID")
+        run_number_str = _require_env(environ, "GITHUB_RUN_NUMBER")
+        github_repo = _require_env(environ, "GITHUB_REPOSITORY")
+        _require_env(
+            environ,
+            "DAEMON_RELEASE_SIGNING_KEY",
+            "configure in main-only release-signing GitHub Environment",
+        )
+        run_number = int(run_number_str)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    signing_script = environ.get("RELEASE_SIGNING_SCRIPT") or str(REPO_ROOT / "scripts" / "release_signing.py")
+    signing_pubkey = environ.get("RELEASE_SIGNING_PUBKEY_FILE") or str(
+        REPO_ROOT / "daemon" / "src" / "release_signing.pub"
+    )
+
+    try:
+        _run_checked(
+            [
+                sys.executable,
+                signing_script,
+                "sign",
+                "--key-env",
+                "DAEMON_RELEASE_SIGNING_KEY",
+                "--expect-pubkey-file",
+                signing_pubkey,
+                "dist/agentsterm-daemon-linux-x86_64.sha256",
+                "dist/agentsterm-daemon-linux-aarch64.sha256",
+            ],
+            env=environ,
+            run_cmd=run_cmd,
+        )
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    short_sha = github_sha[:7]
+    version = format_app_version(app_major_minor, run_number_str, github_sha)
+    tag = f"v{version}"
+    stable_apk = "dist/AgentsTerm-debug.apk"
+    versioned_apk = f"dist/AgentsTerm-{tag}-debug.apk"
+    shutil.copy2("dist/app-debug.apk", stable_apk)
+    shutil.copy2("dist/app-debug.apk", versioned_apk)
+
+    official_apk = "dist/AgentsTerm-release.apk"
+    official_versioned_apk = f"dist/AgentsTerm-{tag}-release.apk"
+    official_mapping = f"dist/AgentsTerm-{tag}-mapping.txt"
+    official_tag_file = "dist/official-release-tag.txt"
+    official_assets: List[str] = []
+
+    if is_official:
+        if not Path("dist/app-release.apk").is_file():
+            print(
+                f"ERROR: {app_major_minor} is the official release series but dist/app-release.apk is missing",
+                file=sys.stderr,
+            )
+            return 1
+        mapping_src = Path("dist/mapping.txt")
+        if not mapping_src.is_file() or mapping_src.stat().st_size <= 0:
+            print(
+                f"ERROR: {app_major_minor} is the official release series but dist/mapping.txt is missing or empty",
+                file=sys.stderr,
+            )
+            return 1
+        shutil.copy2("dist/app-release.apk", official_apk)
+        shutil.copy2("dist/app-release.apk", official_versioned_apk)
+        shutil.copy2(mapping_src, official_mapping)
+        official_assets = [official_apk, official_versioned_apk, official_mapping]
+
+    assets: List[str] = [
+        stable_apk,
+        versioned_apk,
+        *official_assets,
+        "dist/agentsterm-daemon-linux-x86_64",
+        "dist/agentsterm-daemon-linux-x86_64.sha256",
+        "dist/agentsterm-daemon-linux-x86_64.sha256.sig",
+        "dist/agentsterm-daemon-linux-aarch64",
+        "dist/agentsterm-daemon-linux-aarch64.sha256",
+        "dist/agentsterm-daemon-linux-aarch64.sha256.sig",
+    ]
+
+    try:
+        releases_proc = _run_checked(
+            ["gh", "api", f"repos/{github_repo}/releases?per_page=100"],
+            env=environ,
+            run_cmd=run_cmd,
+        )
+        existing_releases = _extract_existing_releases(releases_proc.stdout)
+    except (RuntimeError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    is_newest, is_newest_official, prev_tag = compute_release_position(existing_releases, run_number)
+    latest_flag = "--latest" if is_newest else "--latest=false"
+    notes = _build_versioned_notes(
+        is_official=is_official,
+        short_sha=short_sha,
+        version=version,
+        run_number=run_number_str,
+        repo=github_repo,
+        run_id=github_run_id,
+    )
+
+    try:
+        view_proc = run_cmd(["gh", "release", "view", tag, "--repo", github_repo], environ)
+        if view_proc.returncode == 0:
+            _run_checked(
+                ["gh", "release", "upload", tag, *assets, "--clobber", "--repo", github_repo],
+                env=environ,
+                run_cmd=run_cmd,
+            )
+            _run_checked(
+                [
+                    "gh",
+                    "release",
+                    "edit",
+                    tag,
+                    "--title",
+                    f"AgentsTerm {tag}",
+                    "--notes",
+                    notes,
+                    latest_flag,
+                    "--repo",
+                    github_repo,
+                ],
+                env=environ,
+                run_cmd=run_cmd,
+            )
+        else:
+            notes_args = ["--generate-notes", "--notes", notes]
+            if prev_tag:
+                notes_args.extend(["--notes-start-tag", prev_tag])
+            _run_checked(
+                [
+                    "gh",
+                    "release",
+                    "create",
+                    tag,
+                    *assets,
+                    "--target",
+                    github_sha,
+                    "--title",
+                    f"AgentsTerm {tag}",
+                    *notes_args,
+                    latest_flag,
+                    "--repo",
+                    github_repo,
+                ],
+                env=environ,
+                run_cmd=run_cmd,
+            )
+
+        if is_newest:
+            latest_ref = run_cmd(["gh", "api", f"repos/{github_repo}/git/ref/tags/latest"], environ)
+            if latest_ref.returncode == 0:
+                _run_checked(
+                    [
+                        "gh",
+                        "api",
+                        f"repos/{github_repo}/git/refs/tags/latest",
+                        "-X",
+                        "PATCH",
+                        "-f",
+                        f"sha={github_sha}",
+                        "-F",
+                        "force=true",
+                    ],
+                    env=environ,
+                    run_cmd=run_cmd,
+                )
+
+            latest_view = run_cmd(["gh", "release", "view", "latest", "--repo", github_repo], environ)
+            if latest_view.returncode == 0:
+                rolling_notes = (
+                    f"Rolling alias pointing to verified release [`{tag}`](https://github.com/{github_repo}/releases/tag/{tag}).\n\n"
+                    f"{notes}\n"
+                )
+                _run_checked(
+                    [
+                        "gh",
+                        "release",
+                        "upload",
+                        "latest",
+                        stable_apk,
+                        "dist/agentsterm-daemon-linux-x86_64",
+                        "dist/agentsterm-daemon-linux-x86_64.sha256",
+                        "dist/agentsterm-daemon-linux-x86_64.sha256.sig",
+                        "dist/agentsterm-daemon-linux-aarch64",
+                        "dist/agentsterm-daemon-linux-aarch64.sha256",
+                        "dist/agentsterm-daemon-linux-aarch64.sha256.sig",
+                        "--clobber",
+                        "--repo",
+                        github_repo,
+                    ],
+                    env=environ,
+                    run_cmd=run_cmd,
+                )
+                _run_checked(
+                    [
+                        "gh",
+                        "release",
+                        "edit",
+                        "latest",
+                        "--title",
+                        f"AgentsTerm Rolling Latest ({tag})",
+                        "--notes",
+                        rolling_notes,
+                        "--latest=false",
+                        "--repo",
+                        github_repo,
+                    ],
+                    env=environ,
+                    run_cmd=run_cmd,
+                )
+
+        if is_official and is_newest_official:
+            Path(official_tag_file).write_text(f"{tag}\n", encoding="utf-8")
+            official_notes = _build_official_alias_notes(
+                tag=tag,
+                short_sha=short_sha,
+                version=version,
+                run_number=run_number_str,
+                repo=github_repo,
+                run_id=github_run_id,
+            )
+            official_view = run_cmd(["gh", "release", "view", "official", "--repo", github_repo], environ)
+            official_ref = run_cmd(["gh", "api", f"repos/{github_repo}/git/ref/tags/official"], environ)
+
+            if official_view.returncode == 0:
+                if official_ref.returncode == 0:
+                    _run_checked(
+                        [
+                            "gh",
+                            "api",
+                            f"repos/{github_repo}/git/refs/tags/official",
+                            "-X",
+                            "PATCH",
+                            "-f",
+                            f"sha={github_sha}",
+                            "-F",
+                            "force=true",
+                        ],
+                        env=environ,
+                        run_cmd=run_cmd,
+                    )
+                else:
+                    _run_checked(
+                        [
+                            "gh",
+                            "api",
+                            f"repos/{github_repo}/git/refs",
+                            "-X",
+                            "POST",
+                            "-f",
+                            "ref=refs/tags/official",
+                            "-f",
+                            f"sha={github_sha}",
+                        ],
+                        env=environ,
+                        run_cmd=run_cmd,
+                    )
+                _run_checked(
+                    [
+                        "gh",
+                        "release",
+                        "upload",
+                        "official",
+                        official_apk,
+                        official_tag_file,
+                        "--clobber",
+                        "--repo",
+                        github_repo,
+                    ],
+                    env=environ,
+                    run_cmd=run_cmd,
+                )
+                _run_checked(
+                    [
+                        "gh",
+                        "release",
+                        "edit",
+                        "official",
+                        "--title",
+                        f"AgentsTerm Official Release ({tag})",
+                        "--notes",
+                        official_notes,
+                        "--latest=false",
+                        "--repo",
+                        github_repo,
+                    ],
+                    env=environ,
+                    run_cmd=run_cmd,
+                )
+            else:
+                if official_ref.returncode == 0:
+                    _run_checked(
+                        [
+                            "gh",
+                            "api",
+                            f"repos/{github_repo}/git/refs/tags/official",
+                            "-X",
+                            "PATCH",
+                            "-f",
+                            f"sha={github_sha}",
+                            "-F",
+                            "force=true",
+                        ],
+                        env=environ,
+                        run_cmd=run_cmd,
+                    )
+                _run_checked(
+                    [
+                        "gh",
+                        "release",
+                        "create",
+                        "official",
+                        official_apk,
+                        official_tag_file,
+                        "--target",
+                        github_sha,
+                        "--title",
+                        f"AgentsTerm Official Release ({tag})",
+                        "--notes",
+                        official_notes,
+                        "--latest=false",
+                        "--repo",
+                        github_repo,
+                    ],
+                    env=environ,
+                    run_cmd=run_cmd,
+                )
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Sign daemon checksums and publish versioned + rolling GitHub Releases."
+    )
+    parser.parse_args(list(argv) if argv is not None else None)
+    return publish_releases()
