@@ -1,12 +1,15 @@
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
+use futures_util::SinkExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, Notify};
+use yawc::close::CloseCode;
+use yawc::frame::{Frame, OpCode};
+use yawc::{CompressionLevel, DeflateOptions, HttpWebSocket, IncomingUpgrade, Options};
 
 use crate::protocol::{
     PtyClientCommand, PtyServerControl, TabRecord, WsClientMessage, WsServerEvent,
@@ -23,20 +26,62 @@ use super::{
     WS_CLIENT_QUEUE_CAPACITY, WS_MAX_MESSAGE_BYTES,
 };
 
+/// Minimum single-frame payload size compressed on `/ws` with `permessage-deflate`.
+const WS_COMPRESSION_THRESHOLD_BYTES: usize = 64;
+/// Fast-balanced deflate level (3) for low-latency streaming deltas and large `tab_sync` frames.
+const WS_DEFLATE_LEVEL: u32 = 3;
+
+fn chat_ws_options() -> Options {
+    let mut options = Options::default()
+        .with_utf8()
+        .with_max_payload_read(WS_MAX_MESSAGE_BYTES + 1)
+        .with_max_read_buffer(WS_MAX_MESSAGE_BYTES + 1);
+    options.compression = Some(DeflateOptions {
+        level: CompressionLevel::new(WS_DEFLATE_LEVEL),
+        server_max_window_bits: None,
+        // Never advertise `client_max_window_bits` — OkHttp 4.12 rejects any non-null value.
+        client_max_window_bits: None,
+        // Keep server sliding window across frames so small `message_delta` streams shrink 3-5x.
+        server_no_context_takeover: false,
+        // Avoid retaining a per-client inbound inflate window on the daemon.
+        client_no_context_takeover: true,
+        compression_threshold: WS_COMPRESSION_THRESHOLD_BYTES,
+        pool: None,
+    });
+    options
+}
+
+fn pty_ws_options() -> Options {
+    Options::default()
+        .with_utf8()
+        .with_max_payload_read(PTY_WS_MAX_MESSAGE_BYTES + 1)
+        .with_max_read_buffer(PTY_WS_MAX_MESSAGE_BYTES + 1)
+        .without_compression()
+}
+
 pub(super) async fn ws_handler(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
-    ws: WebSocketUpgrade,
+    ws: Result<IncomingUpgrade, StatusCode>,
 ) -> Response {
     if !st.authorized(&headers) {
         return unauthorized();
     }
-    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
-        .max_frame_size(WS_MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_ws(st, socket))
+    let Ok(ws) = ws else {
+        return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade required");
+    };
+    let Ok((response, upgrade_fut)) = ws.upgrade(chat_ws_options()) else {
+        return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade failed");
+    };
+    tokio::spawn(async move {
+        if let Ok(socket) = upgrade_fut.await {
+            handle_ws(st, socket).await;
+        }
+    });
+    response.into_response()
 }
 
-async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
+async fn handle_ws(st: Arc<AppState>, mut socket: HttpWebSocket) {
     let (tx, mut rx) = mpsc::channel::<String>(WS_CLIENT_QUEUE_CAPACITY);
     let evicted = Arc::new(AtomicBool::new(false));
     let disconnect = Arc::new(Notify::new());
@@ -79,6 +124,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     ping_interval.tick().await; // skip immediate tick
     let mut ws_shutdown = st.ws_shutdown.clone();
+    let mut flush_obligated_close = false;
     loop {
         if *ws_shutdown.borrow() || evicted.load(Ordering::Acquire) {
             break;
@@ -95,7 +141,7 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
             maybe_out = rx.recv() => {
                 match maybe_out {
                     Some(text) => {
-                        if ws_send_with_timeout(&mut socket, Message::Text(text.into())).await.is_err() {
+                        if ws_send_with_timeout(&mut socket, Frame::text(text)).await.is_err() {
                             break;
                         }
                     }
@@ -103,28 +149,38 @@ async fn handle_ws(st: Arc<AppState>, mut socket: WebSocket) {
                 }
             }
             _ = ping_interval.tick() => {
-                if ws_send_with_timeout(&mut socket, Message::Ping(Vec::new().into())).await.is_err() {
+                if ws_send_with_timeout(&mut socket, Frame::ping(Vec::new())).await.is_err() {
                     break;
                 }
             }
-            maybe_msg = socket.recv() => {
+            maybe_msg = socket.next_frame() => {
                 match maybe_msg {
-                    Some(Ok(Message::Text(text))) => {
-                        if let Ok(msg) = serde_json::from_str::<WsClientMessage>(&text) {
-                            if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
-                                handle_ws_client_message(&st, client_id, unhandled).await;
+                    Ok(frame) => match frame.opcode() {
+                        OpCode::Text => {
+                            if let Ok(text) = std::str::from_utf8(frame.payload()) {
+                                if let Ok(msg) = serde_json::from_str::<WsClientMessage>(text) {
+                                    if let Some(unhandled) = st.app_state.handle_parsed_message(client_id, msg) {
+                                        handle_ws_client_message(&st, client_id, unhandled).await;
+                                    }
+                                }
                             }
                         }
+                        OpCode::Close => {
+                            flush_obligated_close = true;
+                            break;
+                        }
+                        _ => {}
+                    },
+                    Err(_) => {
+                        flush_obligated_close = true;
+                        break;
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Err(_)) => break,
-                    _ => {}
                 }
             }
         }
     }
 
-    let _ = tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Close(None))).await;
+    finish_ws_close(&mut socket, flush_obligated_close).await;
     lock_or_recover(&st.ws_clients).remove(&client_id);
     st.app_state.remove_socket(client_id);
 }
@@ -294,7 +350,7 @@ pub(super) async fn pty_ws_handler(
     headers: HeaderMap,
     AxumPath(tab_id): AxumPath<String>,
     Query(params): Query<HashMap<String, String>>,
-    ws: WebSocketUpgrade,
+    ws: Result<IncomingUpgrade, StatusCode>,
 ) -> Response {
     if !st.authorized(&headers) {
         return unauthorized();
@@ -308,6 +364,9 @@ pub(super) async fn pty_ws_handler(
             "Tab is not an interactive PTY shell tab",
         );
     }
+    let Ok(ws) = ws else {
+        return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade required");
+    };
     let cwd = if tab.cwd.trim().is_empty() {
         home_dir().to_string_lossy().to_string()
     } else {
@@ -334,9 +393,11 @@ pub(super) async fn pty_ws_handler(
         Some("1" | "true")
     );
 
-    ws.max_message_size(PTY_WS_MAX_MESSAGE_BYTES)
-        .max_frame_size(PTY_WS_MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| {
+    let Ok((response, upgrade_fut)) = ws.upgrade(pty_ws_options()) else {
+        return error_status(StatusCode::BAD_REQUEST, "WebSocket upgrade failed");
+    };
+    tokio::spawn(async move {
+        if let Ok(socket) = upgrade_fut.await {
             handle_pty_ws(
                 st,
                 socket,
@@ -348,25 +409,41 @@ pub(super) async fn pty_ws_handler(
                 rows,
                 restart_on_connect,
             )
-        })
+            .await;
+        }
+    });
+    response.into_response()
 }
 
-async fn ws_send_with_timeout(socket: &mut WebSocket, msg: Message) -> Result<(), ()> {
-    tokio::time::timeout(PTY_WS_WRITE_TIMEOUT, socket.send(msg))
+async fn ws_send_with_timeout(socket: &mut HttpWebSocket, frame: Frame) -> Result<(), ()> {
+    tokio::time::timeout(PTY_WS_WRITE_TIMEOUT, socket.send(frame))
         .await
         .map_err(|_| ())?
         .map_err(|_| ())
 }
 
-async fn send_pty_control(socket: &mut WebSocket, frame: &PtyServerControl) -> Result<(), ()> {
+async fn finish_ws_close(socket: &mut HttpWebSocket, flush_obligated_close: bool) {
+    if flush_obligated_close {
+        // One extra poll flushes any Close frame yawc queued on error (e.g. 1009 Size) or echo.
+        let _ = tokio::time::timeout(Duration::from_secs(2), socket.next_frame()).await;
+    } else {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            socket.send(Frame::close(CloseCode::Normal, [])),
+        )
+        .await;
+    }
+}
+
+async fn send_pty_control(socket: &mut HttpWebSocket, frame: &PtyServerControl) -> Result<(), ()> {
     let text = serde_json::to_string(frame).map_err(|_| ())?;
-    ws_send_with_timeout(socket, Message::Text(text.into())).await
+    ws_send_with_timeout(socket, Frame::text(text)).await
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_pty_ws(
     st: Arc<AppState>,
-    mut socket: WebSocket,
+    mut socket: HttpWebSocket,
     tab_id: String,
     cwd: String,
     client_session_id: Option<String>,
@@ -383,7 +460,7 @@ async fn handle_pty_ws(
             },
         )
         .await;
-        let _ = socket.send(Message::Close(None)).await;
+        finish_ws_close(&mut socket, false).await;
         return;
     };
     let effective_cwd = if current_tab.cwd.trim().is_empty() {
@@ -403,7 +480,7 @@ async fn handle_pty_ws(
         Ok(s) => s,
         Err(err) => {
             let _ = send_pty_control(&mut socket, &PtyServerControl::Error { error: err }).await;
-            let _ = socket.send(Message::Close(None)).await;
+            finish_ws_close(&mut socket, false).await;
             return;
         }
     };
@@ -416,7 +493,7 @@ async fn handle_pty_ws(
         .is_none()
     {
         st.pty.kill_and_remove(&tab_id).await;
-        let _ = socket.send(Message::Close(None)).await;
+        finish_ws_close(&mut socket, false).await;
         return;
     }
 
@@ -436,6 +513,7 @@ async fn handle_pty_ws(
     let mut ping_interval = tokio::time::interval(PING_INTERVAL);
     ping_interval.tick().await;
     let mut ws_shutdown = st.ws_shutdown.clone();
+    let mut flush_obligated_close = false;
 
     loop {
         if *ws_shutdown.borrow() {
@@ -451,7 +529,7 @@ async fn handle_pty_ws(
                 match maybe_ev {
                     Some(PtyServerEvent::Output { start_seq, data }) => {
                         let frame = encode_output_frame(start_seq, &data);
-                        if ws_send_with_timeout(&mut socket, Message::Binary(frame.into())).await.is_err() {
+                        if ws_send_with_timeout(&mut socket, Frame::binary(frame)).await.is_err() {
                             break;
                         }
                     }
@@ -470,86 +548,98 @@ async fn handle_pty_ws(
                 }
             }
             _ = ping_interval.tick() => {
-                if ws_send_with_timeout(&mut socket, Message::Ping(Vec::new().into())).await.is_err() {
+                if ws_send_with_timeout(&mut socket, Frame::ping(Vec::new())).await.is_err() {
                     break;
                 }
             }
-            maybe_in = socket.recv() => {
+            maybe_in = socket.next_frame() => {
                 match maybe_in {
-                    Some(Ok(Message::Binary(bytes))) => {
-                        // Raw PTY input is never logged or persisted.
-                        let _ = session.write_input(bytes.to_vec());
-                    }
-                    Some(Ok(Message::Text(text))) => {
-                        let Ok(cmd) = serde_json::from_str::<PtyClientCommand>(&text) else {
-                            continue;
-                        };
-                        match cmd {
-                            PtyClientCommand::Resize { cols: c, rows: r } => {
-                                let _ = session.resize(c, r);
-                            }
-                            PtyClientCommand::Restart { cols, rows } => {
-                                let (cur_cols, cur_rows) = session.dimensions();
-                                let new_cols = cols.unwrap_or(cur_cols);
-                                let new_rows = rows.unwrap_or(cur_rows);
-                                session.detach(snap.subscriber_id);
-                                let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
-                                    let _ = send_pty_control(
-                                        &mut socket,
-                                        &PtyServerControl::Error {
-                                            error: "Tab not found".to_string(),
-                                        },
-                                    )
-                                    .await;
-                                    break;
-                                };
-                                let restart_cwd = if tab.cwd.trim().is_empty() {
-                                    home_dir().to_string_lossy().to_string()
-                                } else {
-                                    tab.cwd
-                                };
-                                match st
-                                    .pty
-                                    .restart(&tab_id, &restart_cwd, new_cols, new_rows)
-                                    .await
-                                {
-                                    Ok(new_sess) => {
-                                        if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
-                                            st.pty.kill_and_remove(&tab_id).await;
-                                            break;
-                                        }
-                                        session = new_sess;
-                                        snap = session.attach(None, 0);
-                                        if send_pty_attach_replay(&mut socket, &mut snap).await.is_err()
-                                        {
-                                            break;
-                                        }
-                                    }
-                                    Err(err) => {
+                    Ok(frame) => match frame.opcode() {
+                        OpCode::Binary => {
+                            // Raw PTY input is never logged or persisted.
+                            let _ = session.write_input(frame.payload().to_vec());
+                        }
+                        OpCode::Text => {
+                            let Ok(text) = std::str::from_utf8(frame.payload()) else {
+                                continue;
+                            };
+                            let Ok(cmd) = serde_json::from_str::<PtyClientCommand>(text) else {
+                                continue;
+                            };
+                            match cmd {
+                                PtyClientCommand::Resize { cols: c, rows: r } => {
+                                    let _ = session.resize(c, r);
+                                }
+                                PtyClientCommand::Restart { cols, rows } => {
+                                    let (cur_cols, cur_rows) = session.dimensions();
+                                    let new_cols = cols.unwrap_or(cur_cols);
+                                    let new_rows = rows.unwrap_or(cur_rows);
+                                    session.detach(snap.subscriber_id);
+                                    let Some(tab) = st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell) else {
                                         let _ = send_pty_control(
                                             &mut socket,
-                                            &PtyServerControl::Error { error: err },
+                                            &PtyServerControl::Error {
+                                                error: "Tab not found".to_string(),
+                                            },
                                         )
                                         .await;
                                         break;
+                                    };
+                                    let restart_cwd = if tab.cwd.trim().is_empty() {
+                                        home_dir().to_string_lossy().to_string()
+                                    } else {
+                                        tab.cwd
+                                    };
+                                    match st
+                                        .pty
+                                        .restart(&tab_id, &restart_cwd, new_cols, new_rows)
+                                        .await
+                                    {
+                                        Ok(new_sess) => {
+                                            if st.store.get_tab(&tab_id).filter(TabRecord::is_pty_shell).is_none() {
+                                                st.pty.kill_and_remove(&tab_id).await;
+                                                break;
+                                            }
+                                            session = new_sess;
+                                            snap = session.attach(None, 0);
+                                            if send_pty_attach_replay(&mut socket, &mut snap).await.is_err()
+                                            {
+                                                break;
+                                            }
+                                        }
+                                        Err(err) => {
+                                            let _ = send_pty_control(
+                                                &mut socket,
+                                                &PtyServerControl::Error { error: err },
+                                            )
+                                            .await;
+                                            break;
+                                        }
                                     }
                                 }
                             }
                         }
+                        OpCode::Close => {
+                            flush_obligated_close = true;
+                            break;
+                        }
+                        _ => {}
+                    },
+                    Err(_) => {
+                        flush_obligated_close = true;
+                        break;
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Ok(_)) => {}
-                    Some(Err(_)) => break,
                 }
             }
         }
     }
 
+    finish_ws_close(&mut socket, flush_obligated_close).await;
     session.detach(snap.subscriber_id);
 }
 
 async fn send_pty_attach_replay(
-    socket: &mut WebSocket,
+    socket: &mut HttpWebSocket,
     snap: &mut crate::pty::PtyAttachSnapshot,
 ) -> Result<(), ()> {
     send_pty_control(
@@ -570,7 +660,7 @@ async fn send_pty_attach_replay(
     .await?;
     for (chunk_seq, chunk) in std::mem::take(&mut snap.replay_chunks) {
         let frame = encode_output_frame(chunk_seq, &chunk);
-        ws_send_with_timeout(socket, Message::Binary(frame.into())).await?;
+        ws_send_with_timeout(socket, Frame::binary(frame)).await?;
     }
     send_pty_control(socket, &PtyServerControl::ReplayEnd { seq: snap.next_seq }).await?;
     if !snap.running {

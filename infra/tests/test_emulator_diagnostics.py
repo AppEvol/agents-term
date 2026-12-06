@@ -220,6 +220,62 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
             self.assertFalse(metadata["guest"]["reachable"])
             self.assertEqual(metadata["reconnect_seconds"], 15.0)
 
+    def test_failure_snapshot_saves_device_state_for_the_failing_test_and_is_capped(self) -> None:
+        calls: List[List[str]] = []
+
+        def fake_capture(cmd: Sequence[str], **_kwargs: object) -> diag.CommandCapture:
+            args = list(cmd)
+            calls.append(args)
+            if args[:4] == ["adb", "shell", "dumpsys", "window"]:
+                return diag.CommandCapture(
+                    True, 0, "WINDOW MANAGER WINDOWS\n  mCurrentFocus=Window{1 u0 com.android.systemui/Dialog}\n  other"
+                )
+            if args[:2] == ["adb", "logcat"]:
+                return diag.CommandCapture(True, 0, "12-06 07:03:18.255 I ActivityTaskManager: Displayed")
+            if "uiautomator" in args:
+                return diag.CommandCapture(False, 1, "", "exit 1")
+            return diag.CommandCapture(True, 0, "ok")
+
+        def fake_run(cmd: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.CompletedProcess(list(cmd), 0, stdout=b"\x89PNG-bytes", stderr=b"")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            diag, "_run_capture", side_effect=fake_capture
+        ), mock.patch.object(diag.subprocess, "run", side_effect=fake_run):
+            root = Path(tmp) / "release-apk-e2e"
+            first = diag.capture_device_failure_snapshot(
+                root,
+                test_id="mod.Case.test_02_real_ssh",
+                label="ui-helper bootstrap / failed",
+                logcat_since="12-06 07:03:13.000",
+                max_snapshots=1,
+            )
+            assert first is not None
+            self.assertEqual(first.parent, root / "failure-snapshots")
+            self.assertEqual(first.name, "01-test-02-real-ssh-ui-helper-bootstrap-failed")
+            self.assertEqual((first / "screenshot.png").read_bytes(), b"\x89PNG-bytes")
+            self.assertEqual(
+                (first / "window_focus.txt").read_text(encoding="utf-8").strip(),
+                "mCurrentFocus=Window{1 u0 com.android.systemui/Dialog}",
+            )
+            self.assertIn("Displayed", (first / "logcat.txt").read_text(encoding="utf-8"))
+            # A capture that fails is recorded, not raised: the test's own failure must still surface.
+            self.assertIn("exit 1", (first / "ui_hierarchy.xml").read_text(encoding="utf-8"))
+
+            logcat_cmd = next(c for c in calls if c[:2] == ["adb", "logcat"])
+            self.assertEqual(logcat_cmd[logcat_cmd.index("-t") + 1], "12-06 07:03:13.000")
+            self.assertIn("UiDevice:S", logcat_cmd)
+
+            second = diag.capture_device_failure_snapshot(root, test_id="mod.Case.test_03", label="x", max_snapshots=1)
+            self.assertIsNone(second)
+            self.assertEqual(len(list((root / "failure-snapshots").iterdir())), 1)
+
+    def test_device_clock_now_rejects_output_that_is_not_a_logcat_timestamp(self) -> None:
+        with mock.patch.object(diag, "_run_capture", return_value=diag.CommandCapture(True, 0, "12-06 07:03:13.000\n")):
+            self.assertEqual(diag.device_clock_now(), "12-06 07:03:13.000")
+        with mock.patch.object(diag, "_run_capture", return_value=diag.CommandCapture(True, 0, "error: closed")):
+            self.assertIsNone(diag.device_clock_now())
+
     def test_copy_tail_truncates_large_host_adb_log(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

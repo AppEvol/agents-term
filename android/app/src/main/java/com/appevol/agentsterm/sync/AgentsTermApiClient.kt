@@ -817,10 +817,15 @@ open class AgentsTermApiClient(
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val negotiatedExt =
+                        response.header("Sec-WebSocket-Extensions")?.trim()?.takeIf {
+                            it.isNotEmpty()
+                        }
+                    val extSuffix = negotiatedExt?.let { ", ext=$it" }.orEmpty()
                     debugRecorder?.record(
                         category = "ws",
                         event = "ws_open",
-                        detail = "WebSocket connected (HTTP ${response.code})",
+                        detail = "WebSocket connected (HTTP ${response.code}$extSuffix)",
                     )
                     onOpen()
                 }

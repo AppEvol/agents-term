@@ -34,6 +34,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -83,7 +84,14 @@ def free_port() -> int:
 class MinimalWsClient:
     """Minimal RFC 6455 text WebSocket client using only Python stdlib."""
 
-    def __init__(self, host: str, port: int, path: str, token: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        path: str,
+        token: Optional[str] = None,
+        permessage_deflate: bool = False,
+    ) -> None:
         self.sock = socket.create_connection((host, port), timeout=15)
         self.sock.settimeout(15)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -95,6 +103,8 @@ class MinimalWsClient:
             f"Sec-WebSocket-Key: {key}",
             "Sec-WebSocket-Version: 13",
         ]
+        if permessage_deflate:
+            headers.append("Sec-WebSocket-Extensions: permessage-deflate")
         if token is not None:
             headers.append(f"Authorization: Bearer {token}")
         req = "\r\n".join(headers) + "\r\n\r\n"
@@ -106,7 +116,8 @@ class MinimalWsClient:
                 raise ConnectionError("WebSocket handshake closed early")
             buf += chunk
         header_raw, self._buf = buf.split(b"\r\n\r\n", 1)
-        status_line = header_raw.split(b"\r\n", 1)[0].decode("latin1")
+        header_lines = header_raw.decode("latin1").split("\r\n")
+        status_line = header_lines[0]
         if "101" not in status_line:
             self.sock.close()
             raise ConnectionError(f"WebSocket handshake failed: {status_line}")
@@ -116,6 +127,19 @@ class MinimalWsClient:
         if expected_accept.encode("ascii") not in header_raw:
             self.sock.close()
             raise ConnectionError("Invalid Sec-WebSocket-Accept")
+        self.negotiated_extensions: Optional[str] = None
+        for line in header_lines[1:]:
+            if ":" in line:
+                name, value = line.split(":", 1)
+                if name.strip().lower() == "sec-websocket-extensions":
+                    self.negotiated_extensions = value.strip()
+                    break
+        self._inflater = (
+            zlib.decompressobj(-zlib.MAX_WBITS)
+            if self.negotiated_extensions and "permessage-deflate" in self.negotiated_extensions
+            else None
+        )
+        self.last_frame_compressed = False
 
     def _read_exact(self, n: int) -> bytes:
         while len(self._buf) < n:
@@ -151,6 +175,7 @@ class MinimalWsClient:
         self.sock.settimeout(timeout)
         while True:
             b0, b1 = self._read_exact(2)
+            rsv1 = bool(b0 & 0x40)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
             length = b1 & 0x7F
@@ -170,6 +195,11 @@ class MinimalWsClient:
             if opcode == 0x8:
                 raise ConnectionError("WebSocket closed by server")
             if opcode == 0x1:
+                self.last_frame_compressed = rsv1
+                if rsv1:
+                    if self._inflater is None:
+                        raise ConnectionError("Received compressed frame without permessage-deflate")
+                    payload = self._inflater.decompress(payload + b"\x00\x00\xff\xff")
                 return json.loads(payload.decode("utf-8"))
 
     def recv_until(self, predicate: Any, timeout: float = 10.0) -> Dict[str, Any]:
@@ -732,11 +762,32 @@ class RustDaemonLinuxVmE2ETest(BaseDockerVmTest):
             MinimalWsClient("127.0.0.1", self.daemon_port, f"/ws?token={self.token}", token=None)
         ws_header = MinimalWsClient("127.0.0.1", self.daemon_port, "/ws", token=self.token)
         try:
+            self.assertIsNone(ws_header.negotiated_extensions)
             snap = ws_header.recv_json()
+            self.assertFalse(ws_header.last_frame_compressed)
             self.assertEqual(snap["type"], "snapshot")
             self.assertEqual(snap["server"]["runtime"], "rust")
         finally:
             ws_header.close()
+
+        ws_deflate = MinimalWsClient(
+            "127.0.0.1",
+            self.daemon_port,
+            "/ws",
+            token=self.token,
+            permessage_deflate=True,
+        )
+        try:
+            self.assertIsNotNone(ws_deflate.negotiated_extensions)
+            assert ws_deflate.negotiated_extensions is not None
+            self.assertIn("permessage-deflate", ws_deflate.negotiated_extensions)
+            self.assertNotIn("client_max_window_bits", ws_deflate.negotiated_extensions)
+            snap_deflate = ws_deflate.recv_json()
+            self.assertTrue(ws_deflate.last_frame_compressed)
+            self.assertEqual(snap_deflate["type"], "snapshot")
+            self.assertEqual(snap_deflate["server"]["runtime"], "rust")
+        finally:
+            ws_deflate.close()
 
         # Unknown endpoint -> 404.
         st, body = self.api("GET", "/api/does-not-exist")

@@ -370,6 +370,7 @@ def run_android_release_e2e(
                     "RELEASE_E2E_UPDATE_SERVER_PORT": str(update_server_port),
                     "RELEASE_E2E_EXPECTED_UPDATE_TAG": mock_official_tag,
                     "RELEASE_E2E_TOKEN_FILE": str(token_file),
+                    "RELEASE_E2E_DIAGNOSTICS_DIR": str(diagnostics_dir.resolve()),
                 }
             )
             unittest_cmd = build_unittest_command(allure_dir=resolved_allure_dir)
