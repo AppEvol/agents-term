@@ -269,6 +269,49 @@ class ReleaseApkE2ETest(unittest.TestCase):
             timeout=timeout,
         )
 
+    def _wait_for_stable_bounds(
+        self,
+        tag: str,
+        *,
+        timeout: float = 10.0,
+        interval: float = 0.25,
+        allow_gone: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Wait until `tag` reports identical non-empty bounds across two consecutive polls.
+
+        When `allow_gone` is True, returns None immediately if the node disappears.
+        """
+        prev_bounds: Optional[List[int]] = None
+        gone = False
+
+        def _check() -> Any:
+            nonlocal prev_bounds, gone
+            nodes = self._ui_nodes(tag=tag)
+            if not nodes:
+                prev_bounds = None
+                if allow_gone:
+                    gone = True
+                    return True
+                return None
+            node = nodes[0]
+            bounds = node.get("bounds") or node.get("b") or []
+            if len(bounds) != 4 or int(bounds[2]) <= int(bounds[0]) or int(bounds[3]) <= int(bounds[1]):
+                prev_bounds = None
+                return None
+            cur = [int(v) for v in bounds]
+            if prev_bounds == cur:
+                return node
+            prev_bounds = cur
+            return None
+
+        result = self._wait_until(
+            f"UI node tag={tag!r} bounds to stabilize",
+            _check,
+            timeout=timeout,
+            interval=interval,
+        )
+        return None if gone else result
+
     def _scroll_to_tag(self, tag: str, *, direction: str = "down", max_scrolls: int = 8) -> Dict[str, Any]:
         last_node: Optional[Dict[str, Any]] = None
         for _ in range(max_scrolls + 1):
@@ -322,11 +365,34 @@ class ReleaseApkE2ETest(unittest.TestCase):
             if proc.returncode == 0:
                 data = json.loads(proc.stdout)
                 if data.get("ready") and data.get("controlReady"):
-                    state = self._app_cli_json("state")
-                    screen = state["result"]["ui"].get("screen", "")
-                    if screen == "settings":
-                        self._app_cli_json("tap", "--tag", "settings_back_button")
-                        self._wait_for_tag("top_new_tab_button")
+                    for _ in range(6):
+                        state = self._app_cli_json("state")
+                        screen = state["result"]["ui"].get("screen", "")
+                        if screen == "settings":
+                            self._app_cli_json("tap", "--tag", "settings_back_button")
+                        elif self._ui_nodes(tag="artifact_viewer_close"):
+                            self._app_cli_json("tap", "--tag", "artifact_viewer_close")
+                        elif (
+                            self._ui_nodes(tag="create_tab_button")
+                            or self._ui_nodes(tag="artifact_share_sheet")
+                            or self._ui_nodes(tag="menu_app_settings")
+                        ):
+                            self._app_cli_json("key", "back")
+                        elif self._ui_nodes(tag="top_new_tab_button") or self._ui_nodes(tag="empty_new_tab_button"):
+                            return data
+                        else:
+                            self._app_cli_json("key", "back")
+                        time.sleep(0.35)
+                    self._wait_until(
+                        "workspace root ready without open modal sheets",
+                        lambda: (
+                            not self._ui_nodes(tag="create_tab_button")
+                            and bool(
+                                self._ui_nodes(tag="top_new_tab_button") or self._ui_nodes(tag="empty_new_tab_button")
+                            )
+                        ),
+                        timeout=10.0,
+                    )
                     return data
         return self._bootstrap_over_real_ssh()
 
@@ -345,9 +411,40 @@ class ReleaseApkE2ETest(unittest.TestCase):
         self._app_cli_json("type", "--tag", "new_tab_name_input", "--replace", title)
         if not self._ui_nodes(tag="create_tab_button"):
             self._app_cli_json("key", "back")
-        self._wait_for_tag("create_tab_button")
+        # Wait for IME/sheet animations to settle so tap coordinates do not land on a stale button position.
+        self._wait_for_stable_bounds("create_tab_button")
         self._app_cli_json("tap", "--tag", "create_tab_button")
-        self._wait_for_tag_gone("create_tab_button")
+
+        last_tap_at = time.monotonic()
+
+        def _create_tab_dismissed() -> bool:
+            nonlocal last_tap_at
+            nodes = self._ui_nodes(tag="create_tab_button")
+            if not nodes:
+                return True
+            node = nodes[0]
+            text = str(node.get("text") or "")
+            enabled = bool(node.get("enabled", True))
+            now = time.monotonic()
+            if enabled and "creating" not in text.lower() and now - last_tap_at >= 3.0:
+                if self._wait_for_stable_bounds("create_tab_button", timeout=3.0, allow_gone=True) is None:
+                    return True
+                proc = self._app_cli_raw("tap", "--tag", "create_tab_button")
+                last_tap_at = time.monotonic()
+                if proc.returncode != 0:
+                    if not self._ui_nodes(tag="create_tab_button"):
+                        return True
+                    raise RuntimeError(
+                        f"agents_term_app_cli tap --tag create_tab_button failed ({proc.returncode}): "
+                        f"{proc.stdout}\n{proc.stderr}"
+                    )
+            return False
+
+        self._wait_until(
+            "UI node tag='create_tab_button' to disappear",
+            _create_tab_dismissed,
+            timeout=20.0,
+        )
 
         def _selected_tab_id() -> Optional[str]:
             ws = self._app_cli_json("state")["result"]["workspace"]
