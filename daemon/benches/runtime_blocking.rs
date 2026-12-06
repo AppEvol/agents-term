@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agentsterm_daemon::bench_runtime_blocking::{
+use agentsterm_daemon::bench_support::runtime_blocking::{
     shell_spawn_run_cleanup, stage_sample_attachments, start_sighup_ignoring_job,
     validate_resolve_remove_cycle, BenchCounterState, BenchPtyManager,
 };

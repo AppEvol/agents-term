@@ -1,0 +1,216 @@
+use serde::{Deserialize, Serialize};
+
+use super::default_true;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentModelOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvailableAgentInfo {
+    #[serde(rename = "type")]
+    pub agent_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub binary: String,
+    #[serde(default = "default_true")]
+    pub available: bool,
+    #[serde(default)]
+    pub binary_path: Option<String>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub models: Vec<AgentModelOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentModelsResponse {
+    pub agent: String,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub models: Vec<AgentModelOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsageItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    pub remaining_percent: f64,
+    pub used_percent: f64,
+    #[serde(default)]
+    pub resets_at: Option<String>,
+    #[serde(default)]
+    pub resets_at_ms: Option<i64>,
+    #[serde(default)]
+    pub model_ids: Vec<String>,
+    #[serde(default)]
+    pub model_prefixes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUsageResponse {
+    pub agent: String,
+    #[serde(default)]
+    pub fetched_at: i64,
+    #[serde(default)]
+    pub plan: Option<String>,
+    #[serde(default)]
+    pub items: Vec<AgentUsageItem>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentLimits {
+    pub max_bytes: u64,
+    pub max_per_message: usize,
+    #[serde(default)]
+    pub mime_types: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactCapabilities {
+    pub max_bytes: u64,
+    pub max_per_tab: usize,
+    #[serde(default)]
+    pub mime_types: Vec<String>,
+    #[serde(default)]
+    pub gist_publish_available: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillsCapabilities {
+    pub max_per_message: usize,
+    pub max_instruction_bytes: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSkill {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSkillInput {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HtmlArtifact {
+    pub id: String,
+    #[serde(default)]
+    pub tab_id: String,
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub mime_type: String,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+    /// Set when the HTML was replaced after creation (`artifact update`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default)]
+    pub gist_id: Option<String>,
+    #[serde(default)]
+    pub gist_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyCapabilities {
+    pub version: u32,
+    pub max_cols: u16,
+    pub max_rows: u16,
+    pub buffer_bytes: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonSelfUpdateInfo {
+    pub supported: bool,
+    pub rollback_available: bool,
+    #[serde(default)]
+    pub previous_build_hash: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonUpdateStatus {
+    pub state: String,
+    #[serde(default)]
+    pub target_version: Option<String>,
+    #[serde(default)]
+    pub target_build_hash: Option<String>,
+    pub current_build_hash: String,
+    #[serde(default)]
+    pub active_tab_ids: Vec<String>,
+    pub active_turns_count: usize,
+    #[serde(default)]
+    pub when_busy: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub rollback_available: bool,
+    #[serde(default)]
+    pub previous_build_hash: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub version: String,
+    pub protocol_version: u32,
+    pub commit: String,
+    pub build_hash: String,
+    pub runtime: String,
+    pub hostname: String,
+    #[serde(default)]
+    pub tailscale_ip: Option<String>,
+    pub default_cwd: String,
+    pub default_system_prompt: String,
+    pub default_system_prompt_full_access: String,
+    #[serde(default)]
+    pub agents: Vec<AvailableAgentInfo>,
+    pub attachments: AttachmentLimits,
+    pub artifacts: ArtifactCapabilities,
+    pub skills: SkillsCapabilities,
+    pub pty: PtyCapabilities,
+    pub self_update: DaemonSelfUpdateInfo,
+}

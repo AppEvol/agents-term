@@ -5,7 +5,7 @@
 //! Run quick CI smoke check:
 //!   cargo bench --manifest-path daemon/Cargo.toml --bench tab_status_broadcast -- --smoke
 
-use agentsterm_daemon::bench_tab_status::{
+use agentsterm_daemon::bench_support::tab_status::{
     run_realistic_burst_7_tabs, run_steady_updates_7_tabs, BroadcastBenchStats,
 };
 

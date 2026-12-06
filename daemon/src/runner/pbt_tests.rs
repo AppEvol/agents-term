@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use proptest::prelude::*;
 
 use super::*;
-use crate::protocol::{DeniedAction, MessageSkillInput};
+use crate::protocol::{DeniedAction, MessageSkillInput, QueuedMessage, TabPatch};
 use crate::store::MAX_QUEUED_MESSAGES_PER_TAB;
 use crate::sys::util::{
     TaskSummaryStreamFilter, WorkDoneStreamFilter, TASK_SUMMARY_CLOSE_TAG, TASK_SUMMARY_OPEN_TAG,
