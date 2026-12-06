@@ -24,19 +24,19 @@ use crate::harnesses::models::get_agent_models;
 use crate::harnesses::turn::parse_optional_model_name;
 use crate::harnesses::usage::get_agent_usage;
 use crate::protocol::{
-    AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse, ClosedTabsResponse,
-    CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
-    DebugDumpUploadRequest, DebugDumpsListResponse, DeleteTabResponse, ErrorResponse,
-    FsListResponse, InterruptTabRequest, MessageAttachment, MessageSkillInput, OkResponse,
-    PatchOption, PublishArtifactGistRequest, PublishArtifactGistResponse, QueueActionResponse,
-    ReviveTabResponse, SendMessageRequest, SendStdinRequest, SingleArtifactResponse,
-    SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch, TabRecord,
-    ToolCallResponse, UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse,
+    normalize_client_mutation_id, AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse,
+    ClosedTabsResponse, CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest,
+    DaemonUpdateRequest, DebugDumpUploadRequest, DebugDumpsListResponse, DeleteTabResponse,
+    ErrorResponse, FsListResponse, InterruptTabRequest, MessageAttachment, MessageSkillInput,
+    OkResponse, PatchOption, PublishArtifactGistRequest, PublishArtifactGistResponse,
+    QueueActionResponse, ReviveTabResponse, SendMessageRequest, SendStdinRequest,
+    SingleArtifactResponse, SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch,
+    TabRecord, ToolCallResponse, UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse,
     WsServerEvent,
 };
 use crate::store::{
-    validate_working_dir_async, CreateTabError, EnqueueMessageError, ReviveTabError,
-    DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
+    validate_working_dir_async, CreateTabError, EnqueueMessageError, MutationOutcome,
+    ReviveTabError, DEFAULT_MESSAGES_PAGE_LIMIT, MAX_OPEN_TABS, MAX_QUEUED_MESSAGES_PER_TAB,
 };
 use crate::sys::config::traces_dir;
 use crate::sys::log::{log_info, log_warn};
@@ -648,6 +648,15 @@ pub(super) async fn post_tab_messages(
         Ok(r) => r,
         Err(resp) => return *resp,
     };
+    let client_mutation_id = match normalize_client_mutation_id(req.client_mutation_id.as_deref()) {
+        Ok(id) => id,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    if let Some(ref mut_id) = client_mutation_id {
+        if let Some(existing) = st.store.resolve_mutation_send_response(&tab_id, mut_id) {
+            return json_status(StatusCode::OK, existing);
+        }
+    }
     let text = req.text.as_deref().map(str::trim).unwrap_or("");
     let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
         Ok(found) => found,
@@ -666,6 +675,7 @@ pub(super) async fn post_tab_messages(
         req.override_permission_mode.as_deref(),
         &attachments,
         &skills,
+        client_mutation_id.as_deref(),
     ) {
         Ok(result) => json_status(StatusCode::OK, result),
         Err(EnqueueMessageError::QueueFull) => error_status(
@@ -1228,6 +1238,24 @@ pub(super) async fn post_tab_interrupt(
         Ok(r) => r,
         Err(resp) => return *resp,
     };
+    let client_mutation_id = match normalize_client_mutation_id(req.client_mutation_id.as_deref()) {
+        Ok(id) => id,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    if let Some(ref mut_id) = client_mutation_id {
+        if matches!(
+            st.store.lookup_mutation(&tab_id, mut_id),
+            Some(MutationOutcome::Turn { .. } | MutationOutcome::Removed)
+        ) {
+            return json_status(
+                StatusCode::OK,
+                QueueActionResponse {
+                    ok: true,
+                    tab: st.store.get_tab(&tab_id),
+                },
+            );
+        }
+    }
     let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
         Ok(found) => found,
         Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
@@ -1251,6 +1279,7 @@ pub(super) async fn post_tab_interrupt(
         req.override_permission_mode.as_deref(),
         &attachments,
         &skills,
+        client_mutation_id.as_deref(),
     ) {
         return match err {
             EnqueueMessageError::QueueFull => error_status(

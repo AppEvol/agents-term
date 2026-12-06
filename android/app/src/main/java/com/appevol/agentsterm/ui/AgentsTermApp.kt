@@ -573,6 +573,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     viewModel.interruptActiveTab(processQueue = true, text = draftText)
                 },
                 onRemoveQueuedMessage = { queuedId -> viewModel.removeQueuedMessage(queuedId) },
+                onRetryPendingOutgoing = { mutId -> viewModel.retryPendingOutgoing(mutId) },
+                onDismissPendingOutgoing = { mutId -> viewModel.dismissPendingOutgoing(mutId) },
                 onRetryFullAccess = {
                     viewModel.retryLastUserPrompt(overridePermissionMode = "full-access")
                 },
@@ -638,6 +640,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 chatActions = workspaceChatActions,
                 daemonUpdateActions = daemonUpdateActions,
                 activeMessagesFlow = viewModel.activeMessages,
+                activePendingOutgoingFlow = viewModel.activePendingOutgoing,
                 activeArtifactsFlow = viewModel.activeArtifacts,
                 activeStatusDetailFlow = viewModel.activeStatusDetail,
                 activeTabHistoryFlow = viewModel.historyController.activeTabHistoryState,

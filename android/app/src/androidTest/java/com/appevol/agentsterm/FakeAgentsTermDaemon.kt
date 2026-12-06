@@ -128,6 +128,62 @@ class FakeAgentsTermDaemon(
         )
     }
 
+    private sealed interface FakeMutationOutcome {
+        data class Queued(val queuedMessageId: String) : FakeMutationOutcome
+
+        data class Turn(val userMessageId: String, val assistantMessageId: String) :
+            FakeMutationOutcome
+
+        data object Removed : FakeMutationOutcome
+    }
+
+    private val mutationDedupByTab =
+        mutableMapOf<String, LinkedHashMap<String, FakeMutationOutcome>>()
+
+    private fun recordMutationLocked(
+        tabId: String,
+        mutationId: String?,
+        outcome: FakeMutationOutcome,
+    ) {
+        val id = mutationId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val map = mutationDedupByTab.getOrPut(tabId) { LinkedHashMap() }
+        map[id] = outcome
+        while (map.size > 128) {
+            val oldest = map.keys.firstOrNull() ?: break
+            map.remove(oldest)
+        }
+    }
+
+    private fun resolveMutationSendResponseLocked(
+        tabId: String,
+        mutationId: String?,
+    ): SendMessageResponse? {
+        val id = mutationId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val outcome = mutationDedupByTab[tabId]?.get(id) ?: return null
+        return when (outcome) {
+            is FakeMutationOutcome.Turn -> {
+                val msgs = messagesByTab[tabId].orEmpty()
+                val userMsg = msgs.lastOrNull { it.id == outcome.userMessageId }
+                val asstMsg = msgs.lastOrNull { it.id == outcome.assistantMessageId }
+                if (userMsg != null && asstMsg != null) {
+                    SendMessageResponse(userMessage = userMsg, assistantMessage = asstMsg)
+                } else {
+                    SendMessageResponse(queued = false)
+                }
+            }
+            is FakeMutationOutcome.Queued -> {
+                val tab = tabs.firstOrNull { it.id == tabId }
+                val queued = tab?.queuedMessages?.firstOrNull { it.id == outcome.queuedMessageId }
+                if (tab != null && queued != null) {
+                    SendMessageResponse(queued = true, queuedMessage = queued, tab = tab)
+                } else {
+                    SendMessageResponse(queued = false)
+                }
+            }
+            FakeMutationOutcome.Removed -> SendMessageResponse(queued = false)
+        }
+    }
+
     private val activeSockets = CopyOnWriteArrayList<WebSocket>()
     private val subscribedTabBySocket = ConcurrentHashMap<WebSocket, String>()
 
@@ -1105,32 +1161,45 @@ class FakeAgentsTermDaemon(
     private fun handleSendMessage(tabId: String, body: String): MockResponse {
         val req = decodeAgentsTermJson<SendMessageRequest>(body)
         req.overridePermissionMode?.let { receivedOverrideModes.add(it) }
+        val mutId = req.clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
 
         val now = System.currentTimeMillis()
+        var duplicateResp: SendMessageResponse? = null
         val queuedResult =
             synchronized(lock) {
                 val idx = tabs.indexOfFirst { it.id == tabId }
                 if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
-                val cur = tabs[idx]
-                if (cur.status == "working") {
-                    val item =
-                        QueuedMessage(
-                            id = "q_${msgCounter.incrementAndGet()}",
-                            text = req.text.orEmpty().trim(),
-                            overridePermissionMode = req.overridePermissionMode,
-                            createdAt = now,
-                        )
-                    val updated =
-                        cur.copy(
-                            queuedMessages = cur.queuedMessages + item,
-                            updatedAt = now,
-                        )
-                    tabs[idx] = updated
-                    Pair(updated, item)
-                } else {
+                val existing = resolveMutationSendResponseLocked(tabId, mutId)
+                if (existing != null) {
+                    duplicateResp = existing
                     null
+                } else {
+                    val cur = tabs[idx]
+                    if (cur.status == "working") {
+                        val item =
+                            QueuedMessage(
+                                id = "q_${msgCounter.incrementAndGet()}",
+                                text = req.text.orEmpty().trim(),
+                                overridePermissionMode = req.overridePermissionMode,
+                                createdAt = now,
+                                clientMutationId = mutId,
+                            )
+                        val updated =
+                            cur.copy(
+                                queuedMessages = cur.queuedMessages + item,
+                                updatedAt = now,
+                            )
+                        tabs[idx] = updated
+                        recordMutationLocked(tabId, mutId, FakeMutationOutcome.Queued(item.id))
+                        Pair(updated, item)
+                    } else {
+                        null
+                    }
                 }
             }
+        duplicateResp?.let {
+            return jsonResponse(200, encodeAgentsTermJson(it))
+        }
         if (queuedResult != null) {
             val (updatedTab, item) = queuedResult
             broadcast(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
@@ -1146,6 +1215,7 @@ class FakeAgentsTermDaemon(
             startTurnInternal(
                 tabId = tabId,
                 promptText = req.text.orEmpty(),
+                mutationIds = listOfNotNull(mutId),
             ) ?: return jsonResponse(404, """{"error":"Tab not found"}""")
 
         executor.submit {
@@ -1179,12 +1249,15 @@ class FakeAgentsTermDaemon(
     private fun startTurnInternal(
         tabId: String,
         promptText: String,
+        mutationIds: List<String> = emptyList(),
     ): StartedTurn? {
         val now = System.currentTimeMillis()
         return synchronized(lock) {
             val idx = tabs.indexOfFirst { it.id == tabId }
             if (idx < 0) return@synchronized null
             val cur = tabs[idx]
+            val queuedMutIds = cur.queuedMessages.mapNotNull { it.clientMutationId }
+            val allMutIds = (queuedMutIds + mutationIds).distinct()
             val combinedText =
                 if (cur.queuedMessages.isNotEmpty()) {
                     (cur.queuedMessages.map { it.text } + promptText.trim())
@@ -1202,6 +1275,9 @@ class FakeAgentsTermDaemon(
                     status = "complete",
                     createdAt = now,
                     updatedAt = now,
+                    clientMutationId = allMutIds.firstOrNull(),
+                    mergedClientMutationIds =
+                        if (allMutIds.size > 1) allMutIds.drop(1) else emptyList(),
                 )
             val assistantMsg =
                 ChatMessage(
@@ -1216,6 +1292,13 @@ class FakeAgentsTermDaemon(
             val msgs = messagesByTab.getOrPut(tabId) { mutableListOf() }
             msgs.add(userMsg)
             msgs.add(assistantMsg)
+            for (mid in allMutIds) {
+                recordMutationLocked(
+                    tabId,
+                    mid,
+                    FakeMutationOutcome.Turn(userMsg.id, assistantMsg.id),
+                )
+            }
             val updated =
                 cur.copy(
                     status = "working",
@@ -1235,6 +1318,11 @@ class FakeAgentsTermDaemon(
                 val idx = tabs.indexOfFirst { it.id == tabId }
                 if (idx < 0) return jsonResponse(404, """{"error":"Tab not found"}""")
                 val cur = tabs[idx]
+                for (q in cur.queuedMessages) {
+                    if (q.id == queuedId) {
+                        recordMutationLocked(tabId, q.clientMutationId, FakeMutationOutcome.Removed)
+                    }
+                }
                 val next =
                     cur.copy(
                         queuedMessages = cur.queuedMessages.filterNot { it.id == queuedId },
@@ -1533,6 +1621,81 @@ class FakeAgentsTermDaemon(
         }
     }
 
+    private fun findAlreadyDispatchedInterruptTab(tabId: String, mutId: String?): TabRecord? {
+        if (mutId == null) return null
+        return synchronized(lock) {
+            val outcome = mutationDedupByTab[tabId]?.get(mutId)
+            if (outcome is FakeMutationOutcome.Turn || outcome is FakeMutationOutcome.Removed) {
+                tabs.firstOrNull { it.id == tabId }
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun interruptStreamingAssistantMessage(tabId: String): ChatMessage? =
+        synchronized(lock) {
+            val list = messagesByTab[tabId] ?: return@synchronized null
+            val idx = list.indexOfLast { it.role == "assistant" && it.status == "streaming" }
+            if (idx < 0) return@synchronized null
+            val updated =
+                list[idx].copy(
+                    status = "interrupted",
+                    updatedAt = System.currentTimeMillis(),
+                )
+            list[idx] = updated
+            updated
+        }
+
+    private fun applyInterruptQueueMutation(
+        tabId: String,
+        req: InterruptTabRequest,
+        mutId: String?,
+    ): Triple<String, String?, List<String>>? =
+        synchronized(lock) {
+            val idx = tabs.indexOfFirst { it.id == tabId }
+            if (idx < 0) return@synchronized null
+            val cur = tabs[idx]
+            val draftText = req.text?.trim()?.takeIf { it.isNotEmpty() }
+            val alreadyQueued =
+                mutId != null && mutationDedupByTab[tabId]?.get(mutId) is FakeMutationOutcome.Queued
+            val allQueued =
+                if (draftText != null && !alreadyQueued) {
+                    val item =
+                        QueuedMessage(
+                            id = "q_${msgCounter.incrementAndGet()}",
+                            text = draftText,
+                            overridePermissionMode = req.overridePermissionMode,
+                            createdAt = System.currentTimeMillis(),
+                            clientMutationId = mutId,
+                        )
+                    recordMutationLocked(tabId, mutId, FakeMutationOutcome.Queued(item.id))
+                    cur.queuedMessages + item
+                } else {
+                    cur.queuedMessages
+                }
+            if (req.processQueue == true && allQueued.isNotEmpty()) {
+                val combined = allQueued.joinToString("\n\n") { it.text }
+                val override = allQueued.mapNotNull { it.overridePermissionMode }.lastOrNull()
+                val mutIds = allQueued.mapNotNull { it.clientMutationId }
+                tabs[idx] =
+                    cur.copy(
+                        queuedMessages = emptyList(),
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                Triple(combined, override, mutIds)
+            } else {
+                tabs[idx] =
+                    cur.copy(
+                        queuedMessages = allQueued,
+                        status = "idle",
+                        statusDetail = null,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                null
+            }
+        }
+
     private fun handleInterrupt(tabId: String, body: String): MockResponse {
         val req =
             if (body.isNotBlank()) {
@@ -1541,68 +1704,25 @@ class FakeAgentsTermDaemon(
             } else {
                 InterruptTabRequest()
             }
+        val mutId = req.clientMutationId?.trim()?.takeIf { it.isNotEmpty() }
+        val alreadyDispatched = findAlreadyDispatchedInterruptTab(tabId, mutId)
+        if (alreadyDispatched != null) {
+            return jsonResponse(
+                200,
+                encodeAgentsTermJson(QueueActionResponse(ok = true, tab = alreadyDispatched)),
+            )
+        }
         interruptedTabIds.add(tabId)
-        val interruptedMsg =
-            synchronized(lock) {
-                val list = messagesByTab[tabId] ?: return@synchronized null
-                val idx = list.indexOfLast { it.role == "assistant" && it.status == "streaming" }
-                if (idx < 0) return@synchronized null
-                val updated =
-                    list[idx].copy(
-                        status = "interrupted",
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                list[idx] = updated
-                updated
-            }
-        if (interruptedMsg != null) {
+        interruptStreamingAssistantMessage(tabId)?.let { interruptedMsg ->
             broadcast(
                 WsServerEnvelope(type = "message_updated", tabId = tabId, message = interruptedMsg),
             )
         }
-
-        val combinedToRun: Pair<String, String?>? =
-            synchronized(lock) {
-                val idx = tabs.indexOfFirst { it.id == tabId }
-                if (idx < 0) return@synchronized null
-                val cur = tabs[idx]
-                val draftText = req.text?.trim()?.takeIf { it.isNotEmpty() }
-                val allQueued =
-                    if (draftText != null) {
-                        cur.queuedMessages +
-                            QueuedMessage(
-                                id = "q_${msgCounter.incrementAndGet()}",
-                                text = draftText,
-                                overridePermissionMode = req.overridePermissionMode,
-                                createdAt = System.currentTimeMillis(),
-                            )
-                    } else {
-                        cur.queuedMessages
-                    }
-                if (req.processQueue == true && allQueued.isNotEmpty()) {
-                    val combined = allQueued.joinToString("\n\n") { it.text }
-                    val override = allQueued.mapNotNull { it.overridePermissionMode }.lastOrNull()
-                    tabs[idx] =
-                        cur.copy(
-                            queuedMessages = emptyList(),
-                            updatedAt = System.currentTimeMillis(),
-                        )
-                    Pair(combined, override)
-                } else {
-                    tabs[idx] =
-                        cur.copy(
-                            queuedMessages = allQueued,
-                            status = "idle",
-                            statusDetail = null,
-                            updatedAt = System.currentTimeMillis(),
-                        )
-                    null
-                }
-            }
+        val combinedToRun = applyInterruptQueueMutation(tabId, req, mutId)
 
         if (combinedToRun != null) {
-            val (combinedPrompt, overrideMode) = combinedToRun
-            val started = startTurnInternal(tabId, combinedPrompt)
+            val (combinedPrompt, overrideMode, mutIds) = combinedToRun
+            val started = startTurnInternal(tabId, combinedPrompt, mutationIds = mutIds)
             if (started != null) {
                 executor.submit {
                     emitTurnEvents(

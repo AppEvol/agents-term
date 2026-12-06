@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,8 @@ use crate::content::attachments::normalize_attachments;
 use crate::content::skills::{normalize_persisted_skills, skill_summaries};
 use crate::protocol::{
     ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment, MessageSkillInput,
-    ModelThroughput, QueuedMessage, TabPatch, TabRecord, TabsResponse, ToolCallItem,
+    ModelThroughput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord, TabsResponse,
+    ToolCallItem,
 };
 use crate::sys::config::{
     agents_term_home, home_dir, is_safe_tab_id, quarantine_corrupt_file, sweep_stale_tmp_files,
@@ -30,6 +31,7 @@ pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_OPEN_TABS: usize = 10;
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_QUEUED_MESSAGES_PER_TAB: usize = 32;
+pub const MAX_MUTATIONS_PER_TAB: usize = 128;
 pub const CLOSED_TAB_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 pub const DEFAULT_MESSAGES_PAGE_LIMIT: usize = 20;
 pub const MAX_MESSAGES_PAGE_LIMIT: usize = 200;
@@ -120,6 +122,96 @@ fn trim_non_empty(s: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Recorded outcome for an idempotent prompt mutation (`clientMutationId`) on a tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MutationOutcome {
+    Queued {
+        queued_message_id: String,
+    },
+    Turn {
+        user_message_id: String,
+        assistant_message_id: String,
+    },
+    Removed,
+}
+
+#[derive(Default)]
+struct TabMutationDedup {
+    order: VecDeque<String>,
+    entries: HashMap<String, MutationOutcome>,
+}
+
+impl TabMutationDedup {
+    fn get(&self, id: &str) -> Option<&MutationOutcome> {
+        self.entries.get(id)
+    }
+
+    fn record(&mut self, id: String, outcome: MutationOutcome) {
+        if let Some(existing) = self.entries.get_mut(&id) {
+            *existing = outcome;
+            return;
+        }
+        while self.entries.len() >= MAX_MUTATIONS_PER_TAB {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(id.clone());
+        self.entries.insert(id, outcome);
+    }
+
+    fn rebuild(msgs: &[ChatMessage], queued: &[QueuedMessage]) -> Self {
+        let mut dedup = Self::default();
+        for (idx, msg) in msgs.iter().enumerate() {
+            if msg.role != "user" {
+                continue;
+            }
+            let mut_ids: Vec<String> = msg
+                .client_mutation_id
+                .as_deref()
+                .into_iter()
+                .chain(msg.merged_client_mutation_ids.iter().map(String::as_str))
+                .filter_map(|id| trim_non_empty(Some(id)))
+                .collect();
+            if mut_ids.is_empty() {
+                continue;
+            }
+            if let Some(assistant) = msgs[idx + 1..]
+                .iter()
+                .take_while(|m| m.role != "user")
+                .find(|m| m.role == "assistant")
+            {
+                for mut_id in mut_ids {
+                    dedup.record(
+                        mut_id,
+                        MutationOutcome::Turn {
+                            user_message_id: msg.id.clone(),
+                            assistant_message_id: assistant.id.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        for q in queued {
+            if let Some(mut_id) = trim_non_empty(q.client_mutation_id.as_deref()) {
+                dedup.record(
+                    mut_id,
+                    MutationOutcome::Queued {
+                        queued_message_id: q.id.clone(),
+                    },
+                );
+            }
+        }
+        dedup
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
     let mut out = Vec::with_capacity(items.len());
     for mut item in items {
@@ -134,6 +226,7 @@ fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
             continue;
         }
         item.override_permission_mode = trim_non_empty(item.override_permission_mode.as_deref());
+        item.client_mutation_id = trim_non_empty(item.client_mutation_id.as_deref());
         if item.created_at <= 0 {
             item.created_at = now_ms();
         }
@@ -210,6 +303,8 @@ struct StoreInner {
     /// In-memory full skill instructions for currently queued messages, keyed by `QueuedMessage.id`.
     /// Persisted `QueuedMessage` records keep only lightweight `{id, name}` badges.
     queued_skill_instructions: HashMap<String, Vec<MessageSkillInput>>,
+    /// Per-tab bounded deduplication table for idempotent prompt mutations (`clientMutationId`).
+    mutation_dedup_by_tab: HashMap<String, TabMutationDedup>,
     revision: u64,
     workspace_dirty: Option<DirtyState>,
     index_dirty: Option<DirtyState>,
@@ -378,6 +473,7 @@ fn prune_closed_tabs_locked(inner: &mut StoreInner, now: i64) -> PruneResult {
     for id in &discarded_ids {
         inner.messages_by_tab.remove(id);
         inner.message_seq_by_tab.remove(id);
+        inner.mutation_dedup_by_tab.remove(id);
         inner.dirty_message_tabs.remove(id);
         inner.queue_tab_dir_deletion(id.clone());
     }
@@ -769,10 +865,20 @@ impl StateStore {
             }
         }
 
+        let mut mutation_dedup_by_tab: HashMap<String, TabMutationDedup> = HashMap::new();
+        for tab in tabs.iter().chain(closed_tabs.iter()) {
+            let msgs = messages_by_tab.get(&tab.id).map_or(&[][..], Vec::as_slice);
+            let dedup = TabMutationDedup::rebuild(msgs, &tab.queued_messages);
+            if !dedup.entries.is_empty() {
+                mutation_dedup_by_tab.insert(tab.id.clone(), dedup);
+            }
+        }
+
         let mut inner = lock_or_recover(&self.inner);
         inner.tabs = tabs;
         inner.closed_tabs = closed_tabs;
         inner.active_tab_id = active_tab_id;
+        inner.mutation_dedup_by_tab = mutation_dedup_by_tab;
         inner.message_seq_by_tab = messages_by_tab
             .iter()
             .map(|(id, msgs)| (id.clone(), (1..=msgs.len() as u64).collect()))
@@ -1195,6 +1301,7 @@ impl StateStore {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+        client_mutation_id: Option<&str>,
     ) -> Result<(TabRecord, QueuedMessage), EnqueueMessageError> {
         let item = QueuedMessage {
             id: format!("q_{}", rand_hex(6)),
@@ -1203,6 +1310,7 @@ impl StateStore {
             created_at: now_ms(),
             attachments: attachments.to_vec(),
             skills: skill_summaries(skills),
+            client_mutation_id: trim_non_empty(client_mutation_id),
         };
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
@@ -1222,6 +1330,18 @@ impl StateStore {
                     .queued_skill_instructions
                     .insert(item.id.clone(), skills.to_vec());
             }
+            if let Some(ref mut_id) = item.client_mutation_id {
+                inner
+                    .mutation_dedup_by_tab
+                    .entry(tab_id.to_string())
+                    .or_default()
+                    .record(
+                        mut_id.clone(),
+                        MutationOutcome::Queued {
+                            queued_message_id: item.id.clone(),
+                        },
+                    );
+            }
             inner.mark_index_dirty();
             cloned
         };
@@ -1229,14 +1349,150 @@ impl StateStore {
         Ok((updated, item))
     }
 
+    pub fn lookup_mutation(
+        &self,
+        tab_id: &str,
+        client_mutation_id: &str,
+    ) -> Option<MutationOutcome> {
+        let inner = lock_or_recover(&self.inner);
+        inner
+            .mutation_dedup_by_tab
+            .get(tab_id)
+            .and_then(|d| d.get(client_mutation_id))
+            .cloned()
+    }
+
+    /// Resolves a previously recorded `clientMutationId` on `tab_id` into the idempotent
+    /// `SendMessageResponse` to return on retry, or `None` if this ID has not been committed.
+    pub fn resolve_mutation_send_response(
+        &self,
+        tab_id: &str,
+        client_mutation_id: &str,
+    ) -> Option<SendMessageResponse> {
+        let inner = lock_or_recover(&self.inner);
+        let outcome = inner
+            .mutation_dedup_by_tab
+            .get(tab_id)
+            .and_then(|d| d.get(client_mutation_id))?
+            .clone();
+        match outcome {
+            MutationOutcome::Turn {
+                user_message_id,
+                assistant_message_id,
+            } => {
+                let msgs = inner.messages_by_tab.get(tab_id);
+                let user_msg = msgs
+                    .and_then(|list| list.iter().rev().find(|m| m.id == user_message_id))
+                    .map(|m| m.to_wire_summary());
+                let assistant_msg = msgs
+                    .and_then(|list| list.iter().rev().find(|m| m.id == assistant_message_id))
+                    .map(|m| m.to_wire_summary());
+                match (user_msg, assistant_msg) {
+                    (Some(u), Some(a)) => Some(SendMessageResponse::Immediate {
+                        user_message: Box::new(u),
+                        assistant_message: Box::new(a),
+                    }),
+                    _ => Some(SendMessageResponse::NotQueued { queued: false }),
+                }
+            }
+            MutationOutcome::Queued { queued_message_id } => {
+                let tab = inner.tabs.iter().find(|t| t.id == tab_id);
+                let queued = tab.and_then(|t| {
+                    t.queued_messages
+                        .iter()
+                        .find(|q| q.id == queued_message_id)
+                        .cloned()
+                });
+                match (tab, queued) {
+                    (Some(t), Some(q)) => Some(SendMessageResponse::Queued {
+                        queued: true,
+                        queued_message: Box::new(q),
+                        tab: Box::new(t.clone()),
+                    }),
+                    _ => Some(SendMessageResponse::NotQueued { queued: false }),
+                }
+            }
+            MutationOutcome::Removed => Some(SendMessageResponse::NotQueued { queued: false }),
+        }
+    }
+
+    /// Records or promotes one or more `clientMutationId`s as belonging to a committed turn.
+    pub fn record_turn_mutations(
+        &self,
+        tab_id: &str,
+        mutation_ids: &[String],
+        user_message_id: &str,
+        assistant_message_id: &str,
+    ) {
+        if mutation_ids.is_empty() {
+            return;
+        }
+        let mut inner = lock_or_recover(&self.inner);
+        let dedup = inner
+            .mutation_dedup_by_tab
+            .entry(tab_id.to_string())
+            .or_default();
+        for mut_id in mutation_ids {
+            if let Some(trimmed) = trim_non_empty(Some(mut_id.as_str())) {
+                dedup.record(
+                    trimmed,
+                    MutationOutcome::Turn {
+                        user_message_id: user_message_id.to_string(),
+                        assistant_message_id: assistant_message_id.to_string(),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Marks one or more `clientMutationId`s as removed (cancelled before starting a turn).
+    pub fn mark_mutations_removed(&self, tab_id: &str, mutation_ids: &[String]) {
+        if mutation_ids.is_empty() {
+            return;
+        }
+        let mut inner = lock_or_recover(&self.inner);
+        let dedup = inner
+            .mutation_dedup_by_tab
+            .entry(tab_id.to_string())
+            .or_default();
+        for mut_id in mutation_ids {
+            if let Some(trimmed) = trim_non_empty(Some(mut_id.as_str())) {
+                dedup.record(trimmed, MutationOutcome::Removed);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn mutation_dedup_len(&self, tab_id: &str) -> usize {
+        lock_or_recover(&self.inner)
+            .mutation_dedup_by_tab
+            .get(tab_id)
+            .map_or(0, TabMutationDedup::len)
+    }
+
     pub fn remove_queued_message(&self, tab_id: &str, queued_id: &str) -> Option<TabRecord> {
         let updated = {
             let mut inner = lock_or_recover(&self.inner);
             let tab = inner.tabs.iter_mut().find(|t| t.id == tab_id)?;
+            let removed_mut_ids: Vec<String> = tab
+                .queued_messages
+                .iter()
+                .filter(|m| m.id == queued_id)
+                .filter_map(|m| m.client_mutation_id.clone())
+                .collect();
             tab.queued_messages.retain(|m| m.id != queued_id);
             tab.updated_at = now_ms();
             let cloned = tab.clone();
             inner.queued_skill_instructions.remove(queued_id);
+            if !removed_mut_ids.is_empty() {
+                let dedup = inner
+                    .mutation_dedup_by_tab
+                    .entry(tab_id.to_string())
+                    .or_default();
+                for mut_id in removed_mut_ids {
+                    dedup.record(mut_id, MutationOutcome::Removed);
+                }
+            }
             inner.mark_index_dirty();
             cloned
         };
@@ -1354,8 +1610,21 @@ impl StateStore {
             }
             tab.unread = false;
             tab.pinned = false;
+            let mut removed_mut_ids = Vec::new();
             for q in tab.queued_messages.drain(..) {
                 inner.queued_skill_instructions.remove(&q.id);
+                if let Some(mut_id) = q.client_mutation_id {
+                    removed_mut_ids.push(mut_id);
+                }
+            }
+            if !removed_mut_ids.is_empty() {
+                let dedup = inner
+                    .mutation_dedup_by_tab
+                    .entry(tab_id.to_string())
+                    .or_default();
+                for mut_id in removed_mut_ids {
+                    dedup.record(mut_id, MutationOutcome::Removed);
+                }
             }
             tab.closed_at = Some(now);
             inner.closed_tabs.retain(|t| t.id != tab_id);
@@ -1396,8 +1665,21 @@ impl StateStore {
             }
             tab.unread = false;
             tab.pinned = false;
+            let mut removed_mut_ids = Vec::new();
             for q in tab.queued_messages.drain(..) {
                 inner.queued_skill_instructions.remove(&q.id);
+                if let Some(mut_id) = q.client_mutation_id {
+                    removed_mut_ids.push(mut_id);
+                }
+            }
+            if !removed_mut_ids.is_empty() {
+                let dedup = inner
+                    .mutation_dedup_by_tab
+                    .entry(tab_id.to_string())
+                    .or_default();
+                for mut_id in removed_mut_ids {
+                    dedup.record(mut_id, MutationOutcome::Removed);
+                }
             }
             tab.updated_at = now;
             let msgs_len = {

@@ -22,6 +22,7 @@ use super::stream::{model_cmd_re, model_reset_re};
 use super::AgentRunner;
 
 impl AgentRunner {
+    #[cfg(test)]
     pub fn start_turn(
         &self,
         tab: &TabRecord,
@@ -29,6 +30,25 @@ impl AgentRunner {
         override_permission_mode: Option<&str>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
+    ) -> SendMessageResponse {
+        self.start_turn_with_mutations(
+            tab,
+            prompt_text,
+            override_permission_mode,
+            attachments,
+            skills,
+            &[],
+        )
+    }
+
+    pub(super) fn start_turn_with_mutations(
+        &self,
+        tab: &TabRecord,
+        prompt_text: &str,
+        override_permission_mode: Option<&str>,
+        attachments: &[MessageAttachment],
+        skills: &[MessageSkillInput],
+        mutation_ids: &[String],
     ) -> SendMessageResponse {
         let tab_id = tab.id.clone();
         let agent = tab.agent.clone();
@@ -56,6 +76,16 @@ impl AgentRunner {
         if !skills.is_empty() {
             user_message.skills = skill_summaries(skills);
         }
+        let mut distinct_muts: Vec<String> = Vec::with_capacity(mutation_ids.len());
+        for id in mutation_ids {
+            if !distinct_muts.iter().any(|existing| existing == id) {
+                distinct_muts.push(id.clone());
+            }
+        }
+        user_message.client_mutation_id = distinct_muts.first().cloned();
+        if distinct_muts.len() > 1 {
+            user_message.merged_client_mutation_ids = distinct_muts[1..].to_vec();
+        }
         let mut assistant_message =
             Self::new_message(&tab_id, "assistant", "", "streaming", now + 1);
         if agent != "shell" {
@@ -67,7 +97,13 @@ impl AgentRunner {
         if agent != "shell" {
             if let Some(caps) = model_cmd_re().captures(prompt_text.trim()) {
                 let arg = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-                return self.handle_model_command(tab, user_message, assistant_message, arg);
+                return self.handle_model_command(
+                    tab,
+                    user_message,
+                    assistant_message,
+                    arg,
+                    mutation_ids,
+                );
             }
         }
 
@@ -101,6 +137,12 @@ impl AgentRunner {
                     message: assistant_message.clone(),
                 });
             }
+            self.store.record_turn_mutations(
+                &tab_id,
+                mutation_ids,
+                &user_message.id,
+                &assistant_message.id,
+            );
             self.store.update_tab(
                 &tab_id,
                 TabPatch {
@@ -191,6 +233,7 @@ impl AgentRunner {
         user_message: ChatMessage,
         mut assistant_message: ChatMessage,
         arg: &str,
+        mutation_ids: &[String],
     ) -> SendMessageResponse {
         let tab_id = tab.id.as_str();
         let (updated_tab, reply) = if arg.is_empty() {
@@ -261,6 +304,12 @@ impl AgentRunner {
                     message: assistant_message.clone(),
                 });
             }
+            self.store.record_turn_mutations(
+                tab_id,
+                mutation_ids,
+                &user_message.id,
+                &assistant_message.id,
+            );
         }
         self.store.flush_nonblocking();
         if let Some(ut) = updated_tab {

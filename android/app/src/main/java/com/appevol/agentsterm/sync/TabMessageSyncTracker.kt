@@ -12,6 +12,7 @@ import com.appevol.agentsterm.data.WsTabSubscribeMessage
 import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.hasServerHistory
+import com.appevol.agentsterm.data.reconcilePendingOutgoingMap
 import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -371,8 +372,16 @@ internal class TabMessageSyncTracker(
         seq: Long,
     ): WorkspaceState {
         if (mode == "up_to_date") {
+            val nextPending =
+                reconcilePendingOutgoingMap(
+                    pendingByTab = cur.pendingOutgoingByTab,
+                    tabId = tabId,
+                    serverMessages = cur.messagesByTab[tabId].orEmpty(),
+                    serverQueued = syncedTab.queuedMessages,
+                )
             return cur.copy(
                 tabs = cur.tabs.map { if (it.id == syncedTab.id) syncedTab else it },
+                pendingOutgoingByTab = nextPending,
                 loadingTabIds = cur.loadingTabIds - tabId,
                 syncedTabIds = syncedTabIds.toSet(),
                 historyErrorByTab = cur.historyErrorByTab - tabId,

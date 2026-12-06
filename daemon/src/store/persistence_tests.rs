@@ -52,6 +52,8 @@ fn sample_msg(id: &str, text: &str) -> ChatMessage {
         exit_code: None,
         model: None,
         sign_in_command: None,
+        client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     }
 }
 
@@ -132,13 +134,13 @@ fn resolve_abs_path_expands_tilde_and_pop_next_queued_is_fifo() {
     assert!(store.pop_next_queued_message(&tab_id).is_none());
 
     store
-        .enqueue_message(&tab_id, "first", None, &[], &[])
+        .enqueue_message(&tab_id, "first", None, &[], &[], None)
         .unwrap();
     store
-        .enqueue_message(&tab_id, "second", None, &[], &[])
+        .enqueue_message(&tab_id, "second", None, &[], &[], None)
         .unwrap();
     store
-        .enqueue_message(&tab_id, "third", None, &[], &[])
+        .enqueue_message(&tab_id, "third", None, &[], &[], None)
         .unwrap();
 
     let (tab1, item1, _) = store.pop_next_queued_message(&tab_id).unwrap();
@@ -209,7 +211,7 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
                 for i in 0..per_worker {
                     let msg = format!("w{worker}-m{i}");
                     store
-                        .enqueue_message(&tab_id, &msg, None, &[], &[])
+                        .enqueue_message(&tab_id, &msg, None, &[], &[], None)
                         .expect("enqueue_message failed");
                 }
             })
@@ -228,7 +230,7 @@ fn concurrent_queue_mutations_do_not_lose_messages() {
 
     // Once at MAX_QUEUED_MESSAGES_PER_TAB, additional enqueues are rejected cleanly.
     assert_eq!(
-        store.enqueue_message(&tab_id, "overflow", None, &[], &[]),
+        store.enqueue_message(&tab_id, "overflow", None, &[], &[], None),
         Err(EnqueueMessageError::QueueFull)
     );
 
@@ -277,6 +279,8 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
         exit_code: None,
         model: None,
         sign_in_command: None,
+        client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
     };
     store.add_message(&tab_id, msg);
 
@@ -347,7 +351,7 @@ fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
         )
         .unwrap();
     store
-        .enqueue_message(&tab_a, "queued", None, &[], &[])
+        .enqueue_message(&tab_a, "queued", None, &[], &[], None)
         .unwrap();
     let _ = store.pop_next_queued_message(&tab_a).unwrap();
     store.add_message(&tab_a, sample_msg("m1", "hello"));
@@ -887,4 +891,83 @@ fn tab_pinned_persists_across_reload_and_clears_on_close_revive() {
     assert!(reopened.delete_tab(&tab_id).is_some());
     let revived = reopened.revive_tab(&tab_id).unwrap();
     assert!(!revived.pinned);
+}
+
+#[test]
+fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+    let tab_id = create_tab(&store);
+
+    let mut u1 = sample_msg("u1", "hello");
+    u1.role = "user".to_string();
+    u1.client_mutation_id = Some("mut-turn-1".to_string());
+    u1.merged_client_mutation_ids = vec!["mut-turn-merged-2".to_string()];
+    let a1 = sample_msg("a1", "world");
+    store.add_message(&tab_id, u1.clone());
+    store.add_message(&tab_id, a1.clone());
+    store.record_turn_mutations(
+        &tab_id,
+        &["mut-turn-1".to_string(), "mut-turn-merged-2".to_string()],
+        &u1.id,
+        &a1.id,
+    );
+
+    let (_, q1) = store
+        .enqueue_message(&tab_id, "queued prompt", None, &[], &[], Some("mut-q-1"))
+        .unwrap();
+    assert_eq!(q1.client_mutation_id.as_deref(), Some("mut-q-1"));
+
+    store.save_now().unwrap();
+
+    // Reload from disk (simulating daemon restart) and verify dedup table is rebuilt,
+    // including additional merged mutation IDs from combined queued prompts.
+    let reopened = StateStore::open(home.files(), write_atomic_file);
+    for expected_mut in ["mut-turn-1", "mut-turn-merged-2"] {
+        match reopened.resolve_mutation_send_response(&tab_id, expected_mut) {
+            Some(crate::protocol::SendMessageResponse::Immediate {
+                user_message,
+                assistant_message,
+            }) => {
+                assert_eq!(user_message.id, "u1");
+                assert_eq!(assistant_message.id, "a1");
+                assert_eq!(
+                    user_message.client_mutation_id.as_deref(),
+                    Some("mut-turn-1")
+                );
+                assert_eq!(
+                    user_message.merged_client_mutation_ids,
+                    vec!["mut-turn-merged-2"]
+                );
+            }
+            other => panic!("expected rebuilt Immediate outcome for {expected_mut}, got {other:?}"),
+        }
+    }
+    match reopened.resolve_mutation_send_response(&tab_id, "mut-q-1") {
+        Some(crate::protocol::SendMessageResponse::Queued {
+            queued: true,
+            queued_message,
+            ..
+        }) => {
+            assert_eq!(queued_message.id, q1.id);
+            assert_eq!(
+                queued_message.client_mutation_id.as_deref(),
+                Some("mut-q-1")
+            );
+        }
+        other => panic!("expected rebuilt Queued outcome, got {other:?}"),
+    }
+
+    // Bounded FIFO eviction at MAX_MUTATIONS_PER_TAB (128).
+    let tab2 = create_tab(&reopened);
+    for i in 0..(MAX_MUTATIONS_PER_TAB + 25) {
+        reopened.record_turn_mutations(&tab2, &[format!("mut-{i}")], "u1", "a1");
+    }
+    assert_eq!(reopened.mutation_dedup_len(&tab2), MAX_MUTATIONS_PER_TAB);
+    assert!(reopened.lookup_mutation(&tab2, "mut-0").is_none());
+    assert!(reopened.lookup_mutation(&tab2, "mut-24").is_none());
+    assert!(reopened.lookup_mutation(&tab2, "mut-25").is_some());
+    assert!(reopened
+        .lookup_mutation(&tab2, &format!("mut-{}", MAX_MUTATIONS_PER_TAB + 24))
+        .is_some());
 }

@@ -3,6 +3,8 @@ package com.appevol.agentsterm.ui.chat
 import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.OutgoingTarget
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.agentLabel
@@ -21,18 +23,34 @@ internal fun MutableList<ChatFeedItem>.addAllDirect(items: List<ChatFeedItem>) {
     }
 }
 
+/**
+ * Deterministic `LazyColumn` key for a user message bubble. Uses `clientMutationId` when present so
+ * an optimistic bubble and its reconciled server message share the exact same key (zero flicker).
+ */
+internal fun userMessageFeedKey(messageId: String, clientMutationId: String?): String =
+    clientMutationId?.takeIf { it.isNotBlank() }?.let { "mut:$it:user" } ?: "$messageId:user"
+
 internal fun buildChatFeedItems(
     tab: TabRecord,
     messages: List<ChatMessage>,
     tabArtifacts: List<HtmlArtifact>,
     throughput: Map<String, String>,
     markdownCache: ChatMarkdownCache,
+    pendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
 ): List<ChatFeedItem> =
     appTrace(AppTrace.CHAT_FEED_BUILD_ITEMS) {
-        if (messages.isEmpty() && tabArtifacts.isEmpty()) return@appTrace emptyList()
+        val pendingFeedMessages =
+            if (pendingOutgoing.isEmpty()) emptyList()
+            else pendingOutgoing.filter { it.target == OutgoingTarget.MESSAGE }
+        if (messages.isEmpty() && pendingFeedMessages.isEmpty() && tabArtifacts.isEmpty()) {
+            return@appTrace emptyList()
+        }
         markdownCache.prepareFrame(messages)
         val feedCache = markdownCache.feedItemCache
-        val items = ArrayList<ChatFeedItem>(messages.size * 4 + tabArtifacts.size)
+        val items =
+            ArrayList<ChatFeedItem>(
+                messages.size * 4 + pendingFeedMessages.size + tabArtifacts.size,
+            )
         val emittedArtifactIds = if (tabArtifacts.isEmpty()) null else HashSet<String>()
         messages.forEachIndexed { msgIndex, msg ->
             val addMessageGap = msgIndex > 0
@@ -52,21 +70,70 @@ internal fun buildChatFeedItems(
                 )
             }
         }
-        if (emittedArtifactIds != null) {
-            for (artifact in tabArtifacts) {
-                if (emittedArtifactIds.add(artifact.id)) {
-                    items.add(
-                        ChatFeedItem.ArtifactCard(
-                            key = "tab_artifact:${artifact.id}",
-                            artifact = artifact,
-                            addMessageGap = items.isNotEmpty(),
-                        ),
-                    )
-                }
-            }
+        if (pendingFeedMessages.isNotEmpty()) {
+            appendPendingOutgoingFeedItems(
+                items = items,
+                messages = messages,
+                pendingFeedMessages = pendingFeedMessages,
+            )
         }
+        appendRemainingTabArtifacts(items, tabArtifacts, emittedArtifactIds)
         items
     }
+
+private fun appendRemainingTabArtifacts(
+    items: MutableList<ChatFeedItem>,
+    tabArtifacts: List<HtmlArtifact>,
+    emittedArtifactIds: MutableSet<String>?,
+) {
+    if (emittedArtifactIds == null) return
+    for (artifact in tabArtifacts) {
+        if (emittedArtifactIds.add(artifact.id)) {
+            items.add(
+                ChatFeedItem.ArtifactCard(
+                    key = "tab_artifact:${artifact.id}",
+                    artifact = artifact,
+                    addMessageGap = items.isNotEmpty(),
+                ),
+            )
+        }
+    }
+}
+
+private fun appendPendingOutgoingFeedItems(
+    items: MutableList<ChatFeedItem>,
+    messages: List<ChatMessage>,
+    pendingFeedMessages: List<PendingOutgoingMessage>,
+) {
+    val seenMessageIds = HashSet<String>(messages.size)
+    val seenMutationIds = HashSet<String>()
+    for (msg in messages) {
+        seenMessageIds.add(msg.id)
+        msg.clientMutationId?.takeIf { it.isNotBlank() }?.let { seenMutationIds.add(it) }
+        for (mergedId in msg.mergedClientMutationIds) {
+            if (mergedId.isNotBlank()) seenMutationIds.add(mergedId)
+        }
+    }
+    for (pending in pendingFeedMessages) {
+        if (pending.clientMutationId in seenMutationIds) continue
+        if (pending.serverMessageId != null && pending.serverMessageId in seenMessageIds) {
+            continue
+        }
+        val optimisticMsg = pending.toOptimisticChatMessage()
+        items.add(
+            ChatFeedItem.UserMessage(
+                key = userMessageFeedKey(optimisticMsg.id, pending.clientMutationId),
+                addMessageGap = items.isNotEmpty(),
+                message = optimisticMsg,
+                messageId = optimisticMsg.id,
+                deliveryState = pending.deliveryState,
+                clientMutationId = pending.clientMutationId,
+                errorMessage = pending.errorMessage,
+                isRetryable = pending.isRetryable,
+            ),
+        )
+    }
+}
 
 private fun MutableList<ChatFeedItem>.appendCachedUserFeedItem(
     msg: ChatMessage,
@@ -81,9 +148,10 @@ private fun MutableList<ChatFeedItem>.appendCachedUserFeedItem(
     val built =
         listOf(
             ChatFeedItem.UserMessage(
-                key = "${msg.id}:user",
+                key = userMessageFeedKey(msg.id, msg.clientMutationId),
                 addMessageGap = addMessageGap,
                 message = msg,
+                messageId = msg.id,
             ),
         )
     feedCache.putUserItems(msg, addMessageGap, built)

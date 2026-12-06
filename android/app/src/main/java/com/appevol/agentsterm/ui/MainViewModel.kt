@@ -28,6 +28,7 @@ import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DebugEvent
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
@@ -110,6 +111,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Messages for the currently selected tab only; background-tab updates do not emit here. */
     val activeMessages: StateFlow<List<ChatMessage>> = repo.activeMessages
+
+    /** Optimistic in-flight or failed prompts for the currently selected tab only. */
+    val activePendingOutgoing: StateFlow<List<PendingOutgoingMessage>> = repo.activePendingOutgoing
 
     /**
      * HTML artifacts for the currently selected tab only (including any not linked to a message).
@@ -724,11 +728,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(text: String, overridePermissionMode: String? = null) {
         val currentState = state.value
         val tabId = currentState.activeTab?.id ?: return
-        val attachmentIds = attachments.takeReady(tabId).map { it.id }
-        if (text.isBlank() && attachmentIds.isEmpty()) return
+        val readyAttachments = attachments.takeReady(tabId)
+        if (text.isBlank() && readyAttachments.isEmpty()) return
         val activeSkills = skills.takeActivePayloads(tabId, currentState.serverInfo)
         viewModelScope.launch {
-            repo.sendMessage(tabId, text, overridePermissionMode, attachmentIds, activeSkills)
+            repo.sendMessage(
+                tabId = tabId,
+                text = text,
+                overridePermissionMode = overridePermissionMode,
+                skills = activeSkills,
+                attachments = readyAttachments,
+            )
         }
     }
 
@@ -746,11 +756,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val retrySkills = skills.resolveAvailablePayloads(lastUser.skills, currentState.serverInfo)
         viewModelScope.launch {
             repo.sendMessage(
-                activeTab.id,
-                lastUser.text,
+                tabId = activeTab.id,
+                text = lastUser.text,
                 overridePermissionMode = overridePermissionMode,
-                attachmentIds = lastUser.attachments.map { it.id },
                 skills = retrySkills,
+                attachments = lastUser.attachments,
             )
         }
     }
@@ -758,21 +768,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun interruptActiveTab(processQueue: Boolean = false, text: String? = null) {
         val currentState = state.value
         val tabId = currentState.activeTab?.id ?: return
-        val attachmentIds =
-            if (processQueue) attachments.takeReady(tabId).map { it.id } else emptyList()
-        val hasMessage = processQueue && (!text.isNullOrBlank() || attachmentIds.isNotEmpty())
+        val readyAttachments = if (processQueue) attachments.takeReady(tabId) else emptyList()
+        val hasMessage = processQueue && (!text.isNullOrBlank() || readyAttachments.isNotEmpty())
         val activeSkills =
             if (hasMessage) skills.takeActivePayloads(tabId, currentState.serverInfo)
             else emptyList()
         viewModelScope.launch {
             repo.interruptTab(
-                tabId,
-                processQueue,
-                text,
-                attachmentIds = attachmentIds,
+                tabId = tabId,
+                processQueue = processQueue,
+                text = text,
                 skills = activeSkills,
+                attachments = readyAttachments,
             )
         }
+    }
+
+    fun retryPendingOutgoing(clientMutationId: String) {
+        val tabId = state.value.activeTab?.id ?: return
+        viewModelScope.launch { repo.outgoingPrompts.retry(tabId, clientMutationId) }
+    }
+
+    fun dismissPendingOutgoing(clientMutationId: String) {
+        val tabId = state.value.activeTab?.id ?: return
+        repo.outgoingPrompts.dismiss(tabId, clientMutationId)
     }
 
     fun removeQueuedMessage(queuedId: String) {

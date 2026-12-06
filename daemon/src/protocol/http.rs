@@ -118,6 +118,29 @@ pub struct UpdateTabRequest {
     pub pinned: Option<bool>,
 }
 
+/// Maximum byte length accepted for a `clientMutationId` token.
+pub const MAX_CLIENT_MUTATION_ID_LEN: usize = 128;
+
+/// Normalizes and validates an optional `clientMutationId`.
+///
+/// Blank or missing values normalize to `Ok(None)`. Non-empty values must be at most
+/// [`MAX_CLIENT_MUTATION_ID_LEN`] ASCII characters from `[A-Za-z0-9_.:-]`.
+pub fn normalize_client_mutation_id(raw: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.len() > MAX_CLIENT_MUTATION_ID_LEN {
+        return Err("clientMutationId exceeds 128 characters");
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    {
+        return Err("clientMutationId contains invalid characters");
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +153,8 @@ pub struct SendMessageRequest {
     pub attachments: Option<Vec<String>>,
     #[serde(default)]
     pub skills: Option<Vec<MessageSkillInput>>,
+    #[serde(default)]
+    pub client_mutation_id: Option<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -167,6 +192,8 @@ pub struct InterruptTabRequest {
     pub attachments: Option<Vec<String>>,
     #[serde(default)]
     pub skills: Option<Vec<MessageSkillInput>>,
+    #[serde(default)]
+    pub client_mutation_id: Option<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

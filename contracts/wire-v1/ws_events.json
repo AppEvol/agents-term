@@ -75,6 +75,7 @@
           "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
         }
       ],
+      "clientMutationId": "550e8400-e29b-41d4-a716-446655440000",
       "createdAt": 1700000003000,
       "deniedActions": [],
       "error": null,
@@ -307,6 +308,7 @@
                 "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
               }
             ],
+            "clientMutationId": "550e8400-e29b-41d4-a716-446655440002",
             "createdAt": 1700000005000,
             "id": "q_001",
             "overridePermissionMode": "plan",
@@ -389,6 +391,7 @@
               "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
             }
           ],
+          "clientMutationId": "550e8400-e29b-41d4-a716-446655440002",
           "createdAt": 1700000005000,
           "id": "q_001",
           "overridePermissionMode": "plan",
@@ -555,6 +558,7 @@
               "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
             }
           ],
+          "clientMutationId": "550e8400-e29b-41d4-a716-446655440002",
           "createdAt": 1700000005000,
           "id": "q_001",
           "overridePermissionMode": "plan",
@@ -607,6 +611,7 @@
               "path": "/home/dev/.agents-term/agents_tabs/tab_abc123/attachments/att_0123456789abcdef.png"
             }
           ],
+          "clientMutationId": "550e8400-e29b-41d4-a716-446655440002",
           "createdAt": 1700000005000,
           "id": "q_001",
           "overridePermissionMode": "plan",

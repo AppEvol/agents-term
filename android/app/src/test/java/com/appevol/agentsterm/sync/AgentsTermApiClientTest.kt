@@ -2,8 +2,11 @@ package com.appevol.agentsterm.sync
 
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
+import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.terminal.OkHttpPtySocketClient
@@ -399,4 +402,75 @@ class AgentsTermApiClientTest {
         assertEquals("Bearer secret-token", patchReq?.getHeader("Authorization"))
         assertNull(patchReq?.getHeader("Origin"))
     }
+
+    @Test
+    fun sendMessageAndInterruptRetryOnceWithSameClientMutationIdOnTransientIoFailure() =
+        runBlocking {
+            val api = AgentsTermApiClient()
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(
+                MockResponse()
+                    .setBody(
+                        """{"userMessage":{"id":"m1","tabId":"t1","role":"user","text":"hello","clientMutationId":"mut-1"},"assistantMessage":{"id":"m2","tabId":"t1","role":"assistant","text":"","status":"streaming"}}""",
+                    ),
+            )
+
+            val resp = api.sendMessage(config, "t1", "hello", clientMutationId = "mut-1")
+            assertEquals("m1", resp.userMessage?.id)
+            assertEquals("mut-1", resp.userMessage?.clientMutationId)
+
+            val firstReq = server.takeRequest(2, TimeUnit.SECONDS)!!
+            val retryReq = server.takeRequest(2, TimeUnit.SECONDS)!!
+            assertEquals(
+                "mut-1",
+                decodeAgentsTermJson<SendMessageRequest>(firstReq.body.readUtf8()).clientMutationId,
+            )
+            assertEquals(
+                "mut-1",
+                decodeAgentsTermJson<SendMessageRequest>(retryReq.body.readUtf8()).clientMutationId,
+            )
+            assertEquals("close", retryReq.getHeader("Connection"))
+
+            // Interrupt with clientMutationId also retries once on transient IO failure with same
+            // ID.
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+            server.enqueue(
+                MockResponse()
+                    .setBody(
+                        """{"ok":true,"tab":{"id":"t1","title":"T","agent":"claude","cwd":"/"}}""",
+                    ),
+            )
+            val tab =
+                api.interruptTab(
+                    config,
+                    "t1",
+                    processQueue = true,
+                    text = "steer",
+                    clientMutationId = "mut-int-1",
+                )
+            assertEquals("t1", tab?.id)
+            val intFirst = server.takeRequest(2, TimeUnit.SECONDS)!!
+            val intRetry = server.takeRequest(2, TimeUnit.SECONDS)!!
+            assertEquals(
+                "mut-int-1",
+                decodeAgentsTermJson<InterruptTabRequest>(intFirst.body.readUtf8())
+                    .clientMutationId,
+            )
+            assertEquals(
+                "mut-int-1",
+                decodeAgentsTermJson<InterruptTabRequest>(intRetry.body.readUtf8())
+                    .clientMutationId,
+            )
+            assertEquals("close", intRetry.getHeader("Connection"))
+
+            // HTTP 4xx errors must NOT be retried automatically.
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad"}"""))
+            val err = runCatching {
+                api.sendMessage(config, "t1", "bad", clientMutationId = "mut-400")
+            }
+                .exceptionOrNull()
+            assertTrue(err is HttpStatusException)
+            assertEquals(400, (err as HttpStatusException).statusCode)
+            assertEquals(5, server.requestCount)
+        }
 }

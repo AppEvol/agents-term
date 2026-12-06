@@ -459,4 +459,6 @@
     <string name="chat_history_load_earlier_error">Couldn\'t load earlier messages</string>
     <string name="tool_details_loading">Loading tool details…</string>
     <string name="tool_details_error">Couldn\'t load tool details</string>
+    <string name="outgoing_sending">Sending…</string>
+    <string name="outgoing_failed">Not sent</string>
 </resources>

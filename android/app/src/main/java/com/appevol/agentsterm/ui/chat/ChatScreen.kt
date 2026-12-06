@@ -50,6 +50,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.OutgoingTarget
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.agentLabel
@@ -165,6 +167,8 @@ data class ChatWorkspaceActions(
     val onInterrupt: () -> Unit = {},
     val onForceInterrupt: ((String?) -> Unit)? = null,
     val onRemoveQueuedMessage: (String) -> Unit = {},
+    val onRetryPendingOutgoing: (String) -> Unit = {},
+    val onDismissPendingOutgoing: (String) -> Unit = {},
     val onRetryFullAccess: () -> Unit = {},
     val onSignIn: () -> Unit = {},
     val onRetryLastPrompt: () -> Unit = {},
@@ -190,6 +194,7 @@ fun ChatWorkspace(
     isConnected: Boolean,
     modifier: Modifier = Modifier,
     actions: ChatWorkspaceActions = ChatWorkspaceActions(),
+    pendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
     artifacts: List<HtmlArtifact> = emptyList(),
     activeStatusDetailFlow: StateFlow<String?>? = null,
     historyState: TabHistoryUiState = TabHistoryUiState(isLoading = isLoading),
@@ -238,10 +243,29 @@ fun ChatWorkspace(
             textColor = MaterialTheme.colorScheme.onSurface,
             measurer = textMeasurer,
         )
+    val pendingFeedMessages =
+        remember(pendingOutgoing) {
+            if (pendingOutgoing.isEmpty()) emptyList()
+            else pendingOutgoing.filter { it.target == OutgoingTarget.MESSAGE }
+        }
+    val pendingQueuedMessages =
+        remember(pendingOutgoing, tab.queuedMessages) {
+            if (pendingOutgoing.isEmpty()) {
+                emptyList()
+            } else {
+                val confirmedQueuedMutIds =
+                    tab.queuedMessages.mapNotNullTo(HashSet()) { it.clientMutationId }
+                pendingOutgoing.filter {
+                    it.target == OutgoingTarget.QUEUE &&
+                        it.clientMutationId !in confirmedQueuedMutIds
+                }
+            }
+        }
     val feedItems =
         remember(
             markdownCache,
             messages,
+            pendingFeedMessages,
             artifacts,
             tab.agent,
             tab.agentLabel,
@@ -257,6 +281,7 @@ fun ChatWorkspace(
                 tabArtifacts = artifacts,
                 throughput = throughput,
                 markdownCache = markdownCache,
+                pendingOutgoing = pendingFeedMessages,
             )
         }
     SideEffect {
@@ -279,9 +304,10 @@ fun ChatWorkspace(
     val showLoadEarlierHeader = historyState.isSynced && historyState.hasMoreBefore
     val headerItemCount = (if (showHistoryBanner) 1 else 0) + (if (showLoadEarlierHeader) 1 else 0)
     val effectiveIsLoading = isLoading || historyState.isLoading
+    val hasEmptyFeedContent =
+        messages.isEmpty() && pendingFeedMessages.isEmpty() && artifacts.isEmpty()
     val showHistoryUnavailable =
-        messages.isEmpty() &&
-            artifacts.isEmpty() &&
+        hasEmptyFeedContent &&
             !effectiveIsLoading &&
             (historyState.historyError != null || (!historyState.isSynced && tab.hasServerHistory))
 
@@ -301,7 +327,10 @@ fun ChatWorkspace(
         val prevId = previousFirstMessageId
         val curFirstId = messages.firstOrNull()?.id
         if (prevId != null && curFirstId != null && curFirstId != prevId) {
-            val anchorIdx = feedItems.indexOfFirst { it.key.startsWith("$prevId:") }
+            val anchorIdx = feedItems.indexOfFirst { item ->
+                if (item is ChatFeedItem.UserMessage) item.messageId == prevId
+                else item.key.startsWith("$prevId:")
+            }
             if (anchorIdx > 0) {
                 val targetIndex = headerItemCount + anchorIdx
                 val offset = listState.firstVisibleItemScrollOffset
@@ -421,7 +450,7 @@ fun ChatWorkspace(
                 }
             }
 
-            if (effectiveIsLoading && messages.isEmpty() && artifacts.isEmpty()) {
+            if (effectiveIsLoading && hasEmptyFeedContent) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center).testTag("chat_loading_indicator"),
                 )
@@ -430,7 +459,7 @@ fun ChatWorkspace(
                     errorDetail = historyState.historyError,
                     onRetry = actions.onRetryHistory,
                 )
-            } else if (messages.isEmpty() && artifacts.isEmpty()) {
+            } else if (hasEmptyFeedContent) {
                 EmptyChatState(
                     tab = tab,
                     onPickPrompt = { prompt ->
@@ -472,6 +501,7 @@ fun ChatWorkspace(
                 statusDetail =
                     if (isWorking && activeStatusDetailFlow == null) tab.statusDetail else null,
                 queuedMessages = tab.queuedMessages,
+                pendingQueuedMessages = pendingQueuedMessages,
                 modelLabel = modelLabel,
                 hasCustomModel = hasCustomModel,
                 showShellStdinControls = showShellStdinControls,
@@ -512,6 +542,8 @@ fun ChatWorkspace(
                         forceInterruptAction(draftText)
                     },
                     onRemoveQueuedMessage = actions.onRemoveQueuedMessage,
+                    onRetryPendingOutgoing = actions.onRetryPendingOutgoing,
+                    onDismissPendingOutgoing = actions.onDismissPendingOutgoing,
                 )
             }
 

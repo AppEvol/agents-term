@@ -39,7 +39,8 @@
     "overridePermissionMode": "plan",
     "attachments": [
       "att_0123456789abcdef"
-    ]
+    ],
+    "clientMutationId": "550e8400-e29b-41d4-a716-446655440000"
   },
   "sendMessageWithSkills": {
     "text": "Build a metrics dashboard",
@@ -62,7 +63,8 @@
     "overridePermissionMode": "full-access",
     "attachments": [
       "att_0123456789abcdef"
-    ]
+    ],
+    "clientMutationId": "550e8400-e29b-41d4-a716-446655440001"
   },
   "interruptTabWithSkills": {
     "processQueue": false,

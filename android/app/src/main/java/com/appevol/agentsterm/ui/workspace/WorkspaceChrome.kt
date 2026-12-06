@@ -96,6 +96,7 @@ import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
@@ -218,6 +219,8 @@ internal data class WorkspaceChatActions(
     val onInterrupt: () -> Unit = {},
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},
+    val onRetryPendingOutgoing: (String) -> Unit = {},
+    val onDismissPendingOutgoing: (String) -> Unit = {},
     val onRetryFullAccess: () -> Unit = {},
     val onSignIn: () -> Unit = {},
     val onRetryLastPrompt: () -> Unit = {},
@@ -353,6 +356,8 @@ internal fun WorkspaceScaffold(
         ),
     activeMessagesFlow: StateFlow<List<ChatMessage>>? = null,
     activeMessages: List<ChatMessage> = emptyList(),
+    activePendingOutgoingFlow: StateFlow<List<PendingOutgoingMessage>>? = null,
+    activePendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
     activeArtifactsFlow: StateFlow<List<HtmlArtifact>>? = null,
     activeArtifacts: List<HtmlArtifact> = emptyList(),
     activeStatusDetailFlow: StateFlow<String?>? = null,
@@ -1038,6 +1043,8 @@ internal fun WorkspaceScaffold(
                             draft = requireNotNull(activeDraft),
                             activeMessagesFlow = activeMessagesFlow,
                             fallbackMessages = activeMessages,
+                            activePendingOutgoingFlow = activePendingOutgoingFlow,
+                            fallbackPendingOutgoing = activePendingOutgoing,
                             activeArtifactsFlow = activeArtifactsFlow,
                             fallbackArtifacts = activeArtifacts,
                             activeStatusDetailFlow = activeStatusDetailFlow,
@@ -1203,6 +1210,8 @@ private data class ActiveTabChatBindings(
     val draft: TextFieldState,
     val activeMessagesFlow: StateFlow<List<ChatMessage>>?,
     val fallbackMessages: List<ChatMessage>,
+    val activePendingOutgoingFlow: StateFlow<List<PendingOutgoingMessage>>?,
+    val fallbackPendingOutgoing: List<PendingOutgoingMessage>,
     val activeArtifactsFlow: StateFlow<List<HtmlArtifact>>?,
     val fallbackArtifacts: List<HtmlArtifact>,
     val activeStatusDetailFlow: StateFlow<String?>?,
@@ -1229,6 +1238,12 @@ private fun ActiveTabChatContent(
         } else {
             bindings.fallbackMessages
         }
+    val pendingOutgoing =
+        if (bindings.activePendingOutgoingFlow != null) {
+            bindings.activePendingOutgoingFlow.collectAsStateWithLifecycle().value
+        } else {
+            bindings.fallbackPendingOutgoing
+        }
     val artifacts =
         if (bindings.activeArtifactsFlow != null) {
             bindings.activeArtifactsFlow.collectAsStateWithLifecycle().value
@@ -1250,6 +1265,8 @@ private fun ActiveTabChatContent(
                 onInterrupt = chatActions.onInterrupt,
                 onForceInterrupt = chatActions.onForceInterrupt,
                 onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
+                onRetryPendingOutgoing = chatActions.onRetryPendingOutgoing,
+                onDismissPendingOutgoing = chatActions.onDismissPendingOutgoing,
                 onRetryFullAccess = chatActions.onRetryFullAccess,
                 onSignIn = chatActions.onSignIn,
                 onRetryLastPrompt = chatActions.onRetryLastPrompt,
@@ -1265,6 +1282,7 @@ private fun ActiveTabChatContent(
         tab = bindings.tab,
         draft = bindings.draft,
         messages = messages,
+        pendingOutgoing = pendingOutgoing,
         artifacts = artifacts,
         activeStatusDetailFlow = bindings.activeStatusDetailFlow,
         isLoading = historyState.isLoading,

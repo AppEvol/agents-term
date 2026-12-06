@@ -113,6 +113,12 @@ data class ChatMessage(
      * signs it in, which the app offers to run in a terminal tab.
      */
     val signInCommand: String? = null,
+    val clientMutationId: String? = null,
+    /**
+     * Additional client mutation IDs when multiple queued prompts were combined into one user
+     * message.
+     */
+    val mergedClientMutationIds: List<String> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -267,6 +273,7 @@ data class InterruptTabRequest(
     val overridePermissionMode: String? = null,
     val attachments: List<String>? = null,
     val skills: List<MessageSkillInput>? = null,
+    val clientMutationId: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -373,6 +380,7 @@ data class QueuedMessage(
     val createdAt: Long = 0L,
     val attachments: List<MessageAttachment> = emptyList(),
     val skills: List<MessageSkill> = emptyList(),
+    val clientMutationId: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -392,6 +400,7 @@ data class SendMessageRequest(
     val overridePermissionMode: String? = null,
     val attachments: List<String>? = null,
     val skills: List<MessageSkillInput>? = null,
+    val clientMutationId: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

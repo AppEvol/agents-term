@@ -26,6 +26,7 @@ data class WorkspaceState(
     val selectedTabId: String? = null,
     val lastCwd: String? = null,
     val messagesByTab: Map<String, List<ChatMessage>> = emptyMap(),
+    val pendingOutgoingByTab: Map<String, List<PendingOutgoingMessage>> = emptyMap(),
     val artifactsByTab: Map<String, List<HtmlArtifact>> = emptyMap(),
     val loadingTabIds: Set<String> = emptySet(),
     val syncedTabIds: Set<String> = emptySet(),
@@ -53,6 +54,9 @@ data class WorkspaceState(
 
     val activeMessages: List<ChatMessage>
         get() = activeTab?.let { messagesByTab[it.id] }.orEmpty()
+
+    val activePendingOutgoing: List<PendingOutgoingMessage>
+        get() = activeTab?.let { pendingOutgoingByTab[it.id] }.orEmpty()
 
     val activeArtifacts: List<HtmlArtifact>
         get() = activeTab?.let { artifactsByTab[it.id] }.orEmpty()
@@ -317,6 +321,12 @@ private fun reduceSnapshotEvent(
         } else {
             state.reopenedTabIds.filterTo(LinkedHashSet()) { it in incomingIds }
         }
+    val nextPendingOutgoing =
+        reconcilePendingOutgoingOnSnapshot(
+            pendingByTab = state.pendingOutgoingByTab,
+            incomingTabs = incomingTabs,
+            messagesByTab = nextMessages,
+        )
     return state.copy(
         connectionState = ConnectionState.CONNECTED,
         connectionError = null,
@@ -326,6 +336,7 @@ private fun reduceSnapshotEvent(
         closedTabs = event.closedTabs.orEmpty().map { it.toTabRecord() },
         selectedTabId = nextSelected,
         messagesByTab = nextMessages,
+        pendingOutgoingByTab = nextPendingOutgoing,
         artifactsByTab = nextArtifacts,
         reopenedTabIds = nextReopened,
         daemonUpdateStatus = nextUpdateStatus,
@@ -363,7 +374,19 @@ private fun reduceTabUpdatedEvent(
         } else {
             state.reopenedTabIds
         }
-    if (idx >= 0 && state.tabs[idx] == tab && nextReopened === state.reopenedTabIds) {
+    val nextPending =
+        reconcilePendingOutgoingMap(
+            pendingByTab = state.pendingOutgoingByTab,
+            tabId = tab.id,
+            serverMessages = state.messagesByTab[tab.id].orEmpty(),
+            serverQueued = tab.queuedMessages,
+        )
+    val tabUnchanged = idx >= 0 && state.tabs[idx] == tab
+    if (
+        tabUnchanged &&
+            nextReopened === state.reopenedTabIds &&
+            nextPending === state.pendingOutgoingByTab
+    ) {
         return state
     }
     val updated =
@@ -372,7 +395,11 @@ private fun reduceTabUpdatedEvent(
         } else {
             state.tabs + tab
         }
-    return state.copy(tabs = updated, reopenedTabIds = nextReopened)
+    return state.copy(
+        tabs = updated,
+        reopenedTabIds = nextReopened,
+        pendingOutgoingByTab = nextPending,
+    )
 }
 
 private fun reduceTabStatusEvent(
@@ -422,7 +449,11 @@ private fun reduceMessageCreatedEvent(
         } else {
             existing + msg
         }
-    return state.copy(messagesByTab = state.messagesByTab + (tabId to updated))
+    val nextPending = reconcilePendingOutgoingOnMessage(state.pendingOutgoingByTab, tabId, msg)
+    return state.copy(
+        messagesByTab = state.messagesByTab + (tabId to updated),
+        pendingOutgoingByTab = nextPending,
+    )
 }
 
 private fun reduceMessageDeltaEvent(
@@ -595,6 +626,7 @@ fun applyDeletedTab(
         closedTabs = nextClosed,
         selectedTabId = nextSelected,
         messagesByTab = state.messagesByTab - tabId,
+        pendingOutgoingByTab = state.pendingOutgoingByTab - tabId,
         artifactsByTab = state.artifactsByTab - tabId,
         loadingTabIds = state.loadingTabIds - tabId,
         syncedTabIds = state.syncedTabIds - tabId,

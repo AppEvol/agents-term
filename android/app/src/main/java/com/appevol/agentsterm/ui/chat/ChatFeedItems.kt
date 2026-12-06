@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -46,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
-import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.skills.MessageSkillsRow
@@ -164,7 +165,17 @@ internal fun EmptyChatState(
 }
 
 @Composable
-private fun UserMessageBubble(message: ChatMessage) {
+private fun UserMessageBubble(
+    item: ChatFeedItem.UserMessage,
+    onRetryPending: (String) -> Unit,
+    onDismissPending: (String) -> Unit,
+) {
+    val message = item.message
+    val isSending = item.deliveryState == OutgoingDeliveryState.SENDING
+    val isFailed = item.deliveryState == OutgoingDeliveryState.FAILED
+    val bubbleAlpha = if (isSending) 0.78f else 1f
+    val bubbleBorder =
+        if (isFailed) BorderStroke(1.dp, AppTheme.colors.danger.copy(alpha = 0.7f)) else null
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End,
@@ -188,19 +199,85 @@ private fun UserMessageBubble(message: ChatMessage) {
         if (message.text.isNotBlank() || message.attachments.isEmpty()) {
             Surface(
                 shape = themedCorner(20.dp, 20.dp, 6.dp, 20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = bubbleAlpha),
+                border = bubbleBorder,
                 modifier = Modifier.widthIn(max = 320.dp),
             ) {
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = bubbleAlpha),
                     modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                 )
             }
         }
-        if (message.text.isNotBlank()) {
-            MessageCopyButton(message.text, stringResource(R.string.action_copy_command))
+        UserMessageFooterRow(
+            item = item,
+            isSending = isSending,
+            isFailed = isFailed,
+            onRetryPending = onRetryPending,
+            onDismissPending = onDismissPending,
+        )
+    }
+}
+
+@Composable
+private fun UserMessageFooterRow(
+    item: ChatFeedItem.UserMessage,
+    isSending: Boolean,
+    isFailed: Boolean,
+    onRetryPending: (String) -> Unit,
+    onDismissPending: (String) -> Unit,
+) {
+    val mutId = item.clientMutationId
+    val hasCopy = item.message.text.isNotBlank()
+    if (!hasCopy && !isSending && !isFailed) return
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isSending && mutId != null) {
+            Text(
+                text = stringResource(R.string.outgoing_sending),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("pending_message_sending_$mutId"),
+            )
+        } else if (isFailed && mutId != null) {
+            Text(
+                text =
+                    item.errorMessage?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.outgoing_failed),
+                style = MaterialTheme.typography.labelSmall,
+                color = AppTheme.colors.danger,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp).testTag("pending_message_failed_$mutId"),
+            )
+            if (item.isRetryable) {
+                Text(
+                    text = stringResource(R.string.action_retry),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier =
+                        Modifier.clickable { onRetryPending(mutId) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("retry_pending_$mutId"),
+                )
+            }
+            Text(
+                text = stringResource(R.string.action_dismiss),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier.clickable { onDismissPending(mutId) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("dismiss_pending_$mutId"),
+            )
+        }
+        if (hasCopy) {
+            MessageCopyButton(item.message.text, stringResource(R.string.action_copy_command))
         }
     }
 }
@@ -251,7 +328,14 @@ internal fun ChatFeedItemContent(
                 spec = item.spec,
             )
 
-        is ChatFeedItem.UserMessage -> DisableSelection { UserMessageBubble(item.message) }
+        is ChatFeedItem.UserMessage ->
+            DisableSelection {
+                UserMessageBubble(
+                    item = item,
+                    onRetryPending = actions.onRetryPendingOutgoing,
+                    onDismissPending = actions.onDismissPendingOutgoing,
+                )
+            }
 
         is ChatFeedItem.AssistantHeader ->
             DisableSelection {

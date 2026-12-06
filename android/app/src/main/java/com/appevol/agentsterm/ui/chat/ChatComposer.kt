@@ -90,6 +90,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.OutgoingDeliveryState
+import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.formatAttachmentCount
 import com.appevol.agentsterm.skills.ActiveSkillsRow
@@ -126,6 +128,7 @@ internal data class ChatComposerState(
     val isConnected: Boolean,
     val statusDetail: String?,
     val queuedMessages: List<QueuedMessage> = emptyList(),
+    val pendingQueuedMessages: List<PendingOutgoingMessage> = emptyList(),
     val modelLabel: String? = null,
     val hasCustomModel: Boolean = false,
     val showShellStdinControls: Boolean = false,
@@ -140,6 +143,8 @@ internal data class ChatComposerActions(
     val onSend: () -> Unit = {},
     val onForceInterrupt: (String?) -> Unit = {},
     val onRemoveQueuedMessage: (String) -> Unit = {},
+    val onRetryPendingOutgoing: (String) -> Unit = {},
+    val onDismissPendingOutgoing: (String) -> Unit = {},
 )
 
 /**
@@ -227,9 +232,13 @@ internal fun queuedMessageLabel(item: QueuedMessage): String {
 @Composable
 private fun QueuedMessagesTray(
     queuedMessages: List<QueuedMessage>,
+    pendingQueuedMessages: List<PendingOutgoingMessage>,
     isWorking: Boolean,
     onRemove: (String) -> Unit,
+    onRetryPending: (String) -> Unit,
+    onDismissPending: (String) -> Unit,
 ) {
+    val totalCount = queuedMessages.size + pendingQueuedMessages.size
     Surface(
         shape = themedCorner(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -252,7 +261,7 @@ private fun QueuedMessagesTray(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = stringResource(R.string.queue_header_count, queuedMessages.size),
+                    text = stringResource(R.string.queue_header_count, totalCount),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = AppTheme.colors.info,
@@ -334,6 +343,116 @@ private fun QueuedMessagesTray(
                         }
                     }
                 }
+                pendingQueuedMessages.forEachIndexed { pIdx, pending ->
+                    PendingQueuedMessageRow(
+                        index = queuedMessages.size + pIdx + 1,
+                        pending = pending,
+                        onRetry = onRetryPending,
+                        onDismiss = onDismissPending,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingQueuedMessageRow(
+    index: Int,
+    pending: PendingOutgoingMessage,
+    onRetry: (String) -> Unit,
+    onDismiss: (String) -> Unit,
+) {
+    val mutId = pending.clientMutationId
+    val isFailed = pending.deliveryState == OutgoingDeliveryState.FAILED
+    val isSending = pending.deliveryState == OutgoingDeliveryState.SENDING
+    val previewItem = pending.toOptimisticQueuedMessage()
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("pending_queued_item_$mutId"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "$index.",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (pending.attachments.isNotEmpty()) {
+            Icon(
+                imageVector = AppIcons.Image,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = queuedMessageLabel(previewItem),
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                    MaterialTheme.colorScheme.onSurface.copy(
+                        alpha = if (isSending) 0.72f else 1f,
+                    ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isSending) {
+                Text(
+                    text = stringResource(R.string.outgoing_sending),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("pending_queued_sending_$mutId"),
+                )
+            } else if (isFailed) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text =
+                            pending.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.outgoing_failed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppTheme.colors.danger,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier.weight(1f, fill = false)
+                                .testTag("pending_queued_failed_$mutId"),
+                    )
+                    if (pending.isRetryable) {
+                        Text(
+                            text = stringResource(R.string.action_retry),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier =
+                                Modifier.clickable { onRetry(mutId) }
+                                    .testTag("retry_pending_queued_$mutId"),
+                        )
+                    }
+                }
+            }
+        }
+        if (isFailed) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                    Modifier.size(28.dp)
+                        .clip(CircleShape)
+                        .clickable { onDismiss(mutId) }
+                        .testTag("dismiss_pending_queued_$mutId"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_dismiss),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
             }
         }
     }
@@ -585,11 +704,14 @@ internal fun ChatComposer(
                 modifier = Modifier.padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (state.queuedMessages.isNotEmpty()) {
+                if (state.queuedMessages.isNotEmpty() || state.pendingQueuedMessages.isNotEmpty()) {
                     QueuedMessagesTray(
                         queuedMessages = state.queuedMessages,
+                        pendingQueuedMessages = state.pendingQueuedMessages,
                         isWorking = state.isWorking,
                         onRemove = actions.onRemoveQueuedMessage,
+                        onRetryPending = actions.onRetryPendingOutgoing,
+                        onDismissPending = actions.onDismissPendingOutgoing,
                     )
                 }
 
