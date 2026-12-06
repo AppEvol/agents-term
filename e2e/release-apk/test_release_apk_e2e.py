@@ -37,6 +37,7 @@ from infra.runners.android_release_e2e import (
     build_ui_helper_command,
     verify_r8_mapping_invariants,
 )
+from infra.runners.emulator_diagnostics import capture_device_failure_snapshot, device_clock_now
 
 HELPER_TEST_CLASS = "com.appevol.agentsterm.releasee2e.ReleaseE2eUiHelperTest"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -72,6 +73,8 @@ class ReleaseApkE2ETest(unittest.TestCase):
     daemon_port: int
     expected_update_tag: str
     token_file: Optional[Path]
+    diagnostics_dir: Optional[Path]
+    _logcat_since: Optional[str] = None
     _cached_token: Optional[str] = None
 
     @classmethod
@@ -86,6 +89,12 @@ class ReleaseApkE2ETest(unittest.TestCase):
         raw_token_file = os.environ.get("RELEASE_E2E_TOKEN_FILE", "").strip()
         cls.token_file = Path(raw_token_file) if raw_token_file else None
         cls._cached_token = None
+        raw_diagnostics_dir = os.environ.get("RELEASE_E2E_DIAGNOSTICS_DIR", "").strip()
+        cls.diagnostics_dir = Path(raw_diagnostics_dir) if raw_diagnostics_dir else None
+
+    def setUp(self) -> None:
+        # Device clock at test start, so a failure snapshot can pull exactly this test's logcat.
+        self._logcat_since = device_clock_now()
 
     # ------------------------------------------------------------------
     # Helpers: ADB, Docker VM, UiAutomator helper, and agents_term_app_cli
@@ -136,8 +145,22 @@ class ReleaseApkE2ETest(unittest.TestCase):
         proc = self._run_cmd(cmd, timeout=timeout, check=False)
         combined = f"{proc.stdout}\n{proc.stderr}"
         if proc.returncode != 0 or "OK (1 test)" not in combined:
+            self._snapshot_failure(f"ui-helper-{method}")
             self.fail(f"UiAutomator helper {method} failed (exit {proc.returncode}):\n{combined}")
         return proc.stdout
+
+    def _snapshot_failure(self, label: str) -> None:
+        """Save what the device shows right now; the end-of-suite bundle is taken after all retries."""
+        if self.diagnostics_dir is None:
+            return
+        saved = capture_device_failure_snapshot(
+            self.diagnostics_dir,
+            test_id=self.id(),
+            label=label,
+            logcat_since=self._logcat_since,
+        )
+        if saved is not None:
+            print(f"Failure snapshot saved to {saved}", flush=True)
 
     def _read_daemon_token(self) -> str:
         cached = type(self)._cached_token
@@ -243,6 +266,7 @@ class ReleaseApkE2ETest(unittest.TestCase):
                 last_exc = exc
             time.sleep(interval)
         detail = f" (last error: {last_exc})" if last_exc is not None else ""
+        self._snapshot_failure(f"timeout-{description}")
         raise AssertionError(f"Timed out after {timeout:.1f}s waiting for {description}{detail}")
 
     def _ui_nodes(self, *, tag: Optional[str] = None, text: Optional[str] = None) -> List[Dict[str, Any]]:
