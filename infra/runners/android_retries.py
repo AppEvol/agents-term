@@ -16,7 +16,7 @@ from typing import Dict, Generator, List, Optional, Sequence, Tuple
 
 from infra.process import acquire_file_lock, stream_command
 from infra.process import lock_path_for as process_lock_path_for
-from infra.reporters.junit_converter import convert_junit_xml
+from infra.reporting.junit_converter import convert_junit_xml
 from infra.retry import record_attempt, retry_case
 
 Case = Tuple[str, str]

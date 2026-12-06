@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-from infra.ci.benchmarks import find_benchmark_json_files
 from infra.process import acquire_file_lock, stream_command
-from infra.reporters.junit_converter import convert_junit_xml
+from infra.reporting.benchmarks import find_benchmark_json_files
+from infra.reporting.junit_converter import convert_junit_xml
 from infra.runners.android_benchmark_outputs import (
     clean_device_benchmark_outputs,
     pull_benchmark_outputs,
