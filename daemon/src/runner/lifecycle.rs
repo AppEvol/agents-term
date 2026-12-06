@@ -479,13 +479,17 @@ impl AgentRunner {
             status_detail = Some("Waiting for approval".to_string());
         } else if failed && msg_text.trim().is_empty() {
             final_status = "error";
-            final_error = Some(if !stderr_text.trim().is_empty() {
-                stderr_text.trim().to_string()
-            } else {
-                format!("Process exited with code {}", exit_code.unwrap_or(-1))
+            // An error the CLI reported in its output (e.g. an unsupported model) explains the
+            // failure better than stderr chatter or the exit code.
+            final_error = final_error.or_else(|| {
+                Some(if !stderr_text.trim().is_empty() {
+                    stderr_text.trim().to_string()
+                } else {
+                    format!("Process exited with code {}", exit_code.unwrap_or(-1))
+                })
             });
             tab_status = "error";
-        } else if failed && !stderr_text.trim().is_empty() {
+        } else if failed && final_error.is_none() && !stderr_text.trim().is_empty() {
             final_error = Some(format!(
                 "Exited with code {}: {}",
                 exit_code.unwrap_or(-1),

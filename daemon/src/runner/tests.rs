@@ -142,6 +142,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     let msg1_arc = Arc::new(Mutex::new(msg1));
     let tab1 = env.store.get_tab(&tab_id).unwrap();
     let mut prepared1 = harness.prepare_turn(TurnRequest {
+        fallback_model: None,
         prior_session_usage: tab1.session_usage.clone(),
         tab: tab1,
         prompt: "hi".to_string(),
@@ -189,6 +190,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     env.store.add_message(&tab_id, msg2.clone());
     let msg2_arc = Arc::new(Mutex::new(msg2));
     let mut prepared2 = harness.prepare_turn(TurnRequest {
+        fallback_model: None,
         prior_session_usage: tab_after_1.session_usage.clone(),
         tab: tab_after_1,
         prompt: "next".to_string(),
@@ -237,6 +239,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     let msg3_arc = Arc::new(Mutex::new(msg3));
     let tab_after_2 = env.store.get_tab(&tab_id).unwrap();
     let prepared3 = harness.prepare_turn(TurnRequest {
+        fallback_model: None,
         prior_session_usage: tab_after_2.session_usage.clone(),
         tab: tab_after_2,
         prompt: "abort".to_string(),
@@ -322,6 +325,45 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
     let tab = env.store.get_tab(&tab_id).unwrap();
     assert_eq!(tab.status, "blocked");
     assert_eq!(tab.status_detail.as_deref(), Some("Sign-in required"));
+}
+
+#[tokio::test]
+async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("codex", None, None, None, None, None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+    let stderr = "Reading additional input from stdin...";
+    let reported =
+        "The 'gpt-retired' model is not supported when using Codex with a ChatGPT account.";
+    for (parser_error, expected) in [(Some(reported), reported), (None, stderr)] {
+        let mut msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+        msg.error = parser_error.map(str::to_string);
+        env.store.add_message(&tab_id, msg.clone());
+        let msg_arc = Arc::new(Mutex::new(msg.clone()));
+        env.runner
+            .finalize_turn(
+                &tab_id,
+                &msg_arc,
+                false,
+                Some(1),
+                stderr,
+                500,
+                None,
+                None,
+                None,
+                Vec::new(),
+                None,
+                None,
+            )
+            .await;
+        let stored = env.store.get_messages(&tab_id);
+        let last = stored.iter().find(|m| m.id == msg.id).unwrap();
+        assert_eq!(last.status, "error");
+        assert_eq!(last.error.as_deref(), Some(expected));
+    }
 }
 
 #[test]

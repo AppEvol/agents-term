@@ -34,7 +34,25 @@ pub(crate) fn make_temp_dir(prefix: &str) -> PathBuf {
     dir
 }
 
+/// Exits a fake `claude` or `codex` when the daemon asks it for its models
+/// (`claude -p --input-format ...` or `codex app-server ...`), so tests that log every launch
+/// only see turns. The daemon then uses the models from local files.
+pub(crate) const MODEL_QUERY_EXIT: &str =
+    "case \"${1:-} ${2:-}\" in \"-p --input-format\"|\"app-server --stdio\") exit 0 ;; esac\n";
+
+/// Writes an executable script. Fake `claude` and `codex` CLIs ignore model queries (see
+/// [`MODEL_QUERY_EXIT`]).
 pub(crate) fn write_exec(path: &Path, body: &str) {
+    let is_agent_cli = matches!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("claude" | "codex")
+    );
+    let body = match body.split_once('\n') {
+        Some((shebang, rest)) if is_agent_cli && shebang.starts_with("#!") => {
+            format!("{shebang}\n{MODEL_QUERY_EXIT}{rest}")
+        }
+        _ => body.to_string(),
+    };
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }

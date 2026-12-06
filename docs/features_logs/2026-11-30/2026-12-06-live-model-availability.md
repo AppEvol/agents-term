@@ -1,0 +1,4 @@
+- **Model picker lists only models the account can use** ([PR #404](https://github.com/AppEvol/agents-term/pull/404)):
+  - Claude Code and Codex models now come from the CLIs themselves (Claude Code's SDK `initialize` request, `codex app-server` `model/list`), cached for 5 minutes, with the CLIs' local files as the fallback.
+  - When the CLI's configured default model is unavailable to the signed-in account, the CLI's own default is shown and used for tabs without a model, so a stale config no longer makes every turn fail.
+  - Failed turns show the error the CLI reported (e.g. an unsupported model) instead of stderr chatter or just the exit code.

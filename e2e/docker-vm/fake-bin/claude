@@ -2,6 +2,20 @@
 # Deterministic POSIX sh fake for `claude` CLI used inside Docker E2E VMs.
 set -eu
 
+# Model discovery: the daemon sends the SDK `initialize` control request and reads the models.
+case " $* " in
+  *" --input-format "*)
+    IFS= read -r request || true
+    request_id=$(printf '%s' "$request" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+    printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"models":[' "$request_id"
+    printf '{"value":"default","resolvedModel":"claude-opus-e2e","displayName":"Default (recommended)"},'
+    printf '{"value":"opus","resolvedModel":"claude-opus-e2e","displayName":"Opus E2E"},'
+    printf '{"value":"sonnet","resolvedModel":"claude-sonnet-e2e","displayName":"Sonnet E2E"}'
+    printf ']}}}\n'
+    exit 0
+    ;;
+esac
+
 prompt=""
 session_id=""
 model="default"

@@ -25,6 +25,9 @@ use turn::{PreparedTurn, TurnRequest};
 pub struct ModelList {
     pub default_model: Option<String>,
     pub models: Vec<AgentModelOption>,
+    /// Model to run when a tab has none: set when the CLI's configured default is not one the
+    /// signed-in account can use, so turns don't fail on it.
+    pub fallback_model: Option<String>,
 }
 
 /// Which output stream of the CLI a line came from.

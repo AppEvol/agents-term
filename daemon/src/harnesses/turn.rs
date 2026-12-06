@@ -105,6 +105,8 @@ pub(crate) struct GenerationSample {
 pub(crate) struct TurnRequest {
     /// The tab as stored (model, sessionRef, ...).
     pub tab: TabRecord,
+    /// Model to run when the tab has none (see [`crate::harnesses::ModelList::fallback_model`]).
+    pub fallback_model: Option<String>,
     /// The prompt to send, with attachments and any summary request already added.
     pub prompt: String,
     pub cwd: String,
@@ -568,6 +570,7 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
 pub(crate) fn test_request(tab: TabRecord, permission_mode: &str, dirty: bool) -> TurnRequest {
     TurnRequest {
         tab,
+        fallback_model: None,
         prompt: "hello".to_string(),
         cwd: "/work".to_string(),
         permission_mode: permission_mode.to_string(),
