@@ -493,19 +493,20 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
 
-    def test_cli_wrappers_accept_help(self) -> None:
-        for rel in (
-            "scripts/ci/run_android_microbenchmark.py",
-            "scripts/ci/run_android_macrobenchmark.py",
-            "scripts/ci/process_benchmarks.py",
+    def test_cli_subcommands_accept_help(self) -> None:
+        for subcommand in (
+            "android-microbenchmark",
+            "android-macrobenchmark",
+            "process-benchmarks",
         ):
             proc = subprocess.run(
-                [sys.executable, str(REPO_ROOT / rel), "--help"],
+                [sys.executable, "-m", "infra", subcommand, "--help"],
+                cwd=REPO_ROOT,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(proc.returncode, 0, msg=f"{rel} failed: {proc.stderr}")
+            self.assertEqual(proc.returncode, 0, msg=f"{subcommand} failed: {proc.stderr}")
 
 
 SAMPLE_MACRO_JSON = {

@@ -32,9 +32,10 @@ export AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG="${RELEASE_TAG}"
 echo "Building official release APK AgentsTerm ${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE})"
 gradle :app:assembleRelease "-Pagentsterm.baselineProfileDir=${AGENTSTERM_BASELINE_PROFILE_DIR}" --stacktrace
 
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
 MAPPING_PATH="android/app/build/outputs/mapping/release/mapping.txt"
-python3 "$(dirname "$0")/verify_release_apk.py" \
+PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" python3 -m infra verify-release-apk \
   "${APK_PATH}" \
   --require-baseline-profile \
   --mapping-file "${MAPPING_PATH}"

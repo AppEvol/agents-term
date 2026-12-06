@@ -219,7 +219,7 @@ See [`e2e/docker-vm/README.md`](../e2e/docker-vm/README.md) for target details a
 
 The `androidTest` source set (`android/app/src/androidTest/`) runs full Compose UI + mock daemon (`AgentsTermE2ETest`, `WorkspaceFeaturesE2ETest`, `HtmlArtifactViewerRenderingTest`, `ArtifactPreviewRendererTest`) and real Android Emulator ↔ Docker VM SSH bootstrap & PTY tests (`RealVmDockerE2ETest`).
 
-**Local guidance:** Avoid running the full Android instrumented E2E suite (`android-e2e`, `scripts/ci/run_android_e2e.py`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `scripts/android_test_retries.py android-e2e` serializes runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
+**Local guidance:** Avoid running the full Android instrumented E2E suite (`android-e2e`, `python3 -m infra android-e2e`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents often share one VM, ADB server, emulator, and forwarded ports (`2222`/`7591`), so `python3 -m infra android-retries android-e2e` serializes runs VM-wide. Reserve local instrumented runs for narrowly targeted single-test debugging (see [Running the Emulator](development.md#running-the-emulator)).
 
 ---
 
@@ -275,7 +275,7 @@ GitHub Actions orchestration lives in [`.github/workflows/ci.yml`](../.github/wo
 
 ### Isolated Retry Policy
 
-After a completed suite has failed test cases, CI (`infra/retry.py`, `scripts/native_test_retries.py`, `scripts/android_test_retries.py`) reruns each failed case individually on the same matrix variant:
+After a completed suite has failed test cases, CI (`infra/retry.py`, `python3 -m infra native-retries`, `python3 -m infra android-retries`) reruns each failed case individually on the same matrix variant:
 
 - **Recovery rule:** Two consecutive isolated passes within five retries recover a flaky case.
 - **Hard failures:** Missing results, incomplete suites, compilation errors, and infrastructure failures never recover and always block the job.
@@ -283,14 +283,14 @@ After a completed suite has failed test cases, CI (`infra/retry.py`, `scripts/na
 
 ### Unified Test Reporting (Allure 3)
 
-Allure 3 (`allure@3.33.0`, configured in [`allurerc.json`](../allurerc.json)) aggregates results across all Android, Rust, installer, Docker VM, and Python suites:
+Allure 3 (`allure@3.33.0`, configured in [`config/allure/allurerc.json`](../config/allure/allurerc.json)) aggregates results across all Android, Rust, installer, Docker VM, and Python suites:
 
 - `allure-report` runs with `if: always() && !cancelled()` so failing runs still generate a diagnostic single-file report (`allure-report` artifact, 30-day retention) and write a per-suite summary table to `$GITHUB_STEP_SUMMARY`.
 - On `main`, `publish-allure-pages` updates the 30-run trend history (`history.jsonl`) and deploys the live dashboard and README SVG badges to <https://appevol.github.io/agents-term/>.
 - To generate and open a local Allure 3 report (requires Node.js >= 22.18):
 
   ```bash
-  scripts/allure_report.py --open
+  python3 -m infra report --open
   ```
 
 ### CI Timing Analysis
@@ -299,7 +299,7 @@ Allure 3 (`allure@3.33.0`, configured in [`allurerc.json`](../allurerc.json)) ag
 
 ```bash
 gh run download <run-id> -n ci-timing -D /tmp/ci-timing
-python3 scripts/ci/ci_timing_report.py --run-id <run-id> --output-dir /tmp/ci-timing
+python3 -m infra ci-timing --run-id <run-id> --output-dir /tmp/ci-timing
 ```
 
 ---

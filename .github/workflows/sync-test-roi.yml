@@ -62,7 +62,7 @@ jobs:
           if [ "${BACKFILL_ALLURE}" = "true" ]; then
             args+=(--backfill-allure --max-pages 5)
           fi
-          python3 -W error::ResourceWarning scripts/ci/sync_test_roi.py "${args[@]}"
+          python3 -W error::ResourceWarning -m infra test-roi "${args[@]}"
 
       - name: Upload Test ROI outputs artifact
         if: always()

@@ -2,9 +2,9 @@
 (*
  * Formal TLA+ specification of AgentsTerm's per-tab chat history sync and
  * streaming delta buffering protocol:
- *   - app/src/main/java/com/appevol/agentsterm/data/TabMessageSyncTracker.kt
- *   - core-data/src/main/java/com/appevol/agentsterm/data/PendingDeltaBuffer.kt
- *   - app/src/main/java/com/appevol/agentsterm/data/AgentsTermRepository.kt
+ *   - android/app/src/main/java/com/appevol/agentsterm/sync/TabMessageSyncTracker.kt
+ *   - android/core/data/src/main/java/com/appevol/agentsterm/data/PendingDeltaBuffer.kt
+ *   - android/app/src/main/java/com/appevol/agentsterm/sync/AgentsTermRepository.kt
  *
  * Models the authoritative daemon store, WebSocket event stream, client-side
  * PendingDeltaBuffer throttling, and asynchronous HTTP GET /messages responses

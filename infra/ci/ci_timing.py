@@ -8,7 +8,7 @@ Reads the run and its jobs (with steps) from the GitHub API through ``gh api``, 
   also appended to ``$GITHUB_STEP_SUMMARY`` when that is set.
 
 It runs as the last job of CI, and can be pointed at any past run from a checkout:
-``python3 scripts/ci/ci_timing_report.py --run-id <id>``.
+``python3 -m infra ci-timing --run-id <id>``.
 """
 
 from __future__ import annotations

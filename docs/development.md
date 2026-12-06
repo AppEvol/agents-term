@@ -174,7 +174,7 @@ While the two are equal, every green `main` build also attaches `AgentsTerm-rele
 - The debug app has the application ID suffix `.debug`, so it installs next to the official app. The two are signed with different keys and do not share data.
 - The official app only offers updates to official builds. It reads the tag of the newest one from `official-release-tag.txt` on the `official` release. The debug app keeps following GitHub's Latest release.
 - Official release builds (and `benchmark` builds, which inherit from `release`) run with R8 minification and resource shrinking enabled (`android/app/proguard-rules.pro`, [#291](https://github.com/AppEvol/agents-term/issues/291)).
-- `build-release-apk` verifies the built APK with `scripts/ci/verify_release_apk.py` before upload: `apksigner` v2/v3 signature verification rejecting Android Debug certificates, `package=com.appevol.agentsterm`, `android:debuggable=false`, zero exported Compose/test activities, packaged `assets/dexopt/baseline.prof`, and non-empty R8 `mapping.txt`.
+- `build-release-apk` verifies the built APK with `python3 -m infra verify-release-apk` before upload: `apksigner` v2/v3 signature verification rejecting Android Debug certificates, `package=com.appevol.agentsterm`, `android:debuggable=false`, zero exported Compose/test activities, packaged `assets/dexopt/baseline.prof`, and non-empty R8 `mapping.txt`.
 
 The `build-release-apk` job runs on `main` only, in the `release-signing` GitHub Environment, and reads these configured environment secrets when the series is official:
 

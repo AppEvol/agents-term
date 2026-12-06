@@ -136,7 +136,7 @@ def generate_report(
     *,
     results_dirs: Sequence[Path] = (),
     output_dir: Path = Path("allure-report"),
-    config_file: Path = Path("allurerc.json"),
+    config_file: Path = Path("config/allure/allurerc.json"),
     open_browser: bool = False,
     repo_root: Path = REPO_ROOT,
 ) -> Path:
@@ -197,8 +197,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         "-c",
-        default="allurerc.json",
-        help="Path to Allure 3 config file (default: allurerc.json)",
+        default="config/allure/allurerc.json",
+        help="Path to Allure 3 config file (default: config/allure/allurerc.json)",
     )
     parser.add_argument(
         "--open",

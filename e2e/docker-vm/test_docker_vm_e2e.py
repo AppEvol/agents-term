@@ -354,7 +354,6 @@ class BaseDockerVmTest(unittest.TestCase):
     daemon_port: int = 0
     snapshot_dir: Optional[Path] = None
     binary_hash: str = ""
-    binary_sha256: str = ""
     signing_key_path: Optional[Path] = None
     signing_pubkey: str = ""
     key_dir: Optional[Path] = None
@@ -405,7 +404,6 @@ class BaseDockerVmTest(unittest.TestCase):
                 meta[k.strip()] = v.strip()
         cls.snapshot_dir = Path(meta["SNAPSHOT_DIR"])
         cls.binary_hash = meta["BINARY_HASH"]
-        cls.binary_sha256 = meta["BINARY_SHA256"]
         cls.signing_key_path = Path(meta["SIGNING_KEY_PATH"])
         cls.signing_pubkey = meta["SIGNING_PUBKEY"]
         cls.base_url = f"http://127.0.0.1:{cls.daemon_port}"

@@ -17,8 +17,6 @@ from infra.reporters.allure_model import read_results
 from infra.runners.cargo_runner import parse_cargo_test_output
 from infra.runners.native_retries import cargo_failed_targets
 
-ALLURE_RESULTS_SCRIPT = REPO_ROOT / "scripts" / "allure_results.py"
-
 
 def _read_results(results_dir: Path) -> List[Dict[str, Any]]:
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(results_dir.glob("*-result.json"))]
@@ -95,7 +93,8 @@ class UnittestRunnerTest(unittest.TestCase):
                 sys.executable,
                 "-W",
                 "error::ResourceWarning",
-                str(ALLURE_RESULTS_SCRIPT),
+                "-m",
+                "infra",
                 "unittest",
                 "--start-dir",
                 str(self.tests_dir),
@@ -112,6 +111,7 @@ class UnittestRunnerTest(unittest.TestCase):
                 "--tag",
                 "installer",
             ],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             timeout=30,
@@ -154,7 +154,8 @@ class UnittestRunnerTest(unittest.TestCase):
                     sys.executable,
                     "-W",
                     "error::ResourceWarning",
-                    str(ALLURE_RESULTS_SCRIPT),
+                    "-m",
+                    "infra",
                     "unittest",
                     "--start-dir",
                     str(self.tests_dir),
@@ -169,6 +170,7 @@ class UnittestRunnerTest(unittest.TestCase):
                     "--param",
                     f"vm_target={distro}",
                 ],
+                cwd=REPO_ROOT,
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -205,7 +207,8 @@ class UnittestRunnerTest(unittest.TestCase):
                 sys.executable,
                 "-W",
                 "error::ResourceWarning",
-                str(ALLURE_RESULTS_SCRIPT),
+                "-m",
+                "infra",
                 "unittest",
                 "--start-dir",
                 str(self.tests_dir),
@@ -214,6 +217,7 @@ class UnittestRunnerTest(unittest.TestCase):
                 "--parent-suite",
                 "Fixture Suite",
             ],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             timeout=30,

@@ -26,9 +26,7 @@ from infra.reporters.markdown import build_markdown_summary
 from infra.reporters.merger import merge_results
 from infra.runners.cargo_runner import parse_cargo_test_output
 
-ALLURERC_JSON = REPO_ROOT / "allurerc.json"
-GENERATE_CI_PY = REPO_ROOT / "scripts" / "ci" / "generate_allure_report.py"
-ALLURE_REPORT_PY = REPO_ROOT / "scripts" / "allure_report.py"
+ALLURERC_JSON = REPO_ROOT / "config" / "allure" / "allurerc.json"
 
 
 def _read_results(results_dir: Path) -> List[Dict[str, Any]]:
@@ -47,9 +45,10 @@ class AllureConfigAndVersionTest(unittest.TestCase):
         self.assertEqual(parse_node_version("v22.18.0"), (22, 18))
         self.assertEqual(parse_node_version("24.1.2\n"), (24, 1))
 
-    def test_allure_report_py_entrypoint_supports_help(self) -> None:
+    def test_allure_report_cli_supports_help(self) -> None:
         proc = subprocess.run(
-            [sys.executable, str(ALLURE_REPORT_PY), "--help"],
+            [sys.executable, "-m", "infra", "report", "--help"],
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             timeout=15,
@@ -363,7 +362,8 @@ class MergeSummaryAndCiReportTest(unittest.TestCase):
             "GITHUB_OUTPUT": str(gh_output),
         }
         proc = subprocess.run(
-            [sys.executable, "-W", "error::ResourceWarning", str(GENERATE_CI_PY)],
+            [sys.executable, "-W", "error::ResourceWarning", "-m", "infra", "ci-report"],
+            cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,
@@ -399,7 +399,8 @@ class MergeSummaryAndCiReportTest(unittest.TestCase):
             "GITHUB_OUTPUT": str(gh_output),
         }
         proc = subprocess.run(
-            [sys.executable, "-W", "error::ResourceWarning", str(GENERATE_CI_PY)],
+            [sys.executable, "-W", "error::ResourceWarning", "-m", "infra", "ci-report"],
+            cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,
@@ -478,7 +479,8 @@ class MergeSummaryAndCiReportTest(unittest.TestCase):
                 "ALLURE_REPORT_SCRIPT": str(stub_report),
             }
             proc = subprocess.run(
-                [sys.executable, "-W", "error::ResourceWarning", str(GENERATE_CI_PY)],
+                [sys.executable, "-W", "error::ResourceWarning", "-m", "infra", "ci-report"],
+                cwd=REPO_ROOT,
                 env=env,
                 capture_output=True,
                 text=True,

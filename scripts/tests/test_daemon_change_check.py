@@ -466,8 +466,9 @@ class DaemonChangeCheckTest(unittest.TestCase):
             ("scripts/ci/setup_rust_toolchain.sh", "true", "false", "false"),
             ("e2e/docker-vm/test_e2e.py", "false", "true", "false"),
             ("infra/retry.py", "true", "true", "true"),
+            ("infra/cli.py", "true", "true", "true"),
+            ("infra/runners/native_retries.py", "true", "true", "true"),
             ("infra/ci/cleanup_releases.py", "false", "false", "false"),
-            ("scripts/native_test_retries.py", "true", "true", "true"),
             ("daemon/installer/install.sh", "false", "false", "true"),
             ("daemon/installer/test_install.py", "false", "false", "true"),
         ]

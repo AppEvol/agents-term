@@ -42,7 +42,6 @@ daemon-traces/
 # =============================================================================
 .env
 .env.*
-!.env.example
 local.properties
 *.keystore
 *.keystore.base64
