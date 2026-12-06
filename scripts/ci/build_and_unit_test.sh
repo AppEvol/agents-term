@@ -22,5 +22,5 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 echo "Building AgentsTerm ${APP_VERSION_NAME} (versionCode=${APP_VERSION_CODE})"
-gradle :app:lintDebug :core-data:lintDebug :core-markdown:lintDebug :core-terminal:lintDebug :core-trace:lintDebug :microbenchmark:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :microbenchmark:assembleReleaseAndroidTest :macrobenchmark:assembleBenchmark --stacktrace
+gradle lintAllDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleBenchmark :microbenchmark:assembleReleaseAndroidTest :macrobenchmark:assembleBenchmark --stacktrace
 PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" python3 -m infra android-retries android-unit

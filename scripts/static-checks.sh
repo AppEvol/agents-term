@@ -130,9 +130,6 @@ detekt_args=(
   --build-upon-default-config
   --config config/detekt/detekt.yml
 )
-if [ -f config/detekt/baseline.xml ]; then
-  detekt_args+=(--baseline config/detekt/baseline.xml)
-fi
 mapfile -t shell_scripts < <(git ls-files '*.sh')
 
 if $fix; then

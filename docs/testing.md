@@ -14,7 +14,7 @@ Our testing strategy is built around three core principles:
 
 | Layer | Scope & Primary Location | Local Command | CI Job |
 | --- | --- | --- | --- |
-| Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle :app:lintDebug` | `static-checks`, `build-and-unit-test` |
+| Static checks & Android Lint | Formatting, lint, types, dead code across Python, Kotlin, Rust, shell, workflows | `scripts/static-checks.sh` & `gradle lintAllDebug` | `static-checks`, `build-and-unit-test` |
 | Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `build-and-unit-test` |
 | Wire contract tests | Shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml` | `build-and-unit-test`, `rust-daemon-build-and-test` |
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `build-and-unit-test` |
@@ -38,21 +38,21 @@ All non-Android static checks run through a single entry point that CI also invo
 ```bash
 scripts/static-checks.sh          # check only
 scripts/static-checks.sh --fix    # apply safe automatic fixes, then check
-gradle :app:lintDebug             # Android Lint (requires ANDROID_HOME)
+gradle lintAllDebug               # Android Lint across all Android modules (requires ANDROID_HOME)
 ```
 
 `scripts/static-checks.sh` requires a JDK on `PATH` plus `uv` or `python3 -m venv`, and caches its pinned tools under `~/.cache/agentsterm-static-checks` on first use.
 
 Tools enforced:
 - **Python:** `ruff` (lint, import order, formatting), `ty` (type checking), `vulture` (dead code), configured in `pyproject.toml`.
-- **Kotlin:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). Android Lint runs separately via `gradle :app:lintDebug` (configured in `android/app/build.gradle.kts`).
+- **Kotlin:** `ktfmt` (`--kotlinlang-style`, AOSP 100-char formatting and import order) and `detekt` (`config/detekt/detekt.yml`). Android Lint runs separately via `gradle lintAllDebug` (shared rules in `android/build-logic/`).
 - **Rust:** `rustfmt` (both `daemon/` and `daemon/fuzz/`) and `clippy` (`--all-targets -- -D warnings`, pinned in `rust-toolchain.toml`).
 - **Shell & Workflows:** `shellcheck` over `git ls-files '*.sh'` (stage new shell scripts with `git add` before running) and `actionlint` over `.github/workflows/*.yml`.
 
 **Rules:**
 - Fix findings instead of silencing them.
-- Never add entries to `config/detekt/baseline.xml` or `android/app/lint-baseline.xml` — baselines only grandfather pre-existing findings and should shrink over time.
-- Suppress an individual finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`) only with a brief reason in a comment.
+- Both detekt and Android Lint baselines have been burned down to zero and deleted — never reintroduce `config/detekt/baseline.xml` or `android/app/lint-baseline.xml`.
+- Suppress an individual finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`, `tools:ignore="..."`) only with a brief reason in a comment.
 
 ---
 
@@ -60,7 +60,7 @@ Tools enforced:
 
 ```bash
 export ANDROID_HOME=/opt/android-sdk   # if not already set in your shell
-gradle :app:testDebugUnitTest
+gradle testDebugUnitTest               # runs :app and all :core-* unit test suites
 ```
 
 - **Java 21 requirement:** Robolectric requires JDK 21 for its Android SDK 36 sandbox. `android/app/build.gradle.kts` requests a Java 21 toolchain automatically for test tasks even when the default JDK is older — do not switch `JAVA_HOME` to work around a test failure.

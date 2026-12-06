@@ -56,8 +56,8 @@
 
 ## Static Checks
 
-- Run `scripts/static-checks.sh` before pushing (`--fix` applies automatic fixes); CI runs the same script and blocks merges on it. Also run `gradle :app:lintDebug` when changing Android code. See `docs/testing.md` ("Static Checks & Android Lint") for the full tool list.
-- Fix findings instead of silencing them. Do not add entries to `config/detekt/baseline.xml` or `android/app/lint-baseline.xml`: they only grandfather pre-existing findings and should shrink over time. Suppress a single finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`) only with a reason in a comment.
+- Run `scripts/static-checks.sh` before pushing (`--fix` applies automatic fixes); CI runs the same script and blocks merges on it. Also run `gradle lintAllDebug` when changing Android code. See `docs/testing.md` ("Static Checks & Android Lint") for the full tool list.
+- Fix findings instead of silencing them. Both detekt and Android Lint baselines have been burned down to zero and removed — do not reintroduce `config/detekt/baseline.xml` or `android/app/lint-baseline.xml`. Suppress a single finding inline (`# noqa: RULE`, `@Suppress("Rule")`, `# shellcheck disable=SCxxxx`, `tools:ignore="..."`) only with a reason in a comment.
 
 ## Markdown Rendering (`android/app/src/main/java/com/appevol/agentsterm/ui/markdown/`)
 

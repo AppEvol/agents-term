@@ -17,8 +17,8 @@ from typing import Dict, Optional
 from infra import REPO_ROOT
 from infra.runners import android_retries
 
-RUNNER = REPO_ROOT / "scripts" / "android_test_retries.py"
-E2E_RUNNER = REPO_ROOT / "scripts" / "ci" / "run_android_e2e.py"
+RUNNER_CMD = [sys.executable, "-m", "infra", "android-retries"]
+E2E_RUNNER_CMD = [sys.executable, "-m", "infra", "android-e2e"]
 
 
 def _wait_for_path(path: Path, timeout: float = 10.0) -> None:
@@ -81,9 +81,12 @@ with events.open("a", encoding="utf-8") as log:
 
 class AndroidTestRetryTest(unittest.TestCase):
     def _runner_env(self, root: Path, lock_dir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        existing_pythonpath = os.environ.get("PYTHONPATH", "")
+        pythonpath = f"{REPO_ROOT}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else str(REPO_ROOT)
         env = {
             **os.environ,
             "PATH": f"{root}:{os.environ['PATH']}",
+            "PYTHONPATH": pythonpath,
             "AGENTSTERM_LOCK_DIR": str(lock_dir),
         }
         if extra:
@@ -122,8 +125,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
         fake_gradle.chmod(0o755)
         return subprocess.run(
             [
-                sys.executable,
-                str(RUNNER),
+                *RUNNER_CMD,
                 "android-e2e",
                 "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591",
             ],
@@ -176,7 +178,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             )
 
             with subprocess.Popen(
-                [sys.executable, str(RUNNER), "android-unit"],
+                [*RUNNER_CMD, "android-unit"],
                 cwd=root,
                 env=env_first,
                 stdout=subprocess.PIPE,
@@ -185,7 +187,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             ) as first:
                 _wait_for_path(sync_dir / "first-entered")
                 with subprocess.Popen(
-                    [sys.executable, str(RUNNER), "android-unit"],
+                    [*RUNNER_CMD, "android-unit"],
                     cwd=root,
                     env=env_second,
                     stdout=subprocess.PIPE,
@@ -238,7 +240,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             )
 
             with subprocess.Popen(
-                [sys.executable, str(RUNNER), "android-unit"],
+                [*RUNNER_CMD, "android-unit"],
                 cwd=root_a,
                 env=env_a,
                 stdout=subprocess.PIPE,
@@ -246,7 +248,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
                 text=True,
             ) as proc_a:
                 with subprocess.Popen(
-                    [sys.executable, str(RUNNER), "android-unit"],
+                    [*RUNNER_CMD, "android-unit"],
                     cwd=root_b,
                     env=env_b,
                     stdout=subprocess.PIPE,
@@ -286,7 +288,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             )
 
             with subprocess.Popen(
-                [sys.executable, str(RUNNER), "android-e2e"],
+                [*RUNNER_CMD, "android-e2e"],
                 cwd=root_a,
                 env=env_a,
                 stdout=subprocess.PIPE,
@@ -295,7 +297,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
             ) as first:
                 _wait_for_path(sync_dir / "first-entered")
                 with subprocess.Popen(
-                    [sys.executable, str(RUNNER), "android-e2e"],
+                    [*RUNNER_CMD, "android-e2e"],
                     cwd=root_b,
                     env=env_b,
                     stdout=subprocess.PIPE,
@@ -344,7 +346,7 @@ assert "-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591" in s
                 # Simulating `gradle clean` while a lock is held must not break serialization.
                 shutil.rmtree(root / "android/app/build")
                 with subprocess.Popen(
-                    [sys.executable, str(RUNNER), "android-unit"],
+                    [*RUNNER_CMD, "android-unit"],
                     cwd=root,
                     env=self._runner_env(root, lock_dir, {"RUN_ID": "after-clean", "SYNC_DIR": str(sync_dir)}),
                     stdout=subprocess.PIPE,
@@ -405,7 +407,7 @@ print("Finished 1 tests on emulator")
             fake_gradle.chmod(0o755)
 
             proc = subprocess.run(
-                [sys.executable, str(E2E_RUNNER)],
+                E2E_RUNNER_CMD,
                 cwd=root,
                 env=self._runner_env(root, lock_dir),
                 capture_output=True,
@@ -536,7 +538,7 @@ sys.exit(1)
             fake_gradle.chmod(0o755)
 
             proc = subprocess.run(
-                [sys.executable, str(RUNNER), "android-unit"],
+                [*RUNNER_CMD, "android-unit"],
                 cwd=root,
                 env=self._runner_env(root, lock_dir),
                 capture_output=True,
@@ -621,7 +623,7 @@ sys.exit(1)
                 fake_gradle.chmod(0o755)
 
                 proc = subprocess.run(
-                    [sys.executable, str(RUNNER), "android-unit"],
+                    [*RUNNER_CMD, "android-unit"],
                     cwd=root,
                     env=self._runner_env(root, lock_dir),
                     capture_output=True,

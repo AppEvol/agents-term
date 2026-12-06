@@ -28,15 +28,20 @@ Top-level directories separate runtime code, cross-component contracts and forma
 ├── android/                  # Multi-module Android client (Gradle + Kotlin + Jetpack Compose)
 │   ├── app/                  # Application module (UI, ViewModels, sync repository, Robolectric/E2E tests)
 │   ├── core/                 # Reusable Kotlin/Android library modules
-│   │   ├── data/             # Domain models, streaming delta buffer, message presentation
-│   │   ├── markdown/         # CommonMark parser and incremental streaming Markdown state
-│   │   ├── terminal/         # PTY terminal frame decoder, link detection, libghostty-vt JNI bridge
-│   │   └── trace/            # Lightweight Android Perfetto trace helpers
+│   │   ├── data/             # Domain models, streaming delta buffer, message presentation + unit tests
+│   │   ├── markdown/         # CommonMark parser and incremental streaming Markdown state + unit tests
+│   │   ├── terminal/         # PTY terminal frame model, decoder, constants, and link detection + unit tests
+│   │   └── trace/            # Lightweight Android Perfetto trace helpers + unit tests
 │   ├── benchmarks/           # Jetpack performance benchmarks
 │   │   ├── micro/            # Microbenchmarks (:microbenchmark) for core-markdown & core-data
 │   │   └── macro/            # Macrobenchmarks (:macrobenchmark) & Baseline Profile generator
 │   └── build-logic/          # Included Gradle build for shared Android convention plugins & build tasks
-├── daemon/                   # Static Rust VM daemon (`agentsterm-daemon`), POSIX installer, and cargo-fuzz suite
+├── daemon/                   # Static Rust VM daemon (`agentsterm-daemon`), benchmarks, cargo-fuzz, & POSIX installer
+│   ├── src/                  # Modular daemon crate (`protocol/`, `runner/`, `server/`, `store/`, `pty/`, `harnesses/`, `bench_support/`, ...)
+│   ├── benches/              # Micro/stress benchmarks (`streaming_perf`, `tab_status_broadcast`, `runtime_blocking`)
+│   ├── fuzz/                 # Standalone `cargo-fuzz` libFuzzer + ASan targets and seed corpus
+│   ├── installer/            # POSIX shell installer (`install.sh`) and its Python unit tests
+│   └── tests/                # Integration (`daemon_integration/`), CLI, self-update, soak, security, & corpus replay tests
 ├── contracts/                # Shared cross-language wire contracts (`wire-v1/` JSON fixtures verified by app & daemon)
 ├── specs/                    # Formal verification specifications (`tla/` TLA+ models & TLC configs)
 ├── e2e/                      # End-to-end test harnesses outside Android (`docker-vm/` 7-distro Linux VM suite)
