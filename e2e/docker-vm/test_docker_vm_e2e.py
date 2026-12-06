@@ -1737,7 +1737,7 @@ cp "$HOME/.agents-term/bin/agentsterm-daemon" "$SCRATCH/home/.agents-term/bin/ag
 chmod 755 "$SCRATCH/home/.agents-term/bin/agentsterm-daemon"
 
 cat > "$SCRATCH/bin/loginctl" <<'SH'
-#!/usr/bin/env sh
+#!/bin/sh
 if [ "${{1:-}}" = "show-user" ]; then
   echo "yes"
   exit 0
@@ -1747,7 +1747,8 @@ SH
 chmod 755 "$SCRATCH/bin/loginctl"
 
 cat > "$SCRATCH/bin/systemctl" <<SH
-#!/usr/bin/env sh
+#!/bin/sh
+export PATH="/usr/local/bin:/usr/bin:/bin"
 echo "\\$*" >> "$SCRATCH/systemctl.log"
 case "\\$*" in
   *"show-environment"*) exit 0 ;;
@@ -1763,7 +1764,7 @@ exit 0
 SH
 chmod 755 "$SCRATCH/bin/systemctl"
 
-OUT=$(HOME="$SCRATCH/home" PATH="$SCRATCH/bin:$PATH" AGENTSTERM_NO_CRON=1 \
+OUT=$(HOME="$SCRATCH/home" PATH="$SCRATCH/bin" AGENTSTERM_NO_CRON=1 \
   "$SCRATCH/home/.agents-term/bin/agentsterm-daemon" install --host 127.0.0.1 --port {scratch_port})
 printf '%s\\n' "$OUT"
 grep -q "systemd --user (agentsterm-daemon.service)" <<EOF

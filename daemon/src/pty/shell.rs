@@ -13,7 +13,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::store::resolve_abs_path;
-use crate::sys::config::{enriched_path, ensure_dir_0700, is_safe_tab_id, resolve_binary, tmp_dir};
+use crate::sys::config::{
+    enriched_path, ensure_dir_0700, is_safe_tab_id, resolve_system_binary, tmp_dir,
+};
 use crate::sys::util::rand_hex;
 
 const SHELL_DRIVER_SCRIPT: &str = r#"__at_dir="$__AGENTSTERM_SHELL_DIR"
@@ -30,10 +32,19 @@ done
 "#;
 
 pub fn signal_process_group(pid: u32, sig: libc::c_int) {
-    let pgid = -(pid as libc::pid_t);
+    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    let my_pid = std::process::id() as libc::pid_t;
+    if pid_t <= 1 || pid_t == my_pid {
+        return;
+    }
+    let my_pgid = unsafe { libc::getpgrp() };
     unsafe {
-        let _ = libc::kill(pgid, sig);
-        let _ = libc::kill(pid as libc::pid_t, sig);
+        if pid_t != my_pgid {
+            let _ = libc::kill(-pid_t, sig);
+        }
+        let _ = libc::kill(pid_t, sig);
     }
 }
 
@@ -275,7 +286,7 @@ impl PersistentShell {
         let status_write = ensure_fd_ge_5(status_write)
             .map_err(|e| format!("Failed to prepare shell status fd: {e}"))?;
 
-        let bash = resolve_binary("bash").unwrap_or_else(|| "/bin/bash".to_string());
+        let bash = resolve_system_binary("bash").unwrap_or_else(|| "/bin/bash".to_string());
         let mut cmd = Command::new(&bash);
         cmd.args(["-lc", SHELL_DRIVER_SCRIPT])
             .current_dir(cwd)
@@ -365,6 +376,30 @@ impl PersistentShell {
         FOut: FnMut(String) + Send + 'static,
         FErr: FnMut(String) + Send + 'static,
     {
+        self.run_command_with_hooks(
+            command,
+            on_stdin_ready,
+            on_stdout,
+            on_stderr,
+            || false,
+            || {},
+        )
+        .await
+    }
+
+    pub async fn run_command_with_hooks<FOut, FErr>(
+        &mut self,
+        command: &str,
+        on_stdin_ready: impl FnOnce(ShellStdin),
+        on_stdout: FOut,
+        on_stderr: FErr,
+        is_interrupted: impl Fn() -> bool,
+        on_child_reaped: impl FnOnce(),
+    ) -> Result<CommandOutcome, String>
+    where
+        FOut: FnMut(String) + Send + 'static,
+        FErr: FnMut(String) + Send + 'static,
+    {
         self.seq += 1;
         let seq = self.seq;
         let cmd_path = self.session_dir.join(format!("{seq}.sh"));
@@ -441,8 +476,12 @@ impl PersistentShell {
 
         if trigger_res.is_err() {
             stdin_handle.close().await;
+            if is_interrupted() {
+                signal_process_group(self.pid, libc::SIGKILL);
+            }
             let status = self.child.wait().await.ok();
             self.exited = true;
+            on_child_reaped();
             finish_fifo_reader(&out_path, &out_opened, out_task, true).await;
             finish_fifo_reader(&err_path, &err_opened, err_task, true).await;
             cleanup_turn_files_async(cmd_path, in_path, out_path, err_path).await;
@@ -485,8 +524,12 @@ impl PersistentShell {
                 }
             }
             _ => {
+                if is_interrupted() {
+                    signal_process_group(self.pid, libc::SIGKILL);
+                }
                 let status = self.child.wait().await.ok();
                 self.exited = true;
+                on_child_reaped();
                 finish_fifo_reader(&out_path, &out_opened, out_task, true).await;
                 finish_fifo_reader(&err_path, &err_opened, err_task, true).await;
                 cleanup_turn_files_async(cmd_path, in_path, out_path, err_path).await;
@@ -582,5 +625,13 @@ mod tests {
                 "unexpected error for {bad:?}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn signal_process_group_ignores_pid_zero_one_and_self() {
+        signal_process_group(0, libc::SIGKILL);
+        signal_process_group(1, libc::SIGKILL);
+        signal_process_group(std::process::id(), libc::SIGKILL);
+        signal_process_group(u32::MAX, libc::SIGKILL);
     }
 }
