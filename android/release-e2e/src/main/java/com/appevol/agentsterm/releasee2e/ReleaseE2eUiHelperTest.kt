@@ -157,10 +157,13 @@ class ReleaseE2eUiHelperTest {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
         InstrumentationRegistry.getInstrumentation().context.startActivity(intent)
-        assertTrue(
-            "Target package $targetPackage did not launch",
-            device.wait(Until.hasObject(By.pkg(targetPackage).depth(0)), LAUNCH_WAIT_MS),
-        )
+        val launched = device.wait(Until.hasObject(By.pkg(targetPackage).depth(0)), LAUNCH_WAIT_MS)
+        if (!launched) {
+            throw AssertionError(
+                "Target package $targetPackage did not launch within ${LAUNCH_WAIT_MS}ms.\n" +
+                    describeForegroundState(),
+            )
+        }
         waitForObject(By.res("ssh_host_input"), LAUNCH_WAIT_MS)
     }
 
@@ -358,9 +361,41 @@ class ReleaseE2eUiHelperTest {
         .getOrElse { "Failed to dump hierarchy: ${it.message}" }
 
     private fun waitForObject(selector: BySelector, timeoutMs: Long): UiObject2 {
-        val found = device.wait(Until.findObject(selector), timeoutMs)
-        assertNotNull("Timed out after ${timeoutMs}ms waiting for $selector", found)
-        return requireNotNull(found)
+        return device.wait(Until.findObject(selector), timeoutMs)
+            ?: throw AssertionError(
+                "Timed out after ${timeoutMs}ms waiting for $selector.\n" +
+                    describeForegroundState(),
+            )
+    }
+
+    /**
+     * What is on screen when a wait gives up: the package UiAutomator sees in front, every
+     * accessibility window, the window manager's focus, and the visible ids and texts. A wait can
+     * time out while the app is running fine underneath another window, and this is the only place
+     * that state is still current.
+     */
+    private fun describeForegroundState(): String {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val windows = runCatching {
+            automation.windows.joinToString("\n") { window ->
+                "  type=${window.type} layer=${window.layer} active=${window.isActive} " +
+                    "focused=${window.isFocused} title=${window.title} " +
+                    "package=${window.root?.packageName}"
+            }
+        }
+            .getOrElse { "  failed to list windows: ${it.message}" }
+        val focus = runCatching {
+            device
+                .executeShellCommand("dumpsys window windows")
+                .lineSequence()
+                .filter { line -> FOCUS_KEYS.any { it in line } }
+                .joinToString("\n") { "  ${it.trim()}" }
+        }
+            .getOrElse { "  failed to read window focus: ${it.message}" }
+        return "Current package: ${runCatching { device.currentPackageName }.getOrNull()}\n" +
+            "Accessibility windows:\n$windows\n" +
+            "Window focus:\n$focus\n" +
+            summarizeVisibleHierarchy()
     }
 
     private fun hideSoftKeyboardIfVisible() {
@@ -428,6 +463,7 @@ class ReleaseE2eUiHelperTest {
 
     private companion object {
         const val DEFAULT_TARGET_PACKAGE = "com.appevol.agentsterm"
+        val FOCUS_KEYS = listOf("mCurrentFocus", "mFocusedApp", "mInputMethodWindow")
         const val IDLE_TIMEOUT_MS = 500L
         const val SELECTOR_TIMEOUT_MS = 500L
         const val QUICK_FIND_MS = 1_500L

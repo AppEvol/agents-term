@@ -17,6 +17,13 @@ DEFAULT_TMP_DIR = Path("/tmp")
 MAX_COPIED_LOG_BYTES = 2 * 1024 * 1024
 MAX_DMESG_BYTES = 512 * 1024
 MAX_HIGHLIGHT_LINES = 25
+MAX_FAILURE_SNAPSHOTS = 12
+LOGCAT_TAIL_LINES = "5000"
+# UiAutomator logs every selector poll at debug level (about ten lines a second while a test
+# waits), which pushes the lines that explain a failure out of a bounded logcat tail.
+LOGCAT_NOISE_FILTERS: Tuple[str, ...] = ("UiDevice:S", "*:V")
+_DEVICE_CLOCK_RE = re.compile(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}")
+_WINDOW_FOCUS_KEYS = ("mCurrentFocus", "mFocusedApp", "mFocusedWindow", "mInputMethodWindow", "imeLayeringTarget")
 
 GUEST_PROCESS_RE = re.compile(r"\b(adbd|traced|traced_probes|perfetto|lmkd|mediaserver)\b")
 CRASH_HIGHLIGHT_RE = re.compile(
@@ -415,7 +422,21 @@ def capture_guest_snapshot(
 
     logcat_crash = _format_capture(_run_capture(["adb", "logcat", "-d", "-v", "threadtime", "-b", "crash"], timeout=15))
     logcat_tail = _format_capture(
-        _run_capture(["adb", "logcat", "-d", "-v", "threadtime", "-b", "main,system,events", "-t", "2000"], timeout=15)
+        _run_capture(
+            [
+                "adb",
+                "logcat",
+                "-d",
+                "-v",
+                "threadtime",
+                "-b",
+                "main,system,events",
+                "-t",
+                LOGCAT_TAIL_LINES,
+                *LOGCAT_NOISE_FILTERS,
+            ],
+            timeout=15,
+        )
     )
     dmesg_raw = _format_capture(_run_adb_shell_with_su_fallback(["dmesg"], timeout=15))
     if len(dmesg_raw.encode("utf-8", errors="replace")) > MAX_DMESG_BYTES:
@@ -641,6 +662,87 @@ def capture_failure_diagnostics(
         return bundle_dir
     except OSError as exc:
         print(f"Warning: failed to capture emulator diagnostics ({suite}/{label}): {exc}", file=sys.stderr)
+        return None
+
+
+def device_clock_now() -> Optional[str]:
+    """Return the device clock in the format ``adb logcat -t`` takes, or None when adb cannot answer."""
+    cap = _run_capture(["adb", "shell", "date", "+%m-%d\\ %H:%M:%S.000"], timeout=5)
+    stamp = cap.output.strip()
+    return stamp if cap.ok and _DEVICE_CLOCK_RE.fullmatch(stamp) else None
+
+
+def _snapshot_slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-")[:60] or "failure"
+
+
+def _capture_binary(cmd: Sequence[str], dest: Path, *, timeout: int) -> None:
+    """Write a command's raw stdout to ``dest``; on failure write the reason next to it instead."""
+    try:
+        proc = subprocess.run(list(cmd), capture_output=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        dest.with_suffix(".error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
+        return
+    if proc.returncode == 0 and proc.stdout:
+        dest.write_bytes(proc.stdout)
+    else:
+        stderr = proc.stderr.decode("utf-8", errors="replace")
+        dest.with_suffix(".error.txt").write_text(f"exit {proc.returncode}\n{stderr}\n", encoding="utf-8")
+
+
+def capture_device_failure_snapshot(
+    diagnostics_dir: Path,
+    *,
+    test_id: str,
+    label: str,
+    logcat_since: Optional[str] = None,
+    max_snapshots: int = MAX_FAILURE_SNAPSHOTS,
+) -> Optional[Path]:
+    """Save what the device shows at the moment one test step fails.
+
+    `capture_failure_diagnostics` runs once after the whole suite and its retries, so by then the
+    screen and the logcat tail belong to a later attempt. This saves a screenshot, the window and
+    focus state, the UI hierarchy and the logcat of the failing test into
+    ``<diagnostics_dir>/failure-snapshots/<nn>-<test>-<label>/``. It never raises, and it stops
+    after ``max_snapshots`` bundles so retries cannot grow the artifact without bound.
+    """
+    try:
+        root = diagnostics_dir / "failure-snapshots"
+        root.mkdir(parents=True, exist_ok=True)
+        index = sum(1 for child in root.iterdir() if child.is_dir()) + 1
+        if index > max_snapshots:
+            return None
+        test_name = test_id.rsplit(".", 1)[-1]
+        bundle = root / f"{index:02d}-{_snapshot_slug(test_name)}-{_snapshot_slug(label)}"
+        bundle.mkdir()
+
+        (bundle / "info.txt").write_text(
+            f"captured_at: {_utc_now()}\ntest: {test_id}\nlabel: {label}\nlogcat_since: {logcat_since}\n",
+            encoding="utf-8",
+        )
+        _capture_binary(["adb", "exec-out", "screencap", "-p"], bundle / "screenshot.png", timeout=20)
+        windows = _run_capture(["adb", "shell", "dumpsys", "window", "windows"], timeout=15)
+        focus_lines = [
+            line.strip() for line in windows.output.splitlines() if any(key in line for key in _WINDOW_FOCUS_KEYS)
+        ]
+        (bundle / "window_focus.txt").write_text(
+            "\n".join(focus_lines or [_format_capture(windows)]) + "\n", encoding="utf-8"
+        )
+        (bundle / "windows.txt").write_text(_format_capture(windows) + "\n", encoding="utf-8")
+        activities = _run_capture(["adb", "shell", "dumpsys", "activity", "activities"], timeout=15)
+        (bundle / "activities.txt").write_text(_format_capture(activities) + "\n", encoding="utf-8")
+        hierarchy = _run_capture(
+            ["adb", "exec-out", "uiautomator", "dump", "/dev/tty"],
+            timeout=30,
+        )
+        (bundle / "ui_hierarchy.xml").write_text(_format_capture(hierarchy) + "\n", encoding="utf-8")
+        logcat_range = logcat_since or LOGCAT_TAIL_LINES
+        logcat_cmd = ["adb", "logcat", "-d", "-v", "threadtime", "-b", "main,system,events,crash", "-t", logcat_range]
+        logcat = _run_capture([*logcat_cmd, *LOGCAT_NOISE_FILTERS], timeout=30)
+        (bundle / "logcat.txt").write_text(_format_capture(logcat) + "\n", encoding="utf-8")
+        return bundle
+    except OSError as exc:
+        print(f"Warning: failed to save a failure snapshot: {exc}", file=sys.stderr)
         return None
 
 
