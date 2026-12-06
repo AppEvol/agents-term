@@ -2,6 +2,7 @@ package com.appevol.agentsterm.connect
 
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CancellationException
@@ -176,7 +177,8 @@ class SshBootstrapController(
                 _bootstrapState.update {
                     it.copy(
                         phase = BootstrapPhase.ERROR,
-                        errorMessage = err.message ?: "SSH bootstrap failed",
+                        errorMessage =
+                            err.message?.let(::sanitizeDebugText) ?: "SSH bootstrap failed",
                         isHostKeyMismatch = false,
                         hostKeyMismatch = null,
                         pendingHostKeyConfirmation = null,
@@ -190,7 +192,7 @@ class SshBootstrapController(
         _bootstrapState.update {
             it.copy(
                 phase = BootstrapPhase.VERIFYING_DAEMON,
-                detectedPairingUri = result.rawPairingUri,
+                detectedPairingUri = sanitizeDebugText(result.rawPairingUri),
             )
         }
 
@@ -243,9 +245,10 @@ class SshBootstrapController(
     }
 
     private fun appendLog(line: String) {
-        debugRecorder.record("ssh", "bootstrap_log", line)
+        val cleanLine = sanitizeDebugText(line)
+        debugRecorder.record("ssh", "bootstrap_log", cleanLine)
         _bootstrapState.update { cur ->
-            cur.copy(logs = (cur.logs + line).takeLast(MAX_BOOTSTRAP_LOG_LINES))
+            cur.copy(logs = (cur.logs + cleanLine).takeLast(MAX_BOOTSTRAP_LOG_LINES))
         }
     }
 

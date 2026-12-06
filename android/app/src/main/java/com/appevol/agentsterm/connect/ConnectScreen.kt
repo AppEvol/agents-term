@@ -68,10 +68,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -80,6 +82,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.debug.sanitizeDebugText
+import com.appevol.agentsterm.ui.SecureWindowEffect
+import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AgentsTermBlue
 import com.appevol.agentsterm.ui.theme.AgentsTermEmerald
@@ -202,7 +207,9 @@ fun ConnectScreen(
     state: ConnectScreenState,
     actions: ConnectScreenActions = ConnectScreenActions(),
     tailscaleStatus: TailscaleStatus? = rememberTailscaleStatus(),
+    secureWindowEnabled: Boolean = defaultSecureCredentialWindows(),
 ) {
+    SecureWindowEffect(enabled = secureWindowEnabled)
     val initialConfig = state.initialConfig
     val sshProfile = state.sshProfile
     val bootstrapState = state.bootstrapState
@@ -920,7 +927,10 @@ fun ConnectScreen(
                                     PasswordVisualTransformation()
                                 },
                             trailingIcon = {
-                                IconButton(onClick = { showSshPassword = !showSshPassword }) {
+                                IconButton(
+                                    onClick = { showSshPassword = !showSshPassword },
+                                    modifier = Modifier.testTag("toggle_ssh_password_visibility"),
+                                ) {
                                     Icon(
                                         imageVector =
                                             if (showSshPassword) AppIcons.VisibilityOff
@@ -933,6 +943,7 @@ fun ConnectScreen(
                             modifier =
                                 Modifier.fillMaxWidth()
                                     .semantics {
+                                        password()
                                         contentType = ContentType.Password
                                     }
                                     .testTag("ssh_password_input"),
@@ -949,11 +960,23 @@ fun ConnectScreen(
                             minLines = 3,
                             maxLines = 5,
                             enabled = !bootstrapState.isRunning,
+                            keyboardOptions =
+                                KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Password,
+                                ),
                             textStyle =
                                 MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = MonoFontFamily,
                                 ),
-                            modifier = Modifier.fillMaxWidth().testTag("ssh_private_key_input"),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .semantics {
+                                        password()
+                                        contentType = ContentType.Password
+                                    }
+                                    .testTag("ssh_private_key_input"),
                             shape = themedCorner(14.dp),
                         )
                         ThemedTextField(
@@ -991,6 +1014,7 @@ fun ConnectScreen(
                             modifier =
                                 Modifier.fillMaxWidth()
                                     .semantics {
+                                        password()
                                         contentType = ContentType.Password
                                     }
                                     .testTag("ssh_passphrase_input"),
@@ -1237,6 +1261,7 @@ fun ConnectScreen(
                         modifier =
                             Modifier.fillMaxWidth()
                                 .semantics {
+                                    password()
                                     contentType = ContentType.Password
                                 }
                                 .testTag("token_input"),
@@ -1468,9 +1493,9 @@ private fun BootstrapConsoleCard(
                         onClick = {
                             val dump = buildString {
                                 if (!state.errorMessage.isNullOrBlank()) {
-                                    appendLine("ERROR: ${state.errorMessage}")
+                                    appendLine("ERROR: ${sanitizeDebugText(state.errorMessage)}")
                                 }
-                                state.logs.forEach { appendLine(it) }
+                                state.logs.forEach { appendLine(sanitizeDebugText(it)) }
                             }
                                 .trim()
                             clipboard.setText(AnnotatedString(dump))
@@ -1525,7 +1550,8 @@ private fun BootstrapConsoleCard(
                             .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    for (line in state.logs) {
+                    for (rawLine in state.logs) {
+                        val line = sanitizeDebugText(rawLine)
                         Text(
                             text = line,
                             style =

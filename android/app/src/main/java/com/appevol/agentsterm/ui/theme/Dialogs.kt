@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.appevol.agentsterm.R
 
 /**
@@ -57,6 +58,7 @@ fun ThemedAlertDialog(
     text: @Composable () -> Unit,
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable (() -> Unit)? = null,
+    properties: DialogProperties = DialogProperties(),
 ) {
     if (!isRetroControls) {
         AlertDialog(
@@ -66,11 +68,12 @@ fun ThemedAlertDialog(
             confirmButton = confirmButton,
             dismissButton = dismissButton,
             containerColor = AlertDialogDefaults.containerColor.solid(),
+            properties = properties,
         )
         return
     }
     val titleBar = AppTheme.chrome.titleBar
-    BasicAlertDialog(onDismissRequest = onDismissRequest) {
+    BasicAlertDialog(onDismissRequest = onDismissRequest, properties = properties) {
         Column(
             modifier =
                 Modifier.widthIn(min = 280.dp, max = 560.dp)
