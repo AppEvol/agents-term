@@ -424,6 +424,213 @@ print("Finished 1 tests on emulator")
             self.assertIn("-Pandroid.testInstrumentationRunnerArguments.realVmSshPort=2222", gradle_args)
             self.assertIn("-Pandroid.testInstrumentationRunnerArguments.realVmDaemonPort=7591", gradle_args)
 
+    def _setup_multi_module_checkout(self, root: Path) -> None:
+        (root / "settings.gradle.kts").write_text(
+            """
+include(":app")
+project(":app").projectDir = file("android/app")
+include(":core-data")
+project(":core-data").projectDir = file("android/core/data")
+include(":core-markdown")
+project(":core-markdown").projectDir = file("android/core/markdown")
+include(":microbenchmark")
+project(":microbenchmark").projectDir = file("android/benchmarks/micro")
+""".strip()
+            + "\n",
+            encoding="utf-8",
+        )
+        for rel in (
+            "android/app/src/test/java/AppTest.kt",
+            "android/core/data/src/test/java/DataTest.kt",
+            "android/core/markdown/src/test/java/MarkdownTest.kt",
+        ):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("class DummyTest\n", encoding="utf-8")
+        (root / "android/benchmarks/micro/src/androidTest/java").mkdir(parents=True, exist_ok=True)
+
+    def test_multi_module_unit_discovers_only_testable_modules_and_retries_owning_module(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "checkout"
+            lock_dir = base / "locks"
+            root.mkdir()
+            self._setup_multi_module_checkout(root)
+
+            targets = android_retries.resolve_targets("android-unit", repo_root=root)
+            self.assertEqual([t.module for t in targets], [":app", ":core-data", ":core-markdown"])
+
+            calls_log = base / "gradle-calls.log"
+            fake_gradle = root / "gradle"
+            fake_gradle.write_text(
+                f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open({str(calls_log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(args) + "\\n")
+
+if "--tests" in args:
+    idx = args.index("--tests")
+    selected = args[idx + 1]
+    if ":core-data:testDebugUnitTest" in args:
+        assert selected == "com.appevol.agentsterm.data.DataTest.flakyData"
+        out = Path("android/core/data/build/test-results/testDebugUnitTest")
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "TEST-DataTest.xml").write_text(
+            '<testsuite tests="1">'
+            '<testcase classname="com.appevol.agentsterm.data.DataTest" name="flakyData"/>'
+            '</testsuite>',
+            encoding="utf-8",
+        )
+        sys.exit(0)
+    if ":app:testDebugUnitTest" in args:
+        assert selected == "com.appevol.agentsterm.AppTest.flakyApp"
+        out = Path("android/app/build/test-results/testDebugUnitTest")
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "TEST-AppTest.xml").write_text(
+            '<testsuite tests="1">'
+            '<testcase classname="com.appevol.agentsterm.AppTest" name="flakyApp"/>'
+            '</testsuite>',
+            encoding="utf-8",
+        )
+        sys.exit(0)
+    raise AssertionError(f"Unexpected retry args: {{args}}")
+
+app_out = Path("android/app/build/test-results/testDebugUnitTest")
+app_out.mkdir(parents=True, exist_ok=True)
+(app_out / "TEST-AppTest.xml").write_text(
+    '<testsuite tests="2">'
+    '<testcase classname="com.appevol.agentsterm.AppTest" name="okApp"/>'
+    '<testcase classname="com.appevol.agentsterm.AppTest" name="flakyApp"><failure>boom</failure></testcase>'
+    '</testsuite>',
+    encoding="utf-8",
+)
+data_out = Path("android/core/data/build/test-results/testDebugUnitTest")
+data_out.mkdir(parents=True, exist_ok=True)
+(data_out / "TEST-DataTest.xml").write_text(
+    '<testsuite tests="1">'
+    '<testcase classname="com.appevol.agentsterm.data.DataTest" name="flakyData"><failure>flake</failure></testcase>'
+    '</testsuite>',
+    encoding="utf-8",
+)
+md_out = Path("android/core/markdown/build/test-results/testDebugUnitTest")
+md_out.mkdir(parents=True, exist_ok=True)
+(md_out / "TEST-MarkdownTest.xml").write_text(
+    '<testsuite tests="1">'
+    '<testcase classname="com.appevol.agentsterm.ui.markdown.MarkdownTest" name="okMd"/>'
+    '</testsuite>',
+    encoding="utf-8",
+)
+print("1 test completed, 1 failed")
+print("2 tests completed, 1 failed")
+print("Execution failed for task ':core-data:testDebugUnitTest'.")
+print("> There were failing tests. See the report at: file:///data-report")
+print("Execution failed for task ':app:testDebugUnitTest'.")
+print("> There were failing tests. See the report at: file:///app-report")
+sys.exit(1)
+""",
+                encoding="utf-8",
+            )
+            fake_gradle.chmod(0o755)
+
+            proc = subprocess.run(
+                [sys.executable, str(RUNNER), "android-unit"],
+                cwd=root,
+                env=self._runner_env(root, lock_dir),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+            calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
+            # 1 original multi-module run + 2 retries for flakyApp + 2 retries for flakyData
+            self.assertEqual(len(calls), 5)
+            self.assertIn("--continue", calls[0])
+            self.assertIn(":app:testDebugUnitTest", calls[0])
+            self.assertIn(":core-data:testDebugUnitTest", calls[0])
+            self.assertIn(":core-markdown:testDebugUnitTest", calls[0])
+            self.assertNotIn(":microbenchmark:testDebugUnitTest", calls[0])
+
+            retry_calls = calls[1:]
+            for call in retry_calls:
+                self.assertNotIn("--continue", call)
+                self.assertNotIn(":core-markdown:testDebugUnitTest", call)
+
+            reports = [
+                json.loads(p.read_text(encoding="utf-8"))
+                for p in root.glob("allure-results/android-unit/*-result.json")
+            ]
+            # 4 original cases + 2 retries for flakyApp + 2 retries for flakyData = 8
+            self.assertEqual(len(reports), 8)
+            self.assertEqual(
+                {r["fullName"] for r in reports},
+                {
+                    "com.appevol.agentsterm.AppTest.okApp",
+                    "com.appevol.agentsterm.AppTest.flakyApp",
+                    "com.appevol.agentsterm.data.DataTest.flakyData",
+                    "com.appevol.agentsterm.ui.markdown.MarkdownTest.okMd",
+                },
+            )
+
+    def test_multi_module_unit_rejects_missing_module_or_compile_error(self) -> None:
+        for scenario in ("missing-module", "compile-error"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                root = base / "checkout"
+                lock_dir = base / "locks"
+                root.mkdir()
+                self._setup_multi_module_checkout(root)
+
+                fake_gradle = root / "gradle"
+                fake_gradle.write_text(
+                    f"""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+scenario = {scenario!r}
+app_out = Path("android/app/build/test-results/testDebugUnitTest")
+app_out.mkdir(parents=True, exist_ok=True)
+if scenario == "missing-module":
+    (app_out / "TEST-AppTest.xml").write_text(
+        '<testsuite tests="1"><testcase classname="AppTest" name="ok"/></testsuite>',
+        encoding="utf-8",
+    )
+    md_out = Path("android/core/markdown/build/test-results/testDebugUnitTest")
+    md_out.mkdir(parents=True, exist_ok=True)
+    (md_out / "TEST-MdTest.xml").write_text(
+        '<testsuite tests="1"><testcase classname="MdTest" name="ok"/></testsuite>',
+        encoding="utf-8",
+    )
+    sys.exit(0)
+
+(app_out / "TEST-AppTest.xml").write_text(
+    '<testsuite tests="1"><testcase classname="AppTest" name="fail"><failure>x</failure></testcase></testsuite>',
+    encoding="utf-8",
+)
+print("1 test completed, 1 failed")
+print("Execution failed for task ':app:testDebugUnitTest'.")
+print("> There were failing tests. See the report at: file:///app-report")
+print("Execution failed for task ':core-data:compileDebugUnitTestKotlin'.")
+sys.exit(1)
+""",
+                    encoding="utf-8",
+                )
+                fake_gradle.chmod(0o755)
+
+                proc = subprocess.run(
+                    [sys.executable, str(RUNNER), "android-unit"],
+                    cwd=root,
+                    env=self._runner_env(root, lock_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("Incomplete original suite", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

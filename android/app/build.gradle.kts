@@ -1,163 +1,53 @@
+import com.appevol.agentsterm.buildlogic.RepoBuildMetadata
+import com.appevol.agentsterm.buildlogic.RepoBuildMetadata.gradlePropOrEnv
 import java.io.File
-import java.security.MessageDigest
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.ValueSource
-import org.gradle.api.provider.ValueSourceParameters
 
 plugins {
-    alias(libs.plugins.android.application)
+    id("agentsterm.android.application")
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.devtools.ksp)
 }
 
-/**
- * Computes the exact 40-char AGENTSTERM_BUILD_HASH produced by `daemon/build.rs` and
- * `scripts/daemon_build_hash.py` in a configuration-cache-safe ValueSource so Gradle tracks changes
- * to daemon sources without spawning external processes.
- */
-abstract class DaemonBuildHashValueSource : ValueSource<String, DaemonBuildHashValueSource.Params> {
-    interface Params : ValueSourceParameters {
-        val daemonDir: DirectoryProperty
-    }
-
-    override fun obtain(): String {
-        val manifestDir = parameters.daemonDir.get().asFile.canonicalFile
-        if (!manifestDir.isDirectory) return ""
-
-        val inputsFile = File(manifestDir, BUILD_HASH_INPUTS_FILE)
-        require(inputsFile.isFile) { "Missing ${inputsFile.path}" }
-
-        val entries = mutableListOf(BUILD_HASH_INPUTS_FILE to inputsFile)
-        for (rawLine in inputsFile.readLines(Charsets.UTF_8)) {
-            val rel = rawLine.trim()
-            if (rel.isEmpty() || rel.startsWith("#")) continue
-            val file = File(manifestDir, rel.replace('/', File.separatorChar))
-            if (file.isFile) {
-                entries += rel to file
-            }
-        }
-        val srcDir = File(manifestDir, "src")
-        if (srcDir.isDirectory) {
-            collectFiles(srcDir, "src", entries)
-        }
-        entries.sortBy { it.first }
-
-        val digest = MessageDigest.getInstance("SHA-256")
-        for ((rel, file) in entries) {
-            digest.update(rel.toByteArray(Charsets.UTF_8))
-            digest.update(0.toByte())
-            digest.update(file.readBytes())
-            digest.update(0.toByte())
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(40)
-    }
-
-    companion object {
-        private const val BUILD_HASH_INPUTS_FILE = "build-hash-inputs.txt"
-
-        private fun collectFiles(
-            dir: File,
-            prefix: String,
-            out: MutableList<Pair<String, File>>,
-        ) {
-            val children = dir.listFiles()?.sortedBy { it.name }.orEmpty()
-            for (child in children) {
-                val rel = "$prefix/${child.name}"
-                if (child.isDirectory) {
-                    collectFiles(child, rel, out)
-                } else if (child.isFile) {
-                    out += rel to child
-                }
-            }
-        }
-    }
-}
-
-val ciVersionCode =
-    providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
-        ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
-        ?: 1
-// The `version=<major>.<minor>` setting in the repo-root VERSION file.
+val ciVersionCode = gradlePropOrEnv("appVersionCode", "APP_VERSION_CODE")?.toIntOrNull() ?: 1
 val repoMajorMinorVersion =
-    providers
-        .fileContents(rootProject.layout.projectDirectory.file("VERSION"))
-        .asText
-        .map { raw ->
-            val values =
-                raw.lines().mapNotNull { line ->
-                    Regex("^\\s*version\\s*=(.*)$").matchEntire(line)?.groupValues?.get(1)?.trim()
-                }
-            require(values.size == 1) { "VERSION must set 'version=<major>.<minor>' exactly once" }
-            require(Regex("^[0-9]+\\.[0-9]+$").matches(values[0])) {
-                "Invalid version '${values[0]}' in VERSION (expected <major>.<minor>)"
-            }
-            values[0]
-        }
-        .get()
-val ciVersionName =
-    providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
-        ?: repoMajorMinorVersion
+    RepoBuildMetadata.readRepoMajorMinorVersion(
+        providers,
+        rootProject.layout.projectDirectory.file("VERSION"),
+    )
+val ciVersionName = gradlePropOrEnv("appVersionName", "APP_VERSION_NAME") ?: repoMajorMinorVersion
 val daemonReleaseBaseUrl =
-    providers.gradleProperty("daemonReleaseBaseUrl").orNull?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable("AGENTSTERM_DAEMON_RELEASE_BASE_URL").orNull?.takeIf {
-            it.isNotBlank()
-        }
+    gradlePropOrEnv("daemonReleaseBaseUrl", "AGENTSTERM_DAEMON_RELEASE_BASE_URL")
         ?: "https://github.com/AppEvol/agents-term/releases/latest/download"
-val pinnedDaemonReleaseTagRegex =
-    Regex(".*/releases/download/(v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9a-f]{7,40}(?:-preview)?)/?$")
 val expectedDaemonReleaseTag =
-    providers.gradleProperty("expectedDaemonReleaseTag").orNull?.trim()?.takeIf { it.isNotEmpty() }
-        ?: providers
-            .environmentVariable("AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG")
-            .orNull
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        ?: pinnedDaemonReleaseTagRegex.matchEntire(daemonReleaseBaseUrl)?.groupValues?.get(1)
+    gradlePropOrEnv("expectedDaemonReleaseTag", "AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG")
+        ?: RepoBuildMetadata.extractPinnedDaemonReleaseTag(daemonReleaseBaseUrl)
         ?: ""
 val expectedDaemonBuildHash =
-    providers.gradleProperty("expectedDaemonBuildHash").orNull?.trim()?.takeIf { it.isNotEmpty() }
-        ?: providers
-            .environmentVariable("AGENTSTERM_EXPECTED_DAEMON_BUILD_HASH")
-            .orNull
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        ?: providers
-            .of(DaemonBuildHashValueSource::class) {
-                parameters.daemonDir.set(rootProject.layout.projectDirectory.dir("daemon"))
-            }
-            .get()
-val daemonReleaseSigningPubkeySpkiB64 =
-    providers
-        .fileContents(
-            rootProject.layout.projectDirectory.file("daemon/src/release_signing.pub"),
+    gradlePropOrEnv("expectedDaemonBuildHash", "AGENTSTERM_EXPECTED_DAEMON_BUILD_HASH")
+        ?: RepoBuildMetadata.computeDaemonBuildHash(
+            providers,
+            rootProject.layout.projectDirectory.dir("daemon"),
         )
-        .asText
-        .get()
-        .lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("-----") }
-        .joinToString("")
+val daemonReleaseSigningPubkeySpkiB64 =
+    RepoBuildMetadata.readDaemonSigningPubkeySpkiB64(
+        providers,
+        rootProject.layout.projectDirectory.file("daemon/src/release_signing.pub"),
+    )
 
 // "record" rewrites the golden images of the screenshot tests; anything else verifies them.
 val goldensMode = providers.gradleProperty("goldens").orNull
 // Optional directory containing CI-generated unobfuscated `baseline-prof.txt` (and optional
 // `startup-prof.txt`) to merge into `release` and `benchmark` APKs at build time.
-val baselineProfileDirPath =
-    providers.gradleProperty("agentsterm.baselineProfileDir").orNull?.trim()?.takeIf {
-        it.isNotEmpty()
-    }
-        ?: providers.environmentVariable("AGENTSTERM_BASELINE_PROFILE_DIR").orNull?.trim()?.takeIf {
-            it.isNotEmpty()
+val resolvedBaselineProfileDir =
+    gradlePropOrEnv("agentsterm.baselineProfileDir", "AGENTSTERM_BASELINE_PROFILE_DIR")?.let { raw
+        ->
+        val candidate = File(raw)
+        val resolved = if (candidate.isAbsolute) candidate else rootProject.file(raw)
+        require(resolved.isDirectory) {
+            "Configured agentsterm.baselineProfileDir does not exist or is not a directory: ${resolved.path}"
         }
-val resolvedBaselineProfileDir = baselineProfileDirPath?.let { raw ->
-    val candidate = File(raw)
-    val resolved = if (candidate.isAbsolute) candidate else rootProject.file(raw)
-    require(resolved.isDirectory) {
-        "Configured agentsterm.baselineProfileDir does not exist or is not a directory: ${resolved.path}"
+        resolved.canonicalFile
     }
-    resolved.canonicalFile
-}
 
 // Robolectric needs Java 21 to run its Android SDK 36 sandbox, so unit tests always run on a
 // Java 21 toolchain, whichever JDK runs Gradle. Gradle uses an installed JDK 21 if it finds one
@@ -167,48 +57,13 @@ val unitTestJavaLauncher = javaToolchains.launcherFor {
     languageVersion = JavaLanguageVersion.of(unitTestJavaVersion)
 }
 
-// If this checkout is a linked git worktree, resolve the main checkout directory from `.git`.
-fun resolveMainWorktreeDir(projectRoot: File): File? {
-    val dotGit = projectRoot.resolve(".git")
-    if (!dotGit.isFile) return null
-    val gitDirPath =
-        dotGit
-            .readLines()
-            .firstOrNull { it.startsWith("gitdir:") }
-            ?.removePrefix("gitdir:")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: return null
-    val gitDir = projectRoot.resolve(gitDirPath).normalize()
-    val commonDirFile = gitDir.resolve("commondir")
-    val commonGitDir =
-        if (commonDirFile.isFile) {
-            val commonDirPath = commonDirFile.readText().trim()
-            if (commonDirPath.isEmpty()) return null
-            gitDir.resolve(commonDirPath).normalize()
-        } else {
-            gitDir
-        }
-    return commonGitDir.parentFile?.takeIf { it.isDirectory }
-}
-
-// Prefer `$rootDir/debug.keystore` (CI decodes DEBUG_KEYSTORE_BASE64 here), then the main
-// worktree's `debug.keystore` for linked git worktrees; if neither exists, fall back to AGP's
-// built-in `debug` signing config (`~/.android/debug.keystore`, auto-created if missing).
-val resolvedDebugKeystore =
-    listOfNotNull(
-            rootProject.file("debug.keystore"),
-            resolveMainWorktreeDir(rootDir)?.resolve("debug.keystore"),
-        )
-        .firstOrNull { it.isFile }
+val resolvedDebugKeystore = RepoBuildMetadata.resolveDebugKeystore(rootDir)
 
 android {
     namespace = "com.appevol.agentsterm"
-    compileSdk { version = release(36) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "com.appevol.agentsterm"
-        minSdk = 24
-        targetSdk = 36
         versionCode = ciVersionCode
         versionName = ciVersionName
         buildConfigField("String", "DAEMON_RELEASE_BASE_URL", "\"$daemonReleaseBaseUrl\"")
@@ -296,10 +151,6 @@ android {
             isShrinkResources = false
         }
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -358,20 +209,8 @@ android {
         }
     }
     lint {
-        // Android Lint is part of CI (`gradle :app:lintDebug`): any warning fails the build.
-        warningsAsErrors = true
-        abortOnError = true
         // Findings that predate the check. Fix them rather than adding to this file.
         baseline = file("lint-baseline.xml")
-        // "A newer version exists" nags would break CI whenever a dependency or SDK ships a
-        // release.
-        disable +=
-            listOf(
-                "GradleDependency",
-                "NewerVersionAvailable",
-                "AndroidGradlePluginVersion",
-                "OldTargetApi",
-            )
     }
     packaging {
         resources {
@@ -460,12 +299,8 @@ val buildGhosttyVtAndroidNative =
         outputs.dir(layout.buildDirectory.dir("ghostty-vt/jniLibs"))
     }
 
-tasks.withType<Test>().configureEach {
-    dependsOn(buildGhosttyVtHostNative)
-}
+tasks.withType<Test>().configureEach { dependsOn(buildGhosttyVtHostNative) }
 
 tasks
     .matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
-    .configureEach {
-        dependsOn(buildGhosttyVtAndroidNative)
-    }
+    .configureEach { dependsOn(buildGhosttyVtAndroidNative) }

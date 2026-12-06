@@ -7,3 +7,12 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.google.devtools.ksp) apply false
 }
+
+tasks.register("lintAllDebug") {
+    group = "verification"
+    description = "Runs Android Lint (lintDebug) across :app and every Android library module."
+    subprojects.forEach { sub ->
+        sub.plugins.withId("com.android.application") { dependsOn("${sub.path}:lintDebug") }
+        sub.plugins.withId("com.android.library") { dependsOn("${sub.path}:lintDebug") }
+    }
+}

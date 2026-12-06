@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("android/build-logic")
     repositories {
         google {
             content {
