@@ -1,7 +1,10 @@
 package com.appevol.agentsterm.ui.chat
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -19,7 +22,10 @@ import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.ui.markdown.LocalMarkdownParseDispatcher
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +33,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp")
 class ChatScrollUiTest {
@@ -41,6 +48,31 @@ class ChatScrollUiTest {
             cwd = "/home/ned/projects/agents-term",
             status = TabStatus.IDLE,
         )
+
+    /**
+     * Runs async Markdown parses eagerly on [UnconfinedTestDispatcher] so streaming updates that
+     * exceed the sync parse threshold still exercise the real `commitVersion++` -> auto-scroll path
+     * deterministically within `composeRule.waitForIdle()`, without racing `Dispatchers.Default`.
+     */
+    @Composable
+    private fun TestChatWorkspace(
+        messages: List<ChatMessage>,
+        tab: TabRecord = testTab,
+        actions: ChatWorkspaceActions = ChatWorkspaceActions(),
+    ) {
+        val parseDispatcher = remember { UnconfinedTestDispatcher() }
+        CompositionLocalProvider(LocalMarkdownParseDispatcher provides parseDispatcher) {
+            AgentsTermTheme {
+                ChatWorkspace(
+                    tab = tab,
+                    messages = messages,
+                    isLoading = false,
+                    isConnected = true,
+                    actions = actions,
+                )
+            }
+        }
+    }
 
     private fun longParagraphs(prefix: String, count: Int): String =
         (1..count).joinToString("\n\n") { idx ->
@@ -119,16 +151,7 @@ class ChatScrollUiTest {
     fun scrollToBottomFabAppearsWhenScrollingUpAfterStartingEmpty() {
         var messages by mutableStateOf<List<ChatMessage>>(emptyList())
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
-        }
+        composeRule.setContent { TestChatWorkspace(messages = messages) }
 
         // Start from an empty tab (repro for stale remember capture of initial empty messages).
         composeRule.onNodeWithTag("scroll_to_bottom_fab").assertDoesNotExist()
@@ -165,14 +188,7 @@ class ChatScrollUiTest {
             )
 
         composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab.copy(status = TabStatus.WORKING),
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
+            TestChatWorkspace(tab = testTab.copy(status = TabStatus.WORKING), messages = messages)
         }
 
         val chunk1 =
@@ -234,16 +250,7 @@ class ChatScrollUiTest {
                 ),
             )
 
-        composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
-        }
+        composeRule.setContent { TestChatWorkspace(messages = messages) }
 
         composeRule.waitForIdle()
         composeRule.onNodeWithText("END_OF_TALL_MESSAGE", substring = true).assertIsDisplayed()
@@ -285,14 +292,7 @@ class ChatScrollUiTest {
             )
 
         composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab.copy(status = TabStatus.WORKING),
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                )
-            }
+            TestChatWorkspace(tab = testTab.copy(status = TabStatus.WORKING), messages = messages)
         }
 
         composeRule.waitForIdle()
@@ -340,27 +340,22 @@ class ChatScrollUiTest {
         var messages by mutableStateOf(multiTurnConversation())
 
         composeRule.setContent {
-            AgentsTermTheme {
-                ChatWorkspace(
-                    tab = testTab,
-                    messages = messages,
-                    isLoading = false,
-                    isConnected = true,
-                    actions =
-                        ChatWorkspaceActions(
-                            onSendMessage = { text ->
-                                messages =
-                                    messages +
-                                        ChatMessage(
-                                            id = "u_new",
-                                            tabId = testTab.id,
-                                            role = MessageRole.USER,
-                                            text = text,
-                                        )
-                            },
-                        ),
-                )
-            }
+            TestChatWorkspace(
+                messages = messages,
+                actions =
+                    ChatWorkspaceActions(
+                        onSendMessage = { text ->
+                            messages =
+                                messages +
+                                    ChatMessage(
+                                        id = "u_new",
+                                        tabId = testTab.id,
+                                        role = MessageRole.USER,
+                                        text = text,
+                                    )
+                        },
+                    ),
+            )
         }
 
         composeRule.waitForIdle()
