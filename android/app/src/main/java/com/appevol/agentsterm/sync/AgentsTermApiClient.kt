@@ -251,7 +251,7 @@ open class AgentsTermApiClient(
         return decodeAgentsTermJson(bodyStr)
     }
 
-    suspend fun getInfo(config: ConnectionConfig): ServerInfo {
+    open suspend fun getInfo(config: ConnectionConfig): ServerInfo {
         val req =
             Request.Builder().url(buildApiUrl(config, "api", "info")).withAuth(config).get().build()
         return executeJson(req)
@@ -783,7 +783,7 @@ open class AgentsTermApiClient(
         return executeJson(req)
     }
 
-    suspend fun uploadDebugDump(
+    open suspend fun uploadDebugDump(
         config: ConnectionConfig,
         body: DebugDumpUploadRequest,
     ): DebugDumpUploadResponse {

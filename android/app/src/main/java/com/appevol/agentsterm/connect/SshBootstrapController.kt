@@ -3,7 +3,7 @@ package com.appevol.agentsterm.connect
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.sanitizeDebugText
-import com.appevol.agentsterm.storage.SettingsStore
+import com.appevol.agentsterm.storage.SshPreferences
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
  * post-bootstrap daemon pairing. Never persists or retains SSH passwords or private keys.
  */
 class SshBootstrapController(
-    private val settings: SettingsStore,
+    private val settings: SshPreferences,
     private val repo: AgentsTermRepository,
     internal var sshClient: SshBootstrapClient,
     private val debugRecorder: DebugRecorder,

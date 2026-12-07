@@ -25,8 +25,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.appevol.agentsterm.AgentsTermApplication
 import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.ui.AgentsTermApp
@@ -53,6 +55,9 @@ import kotlinx.coroutines.launch
  * tool-call runs, tab switching, and live 60 ms-batched streaming replies without a live VM daemon.
  */
 class BenchmarkActivity : ComponentActivity() {
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+        get() = MainViewModel.Factory((application as AgentsTermApplication).container)
+
     private val viewModel: MainViewModel by viewModels()
     private val streamStarted = MutableStateFlow(false)
     private val streamDispatchedComplete = MutableStateFlow(false)

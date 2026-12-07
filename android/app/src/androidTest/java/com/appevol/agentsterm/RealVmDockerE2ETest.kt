@@ -169,7 +169,10 @@ class RealVmDockerE2ETest {
     private fun formatFailureDiagnostics(header: String): String {
         val focus = queryWindowFocusDiagnostics()
         val dbg =
-            com.appevol.agentsterm.ui.MainViewModel.latestDebugRecorder
+            (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+                    as? AgentsTermApplication)
+                ?.container
+                ?.debugRecorder
                 ?.snapshot()
                 ?.takeLast(30)
                 ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }

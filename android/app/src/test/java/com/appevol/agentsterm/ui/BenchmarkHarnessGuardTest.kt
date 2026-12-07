@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.di.DefaultAppContainer
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,7 +33,7 @@ class BenchmarkHarnessGuardTest {
             resolved.isEmpty(),
         )
 
-        val viewModel = MainViewModel(app)
+        val viewModel = MainViewModel(DefaultAppContainer(app))
         var loadThrew = false
         try {
             viewModel.loadOfflineBenchmarkState(WorkspaceState())

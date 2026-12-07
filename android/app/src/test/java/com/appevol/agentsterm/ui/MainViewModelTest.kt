@@ -1,0 +1,1028 @@
+package com.appevol.agentsterm.ui
+
+import android.app.Activity
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import com.appevol.agentsterm.artifacts.ArtifactPreviewCapture
+import com.appevol.agentsterm.artifacts.ArtifactPreviewImage
+import com.appevol.agentsterm.artifacts.ArtifactPreviewRenderer
+import com.appevol.agentsterm.artifacts.HtmlArtifactController
+import com.appevol.agentsterm.attachments.AttachmentController
+import com.appevol.agentsterm.attachments.AttachmentImageStore
+import com.appevol.agentsterm.connect.SshBootstrapClient
+import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.ClosedTabSummary
+import com.appevol.agentsterm.data.ClosedTabsResponse
+import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.DebugDumpUploadRequest
+import com.appevol.agentsterm.data.DebugDumpUploadResponse
+import com.appevol.agentsterm.data.DeleteTabResponse
+import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.ReviveTabResponse
+import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.ShellMode
+import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
+import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.debug.AppUiDriver
+import com.appevol.agentsterm.debug.BackOutcome
+import com.appevol.agentsterm.debug.CrashLogPlatform
+import com.appevol.agentsterm.debug.DebugController
+import com.appevol.agentsterm.debug.DebugDumpUploadState
+import com.appevol.agentsterm.debug.DebugPlatform
+import com.appevol.agentsterm.debug.DebugRecorder
+import com.appevol.agentsterm.debug.DebugSharingSettings
+import com.appevol.agentsterm.debug.JankStatsTracker
+import com.appevol.agentsterm.debug.ScreenRecorder
+import com.appevol.agentsterm.debug.ScreenRecording
+import com.appevol.agentsterm.debug.ScreenRecordingPlatform
+import com.appevol.agentsterm.debug.UiSnapshot
+import com.appevol.agentsterm.debug.UiWindow
+import com.appevol.agentsterm.di.AppContainer
+import com.appevol.agentsterm.skills.SkillRegistry
+import com.appevol.agentsterm.storage.AppSettings
+import com.appevol.agentsterm.storage.CachedAppUpdateState
+import com.appevol.agentsterm.sync.AgentsTermApiClient
+import com.appevol.agentsterm.sync.AgentsTermRepository
+import com.appevol.agentsterm.terminal.PtyConnectRequest
+import com.appevol.agentsterm.terminal.PtySessionManager
+import com.appevol.agentsterm.terminal.PtySocketClient
+import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.theme.AppThemeId
+import com.appevol.agentsterm.ui.theme.PtyTheme
+import com.appevol.agentsterm.updates.AppReleaseFetcher
+import com.appevol.agentsterm.updates.AppReleaseInfo
+import java.io.File
+import java.io.IOException
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class MainViewModelTest {
+    private val openStores = mutableListOf<ViewModelStore>()
+
+    @After
+    fun tearDown() {
+        for (store in openStores) {
+            store.clear()
+        }
+        openStores.clear()
+        Dispatchers.resetMain()
+    }
+
+    private fun createManagedViewModel(
+        container: AppContainer,
+    ): Pair<MainViewModel, ViewModelStore> {
+        val store = ViewModelStore()
+        openStores += store
+        val vm =
+            ViewModelProvider(store, MainViewModel.Factory(container))[MainViewModel::class.java]
+        return vm to store
+    }
+
+    @Test
+    fun initialRouteReflectsSavedConfigAndAutoConnectsOnlyWhenValid() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        // 1. Invalid saved config starts on Connect and does not open a socket.
+        val unconfigured = TestAppContainer(dispatcher = dispatcher)
+        val (vmUnconfigured, _) = createManagedViewModel(unconfigured)
+        advanceUntilIdle()
+
+        assertEquals(AppRoute.Connect(), vmUnconfigured.route.value)
+        assertEquals(0, unconfigured.fakeApi.openedSockets.size)
+
+        // 2. Valid saved config starts on Workspace and triggers auto-connect.
+        val validConfig = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok-1")
+        val configured = TestAppContainer(dispatcher = dispatcher, initialConfig = validConfig)
+        val (vmConfigured, _) = createManagedViewModel(configured)
+        advanceUntilIdle()
+
+        assertEquals(AppRoute.Workspace, vmConfigured.route.value)
+        assertEquals(1, configured.fakeApi.openedSockets.size)
+        assertEquals(validConfig, configured.fakeApi.openedSockets.first().config)
+    }
+
+    @Test
+    fun deepLinkPairingAndSshUrisRouteWithoutAutoConnectAndIgnoreInvalidUris() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val savedConfig =
+            ConnectionConfig(host = "existing-vm.ts.net", port = 7501, token = "saved")
+        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = savedConfig)
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+        val initialSocketCount = container.fakeApi.openedSockets.size
+
+        // Open Settings with a cached screenshot first to confirm deep links clear it.
+        vm.openAppSettings(cachedWorkspaceScreenshotBase64 = "c2hvdA==")
+        assertEquals("c2hvdA==", vm.debugController.cachedSettingsScreenshot.value)
+
+        // 1. agentsterm://connect?... pre-fills Connect screen without saving or connecting.
+        vm.handleIncomingPairingUri(
+            "agentsterm://connect?host=new-vm.ts.net&port=7599&token=new-tok",
+        )
+        advanceUntilIdle()
+
+        assertEquals(AppRoute.Connect(preferSsh = false), vm.route.value)
+        assertEquals(
+            ConnectionConfig(host = "new-vm.ts.net", port = 7599, token = "new-tok"),
+            vm.pendingPairingConfig.value,
+        )
+        assertNull(vm.debugController.cachedSettingsScreenshot.value)
+        assertEquals(savedConfig, container.fakeSettings.loadConnection())
+        assertEquals(initialSocketCount, container.fakeApi.openedSockets.size)
+
+        // 2. agentsterm://ssh?... populates SSH autofill and opens Connect(preferSsh = true).
+        vm.openAppSettings(cachedWorkspaceScreenshotBase64 = "c2hvdDI=")
+        vm.handleIncomingPairingUri("agentsterm://ssh?host=ssh-vm.ts.net&user=ned&port=2222")
+        advanceUntilIdle()
+
+        assertEquals(AppRoute.Connect(preferSsh = true), vm.route.value)
+        assertEquals("ssh-vm.ts.net", vm.pendingSshAutofill.value?.host)
+        assertEquals("ned", vm.pendingSshAutofill.value?.username)
+        assertEquals(2222, vm.pendingSshAutofill.value?.sshPort)
+        assertNull(vm.debugController.cachedSettingsScreenshot.value)
+
+        // 3. Malformed / unknown URIs are safe no-ops leaving route & pending state untouched.
+        vm.clearPendingPairingConfig()
+        vm.clearPendingSshAutofill()
+        vm.closeConnectionSettingsIfConfigured()
+        assertEquals(AppRoute.Workspace, vm.route.value)
+
+        vm.handleIncomingPairingUri("https://example.com/not-a-pairing-link")
+        vm.handleIncomingPairingUri("agentsterm://unknown?foo=bar")
+        vm.handleIncomingPairingUri("agentsterm://connect?host=&port=notaport")
+        advanceUntilIdle()
+
+        assertEquals(AppRoute.Workspace, vm.route.value)
+        assertNull(vm.pendingPairingConfig.value)
+        assertNull(vm.pendingSshAutofill.value)
+    }
+
+    @Test
+    fun routeStackSettingsReturnPathAndConnectToVmTransitions() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val container = TestAppContainer(dispatcher = dispatcher)
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        // Unconfigured starts on Connect; closing Connect when invalid is refused.
+        assertEquals(AppRoute.Connect(preferSsh = false), vm.route.value)
+        vm.closeConnectionSettingsIfConfigured()
+        assertEquals(AppRoute.Connect(preferSsh = false), vm.route.value)
+
+        // Opening Settings from Connect(preferSsh = true) and closing returns to Connect(preferSsh
+        // = true).
+        vm.openConnectionSettings(preferSsh = true)
+        assertEquals(AppRoute.Connect(preferSsh = true), vm.route.value)
+        vm.openAppSettings(cachedWorkspaceScreenshotBase64 = "c2hvdA==")
+        assertEquals(
+            AppRoute.Settings(returnTo = AppRoute.Connect(preferSsh = true)),
+            vm.route.value,
+        )
+        assertEquals("c2hvdA==", vm.debugController.cachedSettingsScreenshot.value)
+        vm.closeAppSettings()
+        assertEquals(AppRoute.Connect(preferSsh = true), vm.route.value)
+        assertNull(vm.debugController.cachedSettingsScreenshot.value)
+
+        // Failed connectToVm stays on Connect, records error, and resets isTestingConnection.
+        val badConfig = ConnectionConfig(host = "unreachable.ts.net", port = 7501, token = "tok")
+        container.fakeApi.nextGetInfoError = IOException("Connection refused")
+        vm.connectToVm(badConfig)
+        advanceUntilIdle()
+
+        assertFalse(vm.isTestingConnection.value)
+        assertEquals(AppRoute.Connect(preferSsh = true), vm.route.value)
+        assertEquals(ConnectionState.ERROR, vm.chromeState.value.connectionState)
+        assertTrue(vm.chromeState.value.connectionError?.contains("Connection refused") == true)
+
+        // Successful connectToVm transitions to Workspace and resets isTestingConnection.
+        val goodConfig = ConnectionConfig(host = "good-vm.ts.net", port = 7501, token = "tok")
+        container.fakeApi.nextGetInfoError = null
+        vm.connectToVm(goodConfig)
+        advanceUntilIdle()
+
+        assertFalse(vm.isTestingConnection.value)
+        assertEquals(AppRoute.Workspace, vm.route.value)
+        assertEquals(goodConfig, container.fakeSettings.loadConnection())
+
+        // Now that config is valid, opening Connect and cancelling returns to Workspace.
+        vm.openConnectionSettings(preferSsh = false)
+        assertEquals(AppRoute.Connect(preferSsh = false), vm.route.value)
+        vm.closeConnectionSettingsIfConfigured()
+        assertEquals(AppRoute.Workspace, vm.route.value)
+    }
+
+    @Test
+    fun crossVmConnectRevokesRemoteDebugGrantsWhileSameHostPreservesThem() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val initialConfig = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok-a")
+        val fullGrants =
+            DebugSharingSettings(
+                enabled = true,
+                includeScreenshot = true,
+                includeLogcat = true,
+                autoUploadOnError = true,
+                remoteInspectionEnabled = true,
+                remoteControlEnabled = true,
+                remoteRecordingEnabled = true,
+            )
+        val container =
+            TestAppContainer(
+                dispatcher = dispatcher,
+                initialConfig = initialConfig,
+                initialDebugSettings = fullGrants,
+            )
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        // 1. Reconnecting to the same host (different case) preserves all grants.
+        vm.connectToVm(ConnectionConfig(host = "DEV-VM.TS.NET", port = 7501, token = "tok-a2"))
+        advanceUntilIdle()
+
+        assertEquals(fullGrants, vm.debugController.debugSettings.value)
+        assertEquals(fullGrants, container.fakeSettings.loadDebugSharingSettings())
+
+        // 2. Connecting to a different VM host revokes remote grants + auto-upload while keeping
+        // enabled.
+        vm.connectToVm(ConnectionConfig(host = "other-vm.ts.net", port = 7501, token = "tok-b"))
+        advanceUntilIdle()
+
+        val afterRevoke = vm.debugController.debugSettings.value
+        assertTrue(afterRevoke.enabled)
+        assertFalse(afterRevoke.remoteInspectionEnabled)
+        assertFalse(afterRevoke.remoteControlEnabled)
+        assertFalse(afterRevoke.remoteRecordingEnabled)
+        assertFalse(afterRevoke.autoUploadOnError)
+        assertEquals(afterRevoke, container.fakeSettings.loadDebugSharingSettings())
+    }
+
+    @Test
+    fun onClearedClosesRepoCancelsInFlightWorkAndAllowsFreshSecondViewModel() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok")
+        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = config)
+        val (vm1, store1) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        val socket1 = container.fakeApi.openedSockets.single()
+        socket1.deliverOpen()
+        val tab = sampleTab(id = "tab-1")
+        socket1.deliverEvent(WsServerEvent.Snapshot(tabs = listOf(tab)))
+        advanceUntilIdle()
+
+        // Seed a PTY session and in-flight repository coroutines (loadOlderMessages +
+        // toolCallDetails).
+        vm1.ptySessions.getOrCreate("pty-1", config, TerminalThemePalette.Dark)
+        assertEquals(1, vm1.ptySessions.sessionCount)
+
+        val olderPageGate = CompletableDeferred<TabMessagesResponse>()
+        var olderPageCancelled = false
+        container.fakeApi.onGetTabMessages = {
+            try {
+                olderPageGate.await()
+            } finally {
+                if (!olderPageGate.isCompleted) olderPageCancelled = true
+            }
+        }
+        val toolDetailsGate = CompletableDeferred<ToolCallItem>()
+        var toolDetailsCancelled = false
+        container.fakeApi.onGetToolCallDetails = {
+            try {
+                toolDetailsGate.await()
+            } finally {
+                if (!toolDetailsGate.isCompleted) toolDetailsCancelled = true
+            }
+        }
+        val subscribeSyncId =
+            socket1.sentFrames
+                .mapNotNull { frame ->
+                    Regex("\"syncId\"\\s*:\\s*(\\d+)").find(frame)?.groupValues?.get(1)?.toLong()
+                }
+                .last()
+        socket1.deliverEvent(
+            WsServerEvent.TabSync(
+                mode = TabSyncMode.RESET,
+                tab = tab,
+                tabId = "tab-1",
+                messages = listOf(ChatMessage(id = "msg-1", tabId = "tab-1", text = "hi")),
+                hasMore = true,
+                seq = 10L,
+                syncId = subscribeSyncId,
+            ),
+        )
+        advanceUntilIdle()
+        vm1.repo.loadOlderMessages("tab-1")
+        vm1.repo.loadToolCallDetails("tab-1", "msg-1", "tc-1")
+        advanceUntilIdle()
+
+        // Move vm1 to background so api.isAppInForeground returns false before clear.
+        vm1.onForegroundChanged(false)
+        assertFalse(container.fakeApi.isAppInForeground())
+
+        // Clear ViewModel via ViewModelStore (invokes real MainViewModel.onCleared()).
+        val countBeforeClear = vm1.debugController.debugEventCount.value
+        val revisionBeforeClear = vm1.debugController.debugEventRevision.value
+        store1.clear()
+        openStores.remove(store1)
+        advanceTimeBy(30_000L)
+        advanceUntilIdle()
+
+        assertTrue("Active WebSocket should be closed/cancelled on clear", socket1.closed)
+        assertTrue("In-flight loadOlderMessages coroutine should be cancelled", olderPageCancelled)
+        assertTrue("In-flight toolCallDetails coroutine should be cancelled", toolDetailsCancelled)
+        assertEquals(0, vm1.ptySessions.sessionCount)
+        assertEquals(1, container.fakeDebugPlatform.discardFinishedCount)
+        assertTrue(
+            "Cleared repo must detach its foreground probe from app-scoped api",
+            container.fakeApi.isAppInForeground(),
+        )
+
+        // Detached DebugRecorder listener must not update the cleared ViewModel's counters.
+        container.debugRecorder.record("test", "after_clear", "must not leak into vm1")
+        assertEquals(countBeforeClear, vm1.debugController.debugEventCount.value)
+        assertEquals(revisionBeforeClear, vm1.debugController.debugEventRevision.value)
+
+        // Creating a second ViewModel from the same AppContainer gets a fresh, working repository.
+        val (vm2, store2) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        assertNotSame(vm1.repo, vm2.repo)
+        assertNotSame(vm1.ptySessions, vm2.ptySessions)
+        assertEquals(2, container.fakeApi.openedSockets.size)
+
+        val socket2 = container.fakeApi.openedSockets.last()
+        socket2.deliverOpen()
+        socket2.deliverEvent(WsServerEvent.Snapshot(tabs = listOf(sampleTab(id = "tab-fresh"))))
+        advanceUntilIdle()
+
+        assertEquals(ConnectionState.CONNECTED, vm2.chromeState.value.connectionState)
+        assertEquals(listOf("tab-fresh"), vm2.chromeState.value.tabs.map { it.id })
+
+        // Transient drop schedules a reconnect timer; clearing vm2 cancels it so no new socket
+        // opens.
+        socket2.deliverClosed("transient", null)
+        store2.clear()
+        openStores.remove(store2)
+        advanceTimeBy(30_000L)
+        advanceUntilIdle()
+        assertEquals(
+            "No post-clear reconnect socket should be opened",
+            2,
+            container.fakeApi.openedSockets.size,
+        )
+    }
+
+    @Test
+    fun autoUploadOnOperationalErrorEnforcesCooldownAndPreconditions() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok")
+        val container =
+            TestAppContainer(
+                dispatcher = dispatcher,
+                initialConfig = config,
+                initialDebugSettings =
+                    DebugSharingSettings(enabled = true, autoUploadOnError = true),
+            )
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        // 1. Disconnected -> operational error must NOT upload.
+        vm.repo.showBanner("error while disconnected")
+        advanceUntilIdle()
+        assertEquals(0, container.fakeApi.uploadedDumps.size)
+
+        // Connect the WebSocket.
+        container.fakeApi.openedSockets.single().deliverOpen()
+        advanceUntilIdle()
+        assertEquals(ConnectionState.CONNECTED, vm.chromeState.value.connectionState)
+
+        // 2. Disabled auto-upload -> must NOT upload.
+        vm.debugController.updateDebugSettings { it.copy(autoUploadOnError = false) }
+        vm.repo.showBanner("error while disabled")
+        advanceUntilIdle()
+        assertEquals(0, container.fakeApi.uploadedDumps.size)
+
+        // 3. Enabled + connected -> first error uploads.
+        vm.debugController.updateDebugSettings { it.copy(enabled = true, autoUploadOnError = true) }
+        container.nowMs = 1_000L
+        vm.repo.showBanner("first error")
+        advanceUntilIdle()
+        assertEquals(1, container.fakeApi.uploadedDumps.size)
+        assertTrue(container.fakeApi.uploadedDumps.last().note?.contains("first error") == true)
+
+        // 4. Second error within 60s cooldown is suppressed.
+        container.nowMs += DebugController.AUTO_UPLOAD_COOLDOWN_MS - 1L
+        vm.repo.showBanner("suppressed error")
+        advanceUntilIdle()
+        assertEquals(1, container.fakeApi.uploadedDumps.size)
+
+        // 5. After advancing clock past 60s, the next error triggers a second upload.
+        container.nowMs += 2L
+        vm.repo.showBanner("second error")
+        advanceUntilIdle()
+        assertEquals(2, container.fakeApi.uploadedDumps.size)
+        assertTrue(container.fakeApi.uploadedDumps.last().note?.contains("second error") == true)
+    }
+
+    @Test
+    fun tabCloseFinishedClosedTabsReviveAndForegroundForwardingInvariants() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val config = ConnectionConfig(host = "dev-vm.ts.net", port = 7501, token = "tok")
+        val container = TestAppContainer(dispatcher = dispatcher, initialConfig = config)
+        val (vm, _) = createManagedViewModel(container)
+        advanceUntilIdle()
+
+        val socket = container.fakeApi.openedSockets.single()
+        socket.deliverOpen()
+
+        val pinnedFinished = sampleTab(id = "tab-pinned", status = TabStatus.DONE, pinned = true)
+        val unpinnedFinished =
+            sampleTab(
+                id = "tab-done",
+                status = TabStatus.DONE,
+                pinned = false,
+                agent = AgentKind.Claude,
+            )
+        val activeIdle = sampleTab(id = "tab-idle", status = TabStatus.IDLE, pinned = false)
+        socket.deliverEvent(
+            WsServerEvent.Snapshot(tabs = listOf(pinnedFinished, unpinnedFinished, activeIdle)),
+        )
+        advanceUntilIdle()
+
+        // Seed PTY session & skill on both finished tabs.
+        val skillId = SkillRegistry.all.first().id
+        vm.skills.toggle(pinnedFinished.id, skillId)
+        vm.skills.toggle(unpinnedFinished.id, skillId)
+        vm.ptySessions.getOrCreate(unpinnedFinished.id, config, TerminalThemePalette.Dark)
+        assertEquals(1, vm.ptySessions.sessionCount)
+
+        // 1. closeFinishedTabs skips pinned finished tab, closes unpinned finished tab, cleans up
+        // PTY + skills.
+        var archivedCallback: List<TabRecord>? = null
+        vm.closeFinishedTabs { archivedCallback = it }
+        advanceUntilIdle()
+
+        assertEquals(listOf(unpinnedFinished.id), container.fakeApi.deletedTabIds)
+        assertEquals(listOf(unpinnedFinished.id), archivedCallback?.map { it.id })
+        assertEquals(0, vm.ptySessions.sessionCount)
+        assertTrue(vm.skills.activeSkills(unpinnedFinished.id).isEmpty())
+        assertEquals(listOf(skillId), vm.skills.activeSkills(pinnedFinished.id).map { it.id })
+
+        // 2. closedTabsController.revive deduplicates concurrent calls and clears revivingTabId on
+        // failure.
+        val reviveGate = CompletableDeferred<ReviveTabResponse>()
+        container.fakeApi.onReviveClosedTab = { _ -> reviveGate.await() }
+
+        vm.closedTabsController.revive("closed-1")
+        assertEquals("closed-1", vm.closedTabsController.revivingTabId.value)
+        // Duplicate call while in flight must be ignored.
+        vm.closedTabsController.revive("closed-2")
+        advanceUntilIdle()
+        assertEquals(listOf("closed-1"), container.fakeApi.reviveRequests)
+        assertEquals("closed-1", vm.closedTabsController.revivingTabId.value)
+
+        // Failure clears revivingTabId cleanly.
+        reviveGate.completeExceptionally(IOException("revive failed"))
+        advanceUntilIdle()
+        assertNull(vm.closedTabsController.revivingTabId.value)
+
+        // 3. onForegroundChanged forwards to repo and ptySessions.
+        val ptySession = vm.ptySessions.getOrCreate("pty-fg", config, TerminalThemePalette.Dark)
+        assertNotNull(ptySession)
+
+        vm.onForegroundChanged(false)
+        assertFalse(container.fakeApi.isAppInForeground())
+
+        // Drop socket while backgrounded; returning to foreground should reconnect repo.
+        socket.deliverClosed("network drop", null)
+        advanceUntilIdle()
+        assertEquals(1, container.fakeApi.openedSockets.size)
+
+        vm.onForegroundChanged(true)
+        advanceUntilIdle()
+        assertTrue(container.fakeApi.isAppInForeground())
+        assertEquals(2, container.fakeApi.openedSockets.size)
+    }
+
+    private fun sampleTab(
+        id: String,
+        status: TabStatus = TabStatus.IDLE,
+        pinned: Boolean = false,
+        agent: AgentKind = AgentKind.Claude,
+        shellMode: ShellMode? = null,
+    ): TabRecord =
+        TabRecord(
+            id = id,
+            title = "Tab $id",
+            agent = agent,
+            cwd = "/tmp",
+            status = status,
+            pinned = pinned,
+            shellMode = shellMode,
+        )
+}
+
+private class TestAppContainer(
+    private val dispatcher: CoroutineDispatcher,
+    initialConfig: ConnectionConfig = ConnectionConfig(),
+    initialDebugSettings: DebugSharingSettings = DebugSharingSettings(),
+) : AppContainer {
+    var nowMs: Long = 10_000L
+
+    val fakeSettings =
+        InMemoryAppSettings(
+            connection = initialConfig,
+            debugSettings = initialDebugSettings,
+        )
+    override val settings: AppSettings = fakeSettings
+    override val debugRecorder: DebugRecorder = DebugRecorder()
+    override val jankStatsTracker: JankStatsTracker =
+        JankStatsTracker(debugRecorder = debugRecorder)
+    val fakeApi = FakeViewModelApiClient(debugRecorder)
+    override val api: AgentsTermApiClient = fakeApi
+    override val sshClient: SshBootstrapClient = SshBootstrapClient(settings, debugRecorder)
+    val fakePtyClient = FakePtySocketClient()
+    override val ptySocketClient: PtySocketClient = fakePtyClient
+    override val appReleaseFetcher: AppReleaseFetcher =
+        object : AppReleaseFetcher {
+            override suspend fun fetchLatestRelease(): Result<AppReleaseInfo> =
+                Result.failure(UnsupportedOperationException("Not used"))
+        }
+    val fakeDebugPlatform = FakeDebugPlatform()
+    override val debugPlatform: DebugPlatform = fakeDebugPlatform
+    override val ioDispatcher: CoroutineDispatcher = dispatcher
+    override val mainDispatcher: CoroutineDispatcher = dispatcher
+    override val clockMs: () -> Long = { nowMs }
+    override val autoStartSideEffects: Boolean = false
+    override val appVersionLabel: String = "test-0.1.0"
+
+    override fun createRepository(onOperationalError: (String) -> Unit): AgentsTermRepository =
+        AgentsTermRepository(
+            api = api,
+            settings = settings,
+            debugRecorder = debugRecorder,
+            onOperationalError = onOperationalError,
+            clockMs = clockMs,
+            ioDispatcher = ioDispatcher,
+        )
+
+    override fun createPtySessionManager(): PtySessionManager =
+        PtySessionManager(
+            socketClient = ptySocketClient,
+            debugRecorder = debugRecorder,
+        )
+
+    override fun createAttachmentImageStore(
+        readConfig: () -> ConnectionConfig,
+    ): AttachmentImageStore =
+        AttachmentImageStore(
+            cacheDir = null,
+            ioDispatcher = ioDispatcher,
+            clockMs = clockMs,
+        ) { _, _ ->
+            Result.failure(UnsupportedOperationException("Not used"))
+        }
+
+    override fun createAttachmentController(
+        scope: CoroutineScope,
+        images: AttachmentImageStore,
+        showBanner: (String) -> Unit,
+        readConfig: () -> ConnectionConfig,
+    ): AttachmentController =
+        AttachmentController(
+            scope = scope,
+            open = { _, _ -> { error("Not used") } },
+            upload = { _, _, _ -> Result.failure(UnsupportedOperationException("Not used")) },
+            onError = showBanner,
+            workDispatcher = ioDispatcher,
+        )
+
+    override fun createArtifactController(
+        readConfig: () -> ConnectionConfig,
+        onArtifactUpdated: (String, HtmlArtifact) -> Unit,
+    ): HtmlArtifactController =
+        HtmlArtifactController(
+            cacheDir = File(System.getProperty("java.io.tmpdir"), "agentsterm-test-artifacts"),
+            api = api,
+            readConfig = readConfig,
+            onArtifactUpdated = onArtifactUpdated,
+            debugRecorder = debugRecorder,
+        )
+}
+
+private class InMemoryAppSettings(
+    private var connection: ConnectionConfig = ConnectionConfig(),
+    private var debugSettings: DebugSharingSettings = DebugSharingSettings(),
+) : AppSettings {
+    private var lastTabId: String? = null
+    private val lastCwds = mutableMapOf<String, String>()
+    private var appUpdateState = CachedAppUpdateState()
+    private var sshProfile = SshProfile()
+    private val hostFingerprints = mutableMapOf<String, String>()
+    private val bootstrappedHosts = mutableSetOf<String>()
+    private var ptyTheme = PtyTheme.FOLLOW_APP
+    private var appTheme = AppThemeId.Default
+    private var lastDebugUpload = DebugDumpUploadState()
+
+    override fun loadConnection(): ConnectionConfig = connection
+
+    override fun saveConnection(config: ConnectionConfig) {
+        connection = config
+    }
+
+    override fun loadLastTabId(): String? = lastTabId
+
+    override fun saveLastTabId(tabId: String?) {
+        lastTabId = tabId
+    }
+
+    override fun loadLastCwd(host: String): String? = lastCwds[host]
+
+    override fun saveLastCwd(host: String, cwd: String?) {
+        if (cwd == null) lastCwds.remove(host) else lastCwds[host] = cwd
+    }
+
+    override fun loadAppUpdateState(): CachedAppUpdateState = appUpdateState
+
+    override fun saveLastAppUpdateCheck(latestTag: String, checkedAtMs: Long) {
+        appUpdateState =
+            appUpdateState.copy(latestTag = latestTag, lastSuccessCheckMs = checkedAtMs)
+    }
+
+    override fun saveDismissedAppUpdateTag(tag: String?) {
+        appUpdateState = appUpdateState.copy(dismissedTag = tag)
+    }
+
+    override fun loadSshProfile(): SshProfile = sshProfile
+
+    override fun saveSshProfile(profile: SshProfile) {
+        sshProfile = profile
+    }
+
+    override fun getTrustedHostFingerprint(host: String, port: Int): String? =
+        hostFingerprints["$host:$port"]
+
+    override fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String) {
+        hostFingerprints["$host:$port"] = fingerprint
+    }
+
+    override fun clearTrustedHostFingerprint(host: String, port: Int) {
+        hostFingerprints.remove("$host:$port")
+    }
+
+    override fun isHostBootstrapped(host: String): Boolean = host in bootstrappedHosts
+
+    override fun markHostBootstrapped(host: String) {
+        bootstrappedHosts += host
+    }
+
+    override fun loadPtyTheme(): PtyTheme = ptyTheme
+
+    override fun savePtyTheme(theme: PtyTheme) {
+        ptyTheme = theme
+    }
+
+    override fun loadAppTheme(): AppThemeId = appTheme
+
+    override fun saveAppTheme(theme: AppThemeId) {
+        appTheme = theme
+    }
+
+    override fun loadDebugSharingSettings(): DebugSharingSettings = debugSettings
+
+    override fun saveDebugSharingSettings(settings: DebugSharingSettings) {
+        debugSettings = settings
+    }
+
+    override fun loadLastDebugUpload(): DebugDumpUploadState = lastDebugUpload
+
+    override fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long) {
+        lastDebugUpload =
+            DebugDumpUploadState(
+                lastDumpId = response.dumpId,
+                lastRemoteDir = response.remoteDir,
+                lastLatestSymlink = response.latestSymlink,
+                lastUploadedAt = uploadedAt,
+            )
+    }
+}
+
+private class FakeDebugPlatform : DebugPlatform {
+    var discardFinishedCount = 0
+
+    override val crashLog: CrashLogPlatform =
+        object : CrashLogPlatform {
+            override fun install() = Unit
+
+            override fun hasLastCrash(): Boolean = false
+
+            override fun readLastCrash(): String? = null
+
+            override fun clearLastCrash() = Unit
+        }
+
+    override val recording: ScreenRecordingPlatform =
+        object : ScreenRecordingPlatform {
+            override fun cleanupStale() = Unit
+
+            override fun stopAndDiscard(reason: String) = Unit
+
+            override fun discardFinished() {
+                discardFinishedCount++
+            }
+
+            override fun createRecorder(): ScreenRecorder =
+                object : ScreenRecorder {
+                    override suspend fun start(maxDurationMs: Long, fps: Int): ScreenRecording =
+                        error("Not used")
+
+                    override suspend fun stop(): ScreenRecording = error("Not used")
+
+                    override fun current(): ScreenRecording? = null
+
+                    override fun discard(recordingId: String?) = Unit
+                }
+        }
+
+    override val deviceInfoSummary: String = "TestDevice"
+
+    override fun clearExportedDebugBundles() = Unit
+
+    override suspend fun exportDebugBundleZip(payload: DebugDumpUploadRequest): File =
+        File(System.getProperty("java.io.tmpdir"), "${payload.dumpId}.zip")
+
+    override suspend fun collectLogcat(maxLines: Int): String? = null
+
+    override fun currentActivity(): Activity? = null
+
+    override suspend fun captureScreenshot(activity: Activity): String? = null
+
+    override suspend fun showScreenshotToast(activity: Activity) = Unit
+
+    override fun showControlToast(activity: Activity) = Unit
+
+    override fun encodeBase64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+    override fun createUiDriver(): AppUiDriver =
+        object : AppUiDriver {
+            override suspend fun snapshot(): UiSnapshot = error("Not used")
+
+            override suspend fun stroke(
+                x1: Int,
+                y1: Int,
+                x2: Int,
+                y2: Int,
+                durationMs: Long,
+                holdMs: Long,
+            ): UiWindow = error("Not used")
+
+            override suspend fun setText(nodeId: Int, text: String, replace: Boolean) = Unit
+
+            override suspend fun imeAction(nodeId: Int) = Unit
+
+            override suspend fun pressBack(): BackOutcome = error("Not used")
+        }
+
+    override fun createArtifactPreviewRenderer(daemonHost: () -> String): ArtifactPreviewRenderer =
+        ArtifactPreviewRenderer { _, _ ->
+            ArtifactPreviewCapture(
+                image = ArtifactPreviewImage(ByteArray(0), 1, 1),
+                pageLoaded = true,
+                viewport = null,
+                console = emptyList(),
+                webViewVersion = null,
+            )
+        }
+}
+
+private class FakePtySocketClient : PtySocketClient {
+    val openedRequests = CopyOnWriteArrayList<PtyConnectRequest>()
+
+    override fun openPtySocket(request: PtyConnectRequest, listener: WebSocketListener): WebSocket {
+        openedRequests += request
+        return NoOpWebSocket()
+    }
+}
+
+private class FakeViewModelApiClient(
+    debugRecorder: DebugRecorder,
+) : AgentsTermApiClient(debugRecorder) {
+    val openedSockets = CopyOnWriteArrayList<FakeSocketHandle>()
+    val uploadedDumps = CopyOnWriteArrayList<DebugDumpUploadRequest>()
+    val deletedTabIds = CopyOnWriteArrayList<String>()
+    val reviveRequests = CopyOnWriteArrayList<String>()
+
+    var nextGetInfoError: Throwable? = null
+    var onGetTabMessages: (suspend () -> TabMessagesResponse)? = null
+    var onGetToolCallDetails: (suspend () -> ToolCallItem)? = null
+    var onReviveClosedTab: (suspend (String) -> ReviveTabResponse)? = null
+
+    override suspend fun getInfo(config: ConnectionConfig): ServerInfo {
+        nextGetInfoError?.let { throw it }
+        return ServerInfo(version = "0.3.0", hostname = config.host)
+    }
+
+    override suspend fun uploadDebugDump(
+        config: ConnectionConfig,
+        body: DebugDumpUploadRequest,
+    ): DebugDumpUploadResponse {
+        uploadedDumps += body
+        val dumpId = body.dumpId ?: "dump-test"
+        return DebugDumpUploadResponse(
+            ok = true,
+            dumpId = dumpId,
+            remoteDir = "/tmp/$dumpId",
+            files = listOf("events.ndjson"),
+        )
+    }
+
+    override suspend fun deleteTab(config: ConnectionConfig, tabId: String): DeleteTabResponse {
+        deletedTabIds += tabId
+        return DeleteTabResponse(
+            ok = true,
+            closedTab =
+                ClosedTabSummary(
+                    id = tabId,
+                    title = "Closed $tabId",
+                    agent = AgentKind.Claude,
+                    cwd = "/tmp",
+                ),
+            prunedTabIds = emptyList(),
+        )
+    }
+
+    override suspend fun listClosedTabs(config: ConnectionConfig): ClosedTabsResponse =
+        ClosedTabsResponse(closedTabs = emptyList())
+
+    override suspend fun reviveClosedTab(
+        config: ConnectionConfig,
+        tabId: String,
+    ): ReviveTabResponse {
+        reviveRequests += tabId
+        onReviveClosedTab?.let {
+            return it(tabId)
+        }
+        return ReviveTabResponse(
+            tab =
+                TabRecord(
+                    id = tabId,
+                    title = "Revived $tabId",
+                    agent = AgentKind.Claude,
+                    cwd = "/tmp",
+                    status = TabStatus.IDLE,
+                ),
+            messages = emptyList(),
+        )
+    }
+
+    override suspend fun getTabMessages(
+        config: ConnectionConfig,
+        tabId: String,
+        afterSeq: Long?,
+        before: String?,
+        limit: Int?,
+    ): TabMessagesResponse {
+        onGetTabMessages?.let {
+            return it()
+        }
+        return TabMessagesResponse(
+            tab =
+                TabRecord(
+                    id = tabId,
+                    title = "Tab $tabId",
+                    agent = AgentKind.Claude,
+                    cwd = "/tmp",
+                    status = TabStatus.IDLE,
+                ),
+            messages = emptyList(),
+            hasMore = false,
+        )
+    }
+
+    override suspend fun getToolCallDetails(
+        config: ConnectionConfig,
+        tabId: String,
+        messageId: String,
+        toolCallId: String,
+    ): ToolCallItem {
+        onGetToolCallDetails?.let {
+            return it()
+        }
+        return ToolCallItem(id = toolCallId)
+    }
+
+    override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
+
+    override fun openWebSocket(
+        config: ConnectionConfig,
+        onOpen: () -> Unit,
+        onEvent: (WsServerEvent) -> Unit,
+        onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+    ): WebSocket {
+        val handle = FakeSocketHandle(config, onOpen, onEvent, onClosed)
+        openedSockets += handle
+        return handle.socket
+    }
+}
+
+private class FakeSocketHandle(
+    val config: ConnectionConfig,
+    private val onOpen: () -> Unit,
+    private val onEvent: (WsServerEvent) -> Unit,
+    private val onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
+) {
+    @Volatile
+    var closed: Boolean = false
+        private set
+
+    val sentFrames = CopyOnWriteArrayList<String>()
+
+    val socket: WebSocket =
+        object : WebSocket {
+            override fun request(): Request = Request.Builder().url("http://localhost/ws").build()
+
+            override fun queueSize(): Long = 0L
+
+            override fun send(text: String): Boolean {
+                sentFrames += text
+                return true
+            }
+
+            override fun send(bytes: ByteString): Boolean = true
+
+            override fun close(code: Int, reason: String?): Boolean {
+                closed = true
+                return true
+            }
+
+            override fun cancel() {
+                closed = true
+            }
+        }
+
+    fun deliverOpen() = onOpen()
+
+    fun deliverEvent(event: WsServerEvent) = onEvent(event)
+
+    fun deliverClosed(reason: String?, httpStatusCode: Int?) = onClosed(reason, httpStatusCode)
+}
+
+private class NoOpWebSocket : WebSocket {
+    override fun request(): Request = Request.Builder().url("http://localhost/pty").build()
+
+    override fun queueSize(): Long = 0L
+
+    override fun send(text: String): Boolean = true
+
+    override fun send(bytes: ByteString): Boolean = true
+
+    override fun close(code: Int, reason: String?): Boolean = true
+
+    override fun cancel() = Unit
+}

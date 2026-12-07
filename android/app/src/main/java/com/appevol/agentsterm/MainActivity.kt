@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.metrics.performance.JankStats
 import androidx.metrics.performance.PerformanceMetricsState
@@ -36,6 +37,9 @@ import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppTheme
 
 class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+        get() = MainViewModel.Factory((application as AgentsTermApplication).container)
+
     private val viewModel: MainViewModel by viewModels()
     private var jankStats: JankStats? = null
 

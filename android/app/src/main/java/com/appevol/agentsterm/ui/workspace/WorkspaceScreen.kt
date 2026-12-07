@@ -359,7 +359,7 @@ private fun buildWorkspaceActions(
 ): WorkspaceActions {
     fun openRecentlyClosedSheet() {
         transientUi.activeModal.value = WorkspaceModal.RecentlyClosed
-        viewModel.refreshClosedTabs()
+        viewModel.closedTabsController.refresh()
     }
 
     return WorkspaceActions(
@@ -379,7 +379,7 @@ private fun buildWorkspaceActions(
         onQuickDebugDump = {
             env.scope.launch {
                 val screenshotBase64 =
-                    if (viewModel.debugSettings.value.includeScreenshot) {
+                    if (viewModel.debugController.debugSettings.value.includeScreenshot) {
                         captureWindowScreenshotBase64(env.context.findActivityOrNull())
                     } else {
                         null
@@ -506,7 +506,7 @@ private fun handleDeleteTab(
                         duration = SnackbarDuration.Short,
                     )
                 if (result == SnackbarResult.ActionPerformed) {
-                    viewModel.reviveClosedTab(archived.id)
+                    viewModel.closedTabsController.revive(archived.id)
                 }
             }
         }
@@ -531,7 +531,7 @@ private fun handleCloseFinishedTabs(
                         duration = SnackbarDuration.Short,
                     )
                 if (result == SnackbarResult.ActionPerformed) {
-                    viewModel.reviveClosedTab(only.id)
+                    viewModel.closedTabsController.revive(only.id)
                 }
             } else {
                 val result =
@@ -559,7 +559,7 @@ private fun handleOpenAppSettings(
     env: WorkspaceHostEnv,
     transientUi: WorkspaceTransientUiState,
 ) {
-    val cfg = viewModel.debugSettings.value
+    val cfg = viewModel.debugController.debugSettings.value
     if (cfg.enabled && cfg.includeScreenshot) {
         if (!transientUi.openingAppSettings.value) {
             transientUi.openingAppSettings.value = true

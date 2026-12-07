@@ -54,6 +54,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -519,7 +520,7 @@ class AgentsTermRepository(
     private val deltaFlushIntervalMs: Long = DEFAULT_DELTA_FLUSH_INTERVAL_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     private val socketLock = Any()
@@ -583,8 +584,10 @@ class AgentsTermRepository(
     private var receivedSnapshotForGeneration = 0L
     private var lastConnectAttemptMs = 0L
 
+    private val foregroundProbe: () -> Boolean = { synchronized(socketLock) { isInForeground } }
+
     init {
-        api.isAppInForeground = { synchronized(socketLock) { isInForeground } }
+        api.isAppInForeground = foregroundProbe
     }
 
     val outgoingPrompts: OutgoingPromptController =
@@ -696,6 +699,20 @@ class AgentsTermRepository(
             store.updateChrome { it.copy(connectionState = ConnectionState.DISCONNECTED) }
         }
         socketToClose?.close(1000, "User disconnected")
+    }
+
+    /**
+     * Releases all resources owned by this ViewModel-scoped repository: clears the app-state
+     * handler, closes the active WebSocket and pending timers, detaches the foreground probe from
+     * the shared [api], and cancels the internal coroutine scope.
+     */
+    override fun close() {
+        appStateHandler = null
+        disconnect()
+        if (api.isAppInForeground === foregroundProbe) {
+            api.isAppInForeground = { true }
+        }
+        scope.cancel()
     }
 
     fun onBackground() {
