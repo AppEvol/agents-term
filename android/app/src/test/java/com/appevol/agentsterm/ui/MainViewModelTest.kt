@@ -668,6 +668,7 @@ private class InMemoryAppSettings(
     private val bootstrappedHosts = mutableSetOf<String>()
     private var ptyTheme = PtyTheme.FOLLOW_APP
     private var appTheme = AppThemeId.Default
+    private var autoContinueInterruptedTabs = true
     private var lastDebugUpload = DebugDumpUploadState()
 
     override fun loadConnection(): ConnectionConfig = connection
@@ -732,6 +733,12 @@ private class InMemoryAppSettings(
 
     override fun saveAppTheme(theme: AppThemeId) {
         appTheme = theme
+    }
+
+    override fun loadAutoContinueInterruptedTabs(): Boolean = autoContinueInterruptedTabs
+
+    override fun saveAutoContinueInterruptedTabs(enabled: Boolean) {
+        autoContinueInterruptedTabs = enabled
     }
 
     override fun loadDebugSharingSettings(): DebugSharingSettings = debugSettings

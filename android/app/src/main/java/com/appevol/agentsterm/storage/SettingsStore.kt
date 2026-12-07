@@ -87,8 +87,19 @@ interface DebugPreferences {
     fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long)
 }
 
+interface InterruptedTabsPreferences {
+    fun loadAutoContinueInterruptedTabs(): Boolean = true
+
+    fun saveAutoContinueInterruptedTabs(enabled: Boolean) {}
+}
+
 interface AppSettings :
-    ConnectionSettings, AppUpdatePreferences, SshPreferences, ThemePreferences, DebugPreferences
+    ConnectionSettings,
+    AppUpdatePreferences,
+    SshPreferences,
+    ThemePreferences,
+    DebugPreferences,
+    InterruptedTabsPreferences
 
 class SettingsStore(
     context: Context,
@@ -321,6 +332,13 @@ class SettingsStore(
         prefs.edit { putString(KEY_APP_THEME, theme.storageKey) }
     }
 
+    override fun loadAutoContinueInterruptedTabs(): Boolean =
+        prefs.getBoolean(KEY_AUTO_CONTINUE_INTERRUPTED, true)
+
+    override fun saveAutoContinueInterruptedTabs(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_CONTINUE_INTERRUPTED, enabled) }
+    }
+
     override fun loadDebugSharingSettings(): DebugSharingSettings {
         migrateLegacyDebugSharingPrefs()
         return DebugSharingSettings(
@@ -476,6 +494,7 @@ class SettingsStore(
         private const val KEY_BOOTSTRAPPED_HOSTS = "bootstrapped_hosts"
         private const val KEY_PTY_THEME = "pty_theme"
         private const val KEY_APP_THEME = "app_theme"
+        private const val KEY_AUTO_CONTINUE_INTERRUPTED = "auto_continue_interrupted_tabs"
         private const val KEY_DEBUG_SHARING_ENABLED = "debug_sharing_enabled"
         private const val KEY_DEBUG_INCLUDE_SCREENSHOT = "debug_include_screenshot"
         private const val KEY_DEBUG_INCLUDE_LOGCAT = "debug_include_logcat"

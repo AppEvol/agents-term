@@ -103,6 +103,7 @@ internal data class WorkspaceChromeUiState(
     val appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     val sshProfile: SshProfile = SshProfile(),
     val daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
+    val interruptedTabsUiState: InterruptedTabsUiState = InterruptedTabsUiState(),
     val ptyPalette: TerminalThemePalette? = null,
     val imeVisibleOverride: Boolean? = null,
 )
@@ -139,6 +140,9 @@ internal data class WorkspaceActions(
     val onOpenRecentlyClosed: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onUpdateDaemon: (() -> Unit)? = null,
+    val onContinueInterruptedTabs: () -> Unit = {},
+    val onCancelAutoContinueInterruptedTabs: () -> Unit = {},
+    val onDismissInterruptedTabs: () -> Unit = {},
     val onOpenAppSettings: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onShowMessage: (String) -> Unit = {},

@@ -35,12 +35,16 @@ import com.appevol.agentsterm.ui.theme.AppThemeId
 import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.ui.workspace.AgentUsageController
 import com.appevol.agentsterm.ui.workspace.ClosedTabsController
+import com.appevol.agentsterm.ui.workspace.InterruptedTabsController
 import com.appevol.agentsterm.updates.AppUpdateController
 import com.appevol.agentsterm.updates.DaemonUpdateController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -148,6 +152,21 @@ class MainViewModel(
     val usageController = AgentUsageController(repo = repo, scope = viewModelScope)
     val newTabController = NewTabController(repo = repo, scope = viewModelScope)
     val historyController = TabHistoryController(repo = repo)
+    val interruptedTabsController =
+        InterruptedTabsController(
+            repo = repo,
+            prefs = settings,
+            debugRecorder = debugRecorder,
+            scope = viewModelScope,
+            isWorkspaceVisible =
+                _route
+                    .map { it == AppRoute.Workspace }
+                    .stateIn(
+                        scope = viewModelScope,
+                        started = SharingStarted.Eagerly,
+                        initialValue = _route.value == AppRoute.Workspace,
+                    ),
+        )
     val daemonUpdateController =
         DaemonUpdateController(api, repo, sshClient, debugRecorder, viewModelScope)
     val appUpdateController =
@@ -281,6 +300,10 @@ class MainViewModel(
     fun setPtyTheme(theme: PtyTheme) {
         settings.savePtyTheme(theme)
         _ptyTheme.value = theme
+    }
+
+    fun setAutoContinueInterruptedTabs(enabled: Boolean) {
+        interruptedTabsController.setAutoContinueEnabled(enabled)
     }
 
     fun setAppTheme(theme: AppThemeId) {

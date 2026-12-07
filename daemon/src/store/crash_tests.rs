@@ -678,16 +678,36 @@ fn corrupt_workspace_messages_and_throughput_recover_without_panic_or_silent_los
 fn streaming_message_and_working_tab_heal_atomically_on_restart() {
     let home = CrashHome::new("streaming-heal");
     let store = StateStore::open(home.files(), write_atomic_file);
-    let tab_id = create_tab(&store);
+    let tab_id = store
+        .create_tab("claude", Some("Agent"), None, None, None, None, None)
+        .unwrap()
+        .id;
+    let idle_tab_id = store
+        .create_tab("claude", Some("Idle Agent"), None, None, None, None, None)
+        .unwrap()
+        .id;
+    let shell_tab_id = create_tab(&store);
     store.add_message(
         &tab_id,
         sample_msg("m_stream", "partial", MessageStatus::Streaming),
+    );
+    store.add_message(
+        &shell_tab_id,
+        sample_msg("m_shell_stream", "partial", MessageStatus::Streaming),
     );
     let _ = store.update_tab(
         &tab_id,
         TabPatch {
             status: Some(TabStatus::Working),
             status_detail: Some(Some("thinking".to_string())),
+            ..Default::default()
+        },
+    );
+    let _ = store.update_tab(
+        &shell_tab_id,
+        TabPatch {
+            status: Some(TabStatus::Working),
+            status_detail: Some(Some("running".to_string())),
             ..Default::default()
         },
     );
@@ -698,6 +718,24 @@ fn streaming_message_and_working_tab_heal_atomically_on_restart() {
     let tab = reopened.get_tab(&tab_id).unwrap();
     assert_eq!(tab.status, TabStatus::Idle);
     assert_eq!(tab.status_detail, None);
+    assert!(
+        tab.interrupted_by_restart,
+        "crashed working agent tab must recover with interrupted_by_restart=true"
+    );
+    assert!(
+        !reopened
+            .get_tab(&idle_tab_id)
+            .unwrap()
+            .interrupted_by_restart,
+        "idle tab waiting for user input must recover with interrupted_by_restart=false"
+    );
+    assert!(
+        !reopened
+            .get_tab(&shell_tab_id)
+            .unwrap()
+            .interrupted_by_restart,
+        "shell tab must never recover with interrupted_by_restart=true"
+    );
     let msgs = reopened.get_messages(&tab_id);
     assert_eq!(msgs.len(), 1);
     assert_eq!(msgs[0].status, MessageStatus::Interrupted);

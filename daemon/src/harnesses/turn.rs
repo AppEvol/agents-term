@@ -555,6 +555,7 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
         }),
         unread: false,
         pinned: false,
+        interrupted_by_restart: false,
         last_message_preview: None,
         task_summary: None,
         queued_messages: Vec::new(),

@@ -1474,3 +1474,175 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
     let saved2 = env.store.get_messages(&tab_id);
     assert_eq!(saved2[1].text, code_text);
 }
+
+#[tokio::test]
+async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
+    let env = ScratchRunner::new();
+    let active_agent = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let user_stopped = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let idle_waiting = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let active_shell = env
+        .store
+        .create_tab("shell", None, None, None, None, None, None)
+        .unwrap();
+
+    // Mark active_agent, user_stopped, and active_shell as running turns.
+    for (tab, agent, msg_id) in [
+        (&active_agent, "claude", "m_active_agent"),
+        (&user_stopped, "claude", "m_user_stopped"),
+        (&active_shell, "shell", "m_active_shell"),
+    ] {
+        let mut msg = ChatMessage {
+            id: msg_id.to_string(),
+            tab_id: tab.id.clone(),
+            role: MessageRole::Assistant,
+            text: String::new(),
+            thinking: None,
+            tool_calls: Vec::new(),
+            segments: Vec::new(),
+            denied_actions: Vec::new(),
+            permission_mode: None,
+            status: MessageStatus::Streaming,
+            error: None,
+            usage: None,
+            created_at: 1,
+            updated_at: 1,
+            attachments: Vec::new(),
+            skills: Vec::new(),
+            artifacts: Vec::new(),
+            exit_code: None,
+            model: None,
+            sign_in_command: None,
+            client_mutation_id: None,
+            merged_client_mutation_ids: Vec::new(),
+        };
+        if agent == "claude" {
+            msg.model = Some("sonnet".to_string());
+        }
+        env.store.add_message(&tab.id, msg.clone());
+        let msg_arc = Arc::new(Mutex::new(msg));
+        let _ = env.store.update_tab(
+            &tab.id,
+            TabPatch {
+                status: Some(TabStatus::Working),
+                ..Default::default()
+            },
+        );
+        env.runner.active.lock_recovered().insert(
+            tab.id.clone(),
+            Arc::new(Mutex::new(ActiveTurn::new(
+                msg_id.to_string(),
+                msg_arc,
+                agent.to_string(),
+            ))),
+        );
+    }
+
+    // User manually stops user_stopped tab -> must NOT be marked interrupted_by_restart.
+    let stopped_msg = env
+        .store
+        .get_messages(&user_stopped.id)
+        .into_iter()
+        .next()
+        .unwrap();
+    let stopped_arc = Arc::new(Mutex::new(stopped_msg));
+    let _ = env
+        .runner
+        .interrupt(&user_stopped.id, false, None, None, &[], &[], None);
+    env.runner
+        .finalize_turn(
+            &user_stopped.id,
+            &stopped_arc,
+            true,
+            None,
+            "",
+            25,
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )
+        .await;
+    assert!(
+        !env.store
+            .get_tab(&user_stopped.id)
+            .unwrap()
+            .interrupted_by_restart,
+        "user-stopped tab must never be marked interrupted_by_restart"
+    );
+
+    // Daemon shuts down while active_agent and active_shell are still running.
+    env.runner
+        .shutdown_active_turns("daemon update restart")
+        .await;
+    env.store.save_now().unwrap();
+
+    let after_active = env.store.get_tab(&active_agent.id).unwrap();
+    assert!(after_active.interrupted_by_restart);
+    assert_eq!(after_active.status, TabStatus::Idle);
+    assert!(
+        !env.store
+            .get_tab(&user_stopped.id)
+            .unwrap()
+            .interrupted_by_restart,
+        "user-stopped tab must stay false across daemon shutdown"
+    );
+    assert!(
+        !env.store
+            .get_tab(&idle_waiting.id)
+            .unwrap()
+            .interrupted_by_restart,
+        "idle tab waiting for user input must stay false across daemon shutdown"
+    );
+    assert!(
+        !env.store
+            .get_tab(&active_shell.id)
+            .unwrap()
+            .interrupted_by_restart,
+        "shell tab must never be marked interrupted_by_restart"
+    );
+
+    // Reloading the store from disk preserves the flag accurately.
+    let reloaded = StateStore::open_in(env.root.clone());
+    assert!(
+        reloaded
+            .get_tab(&active_agent.id)
+            .unwrap()
+            .interrupted_by_restart
+    );
+    assert!(
+        !reloaded
+            .get_tab(&user_stopped.id)
+            .unwrap()
+            .interrupted_by_restart
+    );
+    assert!(
+        !reloaded
+            .get_tab(&idle_waiting.id)
+            .unwrap()
+            .interrupted_by_restart
+    );
+    assert!(
+        !reloaded
+            .get_tab(&active_shell.id)
+            .unwrap()
+            .interrupted_by_restart
+    );
+
+    // Enqueueing a message clears interrupted_by_restart.
+    let (enqueued_tab, _) = reloaded
+        .enqueue_message(&active_agent.id, "continue", None, &[], &[], Some("mut-1"))
+        .unwrap();
+    assert!(!enqueued_tab.interrupted_by_restart);
+}

@@ -410,10 +410,16 @@ pub(super) async fn patch_tab(
             } else {
                 None
             });
+            if status == TabStatus::Done {
+                patch.interrupted_by_restart = Some(false);
+            }
         }
     }
     if let Some(pinned) = req.pinned {
         patch.pinned = Some(pinned);
+    }
+    if req.interrupted_by_restart == Some(false) {
+        patch.interrupted_by_restart = Some(false);
     }
 
     if let Some(updated) = st.store.update_tab(&tab_id, patch) {

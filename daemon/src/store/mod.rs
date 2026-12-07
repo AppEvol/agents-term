@@ -740,6 +740,11 @@ impl StateStore {
                     if is_closed {
                         tab.queued_messages.clear();
                         tab.unread = false;
+                        if tab.interrupted_by_restart {
+                            tab.interrupted_by_restart = false;
+                            recovered_any = true;
+                            index_dirty = true;
+                        }
                         if tab.status == TabStatus::Working {
                             tab.status = TabStatus::Idle;
                             tab.status_detail = None;
@@ -766,6 +771,9 @@ impl StateStore {
                             ));
                             tab.status = TabStatus::Idle;
                             tab.status_detail = None;
+                            if !tab.is_shell() {
+                                tab.interrupted_by_restart = true;
+                            }
                             tab.updated_at = now;
                             recovered_any = true;
                             index_dirty = true;
@@ -824,6 +832,7 @@ impl StateStore {
         }
 
         let mut messages_by_tab: HashMap<String, Vec<ChatMessage>> = HashMap::new();
+        let mut recovered_streaming_tabs: HashSet<String> = HashSet::new();
         for tab_id in &known_ids {
             let Some(mpath) = files.messages_path(tab_id) else {
                 continue;
@@ -884,6 +893,9 @@ impl StateStore {
                         "Startup recovery: marked streaming message {} in tab {} as interrupted ({RESTART_INTERRUPTED_REASON})",
                         msg.id, tab_id
                     ));
+                    if !is_shell_tab {
+                        recovered_streaming_tabs.insert(tab_id.clone());
+                    }
                     dirty_message_tabs.insert(tab_id.clone());
                     recovered_any = true;
                 }
@@ -893,6 +905,18 @@ impl StateStore {
                 }
             }
             messages_by_tab.insert(tab_id.clone(), msgs);
+        }
+
+        for tab in tabs.iter_mut() {
+            if !tab.is_shell()
+                && recovered_streaming_tabs.contains(&tab.id)
+                && !tab.interrupted_by_restart
+            {
+                tab.interrupted_by_restart = true;
+                tab.updated_at = now;
+                index_dirty = true;
+                recovered_any = true;
+            }
         }
 
         for tab in tabs.iter_mut().chain(closed_tabs.iter_mut()) {
@@ -1220,6 +1244,7 @@ impl StateStore {
             session_ref: None,
             unread: false,
             pinned: false,
+            interrupted_by_restart: false,
             last_message_preview: None,
             task_summary: None,
             queued_messages: Vec::new(),
@@ -1285,6 +1310,9 @@ impl StateStore {
             }
             if let Some(pinned) = patch.pinned {
                 tab.pinned = pinned;
+            }
+            if let Some(interrupted_by_restart) = patch.interrupted_by_restart {
+                tab.interrupted_by_restart = interrupted_by_restart;
             }
             if let Some(preview) = patch.last_message_preview {
                 tab.last_message_preview = preview;
@@ -1394,6 +1422,7 @@ impl StateStore {
                 return Err(EnqueueMessageError::QueueFull);
             }
             tab.queued_messages.push(item.clone());
+            tab.interrupted_by_restart = false;
             tab.updated_at = now_ms();
             let cloned = tab.clone();
             if !skills.is_empty() {
@@ -1681,6 +1710,7 @@ impl StateStore {
             }
             tab.unread = false;
             tab.pinned = false;
+            tab.interrupted_by_restart = false;
             let mut removed_mut_ids = Vec::new();
             for q in tab.queued_messages.drain(..) {
                 inner.queued_skill_instructions.remove(&q.id);
@@ -1736,6 +1766,7 @@ impl StateStore {
             }
             tab.unread = false;
             tab.pinned = false;
+            tab.interrupted_by_restart = false;
             let mut removed_mut_ids = Vec::new();
             for q in tab.queued_messages.drain(..) {
                 inner.queued_skill_instructions.remove(&q.id);

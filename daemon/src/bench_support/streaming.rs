@@ -387,6 +387,7 @@ pub fn run_turn_stream_parse(agent: &str, lines: &[String]) -> (usize, usize) {
         session_ref: None,
         unread: false,
         pinned: false,
+        interrupted_by_restart: false,
         last_message_preview: None,
         task_summary: None,
         queued_messages: Vec::new(),

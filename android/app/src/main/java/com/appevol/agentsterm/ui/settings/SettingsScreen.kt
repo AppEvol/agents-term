@@ -152,6 +152,8 @@ fun SettingsScreen(
             onStartSelfUpdate = onUpdateDaemon,
             onOpenSshSetup = onOpenVmConnection,
         ),
+    autoContinueInterruptedTabs: Boolean = true,
+    onSetAutoContinueInterruptedTabs: (Boolean) -> Unit = {},
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onCheckForAppUpdates: () -> Unit = {},
     onOpenUpdateUrl: ((String) -> Unit)? = null,
@@ -363,6 +365,20 @@ fun SettingsScreen(
                                         }
                                     },
                                 ),
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        SettingsSwitchRow(
+                            title =
+                                stringResource(R.string.settings_auto_continue_interrupted_title),
+                            subtitle =
+                                stringResource(
+                                    R.string.settings_auto_continue_interrupted_subtitle,
+                                ),
+                            checked = autoContinueInterruptedTabs,
+                            onCheckedChange = onSetAutoContinueInterruptedTabs,
+                            testTag = "settings_auto_continue_interrupted_switch",
                         )
 
                         ThemedOutlinedButton(

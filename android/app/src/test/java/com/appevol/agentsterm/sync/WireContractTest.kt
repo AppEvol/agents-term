@@ -468,6 +468,7 @@ class WireContractTest {
                         systemPrompt = "Updated prompt",
                         status = TabStatus.DONE,
                         pinned = true,
+                        interruptedByRestart = false,
                     ),
                 ),
             "updateTabPartial" to encodeAgentsTermJson(UpdateTabRequest(title = "Only Title")),

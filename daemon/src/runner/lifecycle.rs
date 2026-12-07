@@ -187,6 +187,7 @@ impl AgentRunner {
                     status_detail: Some(Some(format!("Starting {agent}…"))),
                     last_message_preview: Some(Some(preview)),
                     unread: Some(false),
+                    interrupted_by_restart: Some(false),
                     task_summary,
                     ..Default::default()
                 },
@@ -543,6 +544,9 @@ impl AgentRunner {
             .filter(|_| !interrupted);
         let mut sign_in_command: Option<String> = None;
 
+        let is_shutdown_interrupt =
+            shutdown_reason.is_some() || self.shutting_down.load(Ordering::SeqCst);
+        let interrupted_by_restart = interrupted && !is_shell && is_shutdown_interrupt;
         if let Some(harness) = sign_in {
             // The CLI's own output (a sign-in URL it waited on, or a 401) is noise once the
             // app offers to sign in, so it is replaced with a short explanation.
@@ -658,6 +662,7 @@ impl AgentRunner {
                     status: Some(tab_status),
                     status_detail: Some(status_detail),
                     unread: Some(true),
+                    interrupted_by_restart: Some(interrupted_by_restart),
                     session_ref: session_ref.map(Some),
                     cwd: new_cwd,
                     last_message_preview: (!msg_text.trim().is_empty())

@@ -748,3 +748,68 @@ fn patch_tab_pins_unpins_preserves_across_partial_patch_and_clears_on_close() {
     drop(daemon);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn patch_tab_cannot_forge_interrupted_by_restart_true_and_can_dismiss_false() {
+    let home = make_temp_dir("agentsterm-rs-patch-interrupted");
+    let daemon = TestDaemon::start(&home, None);
+    let tab_id = daemon.create_tab("claude", &home);
+
+    let (st, initial) = daemon.api("GET", "/api/tabs", None);
+    assert_eq!(st, 200);
+    assert_eq!(
+        initial["tabs"][0]["interruptedByRestart"].as_bool(),
+        Some(false)
+    );
+
+    // Clients must not be able to forge interruptedByRestart=true via PATCH.
+    let (st, forged) = daemon.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "interruptedByRestart": true })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(forged["tab"]["interruptedByRestart"].as_bool(), Some(false));
+
+    // Wait for debounced store flush, then simulate a restart-interrupted tab on disk.
+    let tabs_path = home
+        .join(".agents-term")
+        .join("agents_tabs")
+        .join("tabs.jsonl");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !tabs_path.is_file() {
+        assert!(Instant::now() < deadline, "tabs.jsonl did not flush");
+        thread::sleep(Duration::from_millis(25));
+    }
+    drop(daemon);
+    let raw = fs::read_to_string(&tabs_path).unwrap();
+    let patched = raw.replace(
+        "\"interruptedByRestart\":false",
+        "\"interruptedByRestart\":true",
+    );
+    assert_ne!(raw, patched);
+    fs::write(&tabs_path, patched).unwrap();
+
+    let daemon2 = TestDaemon::start(&home, None);
+    let (st, listed) = daemon2.api("GET", "/api/tabs", None);
+    assert_eq!(st, 200);
+    assert_eq!(
+        listed["tabs"][0]["interruptedByRestart"].as_bool(),
+        Some(true)
+    );
+
+    // Dismissing via PATCH clears interruptedByRestart=false.
+    let (st, dismissed) = daemon2.api(
+        "PATCH",
+        &format!("/api/tabs/{tab_id}"),
+        Some(json!({ "interruptedByRestart": false })),
+    );
+    assert_eq!(st, 200);
+    assert_eq!(
+        dismissed["tab"]["interruptedByRestart"].as_bool(),
+        Some(false)
+    );
+
+    drop(daemon2);
+    let _ = fs::remove_dir_all(&home);
+}
