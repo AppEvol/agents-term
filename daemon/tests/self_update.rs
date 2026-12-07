@@ -1,13 +1,14 @@
 mod common;
 
 use base64::Engine;
+use common::http::json_request_try as http_call;
+use common::{bin_path as real_bin_path, bind_unique_listener, free_port, make_temp_dir};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -15,10 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-
-fn real_bin_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_agentsterm-daemon"))
-}
 
 fn asset_name() -> &'static str {
     match std::env::consts::ARCH {
@@ -28,47 +25,9 @@ fn asset_name() -> &'static str {
     }
 }
 
-fn used_ports() -> &'static Mutex<HashSet<u16>> {
-    static PORTS: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
-    PORTS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
 fn spawn_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
-}
-
-fn bind_unique_listener() -> (TcpListener, u16) {
-    let mut used = used_ports().lock().unwrap();
-    let mut held = Vec::new();
-    loop {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        if used.insert(port) {
-            drop(held);
-            return (listener, port);
-        }
-        held.push(listener);
-    }
-}
-
-fn free_port() -> u16 {
-    let (listener, port) = bind_unique_listener();
-    drop(listener);
-    port
-}
-
-fn make_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -418,52 +377,6 @@ impl Drop for MockReleaseServer {
             let _ = h.join();
         }
     }
-}
-
-fn http_call(
-    port: u16,
-    method: &str,
-    path: &str,
-    token: Option<&str>,
-    body: Option<Value>,
-) -> Result<(u16, Value), String> {
-    let mut stream = TcpStream::connect_timeout(
-        &format!("127.0.0.1:{port}").parse().unwrap(),
-        Duration::from_secs(3),
-    )
-    .map_err(|e| e.to_string())?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let payload = body.map(|b| b.to_string());
-    let mut req =
-        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
-    if let Some(tok) = token {
-        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
-    }
-    if let Some(ref p) = payload {
-        req.push_str("Content-Type: application/json\r\n");
-        req.push_str(&format!("Content-Length: {}\r\n", p.len()));
-    }
-    req.push_str("\r\n");
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| e.to_string())?;
-    if let Some(ref p) = payload {
-        stream.write_all(p.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).map_err(|e| e.to_string())?;
-    let Some((head, body_str)) = raw.split_once("\r\n\r\n") else {
-        return Err(format!("Malformed HTTP response: {raw}"));
-    };
-    let status: u16 = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| format!("Bad status line: {head}"))?;
-    let parsed = serde_json::from_str(body_str).unwrap_or(Value::Null);
-    Ok((status, parsed))
 }
 
 fn wait_for_info_matching<F>(port: u16, token: &str, timeout: Duration, pred: F) -> Value

@@ -2,13 +2,13 @@
 
 mod common;
 
+use common::daemon::{DaemonBuilder, TestDaemon};
+use common::ws::{TestWsClient, TestWsFrame};
+use common::{make_temp_dir, write_exec};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::ops::Deref;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,36 +24,6 @@ const MAX_FD_DRIFT: usize = 2;
 /// Maximum allowed VmRSS growth over the warmed steady-state baseline across 120 cycles.
 /// A per-PTY ring-buffer (2 MiB) or per-tab leak would exceed this by an order of magnitude.
 const MAX_RSS_GROWTH_KIB: usize = 16 * 1024;
-
-fn bin_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_agentsterm-daemon"))
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn make_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn write_exec(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
 
 /// Fast fake `claude` CLI harness: streams multiple text deltas, a tool call, and usage stats.
 /// Prompts containing `STREAM_FOREVER` stream continuously until terminated so mid-stream tab
@@ -87,93 +57,27 @@ esac
     );
 }
 
-struct SoakDaemon {
-    child: Child,
-    port: u16,
-    token: String,
+struct SoakDaemon(TestDaemon);
+
+impl Deref for SoakDaemon {
+    type Target = TestDaemon;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl SoakDaemon {
     /// Starts the daemon without `--trace-dir` so CI's Perfetto trace buffer does not inflate
     /// `VmRSS` during the soak.
     fn start(home: &Path, extra_bin: &Path) -> Self {
-        common::stub_gh(home);
-        let port = free_port();
-        let cur_path = std::env::var("PATH").unwrap_or_default();
-        let mut cmd = Command::new(bin_path());
-        cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
-            .env("HOME", home)
-            .env_remove("AGENTSTERM_HOME")
-            .env("PATH", format!("{}:{cur_path}", extra_bin.display()))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = cmd.spawn().expect("spawn soak daemon");
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert!(
-            line.contains("listening on http://127.0.0.1"),
-            "Unexpected startup line: {line}"
-        );
-
-        let cfg_path = home.join(".agents-term").join("config.json");
-        let cfg: Value = serde_json::from_str(&fs::read_to_string(cfg_path).unwrap()).unwrap();
-        let token = cfg["token"].as_str().unwrap().to_string();
-
-        // Drain stdout and stderr in the background so pipes never block the daemon.
-        thread::spawn(move || {
-            let mut sink = Vec::new();
-            let _ = reader.read_to_end(&mut sink);
-        });
-        thread::spawn(move || {
-            let mut err_reader = stderr;
-            let mut sink = Vec::new();
-            let _ = err_reader.read_to_end(&mut sink);
-        });
-
-        Self { child, port, token }
-    }
-
-    fn pid(&self) -> u32 {
-        self.child.id()
-    }
-
-    fn api(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
-        let payload = body.map(|b| b.to_string());
-        let mut req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
-            self.port, self.token
-        );
-        if let Some(ref p) = payload {
-            req.push_str("Content-Type: application/json\r\n");
-            req.push_str(&format!("Content-Length: {}\r\n", p.len()));
-        }
-        req.push_str("\r\n");
-        stream.write_all(req.as_bytes()).unwrap();
-        if let Some(ref p) = payload {
-            stream.write_all(p.as_bytes()).unwrap();
-        }
-        let mut raw = String::new();
-        stream.read_to_string(&mut raw).unwrap();
-        let (head, body_str) = raw.split_once("\r\n\r\n").unwrap();
-        let status: u16 = head
-            .lines()
-            .next()
-            .unwrap()
-            .split_whitespace()
-            .nth(1)
-            .unwrap()
-            .parse()
-            .unwrap();
-        let parsed = serde_json::from_str(body_str).unwrap_or(Value::Null);
-        (status, parsed)
+        Self(
+            DaemonBuilder::new(home)
+                .extra_bin(extra_bin)
+                .with_trace_args(false)
+                .assert_timestamp(false)
+                .start(),
+        )
     }
 
     fn create_tab(&self, body: Value) -> String {
@@ -183,35 +87,9 @@ impl SoakDaemon {
     }
 
     fn upload_tiny_png(&self, tab_id: &str) {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
         let png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
-        let req = format!(
-            "POST /api/tabs/{tab_id}/attachments HTTP/1.1\r\n\
-             Host: 127.0.0.1:{}\r\n\
-             Authorization: Bearer {}\r\n\
-             Content-Type: application/octet-stream\r\n\
-             Content-Length: {}\r\n\
-             Connection: close\r\n\r\n",
-            self.port,
-            self.token,
-            png.len()
-        );
-        stream.write_all(req.as_bytes()).unwrap();
-        stream.write_all(png).unwrap();
-        let mut raw = String::new();
-        stream.read_to_string(&mut raw).unwrap();
-        let status: u16 = raw
-            .lines()
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        assert_eq!(status, 200, "upload_tiny_png({tab_id}) failed: {raw}");
+        let (status, _) = self.upload_image(tab_id, png);
+        assert_eq!(status, 200, "upload_tiny_png({tab_id}) failed");
     }
 
     fn delete_tab(&self, tab_id: &str) {
@@ -259,232 +137,48 @@ impl SoakDaemon {
     }
 }
 
-impl Drop for SoakDaemon {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM);
-        }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
-            if let Ok(Some(_)) = self.child.try_wait() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+fn connect_ws(port: u16, path_and_query: &str, token: &str, enable_deflate: bool) -> TestWsClient {
+    let client = if enable_deflate {
+        TestWsClient::connect_with_deflate(port, path_and_query, Some(token))
+    } else {
+        TestWsClient::connect(port, path_and_query, Some(token))
     }
-}
-
-struct WsClient {
-    stream: TcpStream,
-    inflate: Option<flate2::Decompress>,
-}
-
-enum WsFrame {
-    Text(String),
-    Binary(Vec<u8>),
-    Close,
-}
-
-impl WsClient {
-    fn connect(port: u16, path_and_query: &str, token: &str) -> Self {
-        Self::connect_with_deflate(port, path_and_query, token, false)
-    }
-
-    fn connect_with_deflate(
-        port: u16,
-        path_and_query: &str,
-        token: &str,
-        enable_deflate: bool,
-    ) -> Self {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect ws");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let ext_header = if enable_deflate {
-            "Sec-WebSocket-Extensions: permessage-deflate\r\n"
-        } else {
-            ""
-        };
-        let req = format!(
-            "GET {path_and_query} HTTP/1.1\r\n\
-             Host: 127.0.0.1:{port}\r\n\
-             Upgrade: websocket\r\n\
-             Connection: Upgrade\r\n\
-             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
-             Sec-WebSocket-Version: 13\r\n\
-             {ext_header}\
-             Authorization: Bearer {token}\r\n\r\n"
+    .unwrap_or_else(|st| panic!("WS upgrade failed for {path_and_query}: status {st}"));
+    if enable_deflate {
+        assert!(
+            client
+                .negotiated_extensions()
+                .is_some_and(|ext| ext.contains("permessage-deflate")),
+            "expected permessage-deflate negotiation for {path_and_query}"
         );
-        stream.write_all(req.as_bytes()).unwrap();
-        stream.flush().unwrap();
-
-        let mut header_buf = Vec::new();
-        let mut b = [0u8; 1];
-        while !header_buf.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut b).unwrap();
-            header_buf.push(b[0]);
-        }
-        let header_str = String::from_utf8_lossy(&header_buf);
-        let status: u16 = header_str
-            .lines()
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        assert_eq!(
-            status, 101,
-            "WS upgrade failed for {path_and_query}: {header_str}"
-        );
-        let negotiated = header_str.lines().any(|l| {
-            l.to_ascii_lowercase()
-                .starts_with("sec-websocket-extensions:")
-                && l.contains("permessage-deflate")
-        });
-        if enable_deflate {
-            assert!(
-                negotiated,
-                "expected permessage-deflate negotiation for {path_and_query}: {header_str}"
-            );
-        }
-        let inflate = negotiated.then(|| flate2::Decompress::new(false));
-        Self { stream, inflate }
     }
-
-    fn send_frame(&mut self, opcode: u8, payload: &[u8]) {
-        let mask = [0x12u8, 0x34, 0x56, 0x78];
-        let mut out = Vec::with_capacity(14 + payload.len());
-        out.push(0x80 | opcode);
-        let len = payload.len();
-        if len < 126 {
-            out.push(0x80 | (len as u8));
-        } else if len <= 65535 {
-            out.push(0x80 | 126);
-            out.extend_from_slice(&(len as u16).to_be_bytes());
-        } else {
-            out.push(0x80 | 127);
-            out.extend_from_slice(&(len as u64).to_be_bytes());
-        }
-        out.extend_from_slice(&mask);
-        for (i, byte) in payload.iter().enumerate() {
-            out.push(byte ^ mask[i % 4]);
-        }
-        self.stream.write_all(&out).unwrap();
-        self.stream.flush().unwrap();
-    }
-
-    fn send_binary(&mut self, data: &[u8]) {
-        self.send_frame(0x2, data);
-    }
-
-    fn send_close(&mut self) {
-        let _ = self.stream.write_all(&[0x88, 0x80, 0x12, 0x34, 0x56, 0x78]);
-        let _ = self.stream.flush();
-    }
-
-    fn read_frame(&mut self) -> Option<WsFrame> {
-        loop {
-            let mut hdr = [0u8; 2];
-            if self.stream.read_exact(&mut hdr).is_err() {
-                return None;
-            }
-            let rsv1 = (hdr[0] & 0x40) != 0;
-            let opcode = hdr[0] & 0x0F;
-            let masked = (hdr[1] & 0x80) != 0;
-            let mut len = (hdr[1] & 0x7F) as u64;
-            if len == 126 {
-                let mut ext = [0u8; 2];
-                self.stream.read_exact(&mut ext).ok()?;
-                len = u16::from_be_bytes(ext) as u64;
-            } else if len == 127 {
-                let mut ext = [0u8; 8];
-                self.stream.read_exact(&mut ext).ok()?;
-                len = u64::from_be_bytes(ext);
-            }
-            let mask_key = if masked {
-                let mut m = [0u8; 4];
-                self.stream.read_exact(&mut m).ok()?;
-                Some(m)
-            } else {
-                None
-            };
-            let mut payload = vec![0u8; len as usize];
-            if len > 0 {
-                self.stream.read_exact(&mut payload).ok()?;
-            }
-            if let Some(m) = mask_key {
-                for (i, byte) in payload.iter_mut().enumerate() {
-                    *byte ^= m[i % 4];
-                }
-            }
-            if rsv1 && (opcode == 0x1 || opcode == 0x2) {
-                let inflate = self.inflate.as_mut().expect("permessage-deflate inflater");
-                payload.extend_from_slice(&[0x00, 0x00, 0xff, 0xff]);
-                let mut inflated = Vec::with_capacity(payload.len() * 4 + 64);
-                let mut offset = 0usize;
-                let mut chunk = [0u8; 8192];
-                while offset < payload.len() {
-                    let before_in = inflate.total_in() as usize;
-                    let before_out = inflate.total_out() as usize;
-                    inflate
-                        .decompress(
-                            &payload[offset..],
-                            &mut chunk,
-                            flate2::FlushDecompress::Sync,
-                        )
-                        .expect("inflate ws frame");
-                    let consumed = inflate.total_in() as usize - before_in;
-                    let produced = inflate.total_out() as usize - before_out;
-                    offset += consumed;
-                    inflated.extend_from_slice(&chunk[..produced]);
-                    if consumed == 0 && produced == 0 {
-                        break;
-                    }
-                }
-                payload = inflated;
-            }
-            match opcode {
-                0x1 => {
-                    return Some(WsFrame::Text(
-                        String::from_utf8_lossy(&payload).into_owned(),
-                    ))
-                }
-                0x2 => return Some(WsFrame::Binary(payload)),
-                0x8 => return Some(WsFrame::Close),
-                0x9 => self.send_frame(0xA, &payload),
-                _ => continue,
-            }
-        }
-    }
+    client
 }
 
-fn drain_pty_until_replay_end(ws: &mut WsClient) {
+fn drain_pty_until_replay_end(ws: &mut TestWsClient) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         match ws.read_frame() {
-            Some(WsFrame::Text(s)) => {
+            Some(TestWsFrame::Text(s)) => {
                 if s.contains("\"replay_end\"") {
                     return;
                 }
             }
-            Some(WsFrame::Binary(_)) => {}
+            Some(TestWsFrame::Binary(_)) => {}
             other => panic!(
                 "unexpected PTY frame before replay_end: {}",
-                matches!(other, Some(WsFrame::Close))
+                matches!(other, Some(TestWsFrame::Close))
             ),
         }
     }
     panic!("timed out waiting for PTY replay_end");
 }
 
-fn read_pty_until_contains(ws: &mut WsClient, needle: &str) -> String {
+fn read_pty_until_contains(ws: &mut TestWsClient, needle: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut text = String::new();
     while Instant::now() < deadline {
-        if let Some(WsFrame::Binary(frame)) = ws.read_frame() {
+        if let Some(TestWsFrame::Binary(frame)) = ws.read_frame() {
             if frame.len() > 8 {
                 text.push_str(&String::from_utf8_lossy(&frame[8..]));
                 if text.contains(needle) {
@@ -517,12 +211,12 @@ fn wait_pid_exited(pid: u32) {
     panic!("PTY background child pid {pid} is still alive after tab deletion");
 }
 
-fn read_pty_until_exit(ws: &mut WsClient) {
+fn read_pty_until_exit(ws: &mut TestWsClient) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         match ws.read_frame() {
-            Some(WsFrame::Text(s)) if s.contains("\"type\":\"exit\"") => return,
-            Some(WsFrame::Binary(_)) | Some(WsFrame::Text(_)) => {}
+            Some(TestWsFrame::Text(s)) if s.contains("\"type\":\"exit\"") => return,
+            Some(TestWsFrame::Binary(_)) | Some(TestWsFrame::Text(_)) => {}
             _ => break,
         }
     }
@@ -687,7 +381,7 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
 
     // Main /ws client connects (alternating compressed permessage-deflate and plain),
     // receives snapshot, and stays open during part of the batch so deflate state is soaked too.
-    let mut main_ws = WsClient::connect_with_deflate(
+    let mut main_ws = connect_ws(
         daemon.port,
         "/ws",
         &daemon.token,
@@ -695,7 +389,7 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
     );
     let snapshot_frame = main_ws.read_frame();
     assert!(
-        matches!(snapshot_frame, Some(WsFrame::Text(ref s)) if s.contains("\"snapshot\"")),
+        matches!(snapshot_frame, Some(TestWsFrame::Text(ref s)) if s.contains("\"snapshot\"")),
         "expected /ws snapshot"
     );
 
@@ -752,10 +446,11 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
 
     // Exercise interactive PTY WebSocket: alternate graceful exit+restart vs. abrupt delete with
     // a live background job so both reaping and SIGKILL process-group cleanup are soak-tested.
-    let mut pty_ws = WsClient::connect(
+    let mut pty_ws = connect_ws(
         daemon.port,
         &format!("/api/tabs/{pty_tab}/pty?afterSeq=0&cols=80&rows=24"),
         &daemon.token,
+        false,
     );
     drain_pty_until_replay_end(&mut pty_ws);
 
@@ -767,10 +462,11 @@ fn run_mixed_batch(daemon: &SoakDaemon, work: &Path, batch_idx: usize) {
         drop(pty_ws);
 
         // Reconnect with ?restart=1 to verify replacing an exited PtySession leaks nothing.
-        let mut pty_ws2 = WsClient::connect(
+        let mut pty_ws2 = connect_ws(
             daemon.port,
             &format!("/api/tabs/{pty_tab}/pty?restart=1&cols=80&rows=24"),
             &daemon.token,
+            false,
         );
         drain_pty_until_replay_end(&mut pty_ws2);
         let marker2 = format!("PTY_RESTART_{batch_idx}");

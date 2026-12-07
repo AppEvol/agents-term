@@ -1,7 +1,10 @@
 //! Comprehensive integration tests for the native Rust `agents_term_app_cli` / `agentsterm-daemon app`
 //! CLI, porting and expanding all regression cases previously covered by `app_state_cli/test_app_state_cli.py`.
 
+mod common;
+
 use base64::Engine;
+use common::{bin_path, make_temp_dir};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -26,23 +29,6 @@ const EXIT_USAGE: i32 = 1;
 const EXIT_DAEMON: i32 = 2;
 const EXIT_NOT_READY: i32 = 3;
 const EXIT_APP: i32 = 4;
-
-fn bin_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_agentsterm-daemon"))
-}
-
-fn make_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 #[derive(Default)]
 struct StubState {
