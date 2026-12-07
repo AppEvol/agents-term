@@ -102,6 +102,12 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
                 if args[:2] == ["adb", "logcat"]:
                     if "crash" in args:
                         return diag.CommandCapture(True, 0, "11-30 19:50:58.700 F DEBUG : signal 11 (SIGSEGV) in adbd")
+                    if "-s" in args:
+                        return diag.CommandCapture(
+                            True,
+                            0,
+                            "11-30 19:50:58.650 E PerfettoCapture: perfetto --background-wait exited 1",
+                        )
                     return diag.CommandCapture(True, 0, "11-30 19:50:58.710 I adbd : restarted")
                 if args[:2] == ["adb", "shell"]:
                     is_su = args[2:4] == ["su", "0"]
@@ -168,7 +174,27 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
             self.assertTrue((bundle / "guest_state.txt").is_file())
             self.assertTrue((bundle / "logcat_crash.txt").is_file())
             self.assertTrue((bundle / "logcat_tail.txt").is_file())
+            self.assertTrue((bundle / "logcat_perfetto.txt").is_file())
             self.assertTrue((bundle / "dmesg.txt").is_file())
+            self.assertIn(
+                "PerfettoCapture: perfetto --background-wait exited 1",
+                (bundle / "logcat_perfetto.txt").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                [
+                    "adb",
+                    "logcat",
+                    "-d",
+                    "-v",
+                    "threadtime",
+                    "-s",
+                    "PerfettoCapture:V",
+                    "perfetto:V",
+                    "traced:V",
+                    "traced_probes:V",
+                ],
+                invoked,
+            )
             self.assertTrue((bundle / "gradle.log").is_file())
             self.assertTrue((bundle / "host_adb_logs" / "adb.1001.log").is_file())
             self.assertTrue((bundle / "utp_logs" / "release" / "utp.0.log").is_file())
@@ -178,6 +204,7 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
             self.assertIn("partial.perfetto-trace", summary)
             self.assertIn("MarkdownMicrobenchmark_parseRichChatReply_2026-11-30.perfetto-trace", summary)
             self.assertIn("Service 'adbd' (pid 1050) received signal 11", summary)
+            self.assertIn("PerfettoCapture: perfetto --background-wait exited 1", summary)
             self.assertTrue(stderr_buf.getvalue().strip())
 
             metadata = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))
@@ -188,6 +215,50 @@ class EmulatorDiagnosticsUnitTests(unittest.TestCase):
             self.assertIsNotNone(metadata["reconnect_seconds"])
             self.assertTrue(any(c[:4] == ["adb", "shell", "su", "0"] and "dmesg" in c for c in invoked))
             self.assertIn("dump-1.dmp", (bundle / "emu_crash_db.txt").read_text(encoding="utf-8"))
+
+    def test_capture_failure_diagnostics_preserves_perfetto_logcat_when_logcat_tail_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fake_run_capture(cmd: Sequence[str], *, timeout: int = 10) -> diag.CommandCapture:
+                del timeout
+                args = list(cmd)
+                if args[:2] == ["adb", "get-state"]:
+                    return diag.CommandCapture(True, 0, "device")
+                if args[:2] == ["adb", "logcat"]:
+                    if "-s" in args:
+                        return diag.CommandCapture(
+                            True,
+                            0,
+                            "12-07 16:10:53.100 E traced : Failed to allocate shared memory buffer",
+                        )
+                    if "-t" in args:
+                        return diag.CommandCapture(False, 255, "", "exit 255")
+                return diag.CommandCapture(True, 0, "")
+
+            stderr_buf = io.StringIO()
+            with mock.patch.object(diag, "_run_capture", side_effect=fake_run_capture), mock.patch.object(
+                diag.sys, "stderr", stderr_buf
+            ):
+                bundle = diag.capture_failure_diagnostics(
+                    diagnostics_dir=root / "diag",
+                    suite="android-microbenchmark",
+                    label="perfetto-failure",
+                    reason="Perfetto tracing failed to start",
+                    baseline=None,
+                    tmp_dir=root / "missing-tmp",
+                )
+
+            assert bundle is not None
+            self.assertIn(
+                "Failed to allocate shared memory buffer",
+                (bundle / "logcat_perfetto.txt").read_text(encoding="utf-8"),
+            )
+            self.assertIn("[exit 255]", (bundle / "logcat_tail.txt").read_text(encoding="utf-8"))
+            self.assertIn(
+                "Failed to allocate shared memory buffer",
+                (bundle / "summary.txt").read_text(encoding="utf-8"),
+            )
 
     def test_capture_failure_diagnostics_handles_permanently_offline_device(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

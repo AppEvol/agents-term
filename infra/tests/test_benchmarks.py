@@ -13,9 +13,10 @@ from typing import Sequence
 from unittest import mock
 
 from infra import REPO_ROOT
-from infra.reporting import benchmarks, benchmarks_page
+from infra.reporting import benchmarks, benchmarks_page, merger
 from infra.runners import (
     android_benchmark_outputs,
+    android_benchmark_retries,
     android_macrobenchmark,
     android_microbenchmark,
     baseline_profile,
@@ -492,6 +493,312 @@ class AndroidMicrobenchmarkRunnerTests(unittest.TestCase):
                 rc = android_microbenchmark.run_android_microbenchmark(repo_root=root)
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
+
+    def test_transient_perfetto_failure_recovers_via_isolated_retries_and_merges_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flaky_cls = "com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark"
+            flaky_method = "tabStatusDetailBurst10Tabs"
+            other_cls = "com.appevol.agentsterm.benchmark.MarkdownMicrobenchmark"
+            all_cases = [(other_cls, f"bench{i:02d}") for i in range(1, 15)] + [
+                (flaky_cls, flaky_method),
+                (flaky_cls, "tailBench16"),
+            ]
+            passing_cases = [c for c in all_cases if c != (flaky_cls, flaky_method)]
+
+            def _make_json(entries: list[tuple[str, str, float]]) -> dict[str, object]:
+                return {
+                    "context": SAMPLE_JETPACK_JSON["context"],
+                    "benchmarks": [
+                        {
+                            "name": method,
+                            "className": cls,
+                            "totalRunTimeNs": 100_000_000,
+                            "warmupIterations": 10,
+                            "repeatIterations": 20,
+                            "thermalThrottleSleepSeconds": 0,
+                            "metrics": {
+                                "timeNs": {
+                                    "minimum": median * 0.9,
+                                    "median": median,
+                                    "maximum": median * 1.1,
+                                    "runs": [median],
+                                }
+                            },
+                        }
+                        for cls, method, median in entries
+                    ],
+                }
+
+            def _write_junit(junit_root: Path, case_rows: list[tuple[str, str, str]]) -> None:
+                out_dir = junit_root / "release"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                failures = sum(1 for _, _, err in case_rows if err)
+                lines = [
+                    f'<testsuite name="micro" tests="{len(case_rows)}" failures="{failures}" errors="0" skipped="0">'
+                ]
+                for cls, method, err in case_rows:
+                    if err:
+                        lines.append(
+                            f'  <testcase name="{method}" classname="{cls}" time="1.0">'
+                            f'<failure message="{err}">java.lang.IllegalStateException: {err}</failure>'
+                            "</testcase>"
+                        )
+                    else:
+                        lines.append(f'  <testcase name="{method}" classname="{cls}" time="1.0" />')
+                lines.append("</testsuite>")
+                (out_dir / "TEST-micro.xml").write_text("\n".join(lines), encoding="utf-8")
+
+            seen_cmds: list[list[str]] = []
+            sleep_calls: list[float] = []
+            pkill_cmds: list[list[str]] = []
+            run_index = {"n": 0}
+
+            def fake_stream(cmd: Sequence[str], *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cwd
+                cmd_list = list(cmd)
+                seen_cmds.append(cmd_list)
+                run_index["n"] += 1
+                junit_root = root / android_microbenchmark.MICROBENCHMARK_JUNIT_DIR
+                if run_index["n"] == 1:
+                    rows = [
+                        (
+                            cls,
+                            method,
+                            "Perfetto tracing failed to start." if (cls, method) == (flaky_cls, flaky_method) else "",
+                        )
+                        for cls, method in all_cases
+                    ]
+                    _write_junit(junit_root, rows)
+                    log_text = "\n".join(
+                        [
+                            "Starting 16 tests on emulator-5554 - 15",
+                            "Finished 16 tests on emulator-5554 - 15",
+                            f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
+                            "> There were failing tests. See the report at: file:///report/index.html",
+                        ]
+                    )
+                    log_path.write_text(log_text, encoding="utf-8")
+                    return 1, log_text
+
+                _write_junit(junit_root, [(flaky_cls, flaky_method, "")])
+                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_path.write_text(log_text, encoding="utf-8")
+                return 0, log_text
+
+            pull_call = {"n": 0}
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, wait_fn
+                pull_call["n"] += 1
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                pulled: list[Path] = []
+                if pull_call["n"] == 1:
+                    json_path = destination_dir / "microbenchmark-benchmarkData.json"
+                    json_path.write_text(
+                        json.dumps(
+                            _make_json(
+                                [(cls, method, 10_000.0 + idx) for idx, (cls, method) in enumerate(passing_cases)]
+                            )
+                        ),
+                        encoding="utf-8",
+                    )
+                    pulled.append(json_path)
+                    for cls, method in passing_cases:
+                        trace = destination_dir / f"{cls.rsplit('.', 1)[-1]}_{method}.perfetto-trace"
+                        trace.write_bytes(b"trace-orig")
+                        pulled.append(trace)
+                else:
+                    retry_num = pull_call["n"] - 1
+                    json_path = destination_dir / "microbenchmark-benchmarkData.json"
+                    json_path.write_text(
+                        json.dumps(_make_json([(flaky_cls, flaky_method, 50_000.0 + retry_num)])),
+                        encoding="utf-8",
+                    )
+                    trace = (
+                        destination_dir
+                        / f"StreamingStateMicrobenchmark_{flaky_method}_attempt{retry_num}.perfetto-trace"
+                    )
+                    trace.write_bytes(f"trace-attempt-{retry_num}".encode())
+                    pulled.extend([json_path, trace])
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=tuple(pulled), failed=())
+
+            def fake_pkill_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                pkill_cmds.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_microbenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+                )
+                diag_mock = stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
+                )
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "stream_command", side_effect=fake_stream)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_benchmark_retries.subprocess, "run", side_effect=fake_pkill_run)
+                )
+                rc = android_microbenchmark.run_android_microbenchmark(
+                    repo_root=root,
+                    sleep_fn=sleep_calls.append,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_cmds), 3)
+            for retry_cmd in seen_cmds[1:]:
+                self.assertIn(
+                    f"-Pandroid.testInstrumentationRunnerArguments.class={flaky_cls}#{flaky_method}",
+                    retry_cmd,
+                )
+            self.assertEqual(pkill_cmds, [["adb", "shell", "pkill", "-f", "perfetto"]] * 2)
+            self.assertEqual(sleep_calls, [android_benchmark_retries.PERFETTO_SETTLE_SECONDS] * 2)
+            diag_mock.assert_called_once()
+
+            report, _ = benchmarks.collect_benchmarks(
+                root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR
+            )
+            self.assertEqual(report["benchmark_count"], 16)
+            recovered_entry = next(b for b in report["benchmarks"] if b["name"] == flaky_method)
+            self.assertEqual(recovered_entry["time_ns"]["median"], 50_002.0)
+
+            collected_traces = sorted((root / android_microbenchmark.DEFAULT_APP_TRACE_DIR).glob("*.perfetto-trace"))
+            self.assertEqual(len(collected_traces), 16)
+            self.assertTrue(any(p.name.endswith("_attempt2.perfetto-trace") for p in collected_traces))
+            self.assertFalse(any(p.name.endswith("_attempt1.perfetto-trace") for p in collected_traces))
+
+            allure_dir = root / android_microbenchmark.MICROBENCHMARK_ALLURE_DIR
+            folded_count = merger.fold_retries(allure_dir)
+            self.assertEqual(folded_count, 16)
+            folded_results = [json.loads(p.read_text(encoding="utf-8")) for p in allure_dir.glob("*-result.json")]
+            flaky_result = next(r for r in folded_results if r["name"] == flaky_method)
+            self.assertEqual(flaky_result["status"], "passed")
+            self.assertEqual(flaky_result["statusDetails"], {"flaky": True})
+            self.assertEqual(len(flaky_result["steps"]), 3)
+            self.assertEqual([s["status"] for s in flaky_result["steps"]], ["failed", "passed", "passed"])
+            label_pairs = {(lbl["name"], lbl["value"]) for lbl in flaky_result["labels"]}
+            self.assertIn(("initialStatus", "failed"), label_pairs)
+            self.assertIn(("retryCount", "2"), label_pairs)
+            self.assertIn(("tag", "recovered on retry"), label_pairs)
+
+    def test_does_not_retry_when_any_failure_is_not_transient_perfetto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fake_stream(cmd: object, *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cmd, cwd
+                junit_dir = root / android_microbenchmark.MICROBENCHMARK_JUNIT_DIR / "release"
+                junit_dir.mkdir(parents=True, exist_ok=True)
+                (junit_dir / "TEST-mixed.xml").write_text(
+                    '<testsuite name="micro" tests="2" failures="2" errors="0" skipped="0">'
+                    '<testcase name="perfettoCase" classname="com.example.Bench" time="1.0">'
+                    '<failure message="Perfetto tracing failed to start.">Perfetto tracing failed to start.</failure>'
+                    "</testcase>"
+                    '<testcase name="assertionCase" classname="com.example.Bench" time="1.0">'
+                    '<failure message="AssertionError: expected 1">java.lang.AssertionError: expected 1</failure>'
+                    "</testcase>"
+                    "</testsuite>",
+                    encoding="utf-8",
+                )
+                log_text = "\n".join(
+                    [
+                        "Starting 2 tests on emulator-5554 - 15",
+                        "Finished 2 tests on emulator-5554 - 15",
+                        f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
+                        "> There were failing tests. See the report at: file:///report/index.html",
+                    ]
+                )
+                log_path.write_text(log_text, encoding="utf-8")
+                return 1, log_text
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_microbenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+                )
+                diag_mock = stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "capture_failure_diagnostics")
+                )
+                pull_mock = stack.enter_context(mock.patch.object(android_microbenchmark, "pull_benchmark_outputs"))
+                stream_mock = stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "stream_command", side_effect=fake_stream)
+                )
+                rc = android_microbenchmark.run_android_microbenchmark(repo_root=root, sleep_fn=lambda _: None)
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(stream_mock.call_count, 1)
+            pull_mock.assert_not_called()
+            diag_mock.assert_called_once()
+            allure_files = list((root / android_microbenchmark.MICROBENCHMARK_ALLURE_DIR).glob("*-result.json"))
+            self.assertEqual(len(allure_files), 2)
+
+    def test_exhausted_perfetto_retries_fail_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cls = "com.appevol.agentsterm.benchmark.StreamingStateMicrobenchmark"
+            method = "tabStatusDetailBurst10Tabs"
+
+            def fake_stream(cmd: object, *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cmd, cwd
+                junit_dir = root / android_microbenchmark.MICROBENCHMARK_JUNIT_DIR / "release"
+                junit_dir.mkdir(parents=True, exist_ok=True)
+                (junit_dir / "TEST-fail.xml").write_text(
+                    f'<testsuite name="micro" tests="1" failures="1" errors="0" skipped="0">'
+                    f'<testcase name="{method}" classname="{cls}" time="1.0">'
+                    '<failure message="Unable to start perfetto tracing">Unable to start perfetto tracing</failure>'
+                    "</testcase></testsuite>",
+                    encoding="utf-8",
+                )
+                log_text = "\n".join(
+                    [
+                        "Starting 1 tests on emulator-5554 - 15",
+                        "Finished 1 tests on emulator-5554 - 15",
+                        f"Execution failed for task '{android_microbenchmark.MICROBENCHMARK_TASK}'.",
+                        "> There were failing tests. See the report at: file:///report/index.html",
+                    ]
+                )
+                log_path.write_text(log_text, encoding="utf-8")
+                return 1, log_text
+
+            empty_pull = android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(), failed=())
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_microbenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_microbenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "safe_capture_baseline", return_value=None)
+                )
+                stack.enter_context(mock.patch.object(android_microbenchmark, "capture_failure_diagnostics"))
+                stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "pull_benchmark_outputs", return_value=empty_pull)
+                )
+                stack.enter_context(mock.patch.object(android_microbenchmark, "reset_perfetto_on_device"))
+                stream_mock = stack.enter_context(
+                    mock.patch.object(android_microbenchmark, "stream_command", side_effect=fake_stream)
+                )
+                rc = android_microbenchmark.run_android_microbenchmark(repo_root=root, sleep_fn=lambda _: None)
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(stream_mock.call_count, 6)
+            allure_dir = root / android_microbenchmark.MICROBENCHMARK_ALLURE_DIR
+            self.assertEqual(merger.fold_retries(allure_dir), 1)
+            folded = [json.loads(p.read_text(encoding="utf-8")) for p in allure_dir.glob("*-result.json")]
+            self.assertEqual(folded[0]["status"], "failed")
+            self.assertEqual(len(folded[0]["steps"]), 6)
+            self.assertFalse(
+                (root / android_microbenchmark.MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR / "recovered-1").exists()
+            )
 
     def test_cli_subcommands_accept_help(self) -> None:
         for subcommand in (
@@ -1079,6 +1386,134 @@ class AndroidMacrobenchmarkRunnerTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 1)
             diag_mock.assert_called_once()
+
+    def test_macrobenchmark_transient_perfetto_retry_strips_not_class_and_recovers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            startup_cls = "com.appevol.agentsterm.macrobenchmark.StartupMacrobenchmark"
+            scroll_cls = "com.appevol.agentsterm.macrobenchmark.ChatScrollMacrobenchmark"
+            seen_cmds: list[list[str]] = []
+            run_index = {"n": 0}
+
+            def fake_stream(cmd: Sequence[str], *, log_path: Path, cwd: Path) -> tuple[int, str]:
+                del cwd
+                cmd_list = list(cmd)
+                seen_cmds.append(cmd_list)
+                run_index["n"] += 1
+                junit_dir = root / android_macrobenchmark.MACROBENCHMARK_JUNIT_DIR / "benchmark"
+                junit_dir.mkdir(parents=True, exist_ok=True)
+                if run_index["n"] == 1:
+                    (junit_dir / "TEST-macro.xml").write_text(
+                        '<testsuite name="macro" tests="2" failures="1" errors="0" skipped="0">'
+                        f'<testcase name="coldStartup" classname="{startup_cls}" time="5.0" />'
+                        f'<testcase name="heavyChatScroll" classname="{scroll_cls}" time="6.0">'
+                        '<failure message="Failed to stop perfetto">IllegalStateException: Failed to stop perfetto</failure>'
+                        "</testcase>"
+                        "</testsuite>",
+                        encoding="utf-8",
+                    )
+                    log_text = "\n".join(
+                        [
+                            "Starting 2 tests on emulator-5554 - 15",
+                            "Finished 2 tests on emulator-5554 - 15",
+                            f"Execution failed for task '{android_macrobenchmark.MACROBENCHMARK_TASK}'.",
+                            "> There were failing tests. See the report at: file:///report/index.html",
+                        ]
+                    )
+                    log_path.write_text(log_text, encoding="utf-8")
+                    return 1, log_text
+
+                (junit_dir / "TEST-macro.xml").write_text(
+                    '<testsuite name="macro" tests="1" failures="0" errors="0" skipped="0">'
+                    f'<testcase name="heavyChatScroll" classname="{scroll_cls}" time="6.0" />'
+                    "</testsuite>",
+                    encoding="utf-8",
+                )
+                log_text = "Starting 1 tests on emulator-5554 - 15\nFinished 1 tests on emulator-5554 - 15\n"
+                log_path.write_text(log_text, encoding="utf-8")
+                return 0, log_text
+
+            pull_call = {"n": 0}
+
+            def fake_pull(
+                device_dirs: object,
+                destination_dir: Path,
+                *,
+                suffixes: object = None,
+                wait_fn: object = None,
+            ) -> android_benchmark_outputs.BenchmarkOutputPullResult:
+                del device_dirs, suffixes, wait_fn
+                pull_call["n"] += 1
+                destination_dir.mkdir(parents=True, exist_ok=True)
+                json_path = destination_dir / "macrobenchmark-benchmarkData.json"
+                macro_entries = SAMPLE_MACRO_JSON["benchmarks"]
+                assert isinstance(macro_entries, list)
+                if pull_call["n"] == 1:
+                    partial_json = {
+                        "context": SAMPLE_MACRO_JSON["context"],
+                        "benchmarks": [macro_entries[0]],
+                    }
+                    json_path.write_text(json.dumps(partial_json), encoding="utf-8")
+                    trace = destination_dir / "StartupMacrobenchmark_coldStartup_iter000.perfetto-trace"
+                    trace.write_bytes(b"startup-trace")
+                else:
+                    retry_num = pull_call["n"] - 1
+                    recovered_json = {
+                        "context": SAMPLE_MACRO_JSON["context"],
+                        "benchmarks": [macro_entries[1]],
+                    }
+                    json_path.write_text(json.dumps(recovered_json), encoding="utf-8")
+                    trace = (
+                        destination_dir / f"ChatScrollMacrobenchmark_heavyChatScroll_retry{retry_num}.perfetto-trace"
+                    )
+                    trace.write_bytes(f"scroll-trace-{retry_num}".encode())
+                return android_benchmark_outputs.BenchmarkOutputPullResult(pulled=(json_path, trace), failed=())
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "prepare_device"))
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "clean_device_benchmark_outputs"))
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "safe_capture_baseline", return_value=None)
+                )
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "capture_failure_diagnostics"))
+                stack.enter_context(mock.patch.object(android_macrobenchmark, "reset_perfetto_on_device"))
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "stream_command", side_effect=fake_stream)
+                )
+                stack.enter_context(
+                    mock.patch.object(android_macrobenchmark, "pull_benchmark_outputs", side_effect=fake_pull)
+                )
+                rc = android_macrobenchmark.run_android_macrobenchmark(
+                    generate_baseline_profile=False,
+                    repo_root=root,
+                    sleep_fn=lambda _: None,
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_cmds), 3)
+            self.assertTrue(any("notClass=" in arg for arg in seen_cmds[0]))
+            for retry_cmd in seen_cmds[1:]:
+                self.assertFalse(any("notClass=" in arg for arg in retry_cmd))
+                self.assertIn(
+                    f"-Pandroid.testInstrumentationRunnerArguments.class={scroll_cls}#heavyChatScroll",
+                    retry_cmd,
+                )
+
+            report, _ = benchmarks.collect_macrobenchmarks(
+                root / android_macrobenchmark.MACROBENCHMARK_ADDITIONAL_OUTPUT_DIR
+            )
+            self.assertEqual(report["benchmark_count"], 2)
+            collected_traces = sorted((root / android_macrobenchmark.DEFAULT_APP_TRACE_DIR).glob("*.perfetto-trace"))
+            self.assertEqual(len(collected_traces), 2)
+            self.assertTrue(any(p.name.endswith("_retry2.perfetto-trace") for p in collected_traces))
+            self.assertFalse(any(p.name.endswith("_retry1.perfetto-trace") for p in collected_traces))
+
+            allure_dir = root / android_macrobenchmark.MACROBENCHMARK_ALLURE_DIR
+            self.assertEqual(merger.fold_retries(allure_dir), 2)
+            folded = [json.loads(p.read_text(encoding="utf-8")) for p in allure_dir.glob("*-result.json")]
+            scroll_result = next(r for r in folded if r["name"] == "heavyChatScroll")
+            self.assertEqual(scroll_result["status"], "passed")
+            self.assertEqual(scroll_result["statusDetails"], {"flaky": True})
 
     def test_copy_baseline_profiles_exports_generated_profiles(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

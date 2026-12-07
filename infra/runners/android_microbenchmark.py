@@ -6,15 +6,21 @@ import argparse
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from infra.process import acquire_file_lock, stream_command
 from infra.reporting.benchmarks import find_benchmark_json_files
-from infra.reporting.junit_converter import convert_junit_xml
 from infra.runners.android_benchmark_outputs import (
     clean_device_benchmark_outputs,
     pull_benchmark_outputs,
+)
+from infra.runners.android_benchmark_retries import (
+    find_retryable_perfetto_failures,
+    publish_junit_to_allure,
+    reset_perfetto_on_device,
+    retry_transient_perfetto_failures,
 )
 from infra.runners.android_perfetto import collect_benchmark_traces, resolve_app_trace_dir
 from infra.runners.emulator_diagnostics import (
@@ -78,25 +84,6 @@ def _clean_previous_outputs(repo_root: Path) -> None:
             shutil.rmtree(target)
 
 
-def _publish_allure_results(junit_dir: Path, allure_dir: Path) -> int:
-    if not junit_dir.is_dir():
-        return 0
-    reports = sorted(junit_dir.rglob("TEST-*.xml"))
-    if not reports:
-        return 0
-    allure_dir.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for report in reports:
-        count += convert_junit_xml(
-            input_path=report,
-            output_dir=allure_dir,
-            parent_suite="Android Microbenchmarks",
-            framework="android-junit",
-            tags=["android-microbenchmark"],
-        )
-    return count
-
-
 def build_gradle_command(
     *,
     suppress_emulator_error: bool = True,
@@ -127,6 +114,7 @@ def run_android_microbenchmark(
     disable_utp_additional_test_output: bool = True,
     trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """Acquire the VM-wide emulator lock, run microbenchmarks, collect Perfetto traces, and verify JSON output."""
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
@@ -137,10 +125,14 @@ def run_android_microbenchmark(
             extra_gradle_args=extra_gradle_args,
         )
         log_path = repo_root / MICROBENCHMARK_BUILD / "ci-microbenchmark/gradle.log"
+        junit_dir = repo_root / MICROBENCHMARK_JUNIT_DIR
+        additional_output_dir = repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR
+        allure_dir = repo_root / MICROBENCHMARK_ALLURE_DIR
         diagnostics_dir = diagnostics_dir_for(repo_root, MICROBENCHMARK_DIAGNOSTICS_SUITE)
         clean_diagnostics_dir(diagnostics_dir)
         baseline: Optional[EmulatorBaseline] = None
         code = 1
+        log_text = ""
         for attempt in (1, 2):
             prepare_device()
             if disable_utp_additional_test_output:
@@ -165,9 +157,9 @@ def run_android_microbenchmark(
                     baseline=baseline,
                     wait_fn=wait_for_device,
                     device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-                    additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                    additional_output_dir=additional_output_dir,
                     gradle_log=log_path,
-                    junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+                    junit_dir=junit_dir,
                 )
                 continue
             capture_failure_diagnostics(
@@ -178,58 +170,111 @@ def run_android_microbenchmark(
                 baseline=baseline,
                 wait_timeout_seconds=15,
                 device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-                additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                additional_output_dir=additional_output_dir,
                 gradle_log=log_path,
-                junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+                junit_dir=junit_dir,
             )
             break
-        if code == 0 and disable_utp_additional_test_output:
-            pull_result = pull_benchmark_outputs(
-                MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-                repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                wait_fn=wait_for_device,
+
+        outputs_and_allure_handled = False
+        if code != 0:
+            retry_cases = find_retryable_perfetto_failures(
+                task_name=MICROBENCHMARK_TASK,
+                log_text=log_text,
+                code=code,
+                junit_dir=junit_dir,
             )
-            if pull_result.pulled:
-                print(
-                    f"Pulled {len(pull_result.pulled)} Jetpack Microbenchmark output file(s) via adb pull.",
+            if retry_cases:
+                code = retry_transient_perfetto_failures(
+                    retry_cases=retry_cases,
+                    phase_label="microbenchmark",
+                    task_name=MICROBENCHMARK_TASK,
+                    base_cmd=cmd,
+                    log_path=log_path,
+                    junit_dir=junit_dir,
+                    additional_output_dir=additional_output_dir,
+                    allure_dir=allure_dir,
+                    parent_suite="Android Microbenchmarks",
+                    framework="android-junit",
+                    tags=("android-microbenchmark",),
+                    disable_utp_additional_test_output=disable_utp_additional_test_output,
+                    repo_root=repo_root,
+                    stream_fn=stream_command,
+                    prepare_device_fn=prepare_device,
+                    clean_device_fn=lambda: clean_device_benchmark_outputs(MICROBENCHMARK_DEVICE_MEDIA_DIRS),
+                    pull_fn=lambda dest: pull_benchmark_outputs(
+                        MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        dest,
+                        wait_fn=wait_for_device,
+                    ),
+                    capture_diagnostics_fn=lambda label, reason, diag_log: capture_failure_diagnostics(
+                        diagnostics_dir=diagnostics_dir,
+                        suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                        label=label,
+                        reason=reason,
+                        baseline=baseline,
+                        wait_timeout_seconds=15,
+                        device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        additional_output_dir=additional_output_dir,
+                        gradle_log=diag_log,
+                        junit_dir=junit_dir,
+                    ),
+                    reset_perfetto_fn=reset_perfetto_on_device,
+                    sleep_fn=sleep_fn,
                 )
-            if pull_result.failed:
-                for remote_path, detail in pull_result.failed:
+                outputs_and_allure_handled = True
+
+        if not outputs_and_allure_handled:
+            if code == 0 and disable_utp_additional_test_output:
+                pull_result = pull_benchmark_outputs(
+                    MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                    additional_output_dir,
+                    wait_fn=wait_for_device,
+                )
+                if pull_result.pulled:
                     print(
-                        f"ERROR: Failed to pull microbenchmark output {remote_path}: {detail}",
-                        file=sys.stderr,
+                        f"Pulled {len(pull_result.pulled)} Jetpack Microbenchmark output file(s) via adb pull.",
                     )
-                capture_failure_diagnostics(
-                    diagnostics_dir=diagnostics_dir,
-                    suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
-                    label="adb-pull-failure",
-                    reason=f"Failed to pull {len(pull_result.failed)} microbenchmark output file(s) via adb pull",
-                    baseline=baseline,
-                    wait_timeout_seconds=15,
-                    device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-                    additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
-                    gradle_log=log_path,
-                    junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
-                )
-                code = 1
-        _publish_allure_results(
-            repo_root / MICROBENCHMARK_JUNIT_DIR,
-            repo_root / MICROBENCHMARK_ALLURE_DIR,
-        )
+                if pull_result.failed:
+                    for remote_path, detail in pull_result.failed:
+                        print(
+                            f"ERROR: Failed to pull microbenchmark output {remote_path}: {detail}",
+                            file=sys.stderr,
+                        )
+                    capture_failure_diagnostics(
+                        diagnostics_dir=diagnostics_dir,
+                        suite=MICROBENCHMARK_DIAGNOSTICS_SUITE,
+                        label="adb-pull-failure",
+                        reason=f"Failed to pull {len(pull_result.failed)} microbenchmark output file(s) via adb pull",
+                        baseline=baseline,
+                        wait_timeout_seconds=15,
+                        device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
+                        additional_output_dir=additional_output_dir,
+                        gradle_log=log_path,
+                        junit_dir=junit_dir,
+                    )
+                    code = 1
+            publish_junit_to_allure(
+                junit_dir,
+                allure_dir,
+                parent_suite="Android Microbenchmarks",
+                framework="android-junit",
+                tags=("android-microbenchmark",),
+            )
         resolved_trace_dir = (
             trace_dir
             if trace_dir is not None
             else resolve_app_trace_dir(APP_TRACE_DIR_ENV, DEFAULT_APP_TRACE_DIR, repo_root)
         )
         traces = collect_benchmark_traces(
-            repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+            additional_output_dir,
             resolved_trace_dir,
         )
         if traces:
             print(f"Collected {len(traces)} Jetpack Microbenchmark Perfetto trace(s) into {resolved_trace_dir}.")
         if code != 0:
             return code
-        json_files = find_benchmark_json_files(repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR)
+        json_files = find_benchmark_json_files(additional_output_dir)
         if not json_files:
             capture_failure_diagnostics(
                 diagnostics_dir=diagnostics_dir,
@@ -238,13 +283,13 @@ def run_android_microbenchmark(
                 reason=f"{MICROBENCHMARK_TASK} exited 0 without producing *-benchmarkData.json",
                 baseline=baseline,
                 device_media_dirs=MICROBENCHMARK_DEVICE_MEDIA_DIRS,
-                additional_output_dir=repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR,
+                additional_output_dir=additional_output_dir,
                 gradle_log=log_path,
-                junit_dir=repo_root / MICROBENCHMARK_JUNIT_DIR,
+                junit_dir=junit_dir,
             )
             print(
                 f"ERROR: {MICROBENCHMARK_TASK} succeeded but produced no *-benchmarkData.json under "
-                f"{repo_root / MICROBENCHMARK_ADDITIONAL_OUTPUT_DIR}",
+                f"{additional_output_dir}",
                 file=sys.stderr,
             )
             return 1

@@ -6,17 +6,23 @@ import argparse
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from infra.process import acquire_file_lock, stream_command
 from infra.reporting.benchmarks import find_benchmark_json_files
-from infra.reporting.junit_converter import convert_junit_xml
 from infra.runners.android_benchmark_outputs import (
     BENCHMARK_OUTPUT_SUFFIXES,
     BENCHMARK_PROFILE_SUFFIXES,
     clean_device_benchmark_outputs,
     pull_benchmark_outputs,
+)
+from infra.runners.android_benchmark_retries import (
+    find_retryable_perfetto_failures,
+    publish_junit_to_allure,
+    reset_perfetto_on_device,
+    retry_transient_perfetto_failures,
 )
 from infra.runners.android_microbenchmark import (
     EMULATOR_LOCK_NAME,
@@ -70,25 +76,6 @@ def _clean_all_outputs(repo_root: Path, *, staged_profile_dir: Optional[Path]) -
         _remove_dir_if_exists(repo_root / rel)
     if staged_profile_dir is not None:
         _remove_dir_if_exists(staged_profile_dir)
-
-
-def _publish_allure_results(junit_dir: Path, allure_dir: Path) -> int:
-    if not junit_dir.is_dir():
-        return 0
-    reports = sorted(junit_dir.rglob("TEST-*.xml"))
-    if not reports:
-        return 0
-    allure_dir.mkdir(parents=True, exist_ok=True)
-    count = 0
-    for report in reports:
-        count += convert_junit_xml(
-            input_path=report,
-            output_dir=allure_dir,
-            parent_suite="Android Macrobenchmarks",
-            framework="android-junit",
-            tags=["android-macrobenchmark"],
-        )
-    return count
 
 
 def _uninstall_target_package(package_name: str = TARGET_APP_PACKAGE) -> None:
@@ -160,13 +147,16 @@ def _run_gradle_phase(
     log_path: Path,
     junit_subdir: Path,
     additional_output_subdir: Path,
+    allure_dir: Path,
     diagnostics_dir: Path,
     disable_utp_additional_test_output: bool,
     pull_suffixes: Sequence[str],
     repo_root: Path,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Tuple[int, Optional[EmulatorBaseline]]:
     baseline: Optional[EmulatorBaseline] = None
     code = 1
+    log_text = ""
     for attempt in (1, 2):
         prepare_device()
         if disable_utp_additional_test_output:
@@ -211,7 +201,64 @@ def _run_gradle_phase(
         )
         break
 
-    if code == 0 and disable_utp_additional_test_output:
+    if code != 0:
+        retry_cases = find_retryable_perfetto_failures(
+            task_name=task_name,
+            log_text=log_text,
+            code=code,
+            junit_dir=junit_subdir,
+        )
+        if retry_cases:
+            code = retry_transient_perfetto_failures(
+                retry_cases=retry_cases,
+                phase_label=phase_name,
+                task_name=task_name,
+                base_cmd=cmd,
+                log_path=log_path,
+                junit_dir=junit_subdir,
+                additional_output_dir=additional_output_subdir,
+                allure_dir=allure_dir,
+                parent_suite="Android Macrobenchmarks",
+                framework="android-junit",
+                tags=("android-macrobenchmark",),
+                disable_utp_additional_test_output=disable_utp_additional_test_output,
+                repo_root=repo_root,
+                stream_fn=stream_command,
+                prepare_device_fn=prepare_device,
+                clean_device_fn=lambda: clean_device_benchmark_outputs(MACROBENCHMARK_DEVICE_MEDIA_DIRS),
+                pull_fn=lambda dest: pull_benchmark_outputs(
+                    MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                    dest,
+                    suffixes=pull_suffixes,
+                    wait_fn=wait_for_device,
+                ),
+                capture_diagnostics_fn=lambda label, reason, diag_log: capture_failure_diagnostics(
+                    diagnostics_dir=diagnostics_dir,
+                    suite=MACROBENCHMARK_DIAGNOSTICS_SUITE,
+                    label=label,
+                    reason=reason,
+                    baseline=baseline,
+                    wait_timeout_seconds=15,
+                    device_media_dirs=MACROBENCHMARK_DEVICE_MEDIA_DIRS,
+                    additional_output_dir=additional_output_subdir,
+                    gradle_log=diag_log,
+                    junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
+                ),
+                reset_perfetto_fn=reset_perfetto_on_device,
+                sleep_fn=sleep_fn,
+            )
+            return code, baseline
+
+        publish_junit_to_allure(
+            junit_subdir,
+            allure_dir,
+            parent_suite="Android Macrobenchmarks",
+            framework="android-junit",
+            tags=("android-macrobenchmark",),
+        )
+        return code, baseline
+
+    if disable_utp_additional_test_output:
         pull_result = pull_benchmark_outputs(
             MACROBENCHMARK_DEVICE_MEDIA_DIRS,
             additional_output_subdir,
@@ -240,8 +287,15 @@ def _run_gradle_phase(
                 gradle_log=log_path,
                 junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
             )
-            return 1, baseline
+            code = 1
 
+    publish_junit_to_allure(
+        junit_subdir,
+        allure_dir,
+        parent_suite="Android Macrobenchmarks",
+        framework="android-junit",
+        tags=("android-macrobenchmark",),
+    )
     return code, baseline
 
 
@@ -256,6 +310,7 @@ def run_android_macrobenchmark(
     staged_profile_dir: Optional[Path] = None,
     trace_dir: Optional[Path] = None,
     repo_root: Path = Path("."),
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
     """Acquire the VM-wide emulator lock, generate unobfuscated baseline profiles, and run macrobenchmarks."""
     with acquire_file_lock(EMULATOR_LOCK_NAME, vm_wide=True):
@@ -271,6 +326,7 @@ def run_android_macrobenchmark(
             staged_profile_dir=resolved_staged_dir if should_generate_profile else None,
         )
 
+        allure_dir = repo_root / MACROBENCHMARK_ALLURE_DIR
         active_profile_dir: Optional[Path] = baseline_profile_dir
         profile_log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/baseline-profile-gradle.log"
         benchmark_log_path = repo_root / MACROBENCHMARK_BUILD / "ci-macrobenchmark/gradle.log"
@@ -290,16 +346,14 @@ def run_android_macrobenchmark(
                 log_path=profile_log_path,
                 junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmarkProfile",
                 additional_output_subdir=profile_output_dir,
+                allure_dir=allure_dir,
                 diagnostics_dir=diagnostics_dir,
                 disable_utp_additional_test_output=disable_utp_additional_test_output,
                 pull_suffixes=BENCHMARK_PROFILE_SUFFIXES,
                 repo_root=repo_root,
+                sleep_fn=sleep_fn,
             )
             if code != 0:
-                _publish_allure_results(
-                    repo_root / MACROBENCHMARK_JUNIT_DIR,
-                    repo_root / MACROBENCHMARK_ALLURE_DIR,
-                )
                 return code
 
             try:
@@ -321,10 +375,6 @@ def run_android_macrobenchmark(
                     additional_output_dir=profile_output_dir,
                     gradle_log=profile_log_path,
                     junit_dir=repo_root / MACROBENCHMARK_JUNIT_DIR,
-                )
-                _publish_allure_results(
-                    repo_root / MACROBENCHMARK_JUNIT_DIR,
-                    repo_root / MACROBENCHMARK_ALLURE_DIR,
                 )
                 return 1
 
@@ -351,16 +401,14 @@ def run_android_macrobenchmark(
             log_path=benchmark_log_path,
             junit_subdir=repo_root / MACROBENCHMARK_JUNIT_DIR / "benchmark",
             additional_output_subdir=benchmark_output_dir,
+            allure_dir=allure_dir,
             diagnostics_dir=diagnostics_dir,
             disable_utp_additional_test_output=disable_utp_additional_test_output,
             pull_suffixes=BENCHMARK_OUTPUT_SUFFIXES,
             repo_root=repo_root,
+            sleep_fn=sleep_fn,
         )
 
-        _publish_allure_results(
-            repo_root / MACROBENCHMARK_JUNIT_DIR,
-            repo_root / MACROBENCHMARK_ALLURE_DIR,
-        )
         resolved_trace_dir = (
             trace_dir
             if trace_dir is not None

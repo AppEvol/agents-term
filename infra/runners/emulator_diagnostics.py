@@ -22,6 +22,12 @@ LOGCAT_TAIL_LINES = "5000"
 # UiAutomator logs every selector poll at debug level (about ten lines a second while a test
 # waits), which pushes the lines that explain a failure out of a bounded logcat tail.
 LOGCAT_NOISE_FILTERS: Tuple[str, ...] = ("UiDevice:S", "*:V")
+LOGCAT_PERFETTO_FILTERS: Tuple[str, ...] = (
+    "PerfettoCapture:V",
+    "perfetto:V",
+    "traced:V",
+    "traced_probes:V",
+)
 _DEVICE_CLOCK_RE = re.compile(r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}")
 _WINDOW_FOCUS_KEYS = ("mCurrentFocus", "mFocusedApp", "mFocusedWindow", "mInputMethodWindow", "imeLayeringTarget")
 
@@ -82,6 +88,7 @@ class GuestSnapshot:
     device_media_listing: str
     logcat_crash: str
     logcat_tail: str
+    logcat_perfetto: str
     dmesg: str
 
 
@@ -398,6 +405,7 @@ def capture_guest_snapshot(
             device_media_listing="",
             logcat_crash="",
             logcat_tail="",
+            logcat_perfetto="",
             dmesg="",
         )
         (bundle_dir / "guest_state.txt").write_text(
@@ -438,6 +446,20 @@ def capture_guest_snapshot(
             timeout=15,
         )
     )
+    logcat_perfetto = _format_capture(
+        _run_capture(
+            [
+                "adb",
+                "logcat",
+                "-d",
+                "-v",
+                "threadtime",
+                "-s",
+                *LOGCAT_PERFETTO_FILTERS,
+            ],
+            timeout=15,
+        )
+    )
     dmesg_raw = _format_capture(_run_adb_shell_with_su_fallback(["dmesg"], timeout=15))
     if len(dmesg_raw.encode("utf-8", errors="replace")) > MAX_DMESG_BYTES:
         encoded = dmesg_raw.encode("utf-8", errors="replace")[-MAX_DMESG_BYTES:]
@@ -456,6 +478,7 @@ def capture_guest_snapshot(
         device_media_listing=device_media_listing,
         logcat_crash=logcat_crash,
         logcat_tail=logcat_tail,
+        logcat_perfetto=logcat_perfetto,
         dmesg=dmesg,
     )
 
@@ -482,6 +505,7 @@ def capture_guest_snapshot(
     (bundle_dir / "guest_state.txt").write_text("\n".join(guest_sections) + "\n", encoding="utf-8")
     (bundle_dir / "logcat_crash.txt").write_text(snapshot.logcat_crash + "\n", encoding="utf-8")
     (bundle_dir / "logcat_tail.txt").write_text(snapshot.logcat_tail + "\n", encoding="utf-8")
+    (bundle_dir / "logcat_perfetto.txt").write_text(snapshot.logcat_perfetto + "\n", encoding="utf-8")
     (bundle_dir / "dmesg.txt").write_text(snapshot.dmesg + "\n", encoding="utf-8")
     return snapshot
 
@@ -547,7 +571,7 @@ def build_summary(
             for item in media_files[:10]:
                 lines.append(f"  device: {item}")
 
-    highlights = _extract_highlights(guest.logcat_crash, guest.dmesg, guest.logcat_tail)
+    highlights = _extract_highlights(guest.logcat_crash, guest.logcat_perfetto, guest.dmesg, guest.logcat_tail)
     if highlights:
         lines.append(f"guest_highlights ({len(highlights)}):")
         for item in highlights[:12]:
