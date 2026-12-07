@@ -2,15 +2,12 @@ package com.appevol.agentsterm.connect
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,17 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.password
@@ -77,7 +69,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
@@ -86,30 +77,19 @@ import com.appevol.agentsterm.debug.sanitizeDebugText
 import com.appevol.agentsterm.ui.SecureWindowEffect
 import com.appevol.agentsterm.ui.defaultSecureCredentialWindows
 import com.appevol.agentsterm.ui.icons.AppIcons
-import com.appevol.agentsterm.ui.theme.AgentsTermBlue
-import com.appevol.agentsterm.ui.theme.AgentsTermEmerald
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.CodeRain
-import com.appevol.agentsterm.ui.theme.DarkBackground
-import com.appevol.agentsterm.ui.theme.DarkOnSurface
-import com.appevol.agentsterm.ui.theme.HeroBanner
-import com.appevol.agentsterm.ui.theme.MascotRobot
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
-import com.appevol.agentsterm.ui.theme.RetroHillBackdrop
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
+import com.appevol.agentsterm.ui.theme.ThemedHeroCard
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
+import com.appevol.agentsterm.ui.theme.ThemedSegmentedBar
+import com.appevol.agentsterm.ui.theme.ThemedSegmentedTab
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
 import com.appevol.agentsterm.ui.theme.ThemedTextField
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
-import com.appevol.agentsterm.ui.theme.heroSky
-import com.appevol.agentsterm.ui.theme.inkBorder
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.isRetroControls
-import com.appevol.agentsterm.ui.theme.retroTab
-import com.appevol.agentsterm.ui.theme.retroTabBaseline
 import com.appevol.agentsterm.ui.theme.screenBackdrop
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
@@ -467,167 +447,34 @@ fun ConnectScreen(
                         .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Atmospheric hero header card. It sits on a dark photo, so its colors are fixed,
-                // not themed.
-                val comicHero = isInkedControls
-                Surface(
-                    shape = themedCorner(22.dp),
-                    color = DarkBackground,
-                    border =
-                        if (comicHero) inkBorder()
-                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ThemedHeroCard(
+                    title = stringResource(R.string.connect_title),
+                    subtitle = stringResource(R.string.connect_subtitle),
+                    badgeLabel = "AGENTSTERM · TAILSCALE",
+                    badgeIcon = AppIcons.Hub,
+                    bannerText = stringResource(R.string.comic_banner),
+                    backdropImageRes = R.drawable.img_agentsterm_hero_1795442350136,
                     modifier = Modifier.fillMaxWidth().height(156.dp),
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        val codeRain = AppTheme.chrome.backdrop.heroCodeRain
-                        if (comicHero) {
-                            // The comic look swaps the dark photo for a sky, with its robot
-                            // standing on a cloud.
-                            Box(modifier = Modifier.fillMaxSize().heroSky())
-                            MascotRobot(
-                                modifier =
-                                    Modifier.align(Alignment.BottomEnd)
-                                        .padding(end = 6.dp, bottom = 4.dp)
-                                        .height(132.dp)
-                                        .testTag("connect_hero_robot"),
-                            )
-                        } else if (isRetroControls) {
-                            // The retro look swaps the dark photo for a blue sky over a green hill.
-                            RetroHillBackdrop(modifier = Modifier.fillMaxSize())
-                        } else {
-                            if (codeRain != null) {
-                                // Green-screen themes swap the photo for live falling code.
-                                CodeRain(
-                                    color = codeRain,
-                                    headColor = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.fillMaxSize().testTag("connect_hero_rain"),
-                                )
-                            } else {
-                                Image(
-                                    painter =
-                                        painterResource(
-                                            id = R.drawable.img_agentsterm_hero_1795442350136,
-                                        ),
-                                    contentDescription = stringResource(R.string.connect_title),
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            Box(
-                                modifier =
-                                    Modifier.fillMaxSize()
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors =
-                                                    listOf(
-                                                        DarkBackground.copy(alpha = 0.92f),
-                                                        DarkBackground.copy(alpha = 0.65f),
-                                                        Color.Transparent,
-                                                    ),
-                                            ),
-                                        ),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.fillMaxSize().padding(20.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            if (comicHero) {
-                                HeroBanner(stringResource(R.string.comic_banner))
-                            } else
-                                Surface(
-                                    shape = themedCorner(10.dp),
-                                    color = AgentsTermBlue.copy(alpha = 0.22f),
-                                    border = BorderStroke(1.dp, AgentsTermBlue.copy(alpha = 0.45f)),
-                                ) {
-                                    Row(
-                                        modifier =
-                                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.Hub,
-                                            contentDescription = null,
-                                            tint = AgentsTermEmerald,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = "AGENTSTERM · TAILSCALE",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = MonoFontFamily,
-                                            color = DarkOnSurface,
-                                        )
-                                    }
-                                }
-
-                            // The comic sky is light, so its text is ink, and keeps clear of the
-                            // robot.
-                            val heroText = if (comicHero) AppTheme.inks.ink else DarkOnSurface
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier =
-                                    if (comicHero) Modifier.fillMaxWidth(0.62f) else Modifier,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.connect_title),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = heroText,
-                                )
-                                Text(
-                                    text = stringResource(R.string.connect_subtitle),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = heroText.copy(alpha = 0.8f),
-                                )
-                            }
-                        }
-                    }
-                }
+                )
 
                 tailscaleStatus?.let { TailscaleStatusHint(it) }
 
                 // Mode switcher: SSH + agy Auto-Setup vs Direct / Pairing URI
-                // In the retro look the two modes are tabs standing on a line; elsewhere, a
-                // segmented
-                // box.
-                val retroTabs = isRetroControls
-                Surface(
-                    shape = if (retroTabs) RectangleShape else themedCorner(16.dp),
-                    color =
-                        if (retroTabs) Color.Transparent
-                        else MaterialTheme.colorScheme.surfaceContainer,
-                    border =
-                        if (retroTabs) null
-                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .then(if (retroTabs) Modifier.retroTabBaseline() else Modifier),
-                ) {
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .padding(
-                                    if (retroTabs) PaddingValues(horizontal = 4.dp)
-                                    else PaddingValues(4.dp),
-                                ),
-                        horizontalArrangement = Arrangement.spacedBy(if (retroTabs) 2.dp else 4.dp),
-                    ) {
-                        ModeTabButton(
-                            selected = mode == ConnectMode.SSH_BOOTSTRAP,
-                            icon = AppIcons.AutoAwesome,
-                            label = stringResource(R.string.connect_mode_ssh_bootstrap),
-                            onClick = { mode = ConnectMode.SSH_BOOTSTRAP },
-                            modifier = Modifier.weight(1f).testTag("mode_ssh_bootstrap"),
-                        )
-                        ModeTabButton(
-                            selected = mode == ConnectMode.DIRECT_URI,
-                            icon = AppIcons.Link,
-                            label = stringResource(R.string.connect_mode_direct),
-                            onClick = { mode = ConnectMode.DIRECT_URI },
-                            modifier = Modifier.weight(1f).testTag("mode_direct_uri"),
-                        )
-                    }
+                ThemedSegmentedBar {
+                    ThemedSegmentedTab(
+                        selected = mode == ConnectMode.SSH_BOOTSTRAP,
+                        icon = AppIcons.AutoAwesome,
+                        label = stringResource(R.string.connect_mode_ssh_bootstrap),
+                        onClick = { mode = ConnectMode.SSH_BOOTSTRAP },
+                        modifier = Modifier.weight(1f).testTag("mode_ssh_bootstrap"),
+                    )
+                    ThemedSegmentedTab(
+                        selected = mode == ConnectMode.DIRECT_URI,
+                        icon = AppIcons.Link,
+                        label = stringResource(R.string.connect_mode_direct),
+                        onClick = { mode = ConnectMode.DIRECT_URI },
+                        modifier = Modifier.weight(1f).testTag("mode_direct_uri"),
+                    )
                 }
 
                 if (mode == ConnectMode.SSH_BOOTSTRAP) {
@@ -1345,57 +1192,6 @@ fun ConnectScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ModeTabButton(
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val retro = isRetroControls
-    val contentColor =
-        when {
-            retro -> MaterialTheme.colorScheme.onSurface
-            selected -> MaterialTheme.colorScheme.onPrimaryContainer
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    Surface(
-        shape = if (retro) RectangleShape else themedCorner(12.dp),
-        color =
-            if (selected && !retro) MaterialTheme.colorScheme.primaryContainer
-            else Color.Transparent,
-        modifier =
-            modifier
-                .height(44.dp)
-                .then(
-                    if (retro) Modifier.retroTab(selected) else Modifier.clip(themedCorner(12.dp)),
-                )
-                .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(17.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

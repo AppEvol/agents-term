@@ -118,8 +118,8 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
     /** Keeps the status and navigation bar icons readable on the current theme's bars. */
     @Composable
     private fun SystemBarIcons() {
-        val lightStatusIcons = AppTheme.chrome.lightStatusBarIcons
-        val lightNavigationIcons = AppTheme.spec.isDark
+        val lightStatusIcons = AppTheme.lightStatusBarIcons
+        val lightNavigationIcons = AppTheme.isDark
         LaunchedEffect(lightStatusIcons, lightNavigationIcons) {
             enableEdgeToEdge(
                 statusBarStyle = systemBarStyle(lightIcons = lightStatusIcons),
