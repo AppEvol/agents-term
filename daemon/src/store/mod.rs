@@ -1190,7 +1190,9 @@ impl StateStore {
         if mutation_ids.is_empty() {
             return;
         }
-        let slot = self.messages.get_or_insert_open(tab_id);
+        let Some(slot) = self.messages.get(tab_id) else {
+            return;
+        };
         let mut state = lock_or_recover(&slot.state);
         for mut_id in mutation_ids {
             if let Some(trimmed) = trim_non_empty(Some(mut_id.as_str())) {
@@ -1210,7 +1212,9 @@ impl StateStore {
         if mutation_ids.is_empty() {
             return;
         }
-        let slot = self.messages.get_or_insert_open(tab_id);
+        let Some(slot) = self.messages.get(tab_id) else {
+            return;
+        };
         let mut state = lock_or_recover(&slot.state);
         for mut_id in mutation_ids {
             if let Some(trimmed) = trim_non_empty(Some(mut_id.as_str())) {

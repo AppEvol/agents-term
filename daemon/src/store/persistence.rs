@@ -106,6 +106,7 @@ pub(crate) fn append_to_file(path: &Path, content: &[u8], mode: u32) -> io::Resu
         .create(true)
         .append(true)
         .mode(mode)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)?;
     let pre_len = file.metadata()?.len();
     let mut skip_cleanup = false;
