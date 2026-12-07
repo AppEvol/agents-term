@@ -51,6 +51,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -359,7 +360,11 @@ class ResourceLeakSoakTest {
             runCurrent()
         }
 
-        val state = repo.state.value
+        val state = repo.snapshotState()
+        assertEquals("tabStoreCount leaked evicted TabStores", 0, repo.tabStoreCount)
+        for (i in 1..totalCycles) {
+            assertNull("TabStore leaked for tab_soak_$i", repo.tabStore("tab_soak_$i"))
+        }
         assertTrue("tabs should be empty, had ${state.tabs.size}", state.tabs.isEmpty())
         assertTrue(
             "closedTabs exceeded cap: ${state.closedTabs.size}",

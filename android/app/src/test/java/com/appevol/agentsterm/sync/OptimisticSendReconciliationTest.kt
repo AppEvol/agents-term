@@ -220,7 +220,7 @@ class OptimisticSendReconciliationTest {
         assertEquals(mutId, api.sentCalls.single().clientMutationId)
 
         // Stable LazyColumn key before reconciliation.
-        val tab = repo.state.value.tabs.single()
+        val tab = repo.snapshotState().tabs.single()
         val cache = ChatMarkdownCache(backgroundScope, dispatcher)
         val preFeed =
             buildChatFeedItems(
@@ -400,7 +400,7 @@ class OptimisticSendReconciliationTest {
                 tabId = "t1",
                 mode = TabSyncMode.DELTA,
                 syncId = sub.syncId,
-                tab = repo.state.value.tabs.single().copy(seq = 1L, messageCount = 1),
+                tab = repo.snapshotState().tabs.single().copy(seq = 1L, messageCount = 1),
                 messages = listOf(recoveredUser),
                 seq = 1L,
                 streamEpoch = "epoch_1",
@@ -651,7 +651,7 @@ class OptimisticSendReconciliationTest {
             job.join()
             runCurrent()
             assertTrue(repo.activePendingOutgoing.value.isEmpty())
-            assertTrue(repo.state.value.activeTab!!.queuedMessages.isEmpty())
+            assertTrue(repo.snapshotState().activeTab!!.queuedMessages.isEmpty())
         }
 
     @Test
@@ -694,7 +694,7 @@ class OptimisticSendReconciliationTest {
         runCurrent()
 
         assertTrue(repo.activePendingOutgoing.value.isEmpty())
-        assertTrue(repo.state.value.activeTab!!.queuedMessages.isEmpty())
+        assertTrue(repo.snapshotState().activeTab!!.queuedMessages.isEmpty())
     }
 
     @Test

@@ -255,13 +255,13 @@ class RecentlyClosedTabsTest {
         val delRes = repo.deleteTab(tab.id)
         assertTrue(delRes.isSuccess)
         assertEquals(tab.id, delRes.getOrNull()?.id)
-        assertEquals(1, repo.state.value.closedTabs.size)
+        assertEquals(1, repo.snapshotState().closedTabs.size)
 
         val revRes = repo.reviveClosedTab(tab.id)
         assertTrue(revRes.isSuccess)
-        assertEquals(tab.id, repo.state.value.selectedTabId)
-        assertEquals(history, repo.state.value.messagesByTab[tab.id])
-        assertTrue(repo.state.value.closedTabs.isEmpty())
+        assertEquals(tab.id, repo.snapshotState().selectedTabId)
+        assertEquals(history, repo.snapshotState().messagesByTab[tab.id])
+        assertTrue(repo.snapshotState().closedTabs.isEmpty())
 
         // Verify 10-tab open limit blocks reviving without dropping the closed tab.
         val limitApi = FakeClosedTabsApi()
@@ -286,11 +286,11 @@ class RecentlyClosedTabsTest {
                 activeTabId = "open_1",
             ),
         )
-        assertFalse(limitRepo.state.value.canCreateTab)
+        assertFalse(limitRepo.snapshotState().canCreateTab)
         val blocked = limitRepo.reviveClosedTab(sampleClosedA.id)
         assertTrue(blocked.isFailure)
         assertEquals(0, limitApi.reviveCalls)
-        assertEquals(listOf(sampleClosedA), limitRepo.state.value.closedTabs)
+        assertEquals(listOf(sampleClosedA), limitRepo.snapshotState().closedTabs)
     }
 
     @Test

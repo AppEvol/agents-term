@@ -130,8 +130,11 @@ class ShellApiAndModelTest {
             "Working directory does not exist: /bad/path",
             createRes.exceptionOrNull()?.message,
         )
-        assertEquals("Working directory does not exist: /bad/path", repo.state.value.bannerMessage)
-        assertTrue(repo.state.value.tabs.isEmpty())
+        assertEquals(
+            "Working directory does not exist: /bad/path",
+            repo.snapshotState().bannerMessage,
+        )
+        assertTrue(repo.snapshotState().tabs.isEmpty())
 
         repo.clearBanner()
         server.enqueue(
@@ -141,7 +144,7 @@ class ShellApiAndModelTest {
         )
         val stdinRes = repo.sendStdin("tab_sh", data = "yes\n", eof = false)
         assertTrue(stdinRes.isFailure)
-        assertEquals("No running shell command accepts stdin", repo.state.value.bannerMessage)
+        assertEquals("No running shell command accepts stdin", repo.snapshotState().bannerMessage)
     }
 
     @Test

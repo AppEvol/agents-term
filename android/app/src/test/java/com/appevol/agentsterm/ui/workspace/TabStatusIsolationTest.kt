@@ -176,6 +176,14 @@ class TabStatusIsolationTest {
             val chromeState by repo.chromeState.collectAsStateWithLifecycle()
             val drawerState = rememberDrawerState(DrawerValue.Closed)
             val snackbarHostState = remember { SnackbarHostState() }
+            val tabContent =
+                remember(repo) {
+                    TabContentSource(
+                        messages = repo.activeMessages,
+                        artifacts = repo.activeArtifacts,
+                        statusDetail = repo.activeStatusDetail,
+                    )
+                }
             AgentsTermTheme {
                 WorkspaceNavigationShell(
                     isExpanded = true,
@@ -189,9 +197,7 @@ class TabStatusIsolationTest {
                         isExpanded = true,
                         snackbarHostState = snackbarHostState,
                         uiState = WorkspaceChromeUiState(showTaskSummary = true),
-                        activeMessagesFlow = repo.activeMessages,
-                        activeArtifactsFlow = repo.activeArtifacts,
-                        activeStatusDetailFlow = repo.activeStatusDetail,
+                        tabContent = tabContent,
                     )
                 }
             }

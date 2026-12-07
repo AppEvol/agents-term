@@ -1,18 +1,15 @@
 package com.appevol.agentsterm.sync
 
-import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
-import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabSyncMode
-import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceStore
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.hasServerHistory
-import com.appevol.agentsterm.data.reconcilePendingOutgoingMap
 import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -79,98 +76,13 @@ internal enum class LiveTailDecision {
     RESUBSCRIBE,
 }
 
-internal fun shouldShowTabLoadingIndicator(state: WorkspaceState, tabId: String): Boolean {
+internal fun shouldShowTabLoadingIndicator(store: WorkspaceStore, tabId: String): Boolean {
     val hasLocalContent =
-        !state.messagesByTab[tabId].isNullOrEmpty() || !state.artifactsByTab[tabId].isNullOrEmpty()
+        store.tabMessages(tabId).isNotEmpty() || store.tabArtifacts(tabId).isNotEmpty()
     if (hasLocalContent) return false
-    if (tabId in state.historyErrorByTab) return false
-    val tab = state.tabs.firstOrNull { it.id == tabId }
+    if (store.tabHistory(tabId).historyError != null) return false
+    val tab = store.latestTab(tabId)
     return tab == null || tab.hasServerHistory
-}
-
-private fun refreshMessageArtifacts(
-    messages: List<ChatMessage>,
-    serverArtifacts: List<HtmlArtifact>,
-): List<ChatMessage> {
-    if (messages.isEmpty() || serverArtifacts.isEmpty()) return messages
-    val byId = serverArtifacts.associateBy { it.id }
-    var changed = false
-    val updated = messages.map { msg ->
-        if (msg.artifacts.isEmpty()) {
-            msg
-        } else {
-            var msgChanged = false
-            val nextArtifacts =
-                msg.artifacts.map { cur ->
-                    val fresh = byId[cur.id]
-                    if (fresh != null && fresh != cur) {
-                        msgChanged = true
-                        fresh
-                    } else {
-                        cur
-                    }
-                }
-            if (msgChanged) {
-                changed = true
-                msg.copy(artifacts = nextArtifacts)
-            } else {
-                msg
-            }
-        }
-    }
-    return if (changed) updated else messages
-}
-
-/**
- * Applies a sequenced `tab_sync` / `GET /api/tabs/{id}/messages` payload onto [existing] without
- * string-length or timestamp heuristics. Returns the updated message list and `hasMoreBefore` flag.
- */
-internal fun applySequencedMessages(
-    existing: List<ChatMessage>,
-    res: TabMessagesResponse,
-    existingHasMoreBefore: Boolean,
-): Pair<List<ChatMessage>, Boolean> {
-    val (combined, nextHasMore) =
-        if (!res.incremental) {
-            res.messages to res.hasMore
-        } else {
-            spliceIncrementalMessages(existing, res, existingHasMoreBefore)
-        }
-    return refreshMessageArtifacts(combined, res.artifacts) to nextHasMore
-}
-
-private fun spliceIncrementalMessages(
-    existing: List<ChatMessage>,
-    res: TabMessagesResponse,
-    existingHasMoreBefore: Boolean,
-): Pair<List<ChatMessage>, Boolean> {
-    if (res.messages.isEmpty()) return existing to existingHasMoreBefore
-    val prevId = res.prevMessageId ?: return res.messages to false
-    val anchorIdx = existing.indexOfLast { it.id == prevId }
-    if (anchorIdx < 0) return res.messages to res.hasMore
-    val combined =
-        ArrayList<ChatMessage>(anchorIdx + 1 + res.messages.size).apply {
-            addAll(existing.subList(0, anchorIdx + 1))
-            addAll(res.messages)
-        }
-    return combined to existingHasMoreBefore
-}
-
-internal fun prependOlderMessages(
-    existing: List<ChatMessage>,
-    older: List<ChatMessage>,
-    serverArtifacts: List<HtmlArtifact>,
-): List<ChatMessage> {
-    if (older.isEmpty()) return refreshMessageArtifacts(existing, serverArtifacts)
-    val existingIds = existing.mapTo(HashSet(existing.size * 2)) { it.id }
-    val uniqueOlder = older.filter { it.id !in existingIds }
-    if (uniqueOlder.isEmpty()) return refreshMessageArtifacts(existing, serverArtifacts)
-    val combined =
-        ArrayList<ChatMessage>(uniqueOlder.size + existing.size).apply {
-            addAll(uniqueOlder)
-            addAll(existing)
-        }
-    return refreshMessageArtifacts(combined, serverArtifacts)
 }
 
 /**
@@ -181,8 +93,7 @@ internal fun prependOlderMessages(
 internal class TabMessageSyncTracker(
     private val scope: CoroutineScope,
     private val lock: Any,
-    private val readState: () -> WorkspaceState,
-    private val updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
+    private val store: WorkspaceStore,
     private val pendingDeltas: PendingDeltaBuffer,
     private val api: AgentsTermApiClient,
     private val sendWsFrame: (String) -> Boolean,
@@ -201,7 +112,7 @@ internal class TabMessageSyncTracker(
     fun hasActiveSubscriptionLocked(): Boolean = subscribedTabId != null
 
     /**
-     * Highest contiguous sequence reflected in `WorkspaceState` + `PendingDeltaBuffer` for [tabId].
+     * Highest contiguous sequence reflected in [WorkspaceStore] + [PendingDeltaBuffer] for [tabId].
      */
     fun effectiveSeqLocked(tabId: String): Long? {
         val applied = appliedSeqByTab[tabId] ?: return null
@@ -209,7 +120,7 @@ internal class TabMessageSyncTracker(
         return maxOf(applied, buffered)
     }
 
-    /** Advances [appliedSeqByTab] whenever [PendingDeltaBuffer] flushes deltas into state. */
+    /** Advances [appliedSeqByTab] whenever [PendingDeltaBuffer] flushes deltas into store. */
     fun onDeltasFlushedLocked(tabId: String, flushedMaxSeq: Long) {
         if (flushedMaxSeq <= 0L) return
         val cur = appliedSeqByTab[tabId] ?: return
@@ -233,8 +144,7 @@ internal class TabMessageSyncTracker(
      */
     fun classifyLiveTailEventLocked(event: WsServerEvent): LiveTailDecision {
         val tabId = event.liveTailTabId() ?: return LiveTailDecision.APPLY
-        val curState = readState()
-        if (curState.tabs.none { it.id == tabId }) return LiveTailDecision.DROP
+        if (!store.hasTab(tabId)) return LiveTailDecision.DROP
         if (subscribedTabId != tabId || pendingSyncId != null) return LiveTailDecision.DROP
         val evSeq = event.liveTailSeq() ?: return LiveTailDecision.APPLY
         val effSeq = effectiveSeqLocked(tabId) ?: return LiveTailDecision.RESUBSCRIBE
@@ -254,8 +164,7 @@ internal class TabMessageSyncTracker(
     }
 
     fun subscribeTabLocked(tabId: String, forceReset: Boolean = false) {
-        val currentState = readState()
-        if (!currentState.config.isValid || currentState.tabs.none { it.id == tabId }) return
+        if (!store.chromeState.value.config.isValid || !store.hasTab(tabId)) return
 
         val prevSubscribed = subscribedTabId
         if (prevSubscribed != null && prevSubscribed != tabId) {
@@ -264,7 +173,7 @@ internal class TabMessageSyncTracker(
 
         val syncId = ++nextSyncId
         val frame = buildSubscribeFrameLocked(tabId, syncId, forceReset)
-        val showLoading = shouldShowTabLoadingIndicator(currentState, tabId)
+        val showLoading = shouldShowTabLoadingIndicator(store, tabId)
         subscribedTabId = tabId
         pendingSyncId = syncId
         updateLoadingForSubscribeLocked(tabId, prevSubscribed, showLoading)
@@ -273,7 +182,7 @@ internal class TabMessageSyncTracker(
             subscribedTabId = null
             pendingSyncId = null
             if (showLoading) {
-                updateState { it.copy(loadingTabIds = it.loadingTabIds - tabId) }
+                store.updateTabHistory(tabId) { it.copy(isLoading = false) }
             }
         }
     }
@@ -301,11 +210,11 @@ internal class TabMessageSyncTracker(
         showLoading: Boolean,
     ) {
         val prevToClear = prevSubscribed?.takeIf { it != tabId }
-        if (!showLoading && prevToClear == null) return
-        updateState { cur ->
-            val cleared =
-                if (prevToClear != null) cur.loadingTabIds - prevToClear else cur.loadingTabIds
-            cur.copy(loadingTabIds = if (showLoading) cleared + tabId else cleared)
+        if (prevToClear != null) {
+            store.updateTabHistory(prevToClear) { it.copy(isLoading = false) }
+        }
+        if (showLoading) {
+            store.updateTabHistory(tabId) { it.copy(isLoading = true) }
         }
     }
 
@@ -317,7 +226,7 @@ internal class TabMessageSyncTracker(
         subscribedTabId = null
         pendingSyncId = null
         if (currentTab != null) {
-            updateState { it.copy(loadingTabIds = it.loadingTabIds - currentTab) }
+            store.updateTabHistory(currentTab) { it.copy(isLoading = false) }
             sendWsFrame(encodeAgentsTermJson(WsClientMessage.TabUnsubscribe(tabId = currentTab)))
         }
     }
@@ -338,7 +247,7 @@ internal class TabMessageSyncTracker(
     fun onTabSyncLocked(event: WsServerEvent.TabSync): String? {
         val tabId = event.tabId.takeIf { it.isNotBlank() } ?: return null
         if (!matchesPendingTabSyncLocked(tabId, event.syncId)) return null
-        if (readState().tabs.none { it.id == tabId }) return null
+        if (!store.hasTab(tabId)) return null
 
         if (event.syncId == pendingSyncId) pendingSyncId = null
         event.streamEpoch.takeIf { it.isNotBlank() }?.let { currentStreamEpoch = it }
@@ -352,14 +261,34 @@ internal class TabMessageSyncTracker(
         syncedTabIds.add(tabId)
         appliedSeqByTab[tabId] = seq
 
-        var unreadVisibleTabId: String? = null
-        updateState { cur ->
-            val next = applyTabSyncToState(cur, tabId, mode, syncedTab, event, seq)
-            val (cleared, visibleId) = clearVisibleUnreadOnTab(next, tabId)
-            unreadVisibleTabId = visibleId
-            cleared
+        return if (mode == TabSyncMode.UP_TO_DATE) {
+            store.applyTabSyncUpToDate(
+                tabId = tabId,
+                syncedTab = syncedTab,
+                clearVisibleUnread = true,
+            )
+        } else {
+            val response =
+                TabMessagesResponse(
+                    tab = syncedTab,
+                    messages = event.messages,
+                    artifacts = event.artifacts,
+                    hasMore = event.hasMore,
+                    totalCount =
+                        if (event.totalCount > 0) event.totalCount else event.messages.size,
+                    incremental = mode == TabSyncMode.DELTA,
+                    seq = seq,
+                    streamEpoch = event.streamEpoch,
+                    prevMessageId = event.prevMessageId,
+                )
+            store.applyTabMessagesLoaded(
+                tabId = tabId,
+                res = response,
+                clearOlderPageError = mode == TabSyncMode.RESET,
+                markSynced = true,
+                clearVisibleUnread = true,
+            )
         }
-        return unreadVisibleTabId
     }
 
     private fun matchesPendingTabSyncLocked(tabId: String, syncId: Long): Boolean =
@@ -379,75 +308,16 @@ internal class TabMessageSyncTracker(
         )
     }
 
-    private fun clearVisibleUnreadOnTab(
-        state: WorkspaceState,
-        tabId: String,
-    ): Pair<WorkspaceState, String?> {
-        val visibleUnread =
-            state.activeTab?.takeIf { it.id == tabId && it.unread }?.id ?: return state to null
-        val updated =
-            state.copy(
-                tabs =
-                    state.tabs.map { if (it.id == visibleUnread) it.copy(unread = false) else it },
-            )
-        return updated to visibleUnread
-    }
-
-    private fun applyTabSyncToState(
-        cur: WorkspaceState,
-        tabId: String,
-        mode: TabSyncMode,
-        syncedTab: TabRecord,
-        event: WsServerEvent.TabSync,
-        seq: Long,
-    ): WorkspaceState {
-        if (mode == TabSyncMode.UP_TO_DATE) {
-            val nextPending =
-                reconcilePendingOutgoingMap(
-                    pendingByTab = cur.pendingOutgoingByTab,
-                    tabId = tabId,
-                    serverMessages = cur.messagesByTab[tabId].orEmpty(),
-                    serverQueued = syncedTab.queuedMessages,
-                )
-            return cur.copy(
-                tabs = cur.tabs.map { if (it.id == syncedTab.id) syncedTab else it },
-                pendingOutgoingByTab = nextPending,
-                loadingTabIds = cur.loadingTabIds - tabId,
-                syncedTabIds = syncedTabIds.toSet(),
-                historyErrorByTab = cur.historyErrorByTab - tabId,
-            )
-        }
-        val response =
-            TabMessagesResponse(
-                tab = syncedTab,
-                messages = event.messages,
-                artifacts = event.artifacts,
-                hasMore = event.hasMore,
-                totalCount = if (event.totalCount > 0) event.totalCount else event.messages.size,
-                incremental = mode == TabSyncMode.DELTA,
-                seq = seq,
-                streamEpoch = event.streamEpoch,
-                prevMessageId = event.prevMessageId,
-            )
-        return applyTabMessagesLoaded(cur, tabId, response)
-            .copy(
-                syncedTabIds = syncedTabIds.toSet(),
-                olderPageErrorByTab =
-                    if (mode == TabSyncMode.RESET) cur.olderPageErrorByTab - tabId
-                    else cur.olderPageErrorByTab,
-            )
-    }
-
     fun markSyncedAndUpdate(
         tabId: String,
         seq: Long = 0L,
         hasMoreBefore: Boolean = false,
         streamEpoch: String? = null,
         subscribeAfter: Boolean = true,
-        transform: (WorkspaceState) -> WorkspaceState,
+        applyUpdate: (WorkspaceStore) -> Unit,
     ) {
         synchronized(lock) {
-            val prevSelected = readState().selectedTabId
+            val prevSelected = store.chromeState.value.selectedTabId
             if (prevSelected != null && prevSelected != tabId) {
                 flushPendingDeltasLocked(prevSelected)
             }
@@ -457,14 +327,15 @@ internal class TabMessageSyncTracker(
             syncedTabIds.add(tabId)
             appliedSeqByTab[tabId] = seq
             pendingDeltas.clear(tabId = tabId)
-            updateState { cur ->
-                transform(cur)
-                    .copy(
-                        syncedTabIds = syncedTabIds.toSet(),
-                        hasMoreBeforeByTab = cur.hasMoreBeforeByTab + (tabId to hasMoreBefore),
-                        historyErrorByTab = cur.historyErrorByTab - tabId,
-                        olderPageErrorByTab = cur.olderPageErrorByTab - tabId,
-                    )
+            applyUpdate(store)
+            store.updateTabHistory(tabId) {
+                it.copy(
+                    isLoading = false,
+                    isSynced = true,
+                    hasMoreBefore = hasMoreBefore,
+                    historyError = null,
+                    olderPageError = null,
+                )
             }
             if (subscribeAfter && subscribedTabId != tabId) {
                 subscribeTabLocked(tabId, forceReset = false)
@@ -510,15 +381,11 @@ internal class TabMessageSyncTracker(
 
     private fun onTabCreatedLocked(tab: TabRecord?) {
         if (tab == null || tab.hasServerHistory || tab.seq > 0L) return
-        if (!readState().messagesByTab[tab.id].isNullOrEmpty()) return
+        if (store.tabMessages(tab.id).isNotEmpty()) return
         syncedTabIds.add(tab.id)
         appliedSeqByTab[tab.id] = 0L
-        updateState {
-            it.copy(
-                syncedTabIds = syncedTabIds.toSet(),
-                hasMoreBeforeByTab = it.hasMoreBeforeByTab + (tab.id to false),
-                historyErrorByTab = it.historyErrorByTab - tab.id,
-            )
+        store.updateTabHistory(tab.id) {
+            it.copy(isSynced = true, hasMoreBefore = false, historyError = null)
         }
     }
 
@@ -541,32 +408,28 @@ internal class TabMessageSyncTracker(
         else appliedSeqByTab.keys.retainAll(incomingById.keys)
         cancelOlderJobsNotInLocked(incomingById.keys)
 
-        val newlySyncedEmpty =
-            reconcileTabsOnSnapshotLocked(readState(), incomingTabs, epochChanged)
-        updateState { s ->
-            s.copy(
-                syncedTabIds = syncedTabIds.toSet(),
-                loadingTabIds = emptySet(),
-                hasMoreBeforeByTab =
-                    s.hasMoreBeforeByTab.filterKeys { it in incomingById } +
-                        newlySyncedEmpty.associateWith { false },
-                historyErrorByTab =
-                    s.historyErrorByTab.filterKeys {
-                        it in incomingById && it !in newlySyncedEmpty
-                    },
-                olderPageErrorByTab = s.olderPageErrorByTab.filterKeys { it in incomingById },
-            )
+        val newlySyncedEmpty = reconcileTabsOnSnapshotLocked(incomingTabs, epochChanged)
+        for (tab in incomingTabs) {
+            val isNewlyEmpty = tab.id in newlySyncedEmpty
+            val isSynced = tab.id in syncedTabIds
+            store.updateTabHistory(tab.id) { prev ->
+                prev.copy(
+                    isLoading = false,
+                    isSynced = isSynced,
+                    hasMoreBefore = if (isNewlyEmpty) false else prev.hasMoreBefore,
+                    historyError = if (isNewlyEmpty) null else prev.historyError,
+                )
+            }
         }
     }
 
     private fun reconcileTabsOnSnapshotLocked(
-        curState: WorkspaceState,
         incomingTabs: List<TabRecord>,
         epochChanged: Boolean,
     ): Set<String> {
         val newlySyncedEmpty = mutableSetOf<String>()
         for (tab in incomingTabs) {
-            val localEmpty = curState.messagesByTab[tab.id].isNullOrEmpty()
+            val localEmpty = store.tabMessages(tab.id).isEmpty()
             val serverHasHistory = tab.hasServerHistory || tab.seq > 0L
             when {
                 tab.id in syncedTabIds && localEmpty && serverHasHistory -> {
@@ -598,33 +461,30 @@ internal class TabMessageSyncTracker(
 
     fun selectTab(tabId: String) {
         synchronized(lock) {
-            val prevTabId = readState().selectedTabId
+            val prevTabId = store.chromeState.value.selectedTabId
             pendingDeltas.cancelScheduledFlush()
             if (prevTabId != null && prevTabId != tabId) {
                 flushPendingDeltasLocked(prevTabId)
             }
             cancelOtherOlderPageJobsLocked(keepTabId = tabId)
-            updateState { current ->
-                pendingDeltas
-                    .applyTo(current, tabId = tabId, consume = true)
-                    .copy(selectedTabId = tabId)
-            }
+            pendingDeltas.applyToStore(store, tabId = tabId, consume = true)
+            store.updateChrome { it.copy(selectedTabId = tabId) }
             pendingDeltas.markActiveFlushed()
-            val curState = readState()
-            val tab = curState.tabs.firstOrNull { it.id == tabId }
+
+            val tab = store.latestTab(tabId)
             val emptyGainedHistory =
                 tab != null &&
-                    curState.messagesByTab[tabId].isNullOrEmpty() &&
+                    store.tabMessages(tabId).isEmpty() &&
                     (tab.hasServerHistory || tab.seq > 0L)
             if (emptyGainedHistory) {
                 syncedTabIds.remove(tabId)
                 appliedSeqByTab.remove(tabId)
-                updateState { it.copy(syncedTabIds = syncedTabIds.toSet()) }
+                store.updateTabHistory(tabId) { it.copy(isSynced = false) }
             }
             val needsSubscribe =
                 subscribedTabId != tabId ||
                     pendingSyncId != null ||
-                    tabId in curState.historyErrorByTab
+                    store.tabHistory(tabId).historyError != null
             if (needsSubscribe) {
                 subscribeTabLocked(tabId, forceReset = false)
             }
@@ -644,23 +504,13 @@ internal class TabMessageSyncTracker(
             currentStreamEpoch = null
             syncedTabIds.clear()
             appliedSeqByTab.clear()
-            updateState {
-                it.copy(
-                    loadingTabIds = emptySet(),
-                    syncedTabIds = emptySet(),
-                    hasMoreBeforeByTab = emptyMap(),
-                    historyErrorByTab = emptyMap(),
-                    olderPageErrorByTab = emptyMap(),
-                )
-            }
-        } else {
-            updateState { it.copy(loadingTabIds = emptySet()) }
         }
+        store.resetAllTabHistory(clearCachedSync = clearCachedSync)
     }
 
     fun retryHistory(tabId: String) {
         synchronized(lock) {
-            updateState { it.copy(historyErrorByTab = it.historyErrorByTab - tabId) }
+            store.updateTabHistory(tabId) { it.copy(historyError = null) }
             subscribeTabLocked(tabId, forceReset = true)
         }
     }
@@ -671,18 +521,14 @@ internal class TabMessageSyncTracker(
         val oldestId: String
         var jobRef: Job? = null
         synchronized(lock) {
-            val currentState = readState()
-            cfg = currentState.config
+            cfg = store.chromeState.value.config
             if (!cfg.isValid || tabId !in syncedTabIds) return
-            if (currentState.hasMoreBeforeByTab[tabId] != true) return
+            if (!store.tabHistory(tabId).hasMoreBefore) return
             if (olderPageJobs[tabId]?.isActive == true) return
-            oldestId = currentState.messagesByTab[tabId]?.firstOrNull()?.id ?: return
+            oldestId = store.tabMessages(tabId).firstOrNull()?.id ?: return
             generation = currentGeneration()
-            updateState {
-                it.copy(
-                    loadingOlderTabIds = it.loadingOlderTabIds + tabId,
-                    olderPageErrorByTab = it.olderPageErrorByTab - tabId,
-                )
+            store.updateTabHistory(tabId) {
+                it.copy(isLoadingOlder = true, olderPageError = null)
             }
             val launched =
                 scope.launch(start = CoroutineStart.LAZY) {
@@ -711,7 +557,7 @@ internal class TabMessageSyncTracker(
                 if (olderPageJobs[tabId] === jobProvider()) {
                     olderPageJobs.remove(tabId)
                 }
-                updateState { it.copy(loadingOlderTabIds = it.loadingOlderTabIds - tabId) }
+                store.updateTabHistory(tabId) { it.copy(isLoadingOlder = false) }
             }
         }
     }
@@ -731,8 +577,8 @@ internal class TabMessageSyncTracker(
         synchronized(lock) {
             if (generation != currentGeneration()) return
             if (olderPageJobs[tabId] !== jobRef) return
-            if (readState().tabs.none { it.id == tabId }) return
-            updateState { cur -> applyOlderTabMessagesLoaded(cur, tabId, res) }
+            if (!store.hasTab(tabId)) return
+            store.applyOlderTabMessagesLoaded(tabId, res)
         }
     }
 
@@ -751,46 +597,36 @@ internal class TabMessageSyncTracker(
         synchronized(lock) {
             if (generation != currentGeneration()) return
             if (olderPageJobs[tabId] !== jobRef) return
-            if (readState().tabs.none { it.id == tabId }) return
-            updateState {
-                it.copy(olderPageErrorByTab = it.olderPageErrorByTab + (tabId to detail))
-            }
+            if (!store.hasTab(tabId)) return
+            store.updateTabHistory(tabId) { it.copy(olderPageError = detail) }
         }
     }
 
     private fun flushPendingDeltasLocked(tabId: String) {
-        updateState { cur -> pendingDeltas.applyTo(cur, tabId = tabId, consume = true) }
+        pendingDeltas.applyToStore(store, tabId = tabId, consume = true)
     }
 
     private fun cancelOlderJobsNotInLocked(validIds: Set<String>) {
-        val cancelledOlder = mutableSetOf<String>()
         val olderIter = olderPageJobs.entries.iterator()
         while (olderIter.hasNext()) {
             val (id, job) = olderIter.next()
             if (id !in validIds) {
                 olderIter.remove()
                 job.cancel()
-                cancelledOlder.add(id)
+                store.updateTabHistory(id) { it.copy(isLoadingOlder = false) }
             }
-        }
-        if (cancelledOlder.isNotEmpty()) {
-            updateState { it.copy(loadingOlderTabIds = it.loadingOlderTabIds - cancelledOlder) }
         }
     }
 
     private fun cancelOtherOlderPageJobsLocked(keepTabId: String) {
-        val cancelledOlder = mutableSetOf<String>()
         val olderIter = olderPageJobs.entries.iterator()
         while (olderIter.hasNext()) {
             val (id, job) = olderIter.next()
             if (id != keepTabId) {
                 olderIter.remove()
                 job.cancel()
-                cancelledOlder.add(id)
+                store.updateTabHistory(id) { it.copy(isLoadingOlder = false) }
             }
-        }
-        if (cancelledOlder.isNotEmpty()) {
-            updateState { it.copy(loadingOlderTabIds = it.loadingOlderTabIds - cancelledOlder) }
         }
     }
 
@@ -799,6 +635,8 @@ internal class TabMessageSyncTracker(
         val ids = olderPageJobs.keys.toSet()
         olderPageJobs.values.forEach { it.cancel() }
         olderPageJobs.clear()
-        updateState { it.copy(loadingOlderTabIds = it.loadingOlderTabIds - ids) }
+        for (id in ids) {
+            store.updateTabHistory(id) { it.copy(isLoadingOlder = false) }
+        }
     }
 }

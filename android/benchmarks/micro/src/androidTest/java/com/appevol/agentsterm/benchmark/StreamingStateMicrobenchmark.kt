@@ -19,13 +19,12 @@ import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WorkspaceStore
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
-import com.appevol.agentsterm.data.hasSameChromeAs
-import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,10 +45,15 @@ class StreamingStateMicrobenchmark {
         val chunksPerFlush = PURE_TEXT_FLUSH_BATCHES
         val benchScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         benchmarkRule.measureRepeated {
-            val buffer = runWithMeasurementDisabled {
-                PendingDeltaBuffer(scope = benchScope, flushIntervalMs = 60L, clockMs = { 0L })
-            }
-            var state = baseState
+            val (store, buffer) =
+                runWithMeasurementDisabled {
+                    WorkspaceStore.fromSnapshot(baseState) to
+                        PendingDeltaBuffer(
+                            scope = benchScope,
+                            flushIntervalMs = 60L,
+                            clockMs = { 0L },
+                        )
+                }
             for (batch in chunksPerFlush) {
                 for (delta in batch) {
                     buffer.recordDelta(
@@ -59,7 +63,7 @@ class StreamingStateMicrobenchmark {
                         onScheduledFlush = {},
                     )
                 }
-                state = buffer.applyTo(state, tabId = ACTIVE_TAB_ID, consume = true)
+                buffer.applyToStore(store, tabId = ACTIVE_TAB_ID, consume = true)
             }
         }
     }
@@ -70,10 +74,15 @@ class StreamingStateMicrobenchmark {
         val steps = TOOL_INTERLEAVED_STEPS
         val benchScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         benchmarkRule.measureRepeated {
-            val buffer = runWithMeasurementDisabled {
-                PendingDeltaBuffer(scope = benchScope, flushIntervalMs = 60L, clockMs = { 0L })
-            }
-            var state = baseState
+            val (store, buffer) =
+                runWithMeasurementDisabled {
+                    WorkspaceStore.fromSnapshot(baseState) to
+                        PendingDeltaBuffer(
+                            scope = benchScope,
+                            flushIntervalMs = 60L,
+                            clockMs = { 0L },
+                        )
+                }
             for (step in steps) {
                 for (delta in step.deltas) {
                     buffer.recordDelta(
@@ -83,11 +92,11 @@ class StreamingStateMicrobenchmark {
                         onScheduledFlush = {},
                     )
                 }
-                state = buffer.applyTo(state, tabId = ACTIVE_TAB_ID, consume = true)
+                buffer.applyToStore(store, tabId = ACTIVE_TAB_ID, consume = true)
                 val toolEvent = step.toolEvent
                 if (toolEvent != null) {
-                    val prepped = buffer.prepareStateForEvent(state, toolEvent)
-                    state = reduceWorkspaceEvent(prepped, toolEvent)
+                    buffer.prepareStoreForEvent(store, toolEvent)
+                    store.applyEvent(toolEvent)
                 }
             }
         }
@@ -98,14 +107,13 @@ class StreamingStateMicrobenchmark {
         val baseState = WORKSPACE_10_TABS
         val deltas = INCREMENTAL_TAB_DELTAS
         benchmarkRule.measureRepeated {
-            var prev = baseState
-            var finished = baseState.finishedTabIds
+            val store = runWithMeasurementDisabled { WorkspaceStore.fromSnapshot(baseState) }
+            val chromeBefore = store.chromeState.value
             for (event in deltas) {
-                val next = reduceWorkspaceEvent(prev, event)
-                finished = next.finishedTabIds
-                prev = next
+                store.applyEvent(event)
             }
-            check(finished.size == 5)
+            check(store.chromeState.value === chromeBefore)
+            check(store.chromeState.value.finishedTabIds.size == 5)
         }
     }
 
@@ -122,25 +130,17 @@ class StreamingStateMicrobenchmark {
     @Test
     fun tabStatusDetailBurst10Tabs() {
         val baseState = WORKSPACE_10_TABS
-        val initialFinished = baseState.finishedTabIds
         val statusFramesJson = TAB_STATUS_BURST_JSON
         benchmarkRule.measureRepeated {
-            var prev = baseState
-            var finished = initialFinished
+            val store = runWithMeasurementDisabled { WorkspaceStore.fromSnapshot(baseState) }
+            val initialChrome = store.chromeState.value
             var chromeChanges = 0
             for (raw in statusFramesJson) {
                 val event = decodeWsServerEvent(raw)
-                val next = reduceWorkspaceEvent(prev, event)
-                val sameChrome =
-                    prev.tabs.size == next.tabs.size &&
-                        prev.tabs.indices.all { idx ->
-                            prev.tabs[idx].hasSameChromeAs(next.tabs[idx])
-                        }
-                if (!sameChrome) {
-                    finished = next.finishedTabIds
+                store.applyEvent(event)
+                if (store.chromeState.value !== initialChrome) {
                     chromeChanges++
                 }
-                prev = next
             }
             check(chromeChanges == 0)
         }

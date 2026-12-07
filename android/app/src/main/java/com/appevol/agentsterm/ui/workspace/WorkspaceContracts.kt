@@ -1,0 +1,188 @@
+package com.appevol.agentsterm.ui.workspace
+
+import android.content.Context
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.key
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.PendingOutgoingMessage
+import com.appevol.agentsterm.data.TabHistoryUiState
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.sync.ToolCallDetailKey
+import com.appevol.agentsterm.sync.ToolCallDetailState
+import com.appevol.agentsterm.terminal.PtyTabSession
+import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.updates.AppUpdateUiState
+import com.appevol.agentsterm.updates.DaemonCompatibilityInfo
+import com.appevol.agentsterm.updates.DaemonUpdateUiState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Bundles the active tab's focused [StateFlow] slices so [WorkspaceScaffold] does not accept dual
+ * live-flow + static-list parameters.
+ *
+ * Always default to [Empty] (never construct `TabContentSource()` inline as a default parameter) so
+ * Compose skipping stays stable across recompositions.
+ */
+@Immutable
+internal data class TabContentSource(
+    val messages: StateFlow<List<ChatMessage>> = EMPTY_MESSAGES,
+    val pendingOutgoing: StateFlow<List<PendingOutgoingMessage>> = EMPTY_PENDING_OUTGOING,
+    val artifacts: StateFlow<List<HtmlArtifact>> = EMPTY_ARTIFACTS,
+    val statusDetail: StateFlow<String?> = EMPTY_STATUS_DETAIL,
+    val history: StateFlow<TabHistoryUiState> = EMPTY_HISTORY,
+    val toolCallDetails: StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>> =
+        EMPTY_TOOL_CALL_DETAILS,
+) {
+    /**
+     * Non-null when [statusDetail] represents a live or explicitly supplied status-detail source;
+     * null for [Empty] / default [static] so UI leaves fall back to `tab.statusDetail`.
+     */
+    internal val liveStatusDetailFlow: StateFlow<String?>?
+        get() = statusDetail.takeUnless { it === EMPTY_STATUS_DETAIL }
+
+    companion object {
+        private val EMPTY_MESSAGES: StateFlow<List<ChatMessage>> = MutableStateFlow(emptyList())
+        private val EMPTY_PENDING_OUTGOING: StateFlow<List<PendingOutgoingMessage>> =
+            MutableStateFlow(emptyList())
+        private val EMPTY_ARTIFACTS: StateFlow<List<HtmlArtifact>> = MutableStateFlow(emptyList())
+        private val EMPTY_STATUS_DETAIL: StateFlow<String?> = MutableStateFlow(null)
+        private val EMPTY_HISTORY: StateFlow<TabHistoryUiState> =
+            MutableStateFlow(TabHistoryUiState())
+        private val EMPTY_TOOL_CALL_DETAILS:
+            StateFlow<Map<ToolCallDetailKey, ToolCallDetailState>> =
+            MutableStateFlow(emptyMap())
+
+        val Empty: TabContentSource = TabContentSource()
+
+        fun static(
+            messages: List<ChatMessage> = emptyList(),
+            pendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
+            artifacts: List<HtmlArtifact> = emptyList(),
+            statusDetail: String? = null,
+            history: TabHistoryUiState = TabHistoryUiState(),
+            toolCallDetails: Map<ToolCallDetailKey, ToolCallDetailState> = emptyMap(),
+        ): TabContentSource =
+            TabContentSource(
+                messages = if (messages.isEmpty()) EMPTY_MESSAGES else MutableStateFlow(messages),
+                pendingOutgoing =
+                    if (pendingOutgoing.isEmpty()) EMPTY_PENDING_OUTGOING
+                    else MutableStateFlow(pendingOutgoing),
+                artifacts =
+                    if (artifacts.isEmpty()) EMPTY_ARTIFACTS else MutableStateFlow(artifacts),
+                statusDetail =
+                    if (statusDetail == null) EMPTY_STATUS_DETAIL
+                    else MutableStateFlow(statusDetail),
+                history =
+                    if (history == TabHistoryUiState()) EMPTY_HISTORY
+                    else MutableStateFlow(history),
+                toolCallDetails =
+                    if (toolCallDetails.isEmpty()) EMPTY_TOOL_CALL_DETAILS
+                    else MutableStateFlow(toolCallDetails),
+            )
+    }
+}
+
+@Immutable
+internal data class WorkspaceChromeUiState(
+    val debugSharingEnabled: Boolean = false,
+    val showOverflowMenu: Boolean = false,
+    val showTaskSummary: Boolean = false,
+    val showTaskSummaryWhenEmpty: Boolean = false,
+    val defaultSystemPrompt: String = "",
+    val appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+    val sshProfile: SshProfile = SshProfile(),
+    val daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
+    val daemonCompatibilityOverride: DaemonCompatibilityInfo? = null,
+    val ptyPalette: TerminalThemePalette? = null,
+    val imeVisibleOverride: Boolean? = null,
+)
+
+internal fun dismissSoftKeyboard(
+    focusManager: FocusManager,
+    keyboardController: SoftwareKeyboardController?,
+    view: View,
+) {
+    focusManager.clearFocus(force = true)
+    keyboardController?.hide()
+    val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(view.windowToken, 0)
+}
+
+@Immutable
+internal data class WorkspaceActions(
+    val onToggleOverflow: (Boolean) -> Unit = {},
+    val onOpenAppUpdate: () -> Unit = {},
+    val onOpenDrawer: () -> Unit = {},
+    val onNewTab: () -> Unit = {},
+    val onQuickDebugDump: () -> Unit = {},
+    val onSelectTab: (String) -> Unit = {},
+    val onToggleTaskSummary: () -> Unit = {},
+    val onDismissTaskSummary: () -> Unit = {},
+    val onRenameTab: () -> Unit = {},
+    val onChangePermission: () -> Unit = {},
+    val onChangeSystemPrompt: () -> Unit = {},
+    val onChangeModel: () -> Unit = {},
+    val onTogglePinTab: (TabRecord, Boolean) -> Unit = { _, _ -> },
+    val onToggleTaskDone: (TabRecord, Boolean) -> Unit = { _, _ -> },
+    val onDeleteTab: (String) -> Unit = {},
+    val onCloseFinishedTabs: () -> Unit = {},
+    val onOpenRecentlyClosed: () -> Unit = {},
+    val onOpenSettings: () -> Unit = {},
+    val onUpdateDaemon: (() -> Unit)? = null,
+    val onOpenAppSettings: () -> Unit = {},
+    val onReconnect: () -> Unit = {},
+    val onShowMessage: (String) -> Unit = {},
+)
+
+@Immutable
+internal data class WorkspaceChatActions(
+    val onSendMessage: (String) -> Unit = {},
+    val onSendStdin: ((data: String?, eof: Boolean) -> Unit)? = null,
+    val onInterrupt: () -> Unit = {},
+    val onForceInterrupt: (String?) -> Unit = {},
+    val onRemoveQueuedMessage: (String) -> Unit = {},
+    val onRetryPendingOutgoing: (String) -> Unit = {},
+    val onDismissPendingOutgoing: (String) -> Unit = {},
+    val onRetryFullAccess: () -> Unit = {},
+    val onSignIn: () -> Unit = {},
+    val onRetryLastPrompt: () -> Unit = {},
+    val onOpenArtifact: (HtmlArtifact) -> Unit = {},
+    val onShareArtifact: (HtmlArtifact) -> Unit = {},
+    val onRetryHistory: () -> Unit = {},
+    val onLoadOlderMessages: () -> Unit = {},
+    val onLoadToolDetails:
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: ToolCallStatus?,
+            force: Boolean,
+        ) -> Unit)? =
+        null,
+    val ptySessionProvider: ((tabId: String, palette: TerminalThemePalette) -> PtyTabSession)? =
+        null,
+)
+
+// Keep the editors composed while their tabs are open, including while Settings covers the
+// workspace.
+@Composable
+internal fun rememberActiveDraft(state: WorkspaceChromeState): TextFieldState? {
+    var activeDraft: TextFieldState? = null
+    val selectedId = state.activeTab?.id
+    for (tab in state.tabs) {
+        val draft = key(state.config.host, state.config.port, tab.id) { rememberTextFieldState() }
+        if (tab.id == selectedId) activeDraft = draft
+    }
+    return activeDraft
+}
