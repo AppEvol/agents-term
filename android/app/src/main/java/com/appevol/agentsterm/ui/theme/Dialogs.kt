@@ -60,18 +60,41 @@ fun ThemedAlertDialog(
     dismissButton: @Composable (() -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
 ) {
-    if (!isRetroControls) {
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            title = title,
-            text = text,
-            confirmButton = confirmButton,
-            dismissButton = dismissButton,
-            containerColor = AlertDialogDefaults.containerColor.solid(),
-            properties = properties,
-        )
-        return
+    when (AppTheme.chrome.panels) {
+        PanelStyle.Material,
+        is PanelStyle.Inked ->
+            AlertDialog(
+                onDismissRequest = onDismissRequest,
+                title = title,
+                text = text,
+                confirmButton = confirmButton,
+                dismissButton = dismissButton,
+                containerColor = AlertDialogDefaults.containerColor.solid(),
+                properties = properties,
+            )
+        PanelStyle.Retro ->
+            RetroAlertDialog(
+                onDismissRequest,
+                title,
+                text,
+                confirmButton,
+                dismissButton,
+                properties,
+            )
     }
+}
+
+/** A retro dialog: a small window with a blue title bar and a red close button. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RetroAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable (() -> Unit)?,
+    properties: DialogProperties,
+) {
     val titleBar = AppTheme.chrome.titleBar
     BasicAlertDialog(onDismissRequest = onDismissRequest, properties = properties) {
         Column(

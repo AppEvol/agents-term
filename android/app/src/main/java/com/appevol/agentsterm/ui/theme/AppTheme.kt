@@ -131,7 +131,7 @@ data class GlowOrb(
     val radius: Float,
 )
 
-/** A night sky: soft lights that show through a theme's see-through panels. See Glass.kt. */
+/** A night sky: soft lights that show through a theme's see-through panes. See Glass.kt. */
 @Immutable data class GlowTexture(val orbs: List<GlowOrb>)
 
 /**
@@ -140,61 +140,150 @@ data class GlowOrb(
  */
 @Immutable data class PaperTexture(val sky: Color, val warm: Color, val stain: Color)
 
-/** How a theme draws its buttons, check boxes and other controls. See Controls.kt. */
-enum class ControlStyle {
+/**
+ * What a theme's screens are painted on, over its background color. Exactly one of these, so a new
+ * kind of backdrop does not compile until `Modifier.screenBackdrop` draws it. See Backdrop.kt.
+ */
+@Immutable
+sealed interface Backdrop {
+    /**
+     * The color of the live falling code that a theme with this backdrop puts in a hero picture, or
+     * null when the backdrop has no code in it.
+     */
+    val heroCodeRain: Color?
+        get() =
+            when (this) {
+                is CodeRain -> color
+                Plain,
+                is Paper,
+                is Gearwork,
+                is Glow -> null
+            }
+
+    /** The background color and nothing else. */
+    data object Plain : Backdrop
+
+    /** Faint columns of falling code in [color]. */
+    data class CodeRain(val color: Color) : Backdrop
+
+    /** An aged comic page. See Comic.kt. */
+    data class Paper(val texture: PaperTexture) : Backdrop
+
+    /** A workshop wall with gears in its corners. See Steampunk.kt. */
+    data class Gearwork(val texture: GearworkTexture) : Backdrop
+
+    /**
+     * Soft lights that the theme's panes leave showing: see [ChromeStyle.panesShowBackdrop] and
+     * Glass.kt.
+     */
+    data class Glow(val texture: GlowTexture) : Backdrop
+}
+
+/**
+ * How a theme draws its panels, buttons, check boxes and other controls. The themed controls in
+ * Controls.kt and Dialogs.kt each handle every one of these, so a new one does not compile until
+ * they all draw it.
+ */
+@Immutable
+sealed interface PanelStyle {
     /** Material 3 components, as they come. */
-    MATERIAL,
+    data object Material : PanelStyle
 
     /**
      * Retro desktop: bevelled push buttons, check boxes instead of switches, tabs with orange caps.
      */
-    RETRO,
+    data object Retro : PanelStyle
 
-    /** Comic: flat inks in bold black outlines with a hard drop shadow. */
-    COMIC,
-
-    /** Steampunk: the comic controls, cast in brass. Parchment faces in riveted brass frames. */
-    STEAMPUNK,
+    /**
+     * Drawn by hand in the colors of [inks], and framed the way [PanelInks.frame] says: flat inks
+     * in bold black outlines with a hard drop shadow ([PanelFrame.INK], the comic theme), or
+     * parchment faces in riveted brass frames ([PanelFrame.BRASS], the steampunk one).
+     */
+    data class Inked(val inks: PanelInks) : PanelStyle
 }
 
-/** The parts of a theme's look that go beyond colors and type. */
+/**
+ * The app's main call to action, "New tab", and in themes that fill it specially, the buttons a
+ * screen expects you to press. Every style has a flat [fill] and the [content] color that reads on
+ * it. See `PrimaryActionButton` in Controls.kt.
+ */
+@Immutable
+sealed interface PrimaryActionStyle {
+    /**
+     * The button's flat color. A style that fills the button with something else still has one, for
+     * where only a flat color will do: a disabled button, a swatch in the theme picker.
+     */
+    val fill: Color
+
+    /** Text and icons on the button. */
+    val content: Color
+
+    /** The one color that stands for this button in a small preview of the theme. */
+    val swatch: Color
+        get() =
+            when (this) {
+                is Solid -> fill
+                is Glowing -> glow
+                is Brushed -> fill
+            }
+
+    /** Filled with [fill]. */
+    data class Solid(override val fill: Color, override val content: Color) : PrimaryActionStyle
+
+    /** Filled with [fill], inside a border of [glow] that glows. */
+    data class Glowing(
+        override val fill: Color,
+        override val content: Color,
+        val glow: Color,
+    ) : PrimaryActionStyle
+
+    /**
+     * Filled with [brush], and so is every button a screen expects you to press. A disabled one
+     * falls back to [fill].
+     */
+    data class Brushed(
+        val brush: Brush,
+        override val content: Color,
+        override val fill: Color,
+    ) : PrimaryActionStyle
+}
+
+/**
+ * The parts of a theme's look that go beyond colors and type. Where themes differ in kind rather
+ * than in color, the choice is a sealed type ([backdrop], [panels], [primaryAction]) with exactly
+ * one value, not a set of optional fields.
+ */
 @Immutable
 data class ChromeStyle(
     /** Top app bars. Drawn behind the status bar too. */
     val titleBar: BarStyle,
-    val controls: ControlStyle,
+    val panels: PanelStyle,
     /** The highlight behind the selected row of a list, or null to leave that to each list. */
     val selectedRow: BarStyle?,
     /** The header card of the tab drawer and sidebar. */
     val panelHeader: BarStyle,
-    /** The main call to action, "New tab". */
-    val primaryAction: Color,
-    val onPrimaryAction: Color,
+    val primaryAction: PrimaryActionStyle,
     /** Corner radii are capped at this, so one value squares off the whole app. */
     val maxCorner: Dp,
     /** Whether the status bar icons should be light, to read on [titleBar]. */
     val lightStatusBarIcons: Boolean,
-    /** When set, the main call to action has a border of this color that glows. */
-    val primaryActionGlow: Color? = null,
+    val backdrop: Backdrop = Backdrop.Plain,
+) {
     /**
-     * When set, screens have faint columns of falling code in this color behind them. See
-     * Backdrop.kt.
+     * Whether the theme's panes are see-through, so [backdrop] shows through them and through its
+     * bars. The theme's container colors may then have an alpha, and whatever floats over content
+     * has to be made solid. See Glass.kt.
      */
-    val codeRain: Color? = null,
-    /** When set, screens are printed on this paper. See Comic.kt. */
-    val paper: PaperTexture? = null,
-    /** When set, screens are a workshop wall with gears in its corners. See Steampunk.kt. */
-    val gearwork: GearworkTexture? = null,
-    /** Set by themes with hand-drawn panels ([ControlStyle.COMIC], [ControlStyle.STEAMPUNK]). */
-    val inks: PanelInks? = null,
-    /**
-     * When set, screens are lit by these lights, and bars leave them showing. The theme's container
-     * colors may then be see-through. See Glass.kt.
-     */
-    val glow: GlowTexture? = null,
-    /** When set, the buttons a screen expects you to press are filled with this. */
-    val primaryActionBrush: Brush? = null,
-)
+    val panesShowBackdrop: Boolean
+        get() =
+            when (backdrop) {
+                Backdrop.Plain,
+                is Backdrop.CodeRain,
+                is Backdrop.Paper,
+                is Backdrop.Gearwork -> false
+                is Backdrop.Glow -> true
+            }
+}
 
 /** The fonts a theme sets its text in. Chat Markdown follows this too. */
 enum class FontStyle {
@@ -211,7 +300,16 @@ enum class FontStyle {
     COMIC,
 }
 
-/** Everything that defines one theme. Add a theme by building one of these in Themes.kt. */
+/**
+ * Everything that defines one theme. Add a theme by building one of these in Themes.kt and adding
+ * it to `appThemeSpec`.
+ *
+ * A theme that only differs in colors, type and shapes needs nothing else. One that looks different
+ * in kind picks its [ChromeStyle.backdrop], [ChromeStyle.panels] and [ChromeStyle.primaryAction]
+ * from the existing variants of [Backdrop], [PanelStyle] and [PrimaryActionStyle]. If none fits,
+ * add a variant to the sealed type: the compiler then lists every place in `ui/theme` that has to
+ * draw it. Do not add a nullable field to [ChromeStyle] for one theme's sake.
+ */
 @Immutable
 data class AppThemeSpec(
     val id: AppThemeId,
@@ -244,7 +342,14 @@ object AppTheme {
      * true: other themes get the comic inks.
      */
     val inks: PanelInks
-        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome.inks ?: ComicInks
+        @Composable
+        @ReadOnlyComposable
+        get() =
+            when (val panels = LocalAppThemeSpec.current.chrome.panels) {
+                is PanelStyle.Inked -> panels.inks
+                PanelStyle.Material,
+                PanelStyle.Retro -> ComicInks
+            }
 }
 
 /** A rounded shape whose radius the theme may cap. Use this instead of `RoundedCornerShape`. */

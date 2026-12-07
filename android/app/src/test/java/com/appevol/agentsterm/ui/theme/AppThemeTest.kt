@@ -140,7 +140,7 @@ class AppThemeTest {
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 7f)
         val chrome = Hacking90sTheme.chrome
-        assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
+        assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 7f)
 
         // An explicit terminal choice still wins over the app theme.
         ptyTheme = PtyTheme.LIGHT
@@ -158,7 +158,7 @@ class AppThemeTest {
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         val chrome = ComicTheme.chrome
-        assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
+        assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 7f)
         // The title sits on the inked panel of a sky bar; the drawer's header is plain paper.
         val sky = checkNotNull(chrome.titleBar.sky)
         assertTrue(contrast(chrome.titleBar.content, sky.panel) >= 7f)
@@ -179,8 +179,8 @@ class AppThemeTest {
         }
         assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
         val chrome = SteampunkTheme.chrome
-        assertTrue(contrast(chrome.onPrimaryAction, chrome.primaryAction) >= 7f)
-        val inks = checkNotNull(chrome.inks)
+        assertTrue(contrast(chrome.primaryAction.content, chrome.primaryAction.fill) >= 7f)
+        val inks = (chrome.panels as PanelStyle.Inked).inks
         for (face in listOf(inks.page, inks.panel, inks.panelDeep, inks.action, inks.accentPale)) {
             assertTrue(contrast(inks.ink, face) >= 7f)
         }
@@ -242,7 +242,7 @@ class AppThemeTest {
 
         // Text is read on a pane, on a pane inside a pane, or on the bare page, over any point of
         // the backdrop. Walk the backdrop of a tall phone and check them all.
-        val glow = checkNotNull(chrome.glow)
+        val glow = (chrome.backdrop as Backdrop.Glow).texture
         val stack = scheme.surfaceContainerHighest.compositeOver(scheme.surfaceContainer)
         val faces = listOf(Color.Transparent, stack) + panes
         val statuses = with(NightGlassTheme.colors) { listOf(info, success, warning, danger) }
@@ -270,9 +270,9 @@ class AppThemeTest {
         assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 7f)
         assertTrue(contrast(scheme.inverseOnSurface, scheme.inverseSurface) >= 7f)
         // The gradient of the button a screen expects you to press, end to end.
-        assertTrue(chrome.primaryActionBrush != null)
-        assertTrue(contrast(chrome.onPrimaryAction, GlassActionViolet) >= 4.5f)
-        assertTrue(contrast(chrome.onPrimaryAction, GlassActionBlue) >= 4.5f)
+        assertTrue(chrome.primaryAction is PrimaryActionStyle.Brushed)
+        assertTrue(contrast(chrome.primaryAction.content, GlassActionViolet) >= 4.5f)
+        assertTrue(contrast(chrome.primaryAction.content, GlassActionBlue) >= 4.5f)
     }
 
     /** The backdrop's color at a point, in screen widths: [background] under each light in turn. */

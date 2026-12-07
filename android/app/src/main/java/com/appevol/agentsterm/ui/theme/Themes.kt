@@ -407,10 +407,9 @@ private fun flatChrome(scheme: ColorScheme, semantic: SemanticColors, isDark: Bo
                 mutedContent = scheme.onSurfaceVariant,
                 semantic = semantic,
             ),
-        controls = ControlStyle.MATERIAL,
+        panels = PanelStyle.Material,
         selectedRow = null,
-        primaryAction = scheme.primary,
-        onPrimaryAction = scheme.onPrimary,
+        primaryAction = PrimaryActionStyle.Solid(fill = scheme.primary, content = scheme.onPrimary),
         maxCorner = Dp.Infinity,
         lightStatusBarIcons = isDark,
     )
@@ -457,7 +456,7 @@ val RetroDesktopTheme =
         chrome =
             ChromeStyle(
                 titleBar = RetroBar,
-                controls = ControlStyle.RETRO,
+                panels = PanelStyle.Retro,
                 // The retro look's blue selection bar, with the gloss of its title bars.
                 selectedRow =
                     BarStyle(
@@ -469,8 +468,8 @@ val RetroDesktopTheme =
                     ),
                 panelHeader = RetroBar,
                 // The green of the Start button.
-                primaryAction = RetroStartGreen,
-                onPrimaryAction = Color.White,
+                primaryAction =
+                    PrimaryActionStyle.Solid(fill = RetroStartGreen, content = Color.White),
                 maxCorner = RetroMaxCorner,
                 lightStatusBarIcons = true,
             ),
@@ -502,10 +501,13 @@ val Hacking90sTheme =
                             ),
                     ),
                 panelHeader = Hacking90sFlatChrome.panelHeader.copy(content = Hacking90sPhosphor),
-                primaryAction = Hacking90sActionFace,
-                onPrimaryAction = Hacking90sGreen,
-                primaryActionGlow = Hacking90sGreen,
-                codeRain = Hacking90sGreen,
+                primaryAction =
+                    PrimaryActionStyle.Glowing(
+                        fill = Hacking90sActionFace,
+                        content = Hacking90sGreen,
+                        glow = Hacking90sGreen,
+                    ),
+                backdrop = Backdrop.CodeRain(Hacking90sGreen),
                 maxCorner = Hacking90sMaxCorner,
             ),
         // An old green-screen terminal is monospaced, so everything is set in the terminal's own
@@ -568,7 +570,7 @@ val ComicTheme =
                                 panel = ComicPaperLight,
                             ),
                     ),
-                controls = ControlStyle.COMIC,
+                panels = PanelStyle.Inked(ComicInks),
                 // The selected tab is a panel washed in teal.
                 selectedRow =
                     ComicPanelBar.copy(
@@ -578,17 +580,17 @@ val ComicTheme =
                 // On the VM's card a live connection is green, not the blue of a finished task.
                 panelHeader =
                     ComicPanelBar.copy(semantic = ComicSemantic.copy(success = ComicGreen)),
-                primaryAction = ComicMustard,
-                onPrimaryAction = ComicInk,
+                primaryAction = PrimaryActionStyle.Solid(fill = ComicMustard, content = ComicInk),
                 maxCorner = ComicMaxCorner,
                 lightStatusBarIcons = false,
-                paper =
-                    PaperTexture(
-                        sky = ComicTeal.copy(alpha = 0.55f),
-                        warm = ComicMustard.copy(alpha = 0.5f),
-                        stain = ComicPaperDeep.copy(alpha = 0.5f),
+                backdrop =
+                    Backdrop.Paper(
+                        PaperTexture(
+                            sky = ComicTeal.copy(alpha = 0.55f),
+                            warm = ComicMustard.copy(alpha = 0.5f),
+                            stain = ComicPaperDeep.copy(alpha = 0.5f),
+                        ),
                     ),
-                inks = ComicInks,
             ),
         typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
         shapes = ComicShapes,
@@ -649,7 +651,7 @@ val SteampunkTheme =
                                 frame = PanelFrame.BRASS,
                             ),
                     ),
-                controls = ControlStyle.STEAMPUNK,
+                panels = PanelStyle.Inked(SteampunkInks),
                 // The selected tab is a panel washed in verdigris.
                 selectedRow =
                     SteampunkPanelBar.copy(
@@ -661,17 +663,17 @@ val SteampunkTheme =
                     SteampunkPanelBar.copy(
                         semantic = SteampunkSemantic.copy(success = SteamGreen),
                     ),
-                primaryAction = SteamAmber,
-                onPrimaryAction = SteamInk,
+                primaryAction = PrimaryActionStyle.Solid(fill = SteamAmber, content = SteamInk),
                 maxCorner = ComicMaxCorner,
                 lightStatusBarIcons = false,
-                gearwork =
-                    GearworkTexture(
-                        sky = SteamSky.copy(alpha = 0.5f),
-                        metal = SteamBrass.copy(alpha = 0.3f),
-                        stain = SteamParchmentDeep.copy(alpha = 0.55f),
+                backdrop =
+                    Backdrop.Gearwork(
+                        GearworkTexture(
+                            sky = SteamSky.copy(alpha = 0.5f),
+                            metal = SteamBrass.copy(alpha = 0.3f),
+                            stain = SteamParchmentDeep.copy(alpha = 0.55f),
+                        ),
                     ),
-                inks = SteampunkInks,
             ),
         // The comic theme's hand lettering suits a workshop's labels too.
         typography = appTypography(display = ComicFontFamily, body = ComicFontFamily),
@@ -697,18 +699,35 @@ val NightGlassTheme =
                                 listOf(GlassGlowViolet.copy(alpha = 0.2f), Color.Transparent),
                             ),
                     ),
-                primaryAction = GlassActionViolet,
-                onPrimaryAction = Color.White,
-                primaryActionBrush =
-                    Brush.horizontalGradient(listOf(GlassActionViolet, GlassActionBlue)),
+                primaryAction =
+                    PrimaryActionStyle.Brushed(
+                        brush =
+                            Brush.horizontalGradient(listOf(GlassActionViolet, GlassActionBlue)),
+                        content = Color.White,
+                        fill = GlassActionViolet,
+                    ),
                 // One light in the top corner, then one down each side. None is bright: text is
                 // read on the panes over them.
-                glow =
-                    GlowTexture(
-                        listOf(
-                            GlowOrb(GlassGlowViolet, alpha = 0.26f, x = 0.95f, y = 0.25f, 0.75f),
-                            GlowOrb(GlassGlowBlue, alpha = 0.18f, x = 0f, y = 1f, radius = 0.7f),
-                            GlowOrb(GlassGlowOrchid, alpha = 0.22f, x = 0.9f, y = 1.75f, 0.8f),
+                backdrop =
+                    Backdrop.Glow(
+                        GlowTexture(
+                            listOf(
+                                GlowOrb(
+                                    GlassGlowViolet,
+                                    alpha = 0.26f,
+                                    x = 0.95f,
+                                    y = 0.25f,
+                                    0.75f,
+                                ),
+                                GlowOrb(
+                                    GlassGlowBlue,
+                                    alpha = 0.18f,
+                                    x = 0f,
+                                    y = 1f,
+                                    radius = 0.7f,
+                                ),
+                                GlowOrb(GlassGlowOrchid, alpha = 0.22f, x = 0.9f, y = 1.75f, 0.8f),
+                            ),
                         ),
                     ),
             ),

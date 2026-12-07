@@ -44,7 +44,7 @@ import kotlin.random.Random
  * [AppTheme.inks]: the comic theme and the steampunk one, which shares its layout.
  */
 val isInkedControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.inks != null
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panels is PanelStyle.Inked
 
 /** The width of the ink outline around comic panels and controls. */
 val ComicInkWidth = 2.dp
@@ -102,7 +102,10 @@ fun inkBorder(width: Dp = ComicInkWidth): BorderStroke {
 @Composable
 @ReadOnlyComposable
 fun Modifier.panelEdges(color: Color): Modifier =
-    if (AppTheme.inks.frame == PanelFrame.BRASS) burnishedEdges(color) else halftoneEdges(color)
+    when (AppTheme.inks.frame) {
+        PanelFrame.BRASS -> burnishedEdges(color)
+        PanelFrame.INK -> halftoneEdges(color)
+    }
 
 private val HalftoneSpacing = 6.dp
 private const val HALFTONE_MAX_RADIUS = 0.46f
@@ -306,7 +309,10 @@ private val SkyBarClouds =
  * over the top of the panel, into the space behind the status bar.
  */
 internal fun Modifier.skyBar(trim: SkyTrim): Modifier =
-    if (trim.frame == PanelFrame.BRASS) brassSkyBar(trim) else comicSkyBar(trim)
+    when (trim.frame) {
+        PanelFrame.BRASS -> brassSkyBar(trim)
+        PanelFrame.INK -> comicSkyBar(trim)
+    }
 
 private fun Modifier.comicSkyBar(trim: SkyTrim): Modifier = drawWithCache {
     val w = size.width

@@ -377,7 +377,10 @@ private val HeroClouds =
 @Composable
 @ReadOnlyComposable
 fun Modifier.heroSky(): Modifier =
-    if (AppTheme.inks.frame == PanelFrame.BRASS) steampunkSky() else comicSky()
+    when (AppTheme.inks.frame) {
+        PanelFrame.BRASS -> steampunkSky()
+        PanelFrame.INK -> comicSky()
+    }
 
 private fun Modifier.comicSky(): Modifier = drawWithCache {
     val w = size.width

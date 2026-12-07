@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.dp
 /*
  * The app's controls, drawn the way the current theme wants them. Each one takes the same
  * arguments as the Material component it stands in for, so screens are written once: use these
- * instead of `Button`, `Switch` and friends, and a theme with its own `ControlStyle` restyles them.
+ * instead of `Button`, `Switch` and friends, and a theme with its own `PanelStyle` restyles them.
  */
 
 private val RetroButtonShape = RoundedCornerShape(3.dp)
@@ -91,7 +91,7 @@ private const val GLOW_ALPHA = 0.22f
 
 /** True when the current theme draws retro desktop controls. */
 val isRetroControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.controls == ControlStyle.RETRO
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panels is PanelStyle.Retro
 
 /**
  * A filled button. Set [isDefault] on the one a screen expects you to press, as old desktop dialogs
@@ -108,46 +108,53 @@ fun ThemedButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isRetroControls) {
-        RetroPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
-    } else if (isInkedControls) {
-        ComicButton(
-            onClick,
-            modifier,
-            enabled,
-            fill = if (isDefault) AppTheme.inks.action else AppTheme.inks.panel,
-            minHeight = 40.dp,
-            contentPadding = contentPadding,
-            content = content,
-        )
-    } else {
-        // A button with colors of its own keeps them.
-        val brush = AppTheme.chrome.primaryActionBrush?.takeIf { enabled && isDefault }
-        if (brush != null && colors == ButtonDefaults.buttonColors()) {
-            BrushButton(onClick, modifier, brush, shape, 40.dp, contentPadding, content)
-            return
+    when (val panels = AppTheme.chrome.panels) {
+        PanelStyle.Retro ->
+            RetroPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
+        is PanelStyle.Inked ->
+            ComicButton(
+                onClick,
+                modifier,
+                enabled,
+                fill = if (isDefault) panels.inks.action else panels.inks.panel,
+                minHeight = 40.dp,
+                contentPadding = contentPadding,
+                content = content,
+            )
+        PanelStyle.Material -> {
+            val brushed =
+                when (val action = AppTheme.chrome.primaryAction) {
+                    is PrimaryActionStyle.Solid,
+                    is PrimaryActionStyle.Glowing -> null
+                    is PrimaryActionStyle.Brushed -> action.takeIf { enabled && isDefault }
+                }
+            // A button with colors of its own keeps them.
+            if (brushed != null && colors == ButtonDefaults.buttonColors()) {
+                BrushButton(onClick, modifier, brushed, shape, 40.dp, contentPadding, content)
+                return
+            }
+            Button(
+                onClick,
+                modifier,
+                enabled,
+                shape,
+                colors,
+                contentPadding = contentPadding,
+                content = content,
+            )
         }
-        Button(
-            onClick,
-            modifier,
-            enabled,
-            shape,
-            colors,
-            contentPadding = contentPadding,
-            content = content,
-        )
     }
 }
 
 /**
- * A filled button whose fill is a [brush], which a Material button cannot have. It is only drawn
- * enabled: a disabled one is the Material button, greyed out.
+ * A filled button whose fill is the brush of [style], which a Material button cannot have. It is
+ * only drawn enabled: a disabled one is the Material button, greyed out.
  */
 @Composable
 private fun BrushButton(
     onClick: () -> Unit,
     modifier: Modifier,
-    brush: Brush,
+    style: PrimaryActionStyle.Brushed,
     shape: Shape,
     minHeight: Dp,
     contentPadding: PaddingValues,
@@ -157,14 +164,14 @@ private fun BrushButton(
         modifier =
             modifier
                 .clip(shape)
-                .background(brush)
+                .background(style.brush)
                 .defaultMinSize(minWidth = 58.dp, minHeight = minHeight)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(LocalContentColor provides AppTheme.chrome.onPrimaryAction) {
+        CompositionLocalProvider(LocalContentColor provides style.content) {
             ProvideTextStyle(MaterialTheme.typography.labelLarge) { content() }
         }
     }
@@ -181,37 +188,38 @@ fun ThemedOutlinedButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isRetroControls) {
-        RetroPushButton(
-            onClick,
-            modifier,
-            enabled,
-            isDefault = false,
-            40.dp,
-            contentPadding,
-            content,
-        )
-    } else if (isInkedControls) {
-        ComicButton(
-            onClick,
-            modifier,
-            enabled,
-            fill = AppTheme.inks.panel,
-            minHeight = 40.dp,
-            contentPadding = contentPadding,
-            content = content,
-        )
-    } else {
-        OutlinedButton(
-            onClick,
-            modifier,
-            enabled,
-            shape,
-            colors,
-            border = border,
-            contentPadding = contentPadding,
-            content = content,
-        )
+    when (val panels = AppTheme.chrome.panels) {
+        PanelStyle.Retro ->
+            RetroPushButton(
+                onClick,
+                modifier,
+                enabled,
+                isDefault = false,
+                40.dp,
+                contentPadding,
+                content,
+            )
+        is PanelStyle.Inked ->
+            ComicButton(
+                onClick,
+                modifier,
+                enabled,
+                fill = panels.inks.panel,
+                minHeight = 40.dp,
+                contentPadding = contentPadding,
+                content = content,
+            )
+        PanelStyle.Material ->
+            OutlinedButton(
+                onClick,
+                modifier,
+                enabled,
+                shape,
+                colors,
+                border = border,
+                contentPadding = contentPadding,
+                content = content,
+            )
     }
 }
 
@@ -223,31 +231,31 @@ fun ThemedTextButton(
     isDefault: Boolean = LocalIsDefaultButton.current,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isRetroControls) {
+    when (val panels = AppTheme.chrome.panels) {
         // The retro look has no borderless buttons: the buttons of a dialog are ordinary push
         // buttons.
-        RetroPushButton(
-            onClick = onClick,
-            modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
-            enabled = enabled,
-            isDefault = isDefault,
-            minHeight = 34.dp,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            content = content,
-        )
-    } else if (isInkedControls) {
+        PanelStyle.Retro ->
+            RetroPushButton(
+                onClick = onClick,
+                modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
+                enabled = enabled,
+                isDefault = isDefault,
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                content = content,
+            )
         // Comic dialogs letter their buttons in ink on a small panel, the default one in mustard.
-        ComicButton(
-            onClick = onClick,
-            modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
-            enabled = enabled,
-            fill = if (isDefault) AppTheme.inks.action else AppTheme.inks.panel,
-            minHeight = 34.dp,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            content = content,
-        )
-    } else {
-        TextButton(onClick, modifier, enabled, content = content)
+        is PanelStyle.Inked ->
+            ComicButton(
+                onClick = onClick,
+                modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
+                enabled = enabled,
+                fill = if (isDefault) panels.inks.action else panels.inks.panel,
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                content = content,
+            )
+        PanelStyle.Material -> TextButton(onClick, modifier, enabled, content = content)
     }
 }
 
@@ -262,14 +270,23 @@ fun ThemedFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: @Composable (() -> Unit)? = null,
 ) {
-    if (isInkedControls) {
-        ComicFilterChip(selected, onClick, label, modifier, leadingIcon)
-        return
+    when (AppTheme.chrome.panels) {
+        is PanelStyle.Inked -> ComicFilterChip(selected, onClick, label, modifier, leadingIcon)
+        PanelStyle.Material ->
+            FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
+        PanelStyle.Retro -> RetroFilterChip(selected, onClick, label, modifier, leadingIcon)
     }
-    if (!isRetroControls) {
-        FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
-        return
-    }
+}
+
+/** A retro choice chip: a small push button that stays down while selected. */
+@Composable
+private fun RetroFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier,
+    leadingIcon: @Composable (() -> Unit)?,
+) {
     Row(
         modifier =
             modifier
@@ -310,59 +327,94 @@ fun PrimaryActionButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    if (isInkedControls) {
-        ComicButton(
-            onClick = onClick,
-            modifier = modifier,
-            enabled = enabled,
-            fill = AppTheme.chrome.primaryAction,
-            minHeight = 44.dp,
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            textStyle =
-                MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontStyle = FontStyle.Italic,
-                ),
-            // The one button that pops off the page: halftone ends, and strokes bursting out.
-            halftone = AppTheme.inks.actionDeep.copy(alpha = 0.55f),
-            pop = enabled,
-            content = content,
-        )
-        return
-    }
-    if (!isRetroControls) {
-        val glow = AppTheme.chrome.primaryActionGlow?.takeIf { enabled }
-        val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
-        val brush = AppTheme.chrome.primaryActionBrush
-        if (brush != null && enabled) {
-            val padding = ButtonDefaults.ContentPadding
-            BrushButton(
-                onClick,
-                modifier,
-                brush,
-                RoundedCornerShape(corner),
-                44.dp,
-                padding,
-                content,
+    val action = AppTheme.chrome.primaryAction
+    when (val panels = AppTheme.chrome.panels) {
+        is PanelStyle.Inked ->
+            ComicButton(
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                fill = action.fill,
+                minHeight = 44.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                textStyle =
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = FontStyle.Italic,
+                    ),
+                // The one button that pops off the page: halftone ends, and strokes bursting out.
+                halftone = panels.inks.actionDeep.copy(alpha = 0.55f),
+                pop = enabled,
+                content = content,
             )
-            return
+        PanelStyle.Material -> {
+            val corner = 14.dp.coerceAtMost(AppTheme.chrome.maxCorner)
+            when (action) {
+                is PrimaryActionStyle.Solid ->
+                    FilledActionButton(onClick, modifier, enabled, action, corner, null, content)
+                is PrimaryActionStyle.Glowing -> {
+                    val glow = action.glow.takeIf { enabled }
+                    FilledActionButton(onClick, modifier, enabled, action, corner, glow, content)
+                }
+                is PrimaryActionStyle.Brushed ->
+                    if (enabled) {
+                        val shape = RoundedCornerShape(corner)
+                        val padding = ButtonDefaults.ContentPadding
+                        BrushButton(onClick, modifier, action, shape, 44.dp, padding, content)
+                    } else {
+                        FilledActionButton(
+                            onClick,
+                            modifier,
+                            enabled,
+                            action,
+                            corner,
+                            null,
+                            content,
+                        )
+                    }
+            }
         }
-        Button(
-            onClick = onClick,
-            modifier =
-                if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
-            enabled = enabled,
-            shape = RoundedCornerShape(corner),
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = AppTheme.chrome.primaryAction,
-                    contentColor = AppTheme.chrome.onPrimaryAction,
-                ),
-            border = glow?.let { BorderStroke(1.5.dp, it) },
-            content = content,
-        )
-        return
+        PanelStyle.Retro -> RetroStartButton(onClick, modifier, enabled, content)
     }
+}
+
+/**
+ * The main call to action as a Material button in the flat fill of [style], with a border of [glow]
+ * that glows when there is one.
+ */
+@Composable
+private fun FilledActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    style: PrimaryActionStyle,
+    corner: Dp,
+    glow: Color?,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = if (glow != null) modifier.drawBehind { drawGlow(glow, corner) } else modifier,
+        enabled = enabled,
+        shape = RoundedCornerShape(corner),
+        colors =
+            ButtonDefaults.buttonColors(
+                containerColor = style.fill,
+                contentColor = style.content,
+            ),
+        border = glow?.let { BorderStroke(1.5.dp, it) },
+        content = content,
+    )
+}
+
+/** The retro main call to action: the green Start button. */
+@Composable
+private fun RetroStartButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    content: @Composable RowScope.() -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     // The glossy green of the Start button, as a rounded push button.
@@ -487,28 +539,38 @@ fun ThemedSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    if (isInkedControls) {
-        Switch(
-            checked,
-            onCheckedChange,
-            modifier,
-            enabled = enabled,
-            colors =
-                SwitchDefaults.colors(
-                    checkedThumbColor = AppTheme.inks.panel,
-                    checkedTrackColor = AppTheme.inks.accent,
-                    checkedBorderColor = AppTheme.inks.ink,
-                    uncheckedThumbColor = AppTheme.inks.ink,
-                    uncheckedTrackColor = AppTheme.inks.panel,
-                    uncheckedBorderColor = AppTheme.inks.ink,
-                ),
-        )
-        return
+    when (val panels = AppTheme.chrome.panels) {
+        is PanelStyle.Inked -> {
+            val inks = panels.inks
+            Switch(
+                checked,
+                onCheckedChange,
+                modifier,
+                enabled = enabled,
+                colors =
+                    SwitchDefaults.colors(
+                        checkedThumbColor = inks.panel,
+                        checkedTrackColor = inks.accent,
+                        checkedBorderColor = inks.ink,
+                        uncheckedThumbColor = inks.ink,
+                        uncheckedTrackColor = inks.panel,
+                        uncheckedBorderColor = inks.ink,
+                    ),
+            )
+        }
+        PanelStyle.Material -> Switch(checked, onCheckedChange, modifier, enabled = enabled)
+        PanelStyle.Retro -> RetroCheckBox(checked, onCheckedChange, modifier, enabled)
     }
-    if (!isRetroControls) {
-        Switch(checked, onCheckedChange, modifier, enabled = enabled)
-        return
-    }
+}
+
+/** The retro look's on/off setting: a check box with a green tick. */
+@Composable
+private fun RetroCheckBox(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier,
+    enabled: Boolean,
+) {
     val toggle =
         if (onCheckedChange != null) {
             Modifier.toggleable(
@@ -561,23 +623,32 @@ fun ThemedSwitch(
 /** Shows whether an option is the chosen one. The row around it is expected to take the tap. */
 @Composable
 fun ThemedRadioIndicator(selected: Boolean, modifier: Modifier = Modifier) {
-    if (!isRetroControls) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            modifier = modifier,
-            colors =
-                if (isInkedControls) {
+    when (val panels = AppTheme.chrome.panels) {
+        PanelStyle.Material ->
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                modifier = modifier,
+                colors = RadioButtonDefaults.colors(),
+            )
+        is PanelStyle.Inked ->
+            RadioButton(
+                selected = selected,
+                onClick = null,
+                modifier = modifier,
+                colors =
                     RadioButtonDefaults.colors(
-                        selectedColor = AppTheme.inks.accent,
-                        unselectedColor = AppTheme.inks.ink,
-                    )
-                } else {
-                    RadioButtonDefaults.colors()
-                },
-        )
-        return
+                        selectedColor = panels.inks.accent,
+                        unselectedColor = panels.inks.ink,
+                    ),
+            )
+        PanelStyle.Retro -> RetroRadioIndicator(selected, modifier)
     }
+}
+
+/** The retro look's radio button: a white well with a green dot in it while selected. */
+@Composable
+private fun RetroRadioIndicator(selected: Boolean, modifier: Modifier) {
     Canvas(modifier.size(20.dp)) {
         val stroke = 1.dp.toPx()
         drawCircle(Brush.linearGradient(RetroCheckFaceColors))
@@ -611,10 +682,22 @@ fun TitleBarIconButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (!isRetroControls) {
-        IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
-        return
+    when (AppTheme.chrome.panels) {
+        PanelStyle.Material,
+        is PanelStyle.Inked ->
+            IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
+        PanelStyle.Retro -> RetroCaptionButton(onClick, modifier, enabled, content)
     }
+}
+
+/** A caption button on a retro title bar, like minimize and maximize. */
+@Composable
+private fun RetroCaptionButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val shape = RoundedCornerShape(4.dp)
@@ -662,7 +745,12 @@ fun titleBarTitleStyle(base: TextStyle): TextStyle {
 val sectionTitleColor: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (isRetroControls) RetroGroupTitle else MaterialTheme.colorScheme.onSurface
+    get() =
+        when (AppTheme.chrome.panels) {
+            PanelStyle.Retro -> RetroGroupTitle
+            PanelStyle.Material,
+            is PanelStyle.Inked -> MaterialTheme.colorScheme.onSurface
+        }
 
 /**
  * A text box. In the retro look it is a white well with a thin steel-blue edge, and its label stays
@@ -690,7 +778,8 @@ fun ThemedTextField(
     minLines: Int = 1,
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
-    if (!isRetroControls) {
+    val outlinedColors = outlinedTextFieldColors()
+    if (outlinedColors != null) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -711,8 +800,7 @@ fun ThemedTextField(
             maxLines = maxLines,
             minLines = minLines,
             shape = shape,
-            colors =
-                if (isInkedControls) comicTextFieldColors() else OutlinedTextFieldDefaults.colors(),
+            colors = outlinedColors,
         )
         return
     }
@@ -787,7 +875,8 @@ fun ThemedTextField(
     minLines: Int = 1,
     shape: Shape = OutlinedTextFieldDefaults.shape,
 ) {
-    if (!isRetroControls) {
+    val outlinedColors = outlinedTextFieldColors()
+    if (outlinedColors != null) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
@@ -808,8 +897,7 @@ fun ThemedTextField(
             maxLines = maxLines,
             minLines = minLines,
             shape = shape,
-            colors =
-                if (isInkedControls) comicTextFieldColors() else OutlinedTextFieldDefaults.colors(),
+            colors = outlinedColors,
         )
         return
     }
@@ -953,6 +1041,18 @@ private fun ComicFilterChip(
         }
     }
 }
+
+/**
+ * The colors of the theme's outlined text box, or null in the retro look, whose text box is not an
+ * outlined one and has colors of its own.
+ */
+@Composable
+private fun outlinedTextFieldColors(): TextFieldColors? =
+    when (AppTheme.chrome.panels) {
+        PanelStyle.Material -> OutlinedTextFieldDefaults.colors()
+        is PanelStyle.Inked -> comicTextFieldColors()
+        PanelStyle.Retro -> null
+    }
 
 /** Text boxes on comic paper: a pale panel in an ink outline that turns teal while typing. */
 @Composable
