@@ -1,10 +1,11 @@
 pub(crate) mod auth;
 pub(crate) mod debug_dumps;
-mod handlers;
+mod fs;
+mod pty_ws;
+mod routes;
 mod ws;
 
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
-use axum::http::HeaderMap;
 use axum::middleware::Next;
 use axum::response::Response;
 use axum::routing::{delete, get, patch, post};
@@ -19,7 +20,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Notify};
 
 use crate::app_state::AppStateBroker;
-use crate::content::artifacts::{list_artifacts, MAX_ARTIFACT_REQUEST_BODY};
+use crate::content::artifacts::{list_artifacts_async, MAX_ARTIFACT_REQUEST_BODY};
 use crate::content::attachments::MAX_ATTACHMENT_BYTES;
 use crate::harnesses::models::warm_agent_models_cache;
 use crate::protocol::{HtmlArtifact, WsServerEvent};
@@ -35,17 +36,18 @@ use crate::sys::trace;
 use crate::sys::util::lock_or_recover;
 use crate::update::{confirm_daemon_healthy, RestartPlan, UpdateManager};
 
-use auth::reject_browser_origin;
 pub(crate) use auth::{
     check_browser_origin_headers, is_authorized_request, is_json_content_type,
     reject_non_json_content_type, token_digest,
 };
+use auth::{reject_browser_origin, require_bearer_auth};
 
 pub(crate) use debug_dumps::sanitize_dump_segment;
 #[cfg(test)]
 pub(crate) use debug_dumps::save_debug_dump_in;
 
-use handlers::{
+use pty_ws::pty_ws_handler;
+use routes::{
     delete_daemon_update, delete_debug_trace, delete_tab, delete_tab_queue_item, get_app_status,
     get_closed_tabs, get_daemon_update, get_dumps, get_fs, get_info, get_models, get_tab_artifact,
     get_tab_artifact_content, get_tab_artifacts, get_tab_attachment, get_tab_message_tool_call,
@@ -55,7 +57,7 @@ use handlers::{
     post_tab_messages, post_tab_read, post_tab_sign_in, post_tab_stdin, post_tabs,
     put_tab_artifact,
 };
-use ws::{pty_ws_handler, ws_handler};
+use ws::ws_handler;
 
 pub(super) const PING_INTERVAL: Duration = Duration::from_secs(25);
 pub const TRACE_ROUTE: &str = "/api/debug/trace";
@@ -148,10 +150,6 @@ pub(super) struct AppState {
 }
 
 impl AppState {
-    pub(super) fn authorized(&self, headers: &HeaderMap) -> bool {
-        is_authorized_request(self.token_hash, headers)
-    }
-
     pub(super) fn clear_tab_subscriptions(&self, tab_id: &str) {
         let mut clients = lock_or_recover(&self.ws_clients);
         for client in clients.values_mut() {
@@ -234,13 +232,7 @@ impl AppState {
             return cached;
         }
         let expected_gen = self.artifacts_cache.generation();
-        let tid = tab_id.to_string();
-        let loaded = tokio::task::spawn_blocking(move || {
-            let _span = trace::span("artifacts.list");
-            list_artifacts(&tid)
-        })
-        .await
-        .unwrap_or_default();
+        let loaded = list_artifacts_async(tab_id.to_string()).await;
         self.artifacts_cache
             .insert_if_current(tab_id.to_string(), expected_gen, loaded.clone());
         loaded
@@ -302,6 +294,16 @@ pub(super) fn spawn_trace_sampler(st: Arc<AppState>) {
             tokio::time::sleep(TRACE_SAMPLE_INTERVAL).await;
         }
     });
+}
+
+pub(super) async fn start_trace_async(
+    dir: PathBuf,
+) -> Result<Result<PathBuf, trace::StartError>, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || trace::start(&dir)).await
+}
+
+pub(super) async fn stop_trace_async() -> Result<Option<trace::Summary>, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(trace::stop).await
 }
 
 fn build_router(state: Arc<AppState>) -> Router {
@@ -381,6 +383,10 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/tabs/{id}/stdin", post(post_tab_stdin))
         .route("/api/tabs/{id}/pty", get(pty_ws_handler))
         .route("/api/tabs/{id}/read", post(post_tab_read))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_bearer_auth,
+        ))
         .fallback(not_found)
         .layer(axum::middleware::from_fn(reject_browser_origin))
         .layer(axum::middleware::from_fn(trace_http_request))
@@ -522,7 +528,7 @@ pub async fn run_daemon(
         .await
         .map_err(|e| format!("Final store flush failed: {e}"))?;
     // The trace ends with the process. A restarted daemon given --trace-dir starts a new file.
-    if let Ok(Some(summary)) = tokio::task::spawn_blocking(trace::stop).await {
+    if let Ok(Some(summary)) = stop_trace_async().await {
         log_info(&format!("Saved a trace to {}", summary.path.display()));
     }
     let plan = lock_or_recover(&restart_plan).take();
@@ -542,7 +548,7 @@ mod tests {
     use crate::protocol::{CreateTabRequest, DebugDumpUploadRequest};
     use crate::sys::config::next_atomic_seq;
     use axum::extract::{Path as AxumPath, State};
-    use axum::http::{HeaderValue, StatusCode};
+    use axum::http::{HeaderMap, HeaderValue, StatusCode};
     use serde_json::json;
     use std::fs;
     use std::path::Path;

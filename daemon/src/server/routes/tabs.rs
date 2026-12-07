@@ -1,0 +1,462 @@
+use axum::extract::{Path as AxumPath, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use std::sync::Arc;
+
+use crate::harnesses::turn::parse_optional_model_name;
+use crate::protocol::{
+    normalize_client_mutation_id, AgentKind, ClosedTabsResponse, CreateTabRequest,
+    DeleteTabResponse, InterruptTabRequest, OkResponse, PatchOption, QueueActionResponse,
+    ReviveTabResponse, SendStdinRequest, ShellMode, SingleTabResponse, TabPatch, TabStatus,
+    UpdateTabRequest, WsServerEvent,
+};
+use crate::store::{
+    validate_working_dir_async, MutationOutcome, ReviveTabError, DEFAULT_MESSAGES_PAGE_LIMIT,
+    MAX_OPEN_TABS,
+};
+
+use super::super::auth::{
+    error_status, json_status, parse_optional_json, reject_non_json_content_type,
+};
+use super::super::AppState;
+use super::{
+    create_tab_error_response, enqueue_error_response, message_attachments, message_skills,
+};
+
+pub(in crate::server) async fn get_tabs(State(st): State<Arc<AppState>>) -> Response {
+    json_status(StatusCode::OK, st.store.list_tabs())
+}
+
+pub(in crate::server) async fn post_tabs(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let req: CreateTabRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let Some(agent) = req.agent.as_deref().filter(|s| !s.is_empty()) else {
+        return error_status(StatusCode::BAD_REQUEST, "Missing required field: agent");
+    };
+    let model = match req.model.as_deref() {
+        Some(raw) => match parse_optional_model_name(raw) {
+            Ok(parsed) => parsed,
+            Err(err) => return error_status(StatusCode::BAD_REQUEST, err),
+        },
+        None => None,
+    };
+    let tab = match st
+        .store
+        .create_tab_async(
+            agent,
+            req.title.as_deref(),
+            req.cwd.as_deref(),
+            req.permission_mode,
+            model.as_deref(),
+            req.system_prompt.as_deref(),
+            req.shell_mode,
+        )
+        .await
+    {
+        Ok(tab) => tab,
+        Err(err) => return create_tab_error_response(err),
+    };
+    st.artifacts_cache.seed_empty(tab.id.clone());
+    st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+    json_status(StatusCode::OK, SingleTabResponse { tab })
+}
+
+pub(in crate::server) async fn patch_tab(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(existing) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    let req: UpdateTabRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+
+    let mut patch = TabPatch::default();
+    if let Some(title) = req
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        patch.title = Some(title.to_string());
+    }
+    let mut cwd_changed = false;
+    if let Some(cwd) = req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match validate_working_dir_async(cwd.to_string()).await {
+            Ok(valid) => {
+                cwd_changed = valid != existing.cwd;
+                patch.cwd = Some(valid);
+            }
+            Err(err) => {
+                return error_status(StatusCode::BAD_REQUEST, err);
+            }
+        }
+    }
+    if let Some(pm) = req.permission_mode {
+        patch.permission_mode = Some(pm);
+    }
+    match req.model {
+        PatchOption::Absent => {}
+        PatchOption::Null => patch.model = Some(None),
+        PatchOption::Value(s) => match parse_optional_model_name(&s) {
+            Ok(parsed) => patch.model = Some(parsed),
+            Err(err) => return error_status(StatusCode::BAD_REQUEST, err),
+        },
+    }
+    let mut system_prompt_changed = false;
+    match req.system_prompt {
+        PatchOption::Absent => {}
+        PatchOption::Null => {
+            system_prompt_changed = existing.system_prompt.is_some();
+            patch.system_prompt = Some(None);
+        }
+        PatchOption::Value(s) => {
+            let new_sp = if existing.is_shell() {
+                None
+            } else {
+                let trimmed = s.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            };
+            system_prompt_changed = new_sp != existing.system_prompt;
+            patch.system_prompt = Some(new_sp);
+        }
+    }
+    if let Some(status) = req.status {
+        if matches!(status, TabStatus::Done | TabStatus::Idle)
+            && !st.runner.is_running(&tab_id)
+            && !existing.is_shell()
+        {
+            patch.status = Some(status);
+            patch.status_detail = Some(if status == TabStatus::Done {
+                Some("Task finished".to_string())
+            } else {
+                None
+            });
+            if status == TabStatus::Done {
+                patch.interrupted_by_restart = Some(false);
+            }
+        }
+    }
+    if let Some(pinned) = req.pinned {
+        patch.pinned = Some(pinned);
+    }
+    if req.interrupted_by_restart == Some(false) {
+        patch.interrupted_by_restart = Some(false);
+    }
+
+    if let Some(updated) = st.store.update_tab(&tab_id, patch) {
+        if system_prompt_changed {
+            st.runner.mark_system_prompt_updated(&tab_id);
+        }
+        if cwd_changed && existing.is_shell() && !st.runner.is_running(&tab_id) {
+            st.runner.reset_shell_session(&tab_id).await;
+        }
+        st.runner.clear_pending_status_detail(&tab_id, false);
+        st.broadcast_event(&WsServerEvent::TabUpdated {
+            tab: updated.clone(),
+        });
+        json_status(StatusCode::OK, SingleTabResponse { tab: updated })
+    } else {
+        error_status(StatusCode::NOT_FOUND, "Tab not found")
+    }
+}
+
+pub(in crate::server) async fn delete_tab(
+    State(st): State<Arc<AppState>>,
+    AxumPath(tab_id): AxumPath<String>,
+) -> Response {
+    st.runner.kill_if_running(&tab_id).await;
+    let (closed_tab, pruned_tab_ids) = {
+        let _pub_guard = st.store.lock_publish();
+        let (closed_tab, pruned_tab_ids) = st.store.delete_tab(&tab_id).unzip();
+        let pruned_tab_ids = pruned_tab_ids.unwrap_or_default();
+        st.clear_tab_subscriptions(&tab_id);
+        st.broadcast_event(&WsServerEvent::TabDeleted {
+            tab_id: tab_id.clone(),
+            closed_tab: closed_tab.clone(),
+            pruned_tab_ids: pruned_tab_ids.clone(),
+        });
+        (closed_tab, pruned_tab_ids)
+    };
+    st.artifacts_cache.invalidate(&tab_id);
+    st.artifacts_cache.invalidate_many(&pruned_tab_ids);
+    st.pty.kill_and_remove(&tab_id).await;
+    json_status(
+        StatusCode::OK,
+        DeleteTabResponse {
+            ok: true,
+            closed_tab,
+            pruned_tab_ids,
+        },
+    )
+}
+
+pub(in crate::server) async fn get_closed_tabs(State(st): State<Arc<AppState>>) -> Response {
+    json_status(
+        StatusCode::OK,
+        ClosedTabsResponse {
+            closed_tabs: st.store.list_closed_tabs(),
+        },
+    )
+}
+
+pub(in crate::server) async fn post_revive_closed_tab(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
+    }
+    let revived = {
+        let _pub_guard = st.store.lock_publish();
+        match st.store.revive_tab(&tab_id) {
+            Ok(tab) => {
+                let snap = st.store.get_tab_messages_page(
+                    &tab_id,
+                    None,
+                    None,
+                    Some(DEFAULT_MESSAGES_PAGE_LIMIT),
+                );
+                st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+                Ok((tab, snap))
+            }
+            Err(err) => Err(err),
+        }
+    };
+    match revived {
+        Ok((tab, snap)) => {
+            let (messages, has_more, total_count, seq, stream_epoch) = match snap {
+                Some(s) => (
+                    s.page
+                        .messages
+                        .iter()
+                        .map(|m| m.to_wire_summary())
+                        .collect(),
+                    s.page.has_more,
+                    s.page.total_count,
+                    s.seq,
+                    s.stream_epoch,
+                ),
+                None => (Vec::new(), false, 0, tab.seq, st.store.stream_epoch()),
+            };
+            let artifacts = st.list_tab_artifacts(&tab_id).await;
+            json_status(
+                StatusCode::OK,
+                ReviveTabResponse {
+                    tab,
+                    messages,
+                    artifacts,
+                    has_more,
+                    total_count,
+                    seq,
+                    stream_epoch,
+                },
+            )
+        }
+        Err(ReviveTabError::OpenTabLimitReached) => error_status(
+            StatusCode::CONFLICT,
+            format!("The limit is {MAX_OPEN_TABS} open tabs. Close a tab to make room."),
+        ),
+        Err(ReviveTabError::NotFound) => {
+            error_status(StatusCode::NOT_FOUND, "Closed tab not found or expired")
+        }
+    }
+}
+
+pub(in crate::server) async fn delete_tab_queue_item(
+    State(st): State<Arc<AppState>>,
+    AxumPath((tab_id, item_id)): AxumPath<(String, String)>,
+) -> Response {
+    if st.store.get_tab(&tab_id).is_none() {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    }
+    let updated = st.runner.remove_queued_message(&tab_id, &item_id).await;
+    json_status(
+        StatusCode::OK,
+        QueueActionResponse {
+            ok: true,
+            tab: updated,
+        },
+    )
+}
+
+/// Opens a terminal tab, in the agent tab's folder, that runs the agent CLI's sign-in command.
+pub(in crate::server) async fn post_tab_sign_in(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
+    }
+    let Some(agent_tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    let Some(harness) = crate::harnesses::get(&agent_tab.agent) else {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "This tab has no agent to sign in to",
+        );
+    };
+    let title = format!("Sign in · {}", harness.label());
+    let tab = match st
+        .store
+        .create_tab_async(
+            AgentKind::SHELL,
+            Some(&title),
+            Some(&agent_tab.cwd),
+            None,
+            None,
+            None,
+            Some(ShellMode::Pty),
+        )
+        .await
+    {
+        Ok(tab) => tab,
+        Err(err) => return create_tab_error_response(err),
+    };
+    st.pty
+        .set_startup_command(&tab.id, harness.sign_in_command());
+    st.artifacts_cache.seed_empty(tab.id.clone());
+    st.broadcast_event(&WsServerEvent::TabCreated { tab: tab.clone() });
+    json_status(StatusCode::OK, SingleTabResponse { tab })
+}
+
+pub(in crate::server) async fn post_tab_interrupt(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    if tab.is_pty_shell() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Interactive PTY tabs use the PTY WebSocket stream",
+        );
+    }
+    let req: InterruptTabRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let client_mutation_id = match normalize_client_mutation_id(req.client_mutation_id.as_deref()) {
+        Ok(id) => id,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    if let Some(ref mut_id) = client_mutation_id {
+        if matches!(
+            st.store.lookup_mutation(&tab_id, mut_id),
+            Some(MutationOutcome::Turn { .. } | MutationOutcome::Removed)
+        ) {
+            return json_status(
+                StatusCode::OK,
+                QueueActionResponse {
+                    ok: true,
+                    tab: st.store.get_tab(&tab_id),
+                },
+            );
+        }
+    }
+    let attachments = match message_attachments(&tab, req.attachments.unwrap_or_default()).await {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    let skills = match message_skills(&tab, req.skills.as_deref().unwrap_or(&[])) {
+        Ok(found) => found,
+        Err(reason) => return error_status(StatusCode::BAD_REQUEST, reason),
+    };
+    let process_queue = req.process_queue.unwrap_or(false);
+    let text = req.text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if !skills.is_empty() && text.is_none() && attachments.is_empty() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Skills require message text or an image attachment",
+        );
+    }
+    if let Err(err) = st.runner.interrupt(
+        &tab_id,
+        process_queue,
+        text,
+        req.override_permission_mode,
+        &attachments,
+        &skills,
+        client_mutation_id.as_deref(),
+    ) {
+        return enqueue_error_response(err);
+    }
+    json_status(
+        StatusCode::OK,
+        QueueActionResponse {
+            ok: true,
+            tab: st.store.get_tab(&tab_id),
+        },
+    )
+}
+
+pub(in crate::server) async fn post_tab_stdin(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(tab) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    if tab.is_pty_shell() {
+        return error_status(
+            StatusCode::BAD_REQUEST,
+            "Interactive PTY tabs use the PTY WebSocket stream",
+        );
+    }
+    let req: SendStdinRequest = match parse_optional_json(&headers, &body) {
+        Ok(r) => r,
+        Err(resp) => return *resp,
+    };
+    let data = req.data.as_deref();
+    let eof = req.eof.unwrap_or(false);
+    let has_data = data.map(|s| !s.is_empty()).unwrap_or(false);
+    if !has_data && !eof {
+        return error_status(StatusCode::BAD_REQUEST, "Provide stdin data or eof: true");
+    }
+    match st.runner.send_stdin(&tab_id, data, eof).await {
+        Ok(()) => json_status(StatusCode::OK, OkResponse { ok: true }),
+        Err(err) => error_status(StatusCode::CONFLICT, err),
+    }
+}
+
+pub(in crate::server) async fn post_tab_read(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(tab_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = reject_non_json_content_type(&headers, false) {
+        return *resp;
+    }
+    let Some(existing) = st.store.get_tab(&tab_id) else {
+        return error_status(StatusCode::NOT_FOUND, "Tab not found");
+    };
+    if !existing.unread {
+        return json_status(StatusCode::OK, OkResponse { ok: true });
+    }
+    let patch = TabPatch {
+        unread: Some(false),
+        ..Default::default()
+    };
+    if let Some(updated) = st.store.update_tab(&tab_id, patch) {
+        st.broadcast_event(&WsServerEvent::TabUpdated { tab: updated });
+    }
+    json_status(StatusCode::OK, OkResponse { ok: true })
+}
