@@ -372,6 +372,23 @@
     <string name="action_copy_rollback_command">Copy command</string>
     <string name="action_ssh_setup">SSH Setup</string>
     <string name="action_dismiss">Dismiss</string>
+    <plurals name="status_interrupted_tabs_countdown">
+        <item quantity="one">%1$d tab interrupted by restart — continuing in %2$ds…</item>
+        <item quantity="other">%1$d tabs interrupted by restart — continuing in %2$ds…</item>
+    </plurals>
+    <plurals name="status_interrupted_tabs_ready">
+        <item quantity="one">%1$d tab interrupted by daemon restart</item>
+        <item quantity="other">%1$d tabs interrupted by daemon restart</item>
+    </plurals>
+    <plurals name="status_interrupted_tabs_continuing">
+        <item quantity="one">Continuing %1$d interrupted tab…</item>
+        <item quantity="other">Continuing %1$d interrupted tabs…</item>
+    </plurals>
+    <string name="action_continue_now">Continue now</string>
+    <string name="action_continue_all">Continue all</string>
+    <string name="action_continue">Continue</string>
+    <string name="settings_auto_continue_interrupted_title">Auto-continue interrupted tabs</string>
+    <string name="settings_auto_continue_interrupted_subtitle">Send \"continue\" after a 5s countdown when a VM daemon restart interrupts active tabs</string>
     <string name="dialog_force_restart_title">Restart VM daemon now?</string>
     <plurals name="dialog_force_restart_body">
         <item quantity="one">%1$d tab currently has an active agent turn. Restarting now will interrupt it before applying the staged update.</item>

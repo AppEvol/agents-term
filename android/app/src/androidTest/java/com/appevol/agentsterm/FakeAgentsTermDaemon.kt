@@ -815,6 +815,13 @@ class FakeAgentsTermDaemon(
             )
     }
 
+    private fun resolveNextInterruptedByRestart(cur: TabRecord, req: UpdateTabRequest): Boolean =
+        when {
+            req.interruptedByRestart == false -> false
+            req.status == TabStatus.DONE && !cur.agent.isShell -> false
+            else -> cur.interruptedByRestart
+        }
+
     private fun handleUpdateTab(tabId: String, body: String): MockResponse {
         val req = decodeAgentsTermJson<UpdateTabRequest>(body)
         val updated =
@@ -858,6 +865,7 @@ class FakeAgentsTermDaemon(
                         status = nextStatus,
                         statusDetail = nextStatusDetail,
                         pinned = req.pinned ?: cur.pinned,
+                        interruptedByRestart = resolveNextInterruptedByRestart(cur, req),
                         updatedAt = System.currentTimeMillis(),
                     )
                 tabs[idx] = next

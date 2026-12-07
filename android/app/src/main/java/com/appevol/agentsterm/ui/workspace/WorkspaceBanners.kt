@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -161,6 +163,140 @@ internal fun WorkspaceStatusBanners(
             onUpdate = updateDaemonAction,
             onDismiss = { dismissedOutdatedDaemonKey = daemonIdentity },
         )
+    }
+
+    // Restart-interrupted tabs recovery banner (5s auto-continue countdown or manual resume)
+    if (
+        state.connectionState == ConnectionState.CONNECTED &&
+            uiState.interruptedTabsUiState.hasInterruptedTabs
+    ) {
+        InterruptedTabsBanner(
+            uiState = uiState.interruptedTabsUiState,
+            onContinueNow = actions.onContinueInterruptedTabs,
+            onCancelAutoContinue = actions.onCancelAutoContinueInterruptedTabs,
+            onDismiss = actions.onDismissInterruptedTabs,
+        )
+    }
+}
+
+@Composable
+internal fun InterruptedTabsBanner(
+    uiState: InterruptedTabsUiState,
+    onContinueNow: () -> Unit,
+    onCancelAutoContinue: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val count = uiState.interruptedTabs.size
+    if (count == 0) return
+    val countdown = uiState.countdownSecondsRemaining
+    val isCountingDown = countdown != null && !uiState.isContinuing
+    val bgColor =
+        if (isCountingDown || uiState.isContinuing) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            AppTheme.colors.warning.copy(alpha = 0.2f)
+        }
+    val contentColor =
+        if (isCountingDown || uiState.isContinuing) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+
+    Surface(
+        color = bgColor,
+        modifier = Modifier.fillMaxWidth().testTag("interrupted_tabs_banner"),
+    ) {
+        Row(
+            modifier =
+                Modifier.fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (uiState.isContinuing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = contentColor,
+                )
+            } else {
+                Icon(
+                    imageVector =
+                        if (isCountingDown) Icons.Rounded.Refresh else Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = if (isCountingDown) contentColor else AppTheme.colors.warning,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            val message =
+                when {
+                    uiState.isContinuing ->
+                        pluralStringResource(
+                            R.plurals.status_interrupted_tabs_continuing,
+                            count,
+                            count,
+                        )
+
+                    countdown != null ->
+                        pluralStringResource(
+                            R.plurals.status_interrupted_tabs_countdown,
+                            count,
+                            count,
+                            countdown,
+                        )
+
+                    else ->
+                        pluralStringResource(R.plurals.status_interrupted_tabs_ready, count, count)
+                }
+
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+
+            if (!uiState.isContinuing) {
+                ThemedTextButton(
+                    onClick = onContinueNow,
+                    modifier = Modifier.testTag("banner_continue_interrupted_button"),
+                ) {
+                    Text(
+                        text =
+                            when {
+                                isCountingDown -> stringResource(R.string.action_continue_now)
+                                count > 1 -> stringResource(R.string.action_continue_all)
+                                else -> stringResource(R.string.action_continue)
+                            },
+                    )
+                }
+                if (isCountingDown) {
+                    ThemedTextButton(
+                        onClick = onCancelAutoContinue,
+                        modifier = Modifier.testTag("banner_cancel_auto_continue_button"),
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                } else {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier =
+                            Modifier.size(30.dp).testTag("banner_dismiss_interrupted_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_dismiss),
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -112,6 +112,8 @@ internal fun WorkspaceScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val transientUi = rememberWorkspaceTransientUiState()
+    val interruptedTabsUiState by
+        viewModel.interruptedTabsController.uiState.collectAsStateWithLifecycle()
 
     val activeTabDefaultSystemPrompt =
         remember(
@@ -182,6 +184,7 @@ internal fun WorkspaceScreen(
                 appUpdateState = appUpdateState,
                 sshProfile = sshProfile,
                 daemonUpdateUiState = daemonUpdateUiState,
+                interruptedTabsUiState = interruptedTabsUiState,
                 ptyPalette = ptyPalette,
             )
 
@@ -407,6 +410,13 @@ private fun buildWorkspaceActions(
         onOpenRecentlyClosed = ::openRecentlyClosedSheet,
         onOpenSettings = { viewModel.openConnectionSettings() },
         onUpdateDaemon = { viewModel.openDaemonUpdate() },
+        onContinueInterruptedTabs = { viewModel.interruptedTabsController.continueAllNow() },
+        onCancelAutoContinueInterruptedTabs = {
+            viewModel.interruptedTabsController.cancelAutoContinue()
+        },
+        onDismissInterruptedTabs = {
+            viewModel.interruptedTabsController.dismissInterruptedTabs()
+        },
         onOpenAppSettings = { handleOpenAppSettings(viewModel, env, transientUi) },
         onReconnect = { viewModel.reconnectNow() },
         onShowMessage = { msg -> env.scope.launch { env.snackbarHostState.showSnackbar(msg) } },

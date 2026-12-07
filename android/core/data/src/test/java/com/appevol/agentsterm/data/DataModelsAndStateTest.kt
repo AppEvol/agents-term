@@ -1250,6 +1250,7 @@ class DataModelsAndStateTest {
                 "sessionRef" to base.copy(sessionRef = AgentSessionRef(kind = "agy", value = "s2")),
                 "unread" to base.copy(unread = true),
                 "pinned" to base.copy(pinned = true),
+                "interruptedByRestart" to base.copy(interruptedByRestart = true),
                 "lastMessagePreview" to base.copy(lastMessagePreview = "bye"),
                 "taskSummary" to base.copy(taskSummary = "other"),
                 "queuedMessages" to base.copy(queuedMessages = emptyList()),

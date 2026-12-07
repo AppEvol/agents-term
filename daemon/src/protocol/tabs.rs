@@ -106,6 +106,10 @@ pub struct TabRecord {
     pub unread: bool,
     #[serde(default)]
     pub pinned: bool,
+    /// True when an active non-shell turn on this tab was interrupted by a daemon restart or crash
+    /// and has not yet been resumed or dismissed.
+    #[serde(default)]
+    pub interrupted_by_restart: bool,
     #[serde(default)]
     pub last_message_preview: Option<String>,
     #[serde(default)]
@@ -207,6 +211,7 @@ pub struct TabPatch {
     pub session_usage: Option<Option<SessionUsageBaseline>>,
     pub unread: Option<bool>,
     pub pinned: Option<bool>,
+    pub interrupted_by_restart: Option<bool>,
     pub last_message_preview: Option<Option<String>>,
     pub task_summary: Option<Option<String>>,
 }

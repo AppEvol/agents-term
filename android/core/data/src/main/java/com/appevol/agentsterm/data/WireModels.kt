@@ -732,6 +732,11 @@ data class TabRecord(
     val sessionRef: AgentSessionRef? = null,
     val unread: Boolean = false,
     val pinned: Boolean = false,
+    /**
+     * True when an active non-shell turn on this tab was interrupted by a daemon restart or crash
+     * and has not yet been resumed or dismissed.
+     */
+    val interruptedByRestart: Boolean = false,
     val lastMessagePreview: String? = null,
     val taskSummary: String? = null,
     val queuedMessages: List<QueuedMessage> = emptyList(),
@@ -826,6 +831,7 @@ data class UpdateTabRequest(
     val systemPrompt: String? = null,
     val status: TabStatus? = null,
     val pinned: Boolean? = null,
+    val interruptedByRestart: Boolean? = null,
 )
 
 @JsonClass(generateAdapter = true)

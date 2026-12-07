@@ -117,6 +117,8 @@ pub struct UpdateTabRequest {
     pub status: Option<TabStatus>,
     #[serde(default)]
     pub pinned: Option<bool>,
+    #[serde(default)]
+    pub interrupted_by_restart: Option<bool>,
 }
 
 /// Maximum byte length accepted for a `clientMutationId` token.

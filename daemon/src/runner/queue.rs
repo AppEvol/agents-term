@@ -28,14 +28,15 @@ impl AgentRunner {
                 "Stopping {} active turn(s) due to shutdown ({reason})",
                 entries.len()
             ));
-            let mut signalled: Vec<(String, String, Option<u32>)> =
+            let mut signalled: Vec<(String, String, Option<u32>, bool)> =
                 Vec::with_capacity(entries.len());
             for (tab_id, turn_arc) in entries {
-                let (msg_id, pid) = {
+                let (msg_id, pid, is_shell) = {
                     let mut turn = lock_or_recover(&turn_arc);
                     turn.cancel_escalation();
                     let msg_id = turn.assistant_msg_id.clone();
                     let pid = turn.pid;
+                    let is_shell = turn.agent == crate::protocol::AgentKind::SHELL;
                     log_warn(&format!(
                         "Stopping active turn tab={tab_id} msg={msg_id} agent={} pid={:?}",
                         turn.agent, pid
@@ -43,19 +44,19 @@ impl AgentRunner {
                     turn.interrupted = true;
                     turn.interrupt_reason = Some(RESTART_INTERRUPTED_REASON.to_string());
                     turn.send_signal(libc::SIGTERM);
-                    (msg_id, pid)
+                    (msg_id, pid, is_shell)
                 };
-                signalled.push((tab_id, msg_id, pid));
+                signalled.push((tab_id, msg_id, pid, is_shell));
             }
-            if signalled.iter().any(|(_, _, pid)| pid.is_some()) {
+            if signalled.iter().any(|(_, _, pid, _)| pid.is_some()) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
-                for (_, _, pid) in &signalled {
+                for (_, _, pid, _) in &signalled {
                     if let Some(p) = *pid {
                         signal_process_group(p, libc::SIGKILL);
                     }
                 }
             }
-            for (tab_id, msg_id, _) in signalled {
+            for (tab_id, msg_id, _, is_shell) in signalled {
                 // Persist explicit restart interruption reason before daemon exits (#61).
                 let mut msgs = self.store.get_messages(&tab_id);
                 if let Some(m) = msgs.iter_mut().find(|m| m.id == msg_id) {
@@ -73,6 +74,7 @@ impl AgentRunner {
                     TabPatch {
                         status: Some(TabStatus::Idle),
                         status_detail: Some(None),
+                        interrupted_by_restart: Some(!is_shell),
                         ..Default::default()
                     },
                 );
@@ -410,6 +412,7 @@ impl AgentRunner {
                 TabPatch {
                     status: Some(TabStatus::Idle),
                     status_detail: Some(None),
+                    interrupted_by_restart: Some(false),
                     ..Default::default()
                 },
             ) {

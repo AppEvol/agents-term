@@ -101,6 +101,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
             val hasLastCrash by viewModel.debugController.hasLastCrash.collectAsStateWithLifecycle()
             val cachedSettingsScreenshot by
                 viewModel.debugController.cachedSettingsScreenshot.collectAsStateWithLifecycle()
+            val interruptedTabsUiState by
+                viewModel.interruptedTabsController.uiState.collectAsStateWithLifecycle()
             SettingsScreen(
                 workspaceState = state,
                 sshProfile = sshProfile,
@@ -140,6 +142,8 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onUpdateDaemon = { viewModel.openDaemonUpdate() },
                 daemonUpdateUiState = daemonUpdateUiState,
                 daemonUpdateActions = daemonUpdateActions,
+                autoContinueInterruptedTabs = interruptedTabsUiState.isAutoContinueEnabled,
+                onSetAutoContinueInterruptedTabs = viewModel::setAutoContinueInterruptedTabs,
                 appUpdateState = appUpdateState,
                 onCheckForAppUpdates = { viewModel.appUpdateController.checkNow() },
             )
