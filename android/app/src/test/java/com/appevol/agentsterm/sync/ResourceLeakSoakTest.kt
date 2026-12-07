@@ -379,7 +379,6 @@ class ResourceLeakSoakTest {
         assertTrue("hasMoreBeforeByTab leaked", state.hasMoreBeforeByTab.isEmpty())
         assertTrue("historyErrorByTab leaked", state.historyErrorByTab.isEmpty())
         assertTrue("olderPageErrorByTab leaked", state.olderPageErrorByTab.isEmpty())
-        assertTrue("reopenedTabIds leaked", state.reopenedTabIds.isEmpty())
         assertTrue(
             "toolCallDetails leaked ${repo.toolCallDetails.value.size} entries",
             repo.toolCallDetails.value.isEmpty(),

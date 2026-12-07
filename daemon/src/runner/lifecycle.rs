@@ -15,9 +15,39 @@ use crate::store::RESTART_INTERRUPTED_REASON;
 use crate::sys::config::home_dir;
 use crate::sys::log::{log_error, log_info};
 use crate::sys::util::{
-    is_task_finished_response, now_ms, pad_first_prompt_for_task_summary, summarize_task_prompt,
+    now_ms, pad_first_prompt_for_task_summary, strip_work_done_token, summarize_task_prompt,
     truncate, MutexExt, TaskSummaryStreamFilter, WorkDoneStreamFilter,
 };
+
+fn strip_work_done_from_message(msg: &mut ChatMessage) -> bool {
+    let mut detected = false;
+    if let Some(cleaned) = strip_work_done_token(&msg.text) {
+        msg.text = cleaned;
+        detected = true;
+    }
+    let needs_segment_check = msg.segments.iter().any(|s| {
+        s.seg_type == MessageSegmentType::Text && s.text.as_deref().is_some_and(|t| t.contains('<'))
+    });
+    if needs_segment_check {
+        let mut new_segments = Vec::with_capacity(msg.segments.len());
+        for mut seg in std::mem::take(&mut msg.segments) {
+            if seg.seg_type == MessageSegmentType::Text {
+                if let Some(ref raw) = seg.text {
+                    if let Some(cleaned) = strip_work_done_token(raw) {
+                        detected = true;
+                        if cleaned.is_empty() {
+                            continue;
+                        }
+                        seg.text = Some(cleaned);
+                    }
+                }
+            }
+            new_segments.push(seg);
+        }
+        msg.segments = new_segments;
+    }
+    detected
+}
 
 use super::stream::{model_cmd_re, model_reset_re};
 use super::AgentRunner;
@@ -446,6 +476,7 @@ impl AgentRunner {
         if !leftover.is_empty() {
             self.emit_delta(tab_id, msg_arc, Some(leftover), None, true);
         }
+        let mut work_done_detected = work_done_detected;
         if work_done_detected {
             let mut m = msg_arc.lock_recovered();
             m.text = m.text.trim_end().to_string();
@@ -462,6 +493,11 @@ impl AgentRunner {
                         last.text = Some(trimmed);
                     }
                 }
+            }
+        } else if !tab.is_shell() {
+            let mut m = msg_arc.lock_recovered();
+            if strip_work_done_from_message(&mut m) {
+                work_done_detected = true;
             }
         }
 
@@ -569,7 +605,7 @@ impl AgentRunner {
                 exit_code.unwrap_or(-1),
                 truncate(stderr_text.trim(), 240)
             ));
-        } else if !failed && (work_done_detected || is_task_finished_response(Some(&msg_text))) {
+        } else if !failed && work_done_detected {
             tab_status = TabStatus::Done;
             status_detail = Some("Task finished".to_string());
         }

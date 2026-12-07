@@ -604,49 +604,6 @@ class DataModelsAndStateTest {
     }
 
     @Test
-    fun assistantDisplayBlocksHideLeadingTaskSummaryTag() {
-        val leaked =
-            "<tab_task_summary>Retry the publish step.</tab_task_summary>\nI'll check GitHub access."
-        val tool = ToolCallItem(id = "t1", name = "Bash", status = ToolCallStatus.DONE)
-        val segmented =
-            ChatMessage(
-                id = "a1",
-                tabId = "tab_1",
-                role = MessageRole.ASSISTANT,
-                text = "$leaked\n\nPR is open.",
-                toolCalls = listOf(tool),
-                segments =
-                    listOf(
-                        MessageSegment(type = MessageSegmentType.TEXT, text = leaked),
-                        MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "t1"),
-                        MessageSegment(type = MessageSegmentType.TEXT, text = "PR is open."),
-                    ),
-            )
-        assertEquals(
-            listOf(
-                AssistantDisplayBlock.TextBlock("I'll check GitHub access."),
-                AssistantDisplayBlock.ToolRunBlock(listOf(tool)),
-                AssistantDisplayBlock.TextBlock("PR is open."),
-            ),
-            buildAssistantDisplayBlocks(segmented),
-        )
-
-        val legacy =
-            ChatMessage(id = "a2", tabId = "tab_1", role = MessageRole.ASSISTANT, text = leaked)
-        assertEquals(
-            listOf(AssistantDisplayBlock.TextBlock("I'll check GitHub access.")),
-            buildAssistantDisplayBlocks(legacy),
-        )
-
-        // A tag quoted later in the text is part of the reply and stays.
-        val quoted = "The `<tab_task_summary>x</tab_task_summary>` tag leaked."
-        assertEquals(
-            listOf(AssistantDisplayBlock.TextBlock(quoted)),
-            buildAssistantDisplayBlocks(legacy.copy(text = quoted)),
-        )
-    }
-
-    @Test
     fun reduceWorkspaceEventBuildsSegmentsLiveAndPreservesAcrossLegacyUpdate() {
         val tab =
             TabRecord(
@@ -836,77 +793,24 @@ class DataModelsAndStateTest {
     }
 
     @Test
-    fun workDoneTokenDetectionAndStrippingIgnoreCodeBlocks() {
-        assertTrue(isTaskFinishedText("All tests pass.\n\n$WORK_DONE_TOKEN"))
-        assertTrue(isTaskFinishedText("Done!\n${WORK_DONE_TOKEN.uppercase()}\n"))
-        assertFalse(
-            isTaskFinishedText(
-                "This task is finished — you can close this tab whenever you're ready.",
-            ),
-        )
-        assertFalse(isTaskFinishedText("Do not close this tab yet."))
-        assertFalse(isTaskFinishedText("I will emit `$WORK_DONE_TOKEN` once finished."))
-        assertFalse(isTaskFinishedText("```text\n$WORK_DONE_TOKEN\n```"))
-        assertFalse(isTaskFinishedText("~~~\n$WORK_DONE_TOKEN\n~~~\nStill working."))
-        assertFalse(isTaskFinishedText("```$WORK_DONE_TOKEN```"))
-        assertTrue(
-            isTaskFinishedText(
-                "```kotlin\nconst val T = \"$WORK_DONE_TOKEN\"\n```\n\nAll fixed!\n\n$WORK_DONE_TOKEN",
-            ),
-        )
-        assertEquals(
-            "```kotlin\nconst val T = \"$WORK_DONE_TOKEN\"\n```\n\nAll fixed!",
-            stripWorkDoneToken(
-                "```kotlin\nconst val T = \"$WORK_DONE_TOKEN\"\n```\n\nAll fixed!\n\n$WORK_DONE_TOKEN\n",
-            ),
-        )
-        assertEquals(
-            "Look at foo`bar above.\n\nDone!",
-            stripWorkDoneToken("Look at foo`bar above.\n\nDone!\n\n$WORK_DONE_TOKEN"),
-        )
-
-        val msgWithRawToken =
-            ChatMessage(
-                id = "m_done",
-                tabId = "t_tok",
-                role = MessageRole.ASSISTANT,
-                text = "Shipped!\n\n$WORK_DONE_TOKEN",
-                segments =
-                    listOf(
-                        MessageSegment(
-                            type = MessageSegmentType.TEXT,
-                            text = "Shipped!\n\n$WORK_DONE_TOKEN",
-                        ),
-                    ),
-                status = MessageStatus.COMPLETE,
-            )
-        assertEquals(
-            listOf(AssistantDisplayBlock.TextBlock("Shipped!")),
-            buildAssistantDisplayBlocks(msgWithRawToken),
-        )
-    }
-
-    @Test
-    fun finishedTaskDetectionAndWorkspaceStateWork() {
+    fun finishedTaskDetectionIsStrictlyServerAuthoritative() {
         val explicitDone =
-            TabRecord("t_done", "Done Tab", AgentKind.Agy, "/home/ned", status = TabStatus.DONE)
-        val tokenDone =
             TabRecord(
-                "t_token",
-                "Token Tab",
-                AgentKind.Claude,
+                "t_done",
+                "Done Tab",
+                AgentKind.Agy,
                 "/home/ned",
-                status = TabStatus.IDLE,
-                lastMessagePreview = "All set!\n$WORK_DONE_TOKEN",
+                status = TabStatus.DONE,
+                lastMessagePreview = "All set!",
             )
-        val proseOnlyTab =
+        val idleTab =
             TabRecord(
-                "t_prose",
-                "Prose Tab",
+                "t_idle",
+                "Idle Tab",
                 AgentKind.Claude,
                 "/home/ned",
                 status = TabStatus.IDLE,
-                lastMessagePreview = "All set — you can close this tab.",
+                lastMessagePreview = "All set — waiting for follow-up.",
             )
         val workingTab =
             TabRecord(
@@ -923,22 +827,19 @@ class DataModelsAndStateTest {
                 AgentKind.Shell,
                 "/home/ned",
                 status = TabStatus.DONE,
-                lastMessagePreview = WORK_DONE_TOKEN,
+                lastMessagePreview = "exit 0",
             )
-
-        assertTrue(isTabTaskFinished(explicitDone))
-        assertTrue(isTabTaskFinished(tokenDone))
-        assertFalse(isTabTaskFinished(tokenDone, manuallyReopened = true))
-        assertFalse(isTabTaskFinished(proseOnlyTab))
-        assertFalse(isTabTaskFinished(workingTab))
-        assertFalse(isTabTaskFinished(shellTab))
-        assertEquals("All set!", resolveTabLatestDetail(tokenDone, null))
 
         val ws =
             WorkspaceState(
-                tabs = listOf(explicitDone, tokenDone, proseOnlyTab, workingTab, shellTab),
+                tabs = listOf(explicitDone, idleTab, workingTab, shellTab),
             )
-        assertEquals(setOf("t_done", "t_token"), ws.finishedTabIds)
+        assertTrue(ws.isTabFinished(explicitDone))
+        assertFalse(ws.isTabFinished(idleTab))
+        assertFalse(ws.isTabFinished(workingTab))
+        assertFalse(ws.isTabFinished(shellTab))
+        assertEquals(setOf("t_done"), ws.finishedTabIds)
+        assertEquals("All set!", resolveTabLatestDetail(explicitDone, null))
 
         val statusJson = encodeAgentsTermJson(UpdateTabRequest(status = TabStatus.DONE))
         assertTrue(statusJson.contains("\"status\":\"done\""))
@@ -946,17 +847,17 @@ class DataModelsAndStateTest {
 
     @Test
     fun workspaceChromeStateDropsMessagesAndPreservesFinishedActivity() {
-        val messageDoneTab =
+        val doneTab =
             TabRecord(
-                "t_msg_done",
-                "Msg Done",
+                "t_done",
+                "Done",
                 AgentKind.Claude,
                 "/home/ned",
-                status = TabStatus.IDLE,
+                status = TabStatus.DONE,
                 unread = true,
             )
-        val reopenedTab =
-            TabRecord("t_reopened", "Reopened", AgentKind.Agy, "/home/ned", status = TabStatus.IDLE)
+        val idleTab =
+            TabRecord("t_idle", "Idle", AgentKind.Agy, "/home/ned", status = TabStatus.IDLE)
         val streamingTab =
             TabRecord(
                 "t_stream",
@@ -966,22 +867,12 @@ class DataModelsAndStateTest {
                 status = TabStatus.WORKING,
             )
 
-        val doneMsg =
-            ChatMessage(
-                id = "m_done",
-                tabId = "t_msg_done",
-                role = MessageRole.ASSISTANT,
-                text = "Finished!\n$WORK_DONE_TOKEN",
-                createdAt = 1L,
-            )
         val base =
             WorkspaceState(
-                tabs = listOf(messageDoneTab, reopenedTab, streamingTab),
+                tabs = listOf(doneTab, idleTab, streamingTab),
                 selectedTabId = "t_stream",
                 messagesByTab =
                     mapOf(
-                        "t_msg_done" to listOf(doneMsg),
-                        "t_reopened" to listOf(doneMsg.copy(id = "m_reopen", tabId = "t_reopened")),
                         "t_stream" to
                             listOf(
                                 ChatMessage(
@@ -993,19 +884,17 @@ class DataModelsAndStateTest {
                                 ),
                             ),
                     ),
-                reopenedTabIds = setOf("t_reopened"),
             )
 
         val chromeBefore = base.toChromeState()
-        assertEquals(setOf("t_msg_done"), chromeBefore.finishedTabIds)
-        assertEquals(TabActivity.FINISHED, chromeBefore.activityOf(messageDoneTab))
-        assertEquals(TabActivity.WAITING, chromeBefore.activityOf(reopenedTab))
+        assertEquals(setOf("t_done"), chromeBefore.finishedTabIds)
+        assertEquals(TabActivity.FINISHED, chromeBefore.activityOf(doneTab))
+        assertEquals(TabActivity.WAITING, chromeBefore.activityOf(idleTab))
         assertEquals(TabActivity.WORKING, chromeBefore.activityOf(streamingTab))
         assertEquals(1, chromeBefore.attentionCount)
         assertEquals("t_stream", chromeBefore.activeTab?.id)
 
-        // Streaming delta on messagesByTab without changing finished status must keep chromeState
-        // equal.
+        // Streaming delta on messagesByTab without changing tab status must keep chromeState equal.
         val updatedStreamMessages =
             listOf(
                 ChatMessage(
@@ -1022,13 +911,13 @@ class DataModelsAndStateTest {
             )
         assertEquals(chromeBefore, afterDelta.toChromeState())
 
-        // Once a tab finishes via message token, chromeState reflects it and becomes distinct.
+        // Once the server marks another tab DONE, chromeState reflects it and becomes distinct.
         val afterFinish =
             base.copy(
-                reopenedTabIds = emptySet(),
+                tabs = listOf(doneTab, idleTab.copy(status = TabStatus.DONE), streamingTab),
             )
         val chromeAfterFinish = afterFinish.toChromeState()
-        assertEquals(setOf("t_msg_done", "t_reopened"), chromeAfterFinish.finishedTabIds)
+        assertEquals(setOf("t_done", "t_idle"), chromeAfterFinish.finishedTabIds)
         assertTrue(chromeBefore != chromeAfterFinish)
     }
 
@@ -1127,7 +1016,7 @@ class DataModelsAndStateTest {
         assertEquals("Fix daemon reconnect race condition", modernTab.taskSummary)
         assertEquals(
             "Fix daemon reconnect race condition",
-            resolveTabTaskSummary(modernTab, emptyList()),
+            resolveTabTaskSummary(modernTab),
         )
         assertEquals("All tests pass.", resolveTabLatestDetail(modernTab, modernTab.taskSummary))
         // Avoid repeating identical text in latest detail
@@ -1138,31 +1027,9 @@ class DataModelsAndStateTest {
             ),
         )
 
-        // Older daemon fallback derives summary from first non-/model user message
-        val messages =
-            listOf(
-                ChatMessage(
-                    id = "m1",
-                    tabId = "tab_old",
-                    role = MessageRole.USER,
-                    text = "/model opus",
-                ),
-                ChatMessage(
-                    id = "m2",
-                    tabId = "tab_old",
-                    role = MessageRole.ASSISTANT,
-                    text = "Switched",
-                ),
-                ChatMessage(
-                    id = "m3",
-                    tabId = "tab_old",
-                    role = MessageRole.USER,
-                    text = "## Debug `ws` drop\nCheck [logs](https://example.com)",
-                ),
-            )
-        assertEquals("Debug ws drop Check logs", resolveTabTaskSummary(legacyTab, messages))
-        assertEquals("Done!", resolveTabTaskSummary(legacyTab, emptyList()))
-        assertNull(resolveTabTaskSummary(legacyTab.copy(lastMessagePreview = null), emptyList()))
+        // Server-authoritative summary returns null when taskSummary is absent or blank.
+        assertNull(resolveTabTaskSummary(legacyTab))
+        assertNull(resolveTabTaskSummary(legacyTab.copy(taskSummary = "   ")))
 
         // Working / blocked / error latest detail uses statusDetail or clear fallback
         assertEquals(
@@ -1184,14 +1051,6 @@ class DataModelsAndStateTest {
             resolveTabLatestDetail(
                 modernTab.copy(status = TabStatus.ERROR, statusDetail = null),
                 modernTab.taskSummary,
-            ),
-        )
-
-        // Code-block stripping and clean truncation
-        assertEquals(
-            "Investigate crash in MainActivity",
-            summarizeTaskPromptForDisplay(
-                "Investigate crash in `MainActivity`\n```kotlin\nthrow Error()\n```",
             ),
         )
     }

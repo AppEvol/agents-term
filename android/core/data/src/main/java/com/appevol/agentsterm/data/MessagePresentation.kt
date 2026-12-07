@@ -4,16 +4,6 @@ import com.squareup.moshi.JsonReader
 import okio.Buffer
 
 private val WHITESPACE_RE = Regex("\\s+")
-private val CODE_FENCE_RE = Regex("```[^\\n]*\\n?(.*?)```", setOf(RegexOption.DOT_MATCHES_ALL))
-private val MARKDOWN_LINK_RE = Regex("\\[([^\\]]+)]\\([^)]+\\)")
-private val MARKDOWN_LINE_PREFIX_RE = Regex("^\\s*(?:#{1,6}\\s+|>\\s+|[-*+]\\s+)")
-private val TASK_SUMMARY_WRAPPER_RE = Regex("</?tab_task_summary>", RegexOption.IGNORE_CASE)
-private val LEADING_TASK_SUMMARY_TAG_RE =
-    Regex(
-        "^\\s*<tab_task_summary>.*?</tab_task_summary>\\s*",
-        setOf(RegexOption.DOT_MATCHES_ALL),
-    )
-private val MODEL_SLASH_RE = Regex("^/model(?:\\s|$)", RegexOption.IGNORE_CASE)
 private val LEADING_CD_RE =
     Regex(
         """^\s*cd(?:\s+(?:-[LP]|--))?\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|\n])+)\s*(?:&&|;|\r?\n)\s*""",
@@ -179,31 +169,13 @@ fun formatToolRunSummary(toolCalls: List<ToolCallItem>): String {
     return parts.joinToString(" · ")
 }
 
-/**
- * Removes a task summary tag that opens assistant text. The daemon strips it while streaming, but
- * messages saved by daemons that only did so on a tab's first turn still carry it.
- */
-fun stripLeadingTaskSummaryTag(text: String): String {
-    var idx = 0
-    val len = text.length
-    while (idx < len && text[idx].isWhitespace()) {
-        idx++
-    }
-    if (idx >= len || text[idx] != '<') return text
-    return LEADING_TASK_SUMMARY_TAG_RE.replaceFirst(text, "")
-}
-
-private fun cleanAssistantText(text: String): String =
-    stripLeadingTaskSummaryTag(stripWorkDoneToken(text))
-
 private fun buildLegacyAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBlock> {
     val blocks = mutableListOf<AssistantDisplayBlock>()
     if (message.toolCalls.isNotEmpty()) {
         blocks.add(AssistantDisplayBlock.ToolRunBlock(message.toolCalls))
     }
-    val cleanMessageText = cleanAssistantText(message.text)
-    if (cleanMessageText.isNotBlank()) {
-        blocks.add(AssistantDisplayBlock.TextBlock(cleanMessageText))
+    if (message.text.isNotBlank()) {
+        blocks.add(AssistantDisplayBlock.TextBlock(message.text))
     }
     return blocks
 }
@@ -227,7 +199,7 @@ private fun singlePlainTextBlockOrNull(message: ChatMessage): List<AssistantDisp
     if (message.toolCalls.isNotEmpty() || message.segments.size != 1) return null
     val segment = message.segments[0]
     if (segment.type != MessageSegmentType.TEXT) return null
-    val singleText = cleanAssistantText(segment.text.orEmpty())
+    val singleText = segment.text.orEmpty()
     return if (singleText.isNotBlank()) listOf(AssistantDisplayBlock.TextBlock(singleText))
     else null
 }
@@ -278,7 +250,7 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
             }
 
             MessageSegmentType.TEXT -> {
-                val text = cleanAssistantText(seg.text.orEmpty())
+                val text = seg.text.orEmpty()
                 if (text.isNotBlank()) {
                     flushPendingTools(pendingTools, blocks)
                     appendDisplayTextBlock(blocks, text)
@@ -290,11 +262,8 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
     appendUnseenTools(message.toolCalls, seenToolIds, pendingTools)
     flushPendingTools(pendingTools, blocks)
 
-    if (blocks.none { it is AssistantDisplayBlock.TextBlock }) {
-        val cleanMessageText = cleanAssistantText(message.text)
-        if (cleanMessageText.isNotBlank()) {
-            appendDisplayTextBlock(blocks, cleanMessageText)
-        }
+    if (blocks.none { it is AssistantDisplayBlock.TextBlock } && message.text.isNotBlank()) {
+        appendDisplayTextBlock(blocks, message.text)
     }
     return blocks
 }
@@ -481,46 +450,8 @@ fun reconcileUpdatedMessageSegments(existing: ChatMessage?, incoming: ChatMessag
     }
 }
 
-fun summarizeTaskPromptForDisplay(raw: String, maxLen: Int = 160): String? {
-    val cleaned = TASK_SUMMARY_WRAPPER_RE.replace(raw, "").trim()
-    if (cleaned.isEmpty()) return null
-    val withoutFences = CODE_FENCE_RE.replace(cleaned, " ").trim()
-    val source = withoutFences.ifEmpty { CODE_FENCE_RE.replace(cleaned) { it.groupValues[1] } }
-    val stripped = MARKDOWN_LINK_RE.replace(source, "$1").replace("`", "")
-    val joined =
-        stripped
-            .lines()
-            .map { MARKDOWN_LINE_PREFIX_RE.replace(it, "").trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-    val single = WHITESPACE_RE.replace(joined, " ").trim()
-    if (single.isEmpty()) return null
-    if (single.length <= maxLen) return single
-    var cut = single.take(maxLen - 1).trimEnd()
-    val spaceIdx = cut.lastIndexOf(' ')
-    if (spaceIdx >= ((maxLen - 1) * 0.65).toInt()) {
-        cut = cut.substring(0, spaceIdx).trimEnd(' ', ',', ';', ':', '-')
-    }
-    return "$cut…"
-}
-
-fun resolveTabTaskSummary(tab: TabRecord, messages: List<ChatMessage>): String? {
-    tab.taskSummary
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?.let {
-            return it
-        }
-    for (msg in messages) {
-        if (msg.role != MessageRole.USER) continue
-        val trimmed = msg.text.trim()
-        if (trimmed.isEmpty() || MODEL_SLASH_RE.containsMatchIn(trimmed)) continue
-        summarizeTaskPromptForDisplay(trimmed)?.let {
-            return it
-        }
-    }
-    return tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf { it.isNotEmpty() }
-}
+fun resolveTabTaskSummary(tab: TabRecord): String? =
+    tab.taskSummary?.trim()?.takeIf { it.isNotEmpty() }
 
 fun resolveTabLatestDetail(tab: TabRecord, taskSummary: String?): String? {
     val normalizedSummary = taskSummary?.trim().orEmpty()
@@ -535,7 +466,7 @@ fun resolveTabLatestDetail(tab: TabRecord, taskSummary: String?): String? {
 
         TabStatus.IDLE,
         TabStatus.DONE ->
-            tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf {
+            tab.lastMessagePreview?.trim()?.takeIf {
                 it.isNotEmpty() && !it.equals(normalizedSummary, ignoreCase = true)
             }
     }

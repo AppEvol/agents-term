@@ -980,3 +980,166 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
         .lookup_mutation(&tab2, &format!("mut-{}", MAX_MUTATIONS_PER_TAB + 24))
         .is_some());
 }
+
+#[test]
+fn startup_load_sanitizes_legacy_assistant_tags_and_previews_without_rewriting_clean_store() {
+    let home = TestHome::new();
+    let store = StateStore::open(home.files(), write_atomic_file);
+
+    let legacy_tab = store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let token_only_preview_tab = store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let shell_tab = store
+        .create_tab("shell", None, None, None, None, None, None)
+        .unwrap();
+
+    // User message mentioning prompt tags must stay untouched and still backfill task_summary.
+    let mut user_msg = sample_msg(
+        "u1",
+        "Fix crash and inspect <this-work-is-done-172728> handling",
+    );
+    user_msg.role = MessageRole::User;
+    store.add_message(&legacy_tab.id, user_msg.clone());
+
+    let mut legacy_assistant = sample_msg(
+        "a1",
+        "<tab_task_summary>Fix crash</tab_task_summary>\nChecked logs.\n\nShipped!\n\n<this-work-is-done-172728>",
+    );
+    legacy_assistant.segments = vec![
+        MessageSegment::text("<tab_task_summary>Fix crash</tab_task_summary>\nChecked logs."),
+        MessageSegment::tool("tc1"),
+        MessageSegment::text(
+            "The `<tab_task_summary>x</tab_task_summary>` tag stayed.\n\nShipped!\n\n<this-work-is-done-172728>",
+        ),
+    ];
+    store.add_message(&legacy_tab.id, legacy_assistant);
+
+    let mut tag_only_assistant = sample_msg(
+        "a2",
+        "<tab_task_summary>Retry</tab_task_summary>\n<this-work-is-done-172728>",
+    );
+    tag_only_assistant.segments = vec![
+        MessageSegment::text("<tab_task_summary>Retry</tab_task_summary>"),
+        MessageSegment::tool("tc2"),
+        MessageSegment::text("<this-work-is-done-172728>"),
+    ];
+    store.add_message(&legacy_tab.id, tag_only_assistant);
+
+    let quoted_code =
+        "```rust\nconst T: &str = \"<this-work-is-done-172728>\";\n```\nStill working.";
+    let mut quoted_assistant = sample_msg("a3", quoted_code);
+    quoted_assistant.segments = vec![MessageSegment::text(quoted_code)];
+    store.add_message(&legacy_tab.id, quoted_assistant);
+
+    store.update_tab(
+        &legacy_tab.id,
+        TabPatch {
+            last_message_preview: Some(Some(
+                "<tab_task_summary>Fix crash</tab_task_summary> Shipped!\n<this-work-is-done-172728>"
+                    .to_string(),
+            )),
+            ..Default::default()
+        },
+    );
+    store.update_tab(
+        &token_only_preview_tab.id,
+        TabPatch {
+            task_summary: Some(Some("Existing summary".to_string())),
+            last_message_preview: Some(Some("<this-work-is-done-172728>".to_string())),
+            ..Default::default()
+        },
+    );
+
+    // Shell tab output and preview must never be stripped.
+    let mut shell_msg = sample_msg("s1", "<this-work-is-done-172728>");
+    shell_msg.segments = vec![MessageSegment::text("<this-work-is-done-172728>")];
+    store.add_message(&shell_tab.id, shell_msg.clone());
+    store.update_tab(
+        &shell_tab.id,
+        TabPatch {
+            task_summary: Some(Some("Shell task".to_string())),
+            last_message_preview: Some(Some("<this-work-is-done-172728>".to_string())),
+            ..Default::default()
+        },
+    );
+    store.save_now().unwrap();
+
+    // First reopen sanitizes legacy persisted messages + previews and persists the cleaned state.
+    let writes_on_migration = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let w_mig = Arc::clone(&writes_on_migration);
+    let migrated = StateStore::open(home.files(), move |path, bytes, mode| {
+        w_mig.lock().unwrap().push(path.to_owned());
+        write_atomic_file(path, bytes, mode)
+    });
+
+    let loaded_legacy = migrated.get_tab(&legacy_tab.id).unwrap();
+    assert_eq!(
+        loaded_legacy.last_message_preview.as_deref(),
+        Some("Shipped!")
+    );
+    assert_eq!(
+        loaded_legacy.task_summary.as_deref(),
+        Some("Fix crash and inspect <this-work-is-done-172728> handling")
+    );
+    assert_eq!(
+        migrated
+            .get_tab(&token_only_preview_tab.id)
+            .unwrap()
+            .last_message_preview,
+        None
+    );
+
+    let msgs = migrated.get_messages(&legacy_tab.id);
+    assert_eq!(msgs[0].text, user_msg.text);
+    assert_eq!(msgs[1].text, "Checked logs.\n\nShipped!");
+    assert_eq!(
+        msgs[1].segments,
+        vec![
+            MessageSegment::text("Checked logs."),
+            MessageSegment::tool("tc1"),
+            MessageSegment::text(
+                "The `<tab_task_summary>x</tab_task_summary>` tag stayed.\n\nShipped!",
+            ),
+        ]
+    );
+    assert_eq!(msgs[2].text, "");
+    assert_eq!(msgs[2].segments, vec![MessageSegment::tool("tc2")]);
+    assert_eq!(msgs[3].text, quoted_code);
+    assert_eq!(msgs[3].segments, vec![MessageSegment::text(quoted_code)]);
+
+    // Shell tab remained untouched.
+    assert_eq!(
+        migrated.get_messages(&shell_tab.id)[0].text,
+        "<this-work-is-done-172728>"
+    );
+    assert_eq!(
+        migrated
+            .get_tab(&shell_tab.id)
+            .unwrap()
+            .last_message_preview
+            .as_deref(),
+        Some("<this-work-is-done-172728>")
+    );
+
+    let mig_paths = writes_on_migration.lock().unwrap();
+    assert!(mig_paths.contains(&home.files().index_path()));
+    assert!(mig_paths.contains(&home.files().messages_path(&legacy_tab.id).unwrap()));
+    assert!(!mig_paths.contains(&home.files().messages_path(&shell_tab.id).unwrap()));
+    drop(mig_paths);
+    drop(migrated);
+
+    // Second reopen sees already-clean data and performs zero disk rewrites.
+    let writes_on_clean = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let w_clean = Arc::clone(&writes_on_clean);
+    let _clean = StateStore::open(home.files(), move |path, bytes, mode| {
+        w_clean.lock().unwrap().push(path.to_owned());
+        write_atomic_file(path, bytes, mode)
+    });
+    assert!(
+        writes_on_clean.lock().unwrap().is_empty(),
+        "clean reopen should not mark index or messages dirty"
+    );
+}

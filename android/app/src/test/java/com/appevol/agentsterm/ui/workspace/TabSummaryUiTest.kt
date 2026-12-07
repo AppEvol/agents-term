@@ -96,7 +96,7 @@ class TabSummaryUiTest {
         fun isVisibleFor(tabId: String): Boolean {
             if (summaryTabId != tabId) return false
             val tab = tabs.firstOrNull { it.id == tabId } ?: return false
-            return resolveTabTaskSummary(tab, messagesByTab[tabId].orEmpty()) != null || allowEmpty
+            return resolveTabTaskSummary(tab) != null || allowEmpty
         }
         AgentsTermTheme {
             WorkspaceScaffold(
@@ -229,21 +229,21 @@ class TabSummaryUiTest {
     }
 
     @Test
-    fun summaryCardFallsBackToFirstUserMessageWhenDaemonOmitsTaskSummary() {
-        val legacyTab = tabA.copy(taskSummary = null, lastMessagePreview = "Ok done")
-        val legacyMessages =
+    fun summaryCardStaysHiddenWithoutServerTaskSummaryEvenWhenMessagesExist() {
+        val noSummaryTab = tabA.copy(taskSummary = null, lastMessagePreview = "Ok done")
+        val messages =
             mapOf(
-                legacyTab.id to
+                noSummaryTab.id to
                     listOf(
                         ChatMessage(
                             id = "u1",
-                            tabId = legacyTab.id,
+                            tabId = noSummaryTab.id,
                             role = MessageRole.USER,
                             text = "Add offline cache for models",
                         ),
                         ChatMessage(
                             id = "a1",
-                            tabId = legacyTab.id,
+                            tabId = noSummaryTab.id,
                             role = MessageRole.ASSISTANT,
                             text = "Ok done",
                         ),
@@ -251,18 +251,20 @@ class TabSummaryUiTest {
             )
         composeRule.setContent {
             TestWorkspaceHost(
-                tabs = listOf(legacyTab),
-                initialSelectedId = legacyTab.id,
-                messagesByTab = legacyMessages,
-                initialSummaryTabId = legacyTab.id,
+                tabs = listOf(noSummaryTab),
+                initialSelectedId = noSummaryTab.id,
+                messagesByTab = messages,
+                initialSummaryTabId = noSummaryTab.id,
             )
         }
 
-        composeRule.onNodeWithTag("tab_task_summary_card").assertIsDisplayed()
-        composeRule
-            .onNodeWithTag("tab_task_summary_text")
-            .assertIsDisplayed()
-            .assertTextEquals("Add offline cache for models")
+        composeRule.waitForIdle()
+        assertTrue(
+            composeRule.onAllNodesWithTag("tab_task_summary_card").fetchSemanticsNodes().isEmpty(),
+        )
+        // Explicitly tapping the title reveals the empty-state hint without scanning messages.
+        composeRule.onNodeWithTag("top_bar_tab_title").performClick()
+        composeRule.onNodeWithTag("tab_task_summary_empty").assertIsDisplayed()
     }
 
     @Test

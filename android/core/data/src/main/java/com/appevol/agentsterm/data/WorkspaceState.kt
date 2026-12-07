@@ -46,7 +46,6 @@ data class WorkspaceState(
     val hasMoreBeforeByTab: Map<String, Boolean> = emptyMap(),
     val historyErrorByTab: Map<String, String> = emptyMap(),
     val olderPageErrorByTab: Map<String, String> = emptyMap(),
-    val reopenedTabIds: Set<String> = emptySet(),
     val bannerMessage: String? = null,
     val daemonUpdateStatus: DaemonUpdateStatus? = null,
     val throughput: List<ModelThroughput> = emptyList(),
@@ -104,21 +103,16 @@ data class WorkspaceState(
             else -> TabActivity.WAITING
         }
 
-    fun isTabFinished(tab: TabRecord): Boolean =
-        isTabTaskFinished(
-            tab = tab,
-            messages = messagesByTab[tab.id].orEmpty(),
-            manuallyReopened = tab.id in reopenedTabIds,
-        )
+    fun isTabFinished(tab: TabRecord): Boolean = !tab.agent.isShell && tab.status == TabStatus.DONE
 
     val finishedTabIds: Set<String>
-        get() = tabs.filter { isTabFinished(it) }.map { it.id }.toSet()
+        get() = tabs.filter { isTabFinished(it) }.mapTo(LinkedHashSet()) { it.id }
 
     /** Finished tabs eligible for bulk "Close finished" (pinned tabs are excluded). */
     val closableFinishedTabIds: Set<String>
         get() = tabs.filter { !it.pinned && isTabFinished(it) }.mapTo(LinkedHashSet()) { it.id }
 
-    fun toChromeState(finishedTabIdsOverride: Set<String>? = null): WorkspaceChromeState =
+    fun toChromeState(): WorkspaceChromeState =
         appTrace(AppTrace.WORKSPACE_TO_CHROME_STATE) {
             WorkspaceChromeState(
                 config = config,
@@ -132,7 +126,7 @@ data class WorkspaceState(
                 loadingTabIds = loadingTabIds,
                 bannerMessage = bannerMessage,
                 daemonUpdateStatus = daemonUpdateStatus,
-                finishedTabIds = finishedTabIdsOverride ?: finishedTabIds,
+                finishedTabIds = finishedTabIds,
                 throughput = throughput,
             )
         }
@@ -211,55 +205,6 @@ fun orderTabsWithPinnedFirst(tabs: List<TabRecord>): List<TabRecord> {
     return pinned
 }
 
-private fun canReuseFinishedTabState(
-    prev: WorkspaceState,
-    next: WorkspaceState,
-    prevTab: TabRecord?,
-    tab: TabRecord,
-): Boolean {
-    if (prevTab == null) return false
-    val tabRelevantSame =
-        prevTab === tab ||
-            (prevTab.agent == tab.agent &&
-                prevTab.status == tab.status &&
-                prevTab.lastMessagePreview == tab.lastMessagePreview)
-    return tabRelevantSame &&
-        (tab.id in next.reopenedTabIds) == (tab.id in prev.reopenedTabIds) &&
-        next.messagesByTab[tab.id] === prev.messagesByTab[tab.id]
-}
-
-/**
- * Incrementally updates `finishedTabIds` from [prev] to [next], reusing each unchanged tab's
- * membership in [prevFinished] without re-scanning [WORK_DONE_TOKEN] across untouched tabs.
- */
-fun computeFinishedTabIdsIncremental(
-    prev: WorkspaceState,
-    next: WorkspaceState,
-    prevFinished: Set<String>,
-): Set<String> {
-    if (next.tabs.isEmpty()) return emptySet()
-    var prevTabById: Map<String, TabRecord>? = null
-    val result = LinkedHashSet<String>(next.tabs.size)
-    for (i in next.tabs.indices) {
-        val tab = next.tabs[i]
-        val prevTab =
-            prev.tabs.getOrNull(i)?.takeIf { it.id == tab.id }
-                ?: (prevTabById ?: prev.tabs.associateBy { it.id }.also { prevTabById = it })[
-                    tab.id,
-                ]
-        val isFinished =
-            if (canReuseFinishedTabState(prev, next, prevTab, tab)) {
-                tab.id in prevFinished
-            } else {
-                next.isTabFinished(tab)
-            }
-        if (isFinished) {
-            result.add(tab.id)
-        }
-    }
-    return if (result == prevFinished) prevFinished else result
-}
-
 /** Pure event reducer for WebSocket server events — unit-testable without Android runtime. */
 fun reduceWorkspaceEvent(
     state: WorkspaceState,
@@ -330,12 +275,6 @@ private fun reduceSnapshotEvent(
         } else {
             state.artifactsByTab.filterKeys { it in incomingIds }
         }
-    val nextReopened =
-        if (state.reopenedTabIds.all { it in incomingIds }) {
-            state.reopenedTabIds
-        } else {
-            state.reopenedTabIds.filterTo(LinkedHashSet()) { it in incomingIds }
-        }
     val nextPendingOutgoing =
         reconcilePendingOutgoingOnSnapshot(
             pendingByTab = state.pendingOutgoingByTab,
@@ -353,7 +292,6 @@ private fun reduceSnapshotEvent(
         messagesByTab = nextMessages,
         pendingOutgoingByTab = nextPendingOutgoing,
         artifactsByTab = nextArtifacts,
-        reopenedTabIds = nextReopened,
         daemonUpdateStatus = nextUpdateStatus,
     )
 }
@@ -383,15 +321,6 @@ private fun reduceTabUpdatedEvent(
 ): WorkspaceState {
     val tab = event.tab
     val idx = state.tabs.indexOfFirst { it.id == tab.id }
-    val nextReopened =
-        if (
-            (tab.status == TabStatus.WORKING || tab.status == TabStatus.DONE) &&
-                tab.id in state.reopenedTabIds
-        ) {
-            state.reopenedTabIds - tab.id
-        } else {
-            state.reopenedTabIds
-        }
     val nextPending =
         reconcilePendingOutgoingMap(
             pendingByTab = state.pendingOutgoingByTab,
@@ -400,11 +329,7 @@ private fun reduceTabUpdatedEvent(
             serverQueued = tab.queuedMessages,
         )
     val tabUnchanged = idx >= 0 && state.tabs[idx] == tab
-    if (
-        tabUnchanged &&
-            nextReopened === state.reopenedTabIds &&
-            nextPending === state.pendingOutgoingByTab
-    ) {
+    if (tabUnchanged && nextPending === state.pendingOutgoingByTab) {
         return state
     }
     val updated =
@@ -415,7 +340,6 @@ private fun reduceTabUpdatedEvent(
         }
     return state.copy(
         tabs = updated,
-        reopenedTabIds = nextReopened,
         pendingOutgoingByTab = nextPending,
     )
 }
@@ -431,20 +355,11 @@ private fun reduceTabStatusEvent(
     val existing = state.tabs[idx]
     val nextDetail = event.statusDetail
     val nextUpdatedAt = if (event.updatedAt > 0L) event.updatedAt else existing.updatedAt
-    val nextReopened =
-        if (
-            (nextStatus == TabStatus.WORKING || nextStatus == TabStatus.DONE) &&
-                tabId in state.reopenedTabIds
-        ) {
-            state.reopenedTabIds - tabId
-        } else {
-            state.reopenedTabIds
-        }
     val statusUnchanged =
         existing.status == nextStatus &&
             existing.statusDetail == nextDetail &&
             existing.updatedAt == nextUpdatedAt
-    if (statusUnchanged && nextReopened === state.reopenedTabIds) {
+    if (statusUnchanged) {
         return state
     }
     val updatedTab =
@@ -454,7 +369,7 @@ private fun reduceTabStatusEvent(
             updatedAt = nextUpdatedAt,
         )
     val updatedTabs = ArrayList(state.tabs).apply { set(idx, updatedTab) }
-    return state.copy(tabs = updatedTabs, reopenedTabIds = nextReopened)
+    return state.copy(tabs = updatedTabs)
 }
 
 private fun reduceMessageCreatedEvent(
@@ -655,6 +570,5 @@ fun applyDeletedTab(
         hasMoreBeforeByTab = state.hasMoreBeforeByTab - tabId,
         historyErrorByTab = state.historyErrorByTab - tabId,
         olderPageErrorByTab = state.olderPageErrorByTab - tabId,
-        reopenedTabIds = state.reopenedTabIds - tabId,
     )
 }

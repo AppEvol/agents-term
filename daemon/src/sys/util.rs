@@ -347,6 +347,49 @@ pub fn summarize_tool_input(value: Option<&Value>) -> String {
     json_scalar_string(val)
 }
 
+/// Strips [`WORK_DONE_TOKEN`] outside Markdown code blocks and inline code spans.
+/// Returns `Some(cleaned)` only when at least one token was detected and removed.
+pub fn strip_work_done_token(text: &str) -> Option<String> {
+    if !text.contains('<') {
+        return None;
+    }
+    let mut filter = WorkDoneStreamFilter::new();
+    let mut cleaned = filter.feed(text);
+    cleaned.push_str(&filter.flush());
+    if filter.detected() {
+        Some(cleaned.trim_end().to_string())
+    } else {
+        None
+    }
+}
+
+/// Strips legacy leading `<tab_task_summary>...</tab_task_summary>` tags and outside-code
+/// [`WORK_DONE_TOKEN`] markers from persisted assistant text or previews.
+/// Returns `Some(cleaned)` only when text was actually modified.
+pub fn sanitize_persisted_assistant_text(text: &str) -> Option<String> {
+    if !text.contains('<') {
+        return None;
+    }
+    let mut summary_filter = TaskSummaryStreamFilter::strip_only();
+    let (mut after_summary, _) = summary_filter.feed(text);
+    after_summary.push_str(&summary_filter.flush());
+    let summary_changed = after_summary != text;
+
+    let mut done_filter = WorkDoneStreamFilter::new();
+    let mut cleaned = done_filter.feed(&after_summary);
+    cleaned.push_str(&done_filter.flush());
+    let done_detected = done_filter.detected();
+    if done_detected {
+        cleaned = cleaned.trim_end().to_string();
+    }
+
+    if summary_changed || done_detected {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
 pub fn is_task_finished_response(text: Option<&str>) -> bool {
     let Some(t) = text else {
         return false;
@@ -354,10 +397,7 @@ pub fn is_task_finished_response(text: Option<&str>) -> bool {
     if t.trim().is_empty() {
         return false;
     }
-    let mut filter = WorkDoneStreamFilter::new();
-    let _ = filter.feed(t);
-    let _ = filter.flush();
-    filter.detected()
+    strip_work_done_token(t).is_some()
 }
 
 pub fn pad_first_prompt_for_task_summary(prompt: &str) -> String {

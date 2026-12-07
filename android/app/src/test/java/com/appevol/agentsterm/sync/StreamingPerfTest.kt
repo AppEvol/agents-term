@@ -14,15 +14,12 @@ import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
-import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
-import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
-import com.appevol.agentsterm.data.stripLeadingTaskSummaryTag
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.debug.formatIsoUtc
 import com.appevol.agentsterm.debug.sanitizeDebugText
@@ -536,10 +533,15 @@ class StreamingPerfTest {
                     title = "Tab $i",
                     agent = if (i == 9) AgentKind.Shell else AgentKind.Agy,
                     cwd = "/tmp/p$i",
-                    status = if (i == 10) TabStatus.WORKING else TabStatus.IDLE,
+                    status =
+                        when {
+                            i == 10 -> TabStatus.WORKING
+                            i <= 4 -> TabStatus.DONE
+                            else -> TabStatus.IDLE
+                        },
                     lastMessagePreview =
                         when {
-                            i <= 4 -> "All done!\n$WORK_DONE_TOKEN"
+                            i <= 4 -> "All done!"
                             i <= 8 -> "Waiting..."
                             else -> null
                         },
@@ -610,7 +612,7 @@ class StreamingPerfTest {
     }
 
     @Test
-    fun incrementalFinishedTabIdsTracksAllTransitionsAccurately() = runTest {
+    fun finishedTabIdsTracksServerStatusTransitionsAccurately() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val api = FakeApi()
         val repo =
@@ -641,9 +643,9 @@ class StreamingPerfTest {
             TabRecord(
                 id = "t3",
                 title = "Tab 3",
-                agent = AgentKind.Agy,
+                agent = AgentKind.Shell,
                 cwd = "/tmp",
-                status = TabStatus.IDLE,
+                status = TabStatus.DONE,
             )
         repo.connect(testConfig)
         val socket = api.sockets.single()
@@ -654,7 +656,11 @@ class StreamingPerfTest {
         runCurrent()
         assertEquals(emptySet<String>(), repo.chromeState.value.finishedTabIds)
 
-        // 1. message_updated with WORK_DONE_TOKEN marks idle tab t1 finished.
+        // 1. message_updated on an IDLE tab must NOT mark it finished or emit chromeState.
+        var chromeEmissions = 0
+        val chromeJob = launch(dispatcher) { repo.chromeState.collect { chromeEmissions++ } }
+        runCurrent()
+        chromeEmissions = 0
         socket.emitEvent(
             WsServerEvent.MessageUpdated(
                 tabId = "t1",
@@ -663,57 +669,45 @@ class StreamingPerfTest {
                         id = "m1",
                         tabId = "t1",
                         role = MessageRole.ASSISTANT,
-                        text = "Task complete.\n$WORK_DONE_TOKEN",
+                        text = "Task complete.",
                         status = MessageStatus.COMPLETE,
                     ),
             ),
         )
         runCurrent()
-        assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
-        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+        assertEquals(0, chromeEmissions)
+        assertEquals(emptySet<String>(), repo.chromeState.value.finishedTabIds)
+        chromeJob.cancel()
 
-        // 2. tab_updated to status=DONE marks t2 finished.
-        socket.emitEvent(
-            WsServerEvent.TabUpdated(tab = t2.copy(status = TabStatus.DONE)),
-        )
+        // 2. tab_updated to status=DONE marks t1 and t2 finished.
+        socket.emitEvent(WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.DONE)))
+        socket.emitEvent(WsServerEvent.TabUpdated(tab = t2.copy(status = TabStatus.DONE)))
         runCurrent()
         assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
 
-        // 3. Manual reopen via updateTabStatus("t1", TabStatus.IDLE) clears t1 from finishedTabIds.
-        repo.updateTabStatus("t1", TabStatus.IDLE)
+        // 3. Server tab_status transition back to IDLE clears t1 from finishedTabIds.
+        socket.emitEvent(
+            WsServerEvent.TabStatus(tabId = "t1", status = TabStatus.IDLE, statusDetail = null),
+        )
         runCurrent()
         assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
 
-        // 4. tab_updated to WORKING clears reopened state; finishing again restores finished.
-        socket.emitEvent(
-            WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.WORKING)),
-        )
+        // 4. tab_updated to WORKING and then back to DONE restores finished.
+        socket.emitEvent(WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.WORKING)))
         runCurrent()
         assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
-        socket.emitEvent(
-            WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.IDLE)),
-        )
+        socket.emitEvent(WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.DONE)))
         runCurrent()
         assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
 
         // 5. tab_deleted removes t2 while preserving t1.
-        socket.emitEvent(
-            WsServerEvent.TabDeleted(tabId = "t2"),
-        )
+        socket.emitEvent(WsServerEvent.TabDeleted(tabId = "t2"))
         runCurrent()
         assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
-
-        // 6. Direct check on computeFinishedTabIdsIncremental when tab order shifts.
-        val prev = repo.state.value
-        val reordered = prev.copy(tabs = prev.tabs.reversed())
-        assertEquals(
-            reordered.finishedTabIds,
-            computeFinishedTabIdsIncremental(prev, reordered, prev.finishedTabIds),
-        )
     }
 
     @Test
@@ -848,16 +842,6 @@ class StreamingPerfTest {
                 MessageSegment(type = MessageSegmentType.TEXT, text = "Final."),
             ),
             interleaved.segments,
-        )
-
-        // O(1) leading '<' guard on stripLeadingTaskSummaryTag returns exact same reference.
-        val normalText = "   Regular markdown reply with <inline> later"
-        assertSame(normalText, stripLeadingTaskSummaryTag(normalText))
-        assertEquals(
-            "Actual reply",
-            stripLeadingTaskSummaryTag(
-                "  <tab_task_summary>Summary</tab_task_summary>\nActual reply",
-            ),
         )
     }
 

@@ -18,7 +18,6 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
-import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
@@ -660,8 +659,6 @@ class TabHistorySyncPbtTest {
             )
         runCurrent()
 
-        var prevState = repo.state.value
-        var prevFinished = prevState.finishedTabIds
         val ctx =
             SyncRunContext(
                 api = api,
@@ -678,16 +675,11 @@ class TabHistorySyncPbtTest {
         for ((step, action) in actions.withIndex()) {
             executeSyncAction(ctx, action)
             runCurrent()
-            val curState = repo.state.value
             assertStepInvariants(
                 stepLabel = "step #$step ($action)",
                 api = api,
                 repo = repo,
-                prevState = prevState,
-                prevFinished = prevFinished,
             )
-            prevFinished = computeFinishedTabIdsIncremental(prevState, curState, prevFinished)
-            prevState = curState
         }
 
         quiesceAndVerify(api, repo, virtualNowMs) { deltaMs ->
@@ -930,8 +922,6 @@ class TabHistorySyncPbtTest {
         stepLabel: String,
         api: OracleApiClient,
         repo: AgentsTermRepository,
-        prevState: WorkspaceState,
-        prevFinished: Set<String>,
     ) {
         val state = repo.state.value
         val openIds = state.tabs.mapTo(HashSet()) { it.id }
@@ -995,11 +985,6 @@ class TabHistorySyncPbtTest {
             "$stepLabel: activeArtifacts diverged from state",
             state.activeArtifacts,
             repo.activeArtifacts.value,
-        )
-        assertEquals(
-            "$stepLabel: incremental finishedTabIds diverged",
-            state.finishedTabIds,
-            computeFinishedTabIdsIncremental(prevState, state, prevFinished),
         )
     }
 

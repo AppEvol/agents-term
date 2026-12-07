@@ -18,12 +18,10 @@ import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallStatus
-import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
-import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.hasSameChromeAs
@@ -96,18 +94,18 @@ class StreamingStateMicrobenchmark {
     }
 
     @Test
-    fun workspaceIncrementalFinishedTabIds10Tabs() {
+    fun workspaceFinishedTabIds10Tabs() {
         val baseState = WORKSPACE_10_TABS
-        val initialFinished = baseState.finishedTabIds
         val deltas = INCREMENTAL_TAB_DELTAS
         benchmarkRule.measureRepeated {
             var prev = baseState
-            var finished = initialFinished
+            var finished = baseState.finishedTabIds
             for (event in deltas) {
                 val next = reduceWorkspaceEvent(prev, event)
-                finished = computeFinishedTabIdsIncremental(prev, next, finished)
+                finished = next.finishedTabIds
                 prev = next
             }
+            check(finished.size == 5)
         }
     }
 
@@ -139,7 +137,7 @@ class StreamingStateMicrobenchmark {
                             prev.tabs[idx].hasSameChromeAs(next.tabs[idx])
                         }
                 if (!sameChrome) {
-                    finished = computeFinishedTabIdsIncremental(prev, next, finished)
+                    finished = next.finishedTabIds
                     chromeChanges++
                 }
                 prev = next
@@ -267,7 +265,12 @@ class StreamingStateMicrobenchmark {
                         agent = AgentKind.Agy,
                         cwd = "/workspace/repo-$tabIdx",
                         systemPrompt = BENCH_SYSTEM_PROMPT,
-                        status = if (isWorking) TabStatus.WORKING else TabStatus.IDLE,
+                        status =
+                            when {
+                                isWorking -> TabStatus.WORKING
+                                isFinishedTab -> TabStatus.DONE
+                                else -> TabStatus.IDLE
+                            },
                         statusDetail = if (isWorking) "Starting agy…" else null,
                         sessionRef = AgentSessionRef(kind = "agy", value = "sess-micro-$tabIdx"),
                         queuedMessages =
@@ -287,7 +290,6 @@ class StreamingStateMicrobenchmark {
                         val text =
                             when {
                                 isActive && isLast -> ""
-                                isFinishedTab && isLast -> "$longBody\n$WORK_DONE_TOKEN"
                                 role == MessageRole.ASSISTANT -> longBody
                                 else -> "Please run check #$msgIdx in tab $tabIdx"
                             }

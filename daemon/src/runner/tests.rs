@@ -1345,3 +1345,132 @@ async fn concurrent_submit_message_retries_create_single_turn() {
     }
     assert_eq!(env.store.get_messages(&tab.id).len(), 2);
 }
+
+#[tokio::test]
+async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_preview() {
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+
+    // Populate assistant message directly with a raw work-done token (bypassing streaming
+    // done_filters) to verify finalize_turn strips it from text, segments, and preview.
+    let msg = ChatMessage {
+        id: "m-fallback-done".to_string(),
+        tab_id: tab_id.clone(),
+        role: MessageRole::Assistant,
+        text: "All fixed!\n\n<this-work-is-done-172728>\n".to_string(),
+        thinking: None,
+        tool_calls: Vec::new(),
+        segments: vec![
+            MessageSegment::text("All fixed!\n\n<this-work-is-done-172728>"),
+            MessageSegment::tool("tc1"),
+            MessageSegment::text("<this-work-is-done-172728>"),
+        ],
+        denied_actions: Vec::new(),
+        permission_mode: None,
+        status: MessageStatus::Streaming,
+        error: None,
+        usage: None,
+        created_at: 1,
+        updated_at: 1,
+        attachments: Vec::new(),
+        skills: Vec::new(),
+        artifacts: Vec::new(),
+        exit_code: None,
+        model: Some("sonnet".to_string()),
+        sign_in_command: None,
+        client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
+    };
+    env.store.add_message(&tab_id, msg.clone());
+    let msg_arc = Arc::new(Mutex::new(msg));
+
+    env.runner
+        .finalize_turn(
+            &tab_id,
+            &msg_arc,
+            false,
+            Some(0),
+            "",
+            120,
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )
+        .await;
+
+    let updated_tab = env.store.get_tab(&tab_id).unwrap();
+    assert_eq!(updated_tab.status, TabStatus::Done);
+    assert_eq!(updated_tab.status_detail.as_deref(), Some("Task finished"));
+    assert_eq!(
+        updated_tab.last_message_preview.as_deref(),
+        Some("All fixed!")
+    );
+
+    let saved = env.store.get_messages(&tab_id);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].text, "All fixed!");
+    assert_eq!(
+        saved[0].segments,
+        vec![
+            MessageSegment::text("All fixed!"),
+            MessageSegment::tool("tc1")
+        ]
+    );
+
+    // A work-done token inside a fenced code block must NOT be stripped or mark the tab done.
+    let code_text = "```rust\nconst T: &str = \"<this-work-is-done-172728>\";\n```\nStill working.";
+    let msg2 = ChatMessage {
+        id: "m-code-only".to_string(),
+        tab_id: tab_id.clone(),
+        role: MessageRole::Assistant,
+        text: code_text.to_string(),
+        thinking: None,
+        tool_calls: Vec::new(),
+        segments: vec![MessageSegment::text(code_text)],
+        denied_actions: Vec::new(),
+        permission_mode: None,
+        status: MessageStatus::Streaming,
+        error: None,
+        usage: None,
+        created_at: 2,
+        updated_at: 2,
+        attachments: Vec::new(),
+        skills: Vec::new(),
+        artifacts: Vec::new(),
+        exit_code: None,
+        model: Some("sonnet".to_string()),
+        sign_in_command: None,
+        client_mutation_id: None,
+        merged_client_mutation_ids: Vec::new(),
+    };
+    env.store.add_message(&tab_id, msg2.clone());
+    let msg2_arc = Arc::new(Mutex::new(msg2));
+    env.runner
+        .finalize_turn(
+            &tab_id,
+            &msg2_arc,
+            false,
+            Some(0),
+            "",
+            50,
+            None,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )
+        .await;
+
+    let tab_after_code = env.store.get_tab(&tab_id).unwrap();
+    assert_eq!(tab_after_code.status, TabStatus::Idle);
+    let saved2 = env.store.get_messages(&tab_id);
+    assert_eq!(saved2[1].text, code_text);
+}
