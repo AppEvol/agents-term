@@ -3,6 +3,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::harness::{SpawnHarnessRequest, StartTurnRequest};
+use super::lifecycle::TurnOutcome;
+use super::status::StatusCoalescer;
+use super::turns::{ActiveTurn, TakeTurnResult, TurnRegistry, TurnStreamFilters};
 use super::*;
 use crate::harnesses;
 use crate::harnesses::turn::{GenerationSample, TurnRequest, TurnSink};
@@ -78,25 +82,22 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
         .finalize_turn(
             &tab_id,
             &msg_arc,
-            false,
-            Some(0),
-            "",
-            1_200_000,
-            None,
-            None,
-            Some(UsageStats {
-                input_tokens: Some(10),
-                output_tokens: Some(800),
-                cost_usd: Some(0.1),
-                duration_ms: Some(1_200_000),
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 1_200_000,
+                usage: Some(UsageStats {
+                    input_tokens: Some(10),
+                    output_tokens: Some(800),
+                    cost_usd: Some(0.1),
+                    duration_ms: Some(1_200_000),
+                    ..Default::default()
+                }),
+                throughput: Some(GenerationSample {
+                    output_tokens: 800,
+                    duration_ms: 10_000,
+                }),
                 ..Default::default()
-            }),
-            Vec::new(),
-            Some(GenerationSample {
-                output_tokens: 800,
-                duration_ms: 10_000,
-            }),
-            None,
+            },
         )
         .await;
 
@@ -166,16 +167,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         .finalize_turn(
             &tab_id,
             &msg1_arc,
-            false,
-            Some(0),
-            "",
-            1000,
-            out1.session_ref,
-            None,
-            out1.usage,
-            out1.denied,
-            out1.throughput,
-            out1.session_usage,
+            TurnOutcome::from_harness(false, Some(0), String::new(), 1000, out1),
         )
         .await;
 
@@ -214,16 +206,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         .finalize_turn(
             &tab_id,
             &msg2_arc,
-            false,
-            Some(0),
-            "",
-            1500,
-            out2.session_ref,
-            None,
-            out2.usage,
-            out2.denied,
-            out2.throughput,
-            out2.session_usage,
+            TurnOutcome::from_harness(false, Some(0), String::new(), 1500, out2),
         )
         .await;
 
@@ -258,16 +241,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         .finalize_turn(
             &tab_id,
             &msg3_arc,
-            true,
-            None,
-            "",
-            400,
-            out3.session_ref,
-            None,
-            out3.usage,
-            out3.denied,
-            out3.throughput,
-            out3.session_usage,
+            TurnOutcome::from_harness(true, None, String::new(), 400, out3),
         )
         .await;
     let tab_after_3 = env.store.get_tab(&tab_id).unwrap();
@@ -296,10 +270,7 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
         msg_arc.clone(),
         "agy".to_string(),
     )));
-    env.runner
-        .active
-        .lock_recovered()
-        .insert(tab_id.clone(), turn.clone());
+    env.runner.turns.insert(tab_id.clone(), turn.clone());
 
     env.runner.stop_for_sign_in(&tab_id);
     {
@@ -314,16 +285,11 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
         .finalize_turn(
             &tab_id,
             &msg_arc,
-            false,
-            None,
-            stderr,
-            500,
-            None,
-            None,
-            None,
-            Vec::new(),
-            None,
-            None,
+            TurnOutcome {
+                stderr_text: stderr.to_string(),
+                duration_ms: 500,
+                ..Default::default()
+            },
         )
         .await;
 
@@ -363,16 +329,12 @@ async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
             .finalize_turn(
                 &tab_id,
                 &msg_arc,
-                false,
-                Some(1),
-                stderr,
-                500,
-                None,
-                None,
-                None,
-                Vec::new(),
-                None,
-                None,
+                TurnOutcome {
+                    exit_code: Some(1),
+                    stderr_text: stderr.to_string(),
+                    duration_ms: 500,
+                    ..Default::default()
+                },
             )
             .await;
         let stored = env.store.get_messages(&tab_id);
@@ -554,14 +516,15 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
     );
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg));
-    env.runner.run_harness_turn(
-        harnesses::get("claude").unwrap(),
-        bad_model_tab,
-        msg_arc.clone(),
-        "hi".to_string(),
-        env.root.to_string_lossy().into_owned(),
-        PermissionMode::Plan,
-    );
+    env.runner.run_harness_turn(StartTurnRequest {
+        harness: harnesses::get("claude").unwrap(),
+        tab: bad_model_tab,
+        msg_arc: msg_arc.clone(),
+        prompt: "hi".to_string(),
+        cwd: env.root.to_string_lossy().into_owned(),
+        permission_mode: PermissionMode::Plan,
+        filters: TurnStreamFilters::new(true),
+    });
     assert_eq!(msg_arc.lock_recovered().status, MessageStatus::Error);
     assert!(msg_arc
         .lock_recovered()
@@ -595,14 +558,15 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
     );
     env.store.add_message(&tab_id, msg2.clone());
     let msg2_arc = Arc::new(Mutex::new(msg2));
-    env.runner.run_harness_turn(
-        harnesses::get("claude").unwrap(),
-        bad_session_tab,
-        msg2_arc.clone(),
-        "hi".to_string(),
-        env.root.to_string_lossy().into_owned(),
-        PermissionMode::Plan,
-    );
+    env.runner.run_harness_turn(StartTurnRequest {
+        harness: harnesses::get("claude").unwrap(),
+        tab: bad_session_tab,
+        msg_arc: msg2_arc.clone(),
+        prompt: "hi".to_string(),
+        cwd: env.root.to_string_lossy().into_owned(),
+        permission_mode: PermissionMode::Plan,
+        filters: TurnStreamFilters::new(false),
+    });
     assert_eq!(msg2_arc.lock_recovered().status, MessageStatus::Error);
     assert!(msg2_arc
         .lock_recovered()
@@ -633,10 +597,7 @@ async fn active_turn_count_tracks_active_turns() {
         Arc::new(Mutex::new(msg)),
         "claude".to_string(),
     )));
-    env.runner
-        .active
-        .lock_recovered()
-        .insert(tab.id.clone(), turn);
+    env.runner.turns.insert(tab.id.clone(), turn);
     assert_eq!(env.runner.active_turn_count(), 1);
     assert_eq!(
         env.runner.active_turn_count(),
@@ -831,10 +792,7 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
         fired_bg.store(true, Ordering::SeqCst);
     }));
     let active_arc = Arc::new(Mutex::new(active_turn));
-    env.runner
-        .active
-        .lock_recovered()
-        .insert(tab_id.clone(), active_arc.clone());
+    env.runner.turns.insert(tab_id.clone(), active_arc.clone());
 
     let sh_bin =
         crate::sys::config::resolve_system_binary("sh").unwrap_or_else(|| "/bin/sh".to_string());
@@ -860,12 +818,14 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
     let proc_task = tokio::spawn(async move {
         runner_bg
             .run_spawned_process(
-                tid_bg,
-                active_bg,
-                msg_bg,
-                argv,
-                cwd_bg,
-                "test".to_string(),
+                SpawnHarnessRequest {
+                    tab_id: tid_bg,
+                    active_arc: active_bg,
+                    msg_arc: msg_bg,
+                    argv,
+                    cwd: cwd_bg,
+                    label: "test".to_string(),
+                },
                 move |chunk| {
                     if chunk.contains("child_exiting") {
                         saw_stdout_bg.store(true, Ordering::SeqCst);
@@ -1037,10 +997,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
         Arc::new(Mutex::new(active_msg)),
         "claude".to_string(),
     )));
-    env.runner
-        .active
-        .lock_recovered()
-        .insert(tab_id.clone(), active_arc);
+    env.runner.turns.insert(tab_id.clone(), active_arc);
 
     // Enqueue mut-q-1, then fill remaining 31 slots to reach MAX_QUEUED_MESSAGES_PER_TAB (32).
     let q1 = env
@@ -1138,7 +1095,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
         1,
     );
     env.store.add_message(&combine_tab.id, active_m2.clone());
-    env.runner.active.lock_recovered().insert(
+    env.runner.turns.insert(
         combine_tab.id.clone(),
         Arc::new(Mutex::new(ActiveTurn::new(
             active_m2.id.clone(),
@@ -1152,7 +1109,7 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     env.runner
         .submit_message(&combine_tab, "opus", None, &[], &[], Some("comb-2"))
         .unwrap();
-    env.runner.active.lock_recovered().remove(&combine_tab.id);
+    env.runner.turns.clear_tab(&combine_tab.id);
 
     // Draining combines comb-1 and comb-2 into a single user message; both IDs promote to Turn!
     let drained = env
@@ -1212,22 +1169,19 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
         Arc::new(Mutex::new(turn1_msg)),
         "claude".to_string(),
     )));
-    env.runner
-        .active
-        .lock_recovered()
-        .insert(tab_id.clone(), turn1_arc.clone());
+    env.runner.turns.insert(tab_id.clone(), turn1_arc.clone());
 
     // First interrupt with prompt queues mut-int-1 and marks turn 1 interrupted + drain_queue_on_exit.
     env.runner
-        .interrupt(
-            &tab_id,
-            true,
-            Some("urgent steer"),
-            None,
-            &[],
-            &[],
-            Some("mut-int-1"),
-        )
+        .interrupt_request(InterruptRequest {
+            tab_id: &tab_id,
+            process_queue: true,
+            text: Some("urgent steer"),
+            override_permission_mode: None,
+            attachments: &[],
+            skills: &[],
+            client_mutation_id: Some("mut-int-1"),
+        })
         .unwrap();
     assert_eq!(env.store.get_tab(&tab_id).unwrap().queued_messages.len(), 1);
     assert!(turn1_arc.lock_recovered().interrupted);
@@ -1235,15 +1189,15 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
 
     // Retry while mut-int-1 is still queued must NOT double-enqueue it.
     env.runner
-        .interrupt(
-            &tab_id,
-            true,
-            Some("urgent steer"),
-            None,
-            &[],
-            &[],
-            Some("mut-int-1"),
-        )
+        .interrupt_request(InterruptRequest {
+            tab_id: &tab_id,
+            process_queue: true,
+            text: Some("urgent steer"),
+            override_permission_mode: None,
+            attachments: &[],
+            skills: &[],
+            client_mutation_id: Some("mut-int-1"),
+        })
         .unwrap();
     assert_eq!(env.store.get_tab(&tab_id).unwrap().queued_messages.len(), 1);
 
@@ -1276,23 +1230,20 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
         Arc::new(Mutex::new(turn2_msg)),
         "claude".to_string(),
     )));
-    env.runner
-        .active
-        .lock_recovered()
-        .insert(tab_id.clone(), turn2_arc.clone());
+    env.runner.turns.insert(tab_id.clone(), turn2_arc.clone());
 
     // Late retry of the SAME interrupt-with-prompt must NOT kill turn 2 or re-enqueue!
     let res = env
         .runner
-        .interrupt(
-            &tab_id,
-            true,
-            Some("urgent steer"),
-            None,
-            &[],
-            &[],
-            Some("mut-int-1"),
-        )
+        .interrupt_request(InterruptRequest {
+            tab_id: &tab_id,
+            process_queue: true,
+            text: Some("urgent steer"),
+            override_permission_mode: None,
+            attachments: &[],
+            skills: &[],
+            client_mutation_id: Some("mut-int-1"),
+        })
         .unwrap();
     assert!(!res);
     assert!(
@@ -1392,16 +1343,11 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
         .finalize_turn(
             &tab_id,
             &msg_arc,
-            false,
-            Some(0),
-            "",
-            120,
-            None,
-            None,
-            None,
-            Vec::new(),
-            None,
-            None,
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 120,
+                ..Default::default()
+            },
         )
         .await;
 
@@ -1456,16 +1402,11 @@ async fn finalize_turn_strips_uncaught_work_done_token_from_text_segments_and_pr
         .finalize_turn(
             &tab_id,
             &msg2_arc,
-            false,
-            Some(0),
-            "",
-            50,
-            None,
-            None,
-            None,
-            Vec::new(),
-            None,
-            None,
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 50,
+                ..Default::default()
+            },
         )
         .await;
 
@@ -1537,7 +1478,7 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
                 ..Default::default()
             },
         );
-        env.runner.active.lock_recovered().insert(
+        env.runner.turns.insert(
             tab.id.clone(),
             Arc::new(Mutex::new(ActiveTurn::new(
                 msg_id.to_string(),
@@ -1555,23 +1496,24 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
         .next()
         .unwrap();
     let stopped_arc = Arc::new(Mutex::new(stopped_msg));
-    let _ = env
-        .runner
-        .interrupt(&user_stopped.id, false, None, None, &[], &[], None);
+    let _ = env.runner.interrupt_request(InterruptRequest {
+        tab_id: &user_stopped.id,
+        process_queue: false,
+        text: None,
+        override_permission_mode: None,
+        attachments: &[],
+        skills: &[],
+        client_mutation_id: None,
+    });
     env.runner
         .finalize_turn(
             &user_stopped.id,
             &stopped_arc,
-            true,
-            None,
-            "",
-            25,
-            None,
-            None,
-            None,
-            Vec::new(),
-            None,
-            None,
+            TurnOutcome {
+                interrupted: true,
+                duration_ms: 25,
+                ..Default::default()
+            },
         )
         .await;
     assert!(
@@ -1645,4 +1587,238 @@ async fn shutdown_marks_only_active_agent_tabs_interrupted_by_restart() {
         .enqueue_message(&active_agent.id, "continue", None, &[], &[], Some("mut-1"))
         .unwrap();
     assert!(!enqueued_tab.interrupted_by_restart);
+}
+
+#[tokio::test]
+async fn status_coalescer_isolates_tabs_and_cancels_trailing_timer_on_clear() {
+    use crate::store::TabStatusUpdate;
+
+    let events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let ev_sink = Arc::clone(&events);
+    let coalescer = StatusCoalescer::new(
+        Arc::new(move |ev| ev_sink.lock_recovered().push(ev)),
+        Duration::from_millis(60),
+    );
+
+    let make_update = |tab_id: &str, detail: &str| TabStatusUpdate {
+        tab_id: tab_id.to_string(),
+        status: TabStatus::Working,
+        status_detail: Some(detail.to_string()),
+        updated_at: 1,
+    };
+
+    // Leading edge for both tabs emits immediately and independently.
+    coalescer.emit_status_detail(make_update("tab-a", "A1"));
+    coalescer.emit_status_detail(make_update("tab-b", "B1"));
+    assert_eq!(events.lock_recovered().len(), 2);
+
+    // Queue pending updates on both tabs within the throttle window.
+    coalescer.emit_status_detail(make_update("tab-a", "A2"));
+    coalescer.emit_status_detail(make_update("tab-b", "B2"));
+    coalescer.emit_status_detail(make_update("tab-b", "B3"));
+    assert!(coalescer.has_pending("tab-a"));
+    assert!(coalescer.has_pending("tab-b"));
+
+    // Removing tab-a's slot cancels tab-a's timer without affecting tab-b.
+    coalescer.clear_pending("tab-a", true);
+    assert!(!coalescer.has_slot("tab-a"));
+    assert!(coalescer.has_pending("tab-b"));
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let captured = events.lock_recovered();
+    assert_eq!(
+        captured.len(),
+        3,
+        "only tab-b's coalesced trailing update should fire: {captured:?}"
+    );
+    assert!(matches!(
+        &captured[2],
+        WsServerEvent::TabStatus {
+            tab_id,
+            status_detail: Some(detail),
+            ..
+        } if tab_id == "tab-b" && detail == "B3"
+    ));
+}
+
+#[test]
+fn status_coalescer_delivers_immediately_when_zero_throttle_or_no_runtime() {
+    use crate::store::TabStatusUpdate;
+
+    let make_update = |detail: &str| TabStatusUpdate {
+        tab_id: "tab-sync".to_string(),
+        status: TabStatus::Working,
+        status_detail: Some(detail.to_string()),
+        updated_at: 1,
+    };
+
+    // Zero throttle bypasses slots completely.
+    let zero_events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let zero_sink = Arc::clone(&zero_events);
+    let zero = StatusCoalescer::new(
+        Arc::new(move |ev| zero_sink.lock_recovered().push(ev)),
+        Duration::ZERO,
+    );
+    zero.emit_status_detail(make_update("step 1"));
+    zero.emit_status_detail(make_update("step 2"));
+    assert_eq!(zero_events.lock_recovered().len(), 2);
+    assert!(!zero.has_slot("tab-sync"));
+
+    // Non-zero throttle outside a Tokio runtime falls back to immediate delivery.
+    let sync_events: Arc<Mutex<Vec<WsServerEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sync_sink = Arc::clone(&sync_events);
+    let sync = StatusCoalescer::new(
+        Arc::new(move |ev| sync_sink.lock_recovered().push(ev)),
+        Duration::from_secs(5),
+    );
+    sync.emit_status_detail(make_update("step 1"));
+    sync.emit_status_detail(make_update("step 2"));
+    assert_eq!(sync_events.lock_recovered().len(), 2);
+    assert!(!sync.has_pending("tab-sync"));
+}
+
+#[test]
+fn turn_registry_owns_stream_filters_and_isolates_replacement_turns() {
+    use crate::sys::util::{TASK_SUMMARY_CLOSE_TAG, TASK_SUMMARY_OPEN_TAG};
+
+    let registry = TurnRegistry::new();
+    let tab_id = "tab-1";
+    registry.mark_system_prompt_dirty(tab_id);
+    assert!(registry.is_system_prompt_dirty(tab_id));
+
+    let msg1 = AgentRunner::new_message(
+        tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
+    let msg1_id = msg1.id.clone();
+    let turn1 = Arc::new(Mutex::new(ActiveTurn::with_filters(
+        msg1_id.clone(),
+        Arc::new(Mutex::new(msg1)),
+        "claude".to_string(),
+        Some(TurnStreamFilters::new(true)),
+    )));
+    registry.insert(tab_id.to_string(), turn1.clone());
+
+    // Partial leading summary tag buffers inside turn1's filter.
+    let partial_open = &TASK_SUMMARY_OPEN_TAG[..8];
+    let (vis, summary) = registry.filter_text_delta(tab_id, &msg1_id, partial_open);
+    assert_eq!(vis, None);
+    assert_eq!(summary, None);
+
+    // Replacing turn1 with turn2 atomically evicts turn1 (and its buffered filter state).
+    let msg2 = AgentRunner::new_message(
+        tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        2,
+    );
+    let msg2_id = msg2.id.clone();
+    let turn2 = Arc::new(Mutex::new(ActiveTurn::with_filters(
+        msg2_id.clone(),
+        Arc::new(Mutex::new(msg2)),
+        "claude".to_string(),
+        Some(TurnStreamFilters::new(false)),
+    )));
+    registry.insert(tab_id.to_string(), turn2.clone());
+
+    // Stale turn1 cannot evict turn2 and cannot corrupt turn2's filters.
+    assert!(matches!(
+        registry.take_if_message_matches(tab_id, &msg1_id),
+        TakeTurnResult::NewerTurnRunning
+    ));
+    assert!(!registry.remove_if_same(tab_id, &turn1));
+    assert_eq!(
+        registry.active_message_id(tab_id).as_deref(),
+        Some(msg2_id.as_str())
+    );
+
+    // turn2's strip-only filter operates cleanly on fresh state.
+    let turn2_chunk =
+        format!("{TASK_SUMMARY_OPEN_TAG}Ignored on turn 2{TASK_SUMMARY_CLOSE_TAG}\nFresh reply");
+    let (vis2, summary2) = registry.filter_text_delta(tab_id, &msg2_id, &turn2_chunk);
+    assert_eq!(vis2.as_deref(), Some("Fresh reply"));
+    assert_eq!(summary2, None);
+
+    // clear_tab atomically removes both the active turn and system_prompt_dirty.
+    let cleared = registry.clear_tab(tab_id).expect("expected active turn2");
+    assert!(Arc::ptr_eq(&cleared, &turn2));
+    assert!(!registry.is_running(tab_id));
+    assert!(!registry.is_system_prompt_dirty(tab_id));
+}
+
+#[tokio::test]
+async fn emit_delta_and_finalize_turn_extract_summary_and_flush_work_done_via_active_turn() {
+    use crate::sys::util::{TASK_SUMMARY_CLOSE_TAG, TASK_SUMMARY_OPEN_TAG, WORK_DONE_TOKEN};
+
+    let env = ScratchRunner::new();
+    let tab = env
+        .store
+        .create_tab("claude", None, None, None, Some("sonnet"), None, None)
+        .unwrap();
+    let tab_id = tab.id.clone();
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
+    env.store.add_message(&tab_id, msg.clone());
+    let msg_arc = Arc::new(Mutex::new(msg.clone()));
+    let turn = Arc::new(Mutex::new(ActiveTurn::with_filters(
+        msg.id.clone(),
+        Arc::clone(&msg_arc),
+        "claude".to_string(),
+        Some(TurnStreamFilters::new(true)),
+    )));
+    env.runner.turns.insert(tab_id.clone(), turn);
+
+    let (done_head, done_tail) = WORK_DONE_TOKEN.split_at(14);
+    // Stream chunked task summary + text + chunked work-done token across deltas.
+    env.runner.emit_delta(
+        &tab_id,
+        &msg_arc,
+        Some(format!("{TASK_SUMMARY_OPEN_TAG}Refactor runner")),
+        None,
+        false,
+    );
+    env.runner.emit_delta(
+        &tab_id,
+        &msg_arc,
+        Some(format!(
+            "{TASK_SUMMARY_CLOSE_TAG}\nDone refactoring.\n{done_head}"
+        )),
+        None,
+        false,
+    );
+    env.runner
+        .emit_delta(&tab_id, &msg_arc, Some(done_tail.to_string()), None, false);
+
+    assert_eq!(
+        env.store.get_tab(&tab_id).unwrap().task_summary.as_deref(),
+        Some("Refactor runner")
+    );
+
+    env.runner
+        .finalize_turn(
+            &tab_id,
+            &msg_arc,
+            TurnOutcome {
+                exit_code: Some(0),
+                duration_ms: 42,
+                ..Default::default()
+            },
+        )
+        .await;
+
+    let final_tab = env.store.get_tab(&tab_id).unwrap();
+    assert_eq!(final_tab.status, TabStatus::Done);
+    assert_eq!(final_tab.status_detail.as_deref(), Some("Task finished"));
+    let saved = env.store.get_messages(&tab_id);
+    assert_eq!(saved[0].text, "Done refactoring.");
+    assert!(!env.runner.is_running(&tab_id));
 }

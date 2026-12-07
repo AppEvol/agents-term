@@ -1,25 +1,11 @@
+mod common;
+
+use common::{bin_path, free_port, make_temp_dir, write_exec};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn bin_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_agentsterm-daemon"))
-}
-
-fn make_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 #[test]
 fn cli_version_pairing_and_rotate_token() {
@@ -175,11 +161,6 @@ fn app_cli_reports_exit_2_when_daemon_unreachable_and_supports_symlink() {
     let _ = fs::remove_dir_all(&home);
 }
 
-fn write_executable_script(path: &std::path::Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 #[test]
 fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallback() {
     let home = make_temp_dir("agentsterm-fail-closed");
@@ -187,13 +168,13 @@ fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallb
     fs::create_dir_all(&fake_bin).unwrap();
 
     // Fake `tailscale` that exits non-zero (Tailscale down/unavailable).
-    write_executable_script(
+    write_exec(
         &fake_bin.join("tailscale"),
         "#!/bin/sh\necho 'Tailscale is stopped.' >&2\nexit 1\n",
     );
     // Fake `ip` that outputs a non-Tailscale CGNAT interface AND even a tailscale0 interface;
     // neither must be used when `tailscale ip -4` fails.
-    write_executable_script(
+    write_exec(
         &fake_bin.join("ip"),
         "#!/bin/sh\nprintf '2: eth0    inet 100.64.9.10/24 scope global eth0\\n3: tailscale0 inet 100.64.9.11/32 scope global tailscale0\\n'\n",
     );
@@ -264,7 +245,7 @@ fn serve_and_subcommands_fail_closed_without_tailscale_and_ignore_cgnat_ip_fallb
     );
 
     // Once `tailscale ip -4` works, pairing resolves the real Tailscale IP instead of 0.0.0.0.
-    write_executable_script(
+    write_exec(
         &fake_bin.join("tailscale"),
         "#!/bin/sh\necho '100.77.88.99'\n",
     );
@@ -348,11 +329,7 @@ fn cli_rejects_no_auth_unknown_flags_and_invalid_ports() {
 fn artifact_cli_does_not_create_config_or_state_dir() {
     let home = make_temp_dir("agentsterm-artifact-cli-ro");
     let state_dir = home.join("never-created");
-    let unused_port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let unused_port = free_port();
 
     let out = Command::new(bin_path())
         .args([

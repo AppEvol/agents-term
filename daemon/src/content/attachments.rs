@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -86,7 +86,10 @@ fn describe(id: &str, ext: &str, mime: &str, bytes: u64, path: &Path) -> Message
 
 /// Writes an uploaded image into the tab's attachment folder and returns its description.
 /// The file name is chosen here, never by the client, and an existing file is never replaced.
-pub fn stage_attachment(tab_id: &str, bytes: &[u8]) -> Result<MessageAttachment, StageError> {
+pub(crate) fn stage_attachment(
+    tab_id: &str,
+    bytes: &[u8],
+) -> Result<MessageAttachment, StageError> {
     if bytes.is_empty() {
         return Err(StageError::Empty);
     }
@@ -140,18 +143,59 @@ pub(crate) fn find_attachment_in(dir: &Path, id: &str) -> Option<MessageAttachme
     })
 }
 
+/// Sweeps stale uploads, enforces the unstaged quota, and stages a new attachment
+/// on Tokio's blocking pool.
+pub async fn stage_attachment_async(
+    tab_id: String,
+    bytes: impl AsRef<[u8]> + Send + 'static,
+    referenced: HashSet<String>,
+) -> Result<MessageAttachment, StageError> {
+    tokio::task::spawn_blocking(move || {
+        sweep_stale_uploads(&tab_id, &referenced);
+        check_unstaged_quota(&tab_id, &referenced)?;
+        stage_attachment(&tab_id, bytes.as_ref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(StageError::Io(e.to_string())))
+}
+
 /// Finds a staged attachment of a tab by id.
-pub fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
+fn find_attachment(tab_id: &str, id: &str) -> Option<MessageAttachment> {
     let dir = tab_attachments_dir(tab_id)?;
     find_attachment_in(&dir, id)
 }
 
+/// Locates a staged attachment and reads its bytes on Tokio's blocking pool.
+/// Returns `(mime_type, bytes)` when the attachment exists and is a regular file.
+pub async fn read_attachment_async(
+    tab_id: String,
+    attachment_id: String,
+) -> Option<(String, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || read_attachment(&tab_id, &attachment_id))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn read_attachment(tab_id: &str, attachment_id: &str) -> Option<(String, Vec<u8>)> {
+    let found = find_attachment(tab_id, attachment_id)?;
+    let path = found.path.as_deref()?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some((found.mime_type, bytes))
+}
+
 /// Resolves the attachment ids of a message into descriptions, in order and without
 /// duplicates. Fails with a user-facing reason if an id is unknown or there are too many.
-pub fn resolve_attachments(
-    tab_id: &str,
-    items: &[String],
-) -> Result<Vec<MessageAttachment>, String> {
+fn resolve_attachments(tab_id: &str, items: &[String]) -> Result<Vec<MessageAttachment>, String> {
     let mut seen = HashSet::new();
     let mut resolved = Vec::new();
     for item in items {
@@ -210,7 +254,7 @@ pub fn referenced_attachment_ids(tab: &TabRecord, messages: &[ChatMessage]) -> H
 }
 
 /// Deletes the files of attachments that will never be sent (e.g. a removed queued message).
-pub fn remove_attachment_files(tab_id: &str, attachments: &[MessageAttachment]) {
+fn remove_attachment_files(tab_id: &str, attachments: &[MessageAttachment]) {
     let Some(dir) = tab_attachments_dir(tab_id) else {
         return;
     };
@@ -233,7 +277,7 @@ pub async fn remove_attachment_files_async(tab_id: String, attachments: Vec<Mess
 
 /// Removes uploads older than a day that no message or queued message refers to: images
 /// the user attached and then never sent.
-pub fn sweep_stale_uploads(tab_id: &str, referenced: &HashSet<String>) {
+fn sweep_stale_uploads(tab_id: &str, referenced: &HashSet<String>) {
     if let Some(dir) = tab_attachments_dir(tab_id) {
         sweep_dir_older_than(&dir, referenced, STALE_UPLOAD_AGE);
     }
@@ -241,7 +285,7 @@ pub fn sweep_stale_uploads(tab_id: &str, referenced: &HashSet<String>) {
 
 /// Counts uploaded files in a tab's attachment directory that no message or queued message
 /// references yet.
-pub fn count_unstaged_uploads(tab_id: &str, referenced: &HashSet<String>) -> usize {
+fn count_unstaged_uploads(tab_id: &str, referenced: &HashSet<String>) -> usize {
     let Some(dir) = tab_attachments_dir(tab_id) else {
         return 0;
     };
@@ -269,7 +313,7 @@ fn count_unstaged_in_dir(dir: &Path, referenced: &HashSet<String>) -> usize {
 }
 
 /// Checks that staging another upload will not exceed `MAX_UNSTAGED_ATTACHMENTS_PER_TAB`.
-pub fn check_unstaged_quota(tab_id: &str, referenced: &HashSet<String>) -> Result<(), StageError> {
+fn check_unstaged_quota(tab_id: &str, referenced: &HashSet<String>) -> Result<(), StageError> {
     if count_unstaged_uploads(tab_id, referenced) >= MAX_UNSTAGED_ATTACHMENTS_PER_TAB {
         return Err(StageError::TooManyStaged);
     }

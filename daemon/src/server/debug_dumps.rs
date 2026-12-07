@@ -10,12 +10,8 @@ use std::sync::OnceLock;
 
 use crate::protocol::{
     DebugDumpSummary, DebugDumpUploadRequest, DebugDumpUploadResponse, DebugDumpsListResponse,
-    FsDirectoryEntry, FsListResponse,
 };
-use crate::store::resolve_abs_path;
-use crate::sys::config::{
-    debug_dumps_root, ensure_config_dir, ensure_dir_0700, home_dir, next_atomic_seq,
-};
+use crate::sys::config::{debug_dumps_root, ensure_config_dir, ensure_dir_0700, next_atomic_seq};
 use crate::sys::util::{now_ms, rand_hex};
 
 /// Maximum number of debug dump directories kept on disk; oldest directories are pruned on upload.
@@ -68,11 +64,17 @@ fn failed_debug_dump_response(safe_id: String) -> DebugDumpUploadResponse {
     }
 }
 
-pub fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadResponse {
+fn save_debug_dump(payload: &DebugDumpUploadRequest) -> DebugDumpUploadResponse {
     if ensure_config_dir().is_err() {
         return failed_debug_dump_response(sanitize_dump_segment(payload.dump_id.as_deref()));
     }
     save_debug_dump_in(&debug_dumps_root(), payload)
+}
+
+pub(super) async fn save_debug_dump_async(
+    payload: DebugDumpUploadRequest,
+) -> Result<DebugDumpUploadResponse, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || save_debug_dump(&payload)).await
 }
 
 pub(crate) fn save_debug_dump_in(
@@ -347,7 +349,7 @@ pub(super) fn prune_old_debug_dumps(root: &Path, keep: usize, preserve_dir: Opti
     }
 }
 
-pub fn list_debug_dumps() -> DebugDumpsListResponse {
+fn list_debug_dumps() -> DebugDumpsListResponse {
     let root = debug_dumps_root();
     if !root.exists() {
         return DebugDumpsListResponse {
@@ -390,43 +392,11 @@ pub fn list_debug_dumps() -> DebugDumpsListResponse {
     }
 }
 
-pub fn list_directories(requested: Option<&str>) -> FsListResponse {
-    let target = match requested.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(r) => resolve_abs_path(r),
-        None => home_dir().to_string_lossy().to_string(),
-    };
-    let target_path = Path::new(&target);
-    let parent = target_path
-        .parent()
-        .filter(|p| *p != target_path)
-        .map(|p| p.to_string_lossy().to_string());
-    let mut directories: Vec<FsDirectoryEntry> = Vec::new();
-    if let Ok(entries) = fs::read_dir(target_path) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
-                continue;
-            }
-            let p = entry.path();
-            if fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false) {
-                directories.push(FsDirectoryEntry {
-                    name,
-                    path: p.to_string_lossy().into_owned(),
-                });
-            }
-        }
-    }
-    directories.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    let exists = target_path.is_dir();
-    FsListResponse {
-        path: target,
-        parent,
-        directories,
-        exists,
-    }
+pub(super) async fn list_debug_dumps_async() -> DebugDumpsListResponse {
+    tokio::task::spawn_blocking(list_debug_dumps)
+        .await
+        .unwrap_or_else(|_| DebugDumpsListResponse {
+            root: String::new(),
+            dumps: Vec::new(),
+        })
 }

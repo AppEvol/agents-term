@@ -176,7 +176,7 @@ fn count_artifacts_in(dir: &Path) -> usize {
 }
 
 /// Stores a new HTML artifact in `dir` and returns its persisted metadata.
-pub fn create_artifact_in(
+fn create_artifact_in(
     dir: &Path,
     tab_id: &str,
     html: &str,
@@ -236,7 +236,7 @@ pub fn create_artifact_in(
 }
 
 /// Stores a new HTML artifact under `$AGENTSTERM_HOME/agents_tabs/<tabId>/artifacts/`.
-pub fn create_artifact(
+fn create_artifact(
     tab_id: &str,
     html: &str,
     title: Option<&str>,
@@ -246,8 +246,22 @@ pub fn create_artifact(
     create_artifact_in(&dir, tab_id, html, title, message_id)
 }
 
+/// Async facade for [`create_artifact`] that runs filesystem I/O on Tokio's blocking pool.
+pub async fn create_artifact_async(
+    tab_id: String,
+    html: String,
+    title: Option<String>,
+    message_id: Option<String>,
+) -> Result<HtmlArtifact, ArtifactError> {
+    tokio::task::spawn_blocking(move || {
+        create_artifact(&tab_id, &html, title.as_deref(), message_id.as_deref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(ArtifactError::Io(e.to_string())))
+}
+
 /// Loads metadata for a single artifact in `dir`, verifying its backing `.html` file exists.
-pub fn get_artifact_in(dir: &Path, artifact_id: &str) -> Option<HtmlArtifact> {
+fn get_artifact_in(dir: &Path, artifact_id: &str) -> Option<HtmlArtifact> {
     if !is_safe_artifact_id(artifact_id) {
         return None;
     }
@@ -266,13 +280,21 @@ pub fn get_artifact_in(dir: &Path, artifact_id: &str) -> Option<HtmlArtifact> {
     Some(val)
 }
 
-pub fn get_artifact(tab_id: &str, artifact_id: &str) -> Option<HtmlArtifact> {
+fn get_artifact(tab_id: &str, artifact_id: &str) -> Option<HtmlArtifact> {
     let dir = tab_artifacts_dir(tab_id)?;
     get_artifact_in(&dir, artifact_id)
 }
 
+/// Async facade for [`get_artifact`] that runs filesystem I/O on Tokio's blocking pool.
+pub async fn get_artifact_async(tab_id: String, artifact_id: String) -> Option<HtmlArtifact> {
+    tokio::task::spawn_blocking(move || get_artifact(&tab_id, &artifact_id))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Lists all valid artifacts in `dir`, ordered oldest-to-newest by `(createdAt, id)`.
-pub fn list_artifacts_in(dir: &Path) -> Vec<HtmlArtifact> {
+fn list_artifacts_in(dir: &Path) -> Vec<HtmlArtifact> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -297,30 +319,51 @@ pub fn list_artifacts_in(dir: &Path) -> Vec<HtmlArtifact> {
     items
 }
 
-pub fn list_artifacts(tab_id: &str) -> Vec<HtmlArtifact> {
+fn list_artifacts(tab_id: &str) -> Vec<HtmlArtifact> {
     let Some(dir) = tab_artifacts_dir(tab_id) else {
         return Vec::new();
     };
     list_artifacts_in(&dir)
 }
 
+/// Async facade for [`list_artifacts`] that runs directory scanning on Tokio's blocking pool.
+pub async fn list_artifacts_async(tab_id: String) -> Vec<HtmlArtifact> {
+    tokio::task::spawn_blocking(move || {
+        let _span = crate::sys::trace::span("artifacts.list");
+        list_artifacts(&tab_id)
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Loads metadata and raw UTF-8 HTML bytes for an artifact in `dir`.
-pub fn read_artifact_content_in(dir: &Path, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
+fn read_artifact_content_in(dir: &Path, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
     let meta = get_artifact_in(dir, artifact_id)?;
     let (html_path, _) = artifact_paths(dir, artifact_id);
     let bytes = fs::read(&html_path).ok()?;
     Some((meta, bytes))
 }
 
-pub fn read_artifact_content(tab_id: &str, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
+fn read_artifact_content(tab_id: &str, artifact_id: &str) -> Option<(HtmlArtifact, Vec<u8>)> {
     let dir = tab_artifacts_dir(tab_id)?;
     read_artifact_content_in(&dir, artifact_id)
+}
+
+/// Async facade for [`read_artifact_content`] that runs filesystem I/O on Tokio's blocking pool.
+pub async fn read_artifact_content_async(
+    tab_id: String,
+    artifact_id: String,
+) -> Option<(HtmlArtifact, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || read_artifact_content(&tab_id, &artifact_id))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Replaces the HTML of an existing artifact in `dir`, keeping its ID, owning message and
 /// creation time. A blank `title` keeps the current title. The published Gist link is cleared
 /// because it would otherwise keep pointing at the previous content.
-pub fn update_artifact_in(
+fn update_artifact_in(
     dir: &Path,
     artifact_id: &str,
     html: &str,
@@ -354,7 +397,7 @@ pub fn update_artifact_in(
 }
 
 /// Replaces the HTML of an artifact under `$AGENTSTERM_HOME/agents_tabs/<tabId>/artifacts/`.
-pub fn update_artifact(
+fn update_artifact(
     tab_id: &str,
     artifact_id: &str,
     html: &str,
@@ -364,8 +407,22 @@ pub fn update_artifact(
     update_artifact_in(&dir, artifact_id, html, title)
 }
 
+/// Async facade for [`update_artifact`] that runs filesystem I/O on Tokio's blocking pool.
+pub async fn update_artifact_async(
+    tab_id: String,
+    artifact_id: String,
+    html: String,
+    title: Option<String>,
+) -> Result<HtmlArtifact, ArtifactError> {
+    tokio::task::spawn_blocking(move || {
+        update_artifact(&tab_id, &artifact_id, &html, title.as_deref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(ArtifactError::Io(e.to_string())))
+}
+
 /// Atomically updates an artifact's persisted `gistId` and `gistUrl`.
-pub fn update_artifact_gist_in(
+fn update_artifact_gist_in(
     dir: &Path,
     artifact_id: &str,
     gist_id: &str,
@@ -501,19 +558,22 @@ pub fn gist_publish_available(use_cache: bool) -> bool {
 ///
 /// Returns `(metadata, already_published)`. If the artifact already has a `gistId`/`gistUrl`
 /// and `force` is false, returns the existing metadata without calling `gh`.
-pub async fn publish_artifact_to_gist(
-    tab_id: &str,
-    artifact_id: &str,
+pub async fn publish_artifact_to_gist_async(
+    tab_id: String,
+    artifact_id: String,
     force: bool,
 ) -> Result<(HtmlArtifact, bool), PublishGistError> {
-    let Some(dir) = tab_artifacts_dir(tab_id) else {
+    let Some(dir) = tab_artifacts_dir(&tab_id) else {
         return Err(PublishGistError::NotFound);
     };
-    let gh_bin = resolve_binary("gh");
-    publish_artifact_to_gist_in(&dir, artifact_id, force, gh_bin.as_deref()).await
+    let gh_bin = tokio::task::spawn_blocking(|| resolve_binary("gh"))
+        .await
+        .ok()
+        .flatten();
+    publish_artifact_to_gist_in(&dir, &artifact_id, force, gh_bin.as_deref()).await
 }
 
-pub async fn publish_artifact_to_gist_in(
+async fn publish_artifact_to_gist_in(
     dir: &Path,
     artifact_id: &str,
     force: bool,

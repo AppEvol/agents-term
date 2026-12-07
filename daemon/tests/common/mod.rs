@@ -1,16 +1,76 @@
 //! Helpers shared by the daemon integration test files.
+//!
+//! Each integration test binary under `daemon/tests/` compiles this module as a separate crate
+//! and only uses a subset of the helpers, so unused-item lints are silenced here.
 
+#![allow(dead_code)]
+
+pub mod daemon;
+pub mod http;
+pub mod ws;
+
+use std::collections::HashSet;
 use std::ffi::OsString;
+use std::fs;
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+pub fn bin_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_agentsterm-daemon"))
+}
+
+fn used_ports() -> &'static Mutex<HashSet<u16>> {
+    static PORTS: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    PORTS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Binds an ephemeral loopback listener whose port has not been handed out yet in this process,
+/// avoiding port-reuse races across parallel integration tests.
+pub fn bind_unique_listener() -> (TcpListener, u16) {
+    let mut used = used_ports().lock().unwrap();
+    let mut held = Vec::new();
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        if used.insert(port) {
+            drop(held);
+            return (listener, port);
+        }
+        held.push(listener);
+    }
+}
+
+pub fn free_port() -> u16 {
+    let (listener, port) = bind_unique_listener();
+    drop(listener);
+    port
+}
+
+pub fn make_temp_dir(prefix: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{seq}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Writes an executable file (mode `0755`).
+pub fn write_exec(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
 
 /// Arguments that make a test daemon record a Perfetto trace from startup.
 ///
 /// Empty unless `AGENTSTERM_TEST_TRACE_DIR` names a folder, as it does in CI. Each test
 /// gets its own subfolder, named after the test, so a trace is easy to match to its test.
-// Not every integration test binary records traces (for example, resource_leak_soak skips
-// `--trace-dir` so in-memory Perfetto buffers do not skew VmRSS measurements).
-#[allow(dead_code)]
 pub fn trace_args() -> Vec<OsString> {
     let Some(base) = std::env::var_os("AGENTSTERM_TEST_TRACE_DIR").filter(|v| !v.is_empty()) else {
         return Vec::new();
@@ -32,7 +92,7 @@ pub fn stub_gh(home: &Path) {
     if gh.exists() {
         return;
     }
-    std::fs::create_dir_all(gh.parent().unwrap()).unwrap();
-    std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(gh.parent().unwrap()).unwrap();
+    fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
 }

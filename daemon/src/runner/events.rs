@@ -1,7 +1,6 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use crate::harnesses::turn::validate_session_id;
 use crate::protocol::{
@@ -19,36 +18,15 @@ use super::AgentRunner;
 
 impl AgentRunner {
     pub(crate) fn clear_pending_status_detail(&self, tab_id: &str, remove_slot: bool) {
-        let mut map = self.status_throttle.lock_recovered();
-        if remove_slot {
-            if let Some(mut slot) = map.remove(tab_id) {
-                slot.generation = slot.generation.wrapping_add(1);
-                if let Some(handle) = slot.timer.take() {
-                    handle.abort();
-                }
-            }
-        } else if let Some(slot) = map.get_mut(tab_id) {
-            slot.generation = slot.generation.wrapping_add(1);
-            slot.pending = None;
-            if let Some(handle) = slot.timer.take() {
-                handle.abort();
-            }
-            slot.last_emitted = None;
-        }
+        self.status.clear_pending(tab_id, remove_slot);
     }
 
     pub(super) fn broadcast_tab_updated(&self, tab: TabRecord, remove_status_slot: bool) {
-        self.clear_pending_status_detail(&tab.id, remove_status_slot);
-        (self.broadcast)(WsServerEvent::TabUpdated { tab });
+        self.status.broadcast_tab_updated(tab, remove_status_slot);
     }
 
     pub(super) fn broadcast_tab_status(&self, update: TabStatusUpdate) {
-        (self.broadcast)(WsServerEvent::TabStatus {
-            tab_id: update.tab_id,
-            status: update.status,
-            status_detail: update.status_detail,
-            updated_at: update.updated_at,
-        });
+        self.status.broadcast_immediate(update);
     }
 
     pub(crate) fn persist_session_ref(
@@ -108,35 +86,20 @@ impl AgentRunner {
         if !bypass_filters {
             if let Some(raw_td) = final_text.as_deref() {
                 if !raw_td.is_empty() {
-                    let filtered = {
-                        let mut filters = self.summary_filters.lock_recovered();
-                        filters.get_mut(&msg_id).map(|f| f.feed(raw_td))
-                    };
-                    if let Some((vis, extracted)) = filtered {
-                        if let Some(summary) = extracted {
-                            if let Some(updated_tab) = self.store.update_tab(
-                                tab_id,
-                                TabPatch {
-                                    task_summary: Some(Some(summary)),
-                                    ..Default::default()
-                                },
-                            ) {
-                                self.broadcast_tab_updated(updated_tab, false);
-                            }
+                    let (filtered, extracted_summary) =
+                        self.turns.filter_text_delta(tab_id, &msg_id, raw_td);
+                    if let Some(summary) = extracted_summary {
+                        if let Some(updated_tab) = self.store.update_tab(
+                            tab_id,
+                            TabPatch {
+                                task_summary: Some(Some(summary)),
+                                ..Default::default()
+                            },
+                        ) {
+                            self.broadcast_tab_updated(updated_tab, false);
                         }
-                        final_text = if vis.is_empty() { None } else { Some(vis) };
                     }
-                }
-            }
-            if let Some(after_summary) = final_text.as_deref() {
-                if !after_summary.is_empty() {
-                    let done_filtered = {
-                        let mut filters = self.done_filters.lock_recovered();
-                        filters.get_mut(&msg_id).map(|f| f.feed(after_summary))
-                    };
-                    if let Some(vis) = done_filtered {
-                        final_text = if vis.is_empty() { None } else { Some(vis) };
-                    }
+                    final_text = filtered;
                 }
             }
         }
@@ -236,76 +199,7 @@ impl AgentRunner {
         else {
             return;
         };
-        if self.status_detail_throttle.is_zero() {
-            self.broadcast_tab_status(update);
-            return;
-        }
-        let immediate = {
-            let mut map = self.status_throttle.lock_recovered();
-            let slot = map.entry(tab_id.to_string()).or_default();
-            let now = Instant::now();
-            let remaining = slot
-                .last_emitted
-                .and_then(|last| {
-                    self.status_detail_throttle
-                        .checked_sub(now.saturating_duration_since(last))
-                })
-                .filter(|d| !d.is_zero());
-            if let Some(wait) = remaining {
-                slot.pending = Some(update);
-                if slot.timer.is_none() {
-                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                        let generation = slot.generation;
-                        let throttle_map = Arc::clone(&self.status_throttle);
-                        let broadcast = Arc::clone(&self.broadcast);
-                        let tid = tab_id.to_string();
-                        slot.timer = Some(handle.spawn(async move {
-                            tokio::time::sleep(wait).await;
-                            let to_send = {
-                                let mut map = throttle_map.lock_recovered();
-                                match map.get_mut(&tid) {
-                                    Some(s) if s.generation == generation => {
-                                        s.timer = None;
-                                        let pending = s.pending.take();
-                                        if pending.is_some() {
-                                            s.last_emitted = Some(Instant::now());
-                                        }
-                                        pending
-                                    }
-                                    _ => None,
-                                }
-                            };
-                            if let Some(ev) = to_send {
-                                (broadcast)(WsServerEvent::TabStatus {
-                                    tab_id: ev.tab_id,
-                                    status: ev.status,
-                                    status_detail: ev.status_detail,
-                                    updated_at: ev.updated_at,
-                                });
-                            }
-                        }));
-                        None
-                    } else {
-                        // Sync test without a Tokio runtime: deliver immediately.
-                        slot.last_emitted = Some(now);
-                        slot.pending.take()
-                    }
-                } else {
-                    None
-                }
-            } else {
-                if let Some(handle) = slot.timer.take() {
-                    handle.abort();
-                }
-                slot.pending = None;
-                slot.generation = slot.generation.wrapping_add(1);
-                slot.last_emitted = Some(now);
-                Some(update)
-            }
-        };
-        if let Some(ev) = immediate {
-            self.broadcast_tab_status(ev);
-        }
+        self.status.emit_status_detail(update);
     }
 
     pub(crate) fn running_status(&self, tab_id: &str, name: &str, summary: &str) {

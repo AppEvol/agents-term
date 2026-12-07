@@ -14,181 +14,12 @@
 
 mod common;
 
-use serde_json::{json, Value};
+use common::daemon::TestDaemon;
+use common::{bin_path, make_temp_dir};
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::Duration;
-
-fn bin_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_agentsterm-daemon"))
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn make_temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-struct ScratchDaemon {
-    child: Child,
-    port: u16,
-    token: String,
-    home: PathBuf,
-}
-
-impl ScratchDaemon {
-    fn start(prefix: &str) -> Self {
-        let home = make_temp_dir(prefix);
-        let app_home = home.join(".agents-term");
-        common::stub_gh(&home);
-        let port = free_port();
-        let trace_args = common::trace_args();
-        let trace_args: Vec<&str> = trace_args.iter().filter_map(|a| a.to_str()).collect();
-
-        let mut cmd = Command::new(bin_path());
-        cmd.args(["serve", "--host", "127.0.0.1", "--port", &port.to_string()])
-            .args(&trace_args)
-            .env("HOME", &home)
-            .env("AGENTSTERM_HOME", &app_home)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = cmd.spawn().expect("spawn scratch daemon");
-        let stdout = child.stdout.take().unwrap();
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert!(
-            line.contains("listening on http://127.0.0.1"),
-            "unexpected daemon startup line: {line}"
-        );
-
-        let cfg: Value =
-            serde_json::from_str(&fs::read_to_string(app_home.join("config.json")).unwrap())
-                .unwrap();
-        let token = cfg["token"].as_str().unwrap().to_string();
-
-        thread::spawn(move || {
-            let mut sink = String::new();
-            let _ = reader.read_to_string(&mut sink);
-        });
-
-        Self {
-            child,
-            port,
-            token,
-            home,
-        }
-    }
-
-    fn raw_request(
-        &self,
-        method: &str,
-        path: &str,
-        headers: &[(&str, &str)],
-        body: &[u8],
-    ) -> (u16, String) {
-        let mut stream = TcpStream::connect(format!("127.0.0.1:{}", self.port)).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
-        let has_connection = headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("connection"));
-        let mut req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n",
-            self.port
-        );
-        if !has_connection {
-            req.push_str("Connection: close\r\n");
-        }
-        for (name, value) in headers {
-            req.push_str(&format!("{name}: {value}\r\n"));
-        }
-        if !body.is_empty() {
-            req.push_str(&format!("Content-Length: {}\r\n", body.len()));
-        }
-        req.push_str("\r\n");
-        stream.write_all(req.as_bytes()).unwrap();
-        if !body.is_empty() {
-            stream.write_all(body).unwrap();
-        }
-        let mut reader = BufReader::new(stream);
-        let mut head = String::new();
-        let mut content_length: Option<usize> = None;
-        loop {
-            let mut line = String::new();
-            let n = reader.read_line(&mut line).unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            if let Some((k, v)) = line.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("content-length") {
-                    content_length = v.trim().parse::<usize>().ok();
-                }
-            }
-            head.push_str(&line);
-            if line == "\r\n" || line == "\n" {
-                break;
-            }
-        }
-        let status_line = head.lines().next().unwrap_or("");
-        let status = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or_else(|| panic!("invalid HTTP response for {method} {path}: {head:?}"));
-        let mut body_bytes = Vec::new();
-        if let Some(len) = content_length {
-            body_bytes.resize(len, 0);
-            let _ = reader.read_exact(&mut body_bytes);
-        } else if !has_connection {
-            let _ = reader.read_to_end(&mut body_bytes);
-        }
-        let body_str = String::from_utf8_lossy(&body_bytes).into_owned();
-        (status, body_str)
-    }
-
-    fn json_api(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        let auth = format!("Bearer {}", self.token);
-        let payload = body.map(|b| b.to_string()).unwrap_or_default();
-        let mut hdrs = vec![("Authorization", auth.as_str())];
-        if !payload.is_empty() {
-            hdrs.push(("Content-Type", "application/json"));
-        }
-        let (status, body_str) = self.raw_request(method, path, &hdrs, payload.as_bytes());
-        let parsed = serde_json::from_str(&body_str).unwrap_or_else(|_| json!({ "raw": body_str }));
-        (status, parsed)
-    }
-}
-
-impl Drop for ScratchDaemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = fs::remove_dir_all(&self.home);
-    }
-}
+use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RouteKind {
@@ -505,7 +336,7 @@ fn route_security_sweep_covers_every_route_in_build_router() {
 
 #[test]
 fn router_wide_origin_auth_and_content_type_security_invariants() {
-    let daemon = ScratchDaemon::start("agentsterm-sec-invariants");
+    let daemon = TestDaemon::start_scratch("agentsterm-sec-invariants");
 
     // Seed real resources so mutating routes reach their auth & Content-Type checks rather than
     // short-circuiting on 404.

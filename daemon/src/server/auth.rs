@@ -1,4 +1,4 @@
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -6,8 +6,11 @@ use axum::Json;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 use crate::protocol::ErrorResponse;
+
+use super::AppState;
 
 pub(super) fn sha256_bytes(input: &[u8]) -> [u8; 32] {
     let digest = Sha256::digest(input);
@@ -48,12 +51,23 @@ pub(crate) fn is_authorized_request(expected_hash: Option<[u8; 32]>, headers: &H
     ct_eq_32(&expected, &provided_hash)
 }
 
-pub(super) fn unauthorized() -> Response {
+fn unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,
         Json(ErrorResponse::new("Invalid bearer token")),
     )
         .into_response()
+}
+
+pub(super) async fn require_bearer_auth(
+    State(st): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if !is_authorized_request(st.token_hash, req.headers()) {
+        return unauthorized();
+    }
+    next.run(req).await
 }
 
 pub(super) fn json_status<T: Serialize>(status: StatusCode, val: T) -> Response {

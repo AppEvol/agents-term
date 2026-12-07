@@ -1,6 +1,5 @@
-use std::fs;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::content::attachments::remove_attachment_files_async;
@@ -14,15 +13,19 @@ use crate::store::{EnqueueMessageError, MutationOutcome, RESTART_INTERRUPTED_REA
 use crate::sys::log::{log_info, log_warn};
 use crate::sys::util::{lock_or_recover, now_ms, MutexExt};
 
-use super::{ActiveTurn, AgentRunner, ShellSessionEntry};
+use super::{AgentRunner, InterruptRequest};
+
+pub(super) struct CombinedQueuedMessages {
+    pub(super) text: String,
+    pub(super) override_permission_mode: Option<PermissionMode>,
+    pub(super) attachments: Vec<MessageAttachment>,
+    pub(super) skills: Vec<MessageSkillInput>,
+}
 
 impl AgentRunner {
     pub async fn shutdown_active_turns(&self, reason: &str) {
         self.shutting_down.store(true, Ordering::SeqCst);
-        let entries: Vec<(String, Arc<Mutex<ActiveTurn>>)> = {
-            let mut map = lock_or_recover(&self.active);
-            map.drain().collect()
-        };
+        let entries = self.turns.drain_all();
         if !entries.is_empty() {
             log_warn(&format!(
                 "Stopping {} active turn(s) due to shutdown ({reason})",
@@ -39,7 +42,7 @@ impl AgentRunner {
                     let is_shell = turn.agent == crate::protocol::AgentKind::SHELL;
                     log_warn(&format!(
                         "Stopping active turn tab={tab_id} msg={msg_id} agent={} pid={:?}",
-                        turn.agent, pid
+                        turn.agent, pid,
                     ));
                     turn.interrupted = true;
                     turn.interrupt_reason = Some(RESTART_INTERRUPTED_REASON.to_string());
@@ -82,23 +85,7 @@ impl AgentRunner {
         }
 
         // Clean up all persistent shell sessions (both active and idle) off Tokio workers.
-        let shells: Vec<ShellSessionEntry> = {
-            let mut map = lock_or_recover(&self.shell_sessions);
-            map.drain().map(|(_, entry)| entry).collect()
-        };
-        if !shells.is_empty() {
-            let _ = tokio::task::spawn_blocking(move || {
-                for entry in shells {
-                    if let Ok(mut shell) = entry.shell.try_lock() {
-                        shell.kill_and_cleanup();
-                    } else {
-                        signal_process_group(entry.pid, libc::SIGKILL);
-                        let _ = fs::remove_dir_all(&entry.session_dir);
-                    }
-                }
-            })
-            .await;
-        }
+        self.shell_pool.shutdown_all().await;
     }
 
     pub fn submit_message(
@@ -231,15 +218,9 @@ impl AgentRunner {
         Some(updated)
     }
 
-    #[allow(clippy::type_complexity)]
     pub(super) fn combine_queued_messages(
         items: &[(QueuedMessage, Vec<MessageSkillInput>)],
-    ) -> (
-        String,
-        Option<PermissionMode>,
-        Vec<MessageAttachment>,
-        Vec<MessageSkillInput>,
-    ) {
+    ) -> CombinedQueuedMessages {
         let attachments: Vec<MessageAttachment> = items
             .iter()
             .flat_map(|(m, _)| m.attachments.iter().cloned())
@@ -253,18 +234,18 @@ impl AgentRunner {
             .iter()
             .filter_map(|(m, _)| m.override_permission_mode)
             .collect();
-        let combined_override = if overrides.contains(&PermissionMode::FullAccess) {
+        let override_permission_mode = if overrides.contains(&PermissionMode::FullAccess) {
             Some(PermissionMode::FullAccess)
         } else {
             overrides.last().copied()
         };
-        let combined_skills = merge_queued_skills(items.iter().map(|(_, s)| s.clone()));
-        (
-            texts.join("\n\n"),
-            combined_override,
+        let skills = merge_queued_skills(items.iter().map(|(_, s)| s.clone()));
+        CombinedQueuedMessages {
+            text: texts.join("\n\n"),
+            override_permission_mode,
             attachments,
-            combined_skills,
-        )
+            skills,
+        }
     }
 
     pub fn drain_and_start_queued(&self, tab_id: &str) -> Option<SendMessageResponse> {
@@ -304,19 +285,18 @@ impl AgentRunner {
             .iter()
             .filter_map(|(m, _)| m.client_mutation_id.clone())
             .collect();
-        let (combined_text, combined_override, attachments, skills) =
-            Self::combine_queued_messages(&popped);
-        if combined_text.is_empty() && attachments.is_empty() {
+        let combined = Self::combine_queued_messages(&popped);
+        if combined.text.is_empty() && combined.attachments.is_empty() {
             self.store.mark_mutations_removed(tab_id, &mutation_ids);
             self.broadcast_tab_updated(updated_tab, false);
             return None;
         }
         Some(self.start_turn_with_mutations(
             &updated_tab,
-            &combined_text,
-            combined_override,
-            &attachments,
-            &skills,
+            &combined.text,
+            combined.override_permission_mode,
+            &combined.attachments,
+            &combined.skills,
             &mutation_ids,
         ))
     }
@@ -324,7 +304,7 @@ impl AgentRunner {
     /// Marks the running turn on `tab_id` as needing sign-in and stops its process, so a CLI
     /// waiting for a sign-in code it cannot read does not hold the tab until it times out.
     pub(super) fn stop_for_sign_in(&self, tab_id: &str) {
-        let Some(turn_arc) = self.active.lock_recovered().get(tab_id).cloned() else {
+        let Some(turn_arc) = self.turns.get(tab_id) else {
             return;
         };
         let mut turn = turn_arc.lock_recovered();
@@ -353,17 +333,19 @@ impl AgentRunner {
         }));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn interrupt(
+    pub fn interrupt_request(
         &self,
-        tab_id: &str,
-        process_queue: bool,
-        text: Option<&str>,
-        override_permission_mode: Option<PermissionMode>,
-        attachments: &[MessageAttachment],
-        skills: &[MessageSkillInput],
-        client_mutation_id: Option<&str>,
+        req: InterruptRequest<'_>,
     ) -> Result<bool, EnqueueMessageError> {
+        let InterruptRequest {
+            tab_id,
+            process_queue,
+            text,
+            override_permission_mode,
+            attachments,
+            skills,
+            client_mutation_id,
+        } = req;
         let _submit_guard = self.submit_lock.lock_recovered();
         let text = text.map(str::trim).unwrap_or("");
         let has_prompt = !text.is_empty() || !attachments.is_empty();
@@ -402,7 +384,7 @@ impl AgentRunner {
             }
         }
 
-        let turn_arc = self.active.lock_recovered().get(tab_id).cloned();
+        let turn_arc = self.turns.get(tab_id);
         let Some(turn_arc) = turn_arc else {
             if process_queue && self.drain_and_start_queued_locked(tab_id).is_some() {
                 return Ok(true);
@@ -504,16 +486,9 @@ impl AgentRunner {
 
     pub async fn kill_if_running(&self, tab_id: &str) {
         self.clear_pending_status_detail(tab_id, true);
-        self.system_prompt_dirty.lock_recovered().remove(tab_id);
-        let turn_arc = self.active.lock_recovered().remove(tab_id);
-        if let Some(turn_arc) = turn_arc {
+        if let Some(turn_arc) = self.turns.clear_tab(tab_id) {
             let mut turn = turn_arc.lock_recovered();
-            self.summary_filters
-                .lock_recovered()
-                .remove(&turn.assistant_msg_id);
-            self.done_filters
-                .lock_recovered()
-                .remove(&turn.assistant_msg_id);
+            turn.filters = None;
             turn.interrupted = true;
             turn.cancel_escalation();
             turn.send_signal(libc::SIGKILL);
