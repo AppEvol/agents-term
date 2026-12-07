@@ -151,7 +151,7 @@ private class HeroColumn(
  * settings it holds still.
  */
 @Composable
-fun CodeRain(color: Color, headColor: Color, modifier: Modifier = Modifier) {
+internal fun CodeRain(color: Color, headColor: Color, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val fontFamily = MaterialTheme.typography.bodySmall.fontFamily ?: FontFamily.Monospace
     val context = LocalContext.current

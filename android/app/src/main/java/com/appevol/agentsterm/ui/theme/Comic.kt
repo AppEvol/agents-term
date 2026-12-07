@@ -3,8 +3,6 @@ package com.appevol.agentsterm.ui.theme
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -39,18 +37,11 @@ import kotlin.random.Random
  * (the banner and the robot) are in ComicArt.kt.
  */
 
-/**
- * True when the current theme draws its panels and controls by hand, in the colors of
- * [AppTheme.inks]: the comic theme and the steampunk one, which shares its layout.
- */
-val isInkedControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panels is PanelStyle.Inked
-
 /** The width of the ink outline around comic panels and controls. */
-val ComicInkWidth = 2.dp
+internal val ComicInkWidth = 2.dp
 
 /** How far a comic panel's hard shadow falls, down and to the right. */
-val ComicShadowOffset = 3.dp
+internal val ComicShadowOffset = 3.dp
 
 /**
  * A hand-drawn panel around [fill], framed the way [inks] frames them. In the comic theme that is a
@@ -79,18 +70,6 @@ internal fun Modifier.inkPanel(
     }
 
 /**
- * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to semantic
- * primitives.
- */
-@Composable
-fun Modifier.inkPanel(
-    shape: Shape,
-    fill: Color,
-    pressed: Boolean = false,
-    shadow: Dp = ComicShadowOffset,
-): Modifier = inkPanel(AppTheme.inks, shape, fill, pressed, shadow)
-
-/**
  * The outline of a hand-drawn control that Material draws the rest of: ink in the comic theme. In
  * the steampunk one it is brass, or a dark line where it is too thin for the brass to show.
  */
@@ -102,14 +81,6 @@ internal fun inkBorder(inks: PanelInks, width: Dp = ComicInkWidth): BorderStroke
     }
 
 /**
- * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to semantic
- * primitives.
- */
-@Composable
-@ReadOnlyComposable
-fun inkBorder(width: Dp = ComicInkWidth): BorderStroke = inkBorder(AppTheme.inks, width)
-
-/**
  * Shading in [color] on the edges of a card: halftone dots in the comic theme, toasted parchment in
  * the steampunk one.
  */
@@ -118,14 +89,6 @@ internal fun Modifier.panelEdges(inks: PanelInks, color: Color): Modifier =
         PanelFrame.BRASS -> burnishedEdges(color)
         PanelFrame.INK -> halftoneEdges(color)
     }
-
-/**
- * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to semantic
- * primitives.
- */
-@Composable
-@ReadOnlyComposable
-fun Modifier.panelEdges(color: Color): Modifier = panelEdges(AppTheme.inks, color)
 
 private val HalftoneSpacing = 6.dp
 private const val HALFTONE_MAX_RADIUS = 0.46f
@@ -188,7 +151,7 @@ internal fun Modifier.halftoneEdges(color: Color): Modifier = drawWithCache {
 /**
  * Halftone shading in [color] that is solid at the left and right ends and fades toward the middle.
  */
-fun Modifier.halftoneEnds(color: Color): Modifier = drawWithCache {
+internal fun Modifier.halftoneEnds(color: Color): Modifier = drawWithCache {
     val w = size.width
     val reach = min(w * 0.3f, 96.dp.toPx())
     val path = halftonePath(this, w, size.height) { x, _ -> 1f - min(x, w - x) / reach }
@@ -204,7 +167,7 @@ private val PopAngles = listOf(195f, 225f, 255f)
  * Short strokes in [color] bursting out of the top corners, as around something that has just
  * popped onto the page. They are drawn outside the bounds, in the margin around them.
  */
-fun Modifier.popStrokes(color: Color): Modifier = drawBehind {
+internal fun Modifier.popStrokes(color: Color): Modifier = drawBehind {
     val from = PopStrokeFrom.toPx()
     val to = PopStrokeTo.toPx()
     val inset = 4.dp.toPx()

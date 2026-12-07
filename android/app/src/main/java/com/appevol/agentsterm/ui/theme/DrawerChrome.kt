@@ -251,7 +251,13 @@ fun ThemedPanelHeaderCard(
             modifier = Modifier.padding(contentPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (emblem != null && panels is PanelStyle.Inked) {
+            val showEmblem =
+                when (panels) {
+                    is PanelStyle.Inked -> true
+                    PanelStyle.Material,
+                    PanelStyle.Retro -> false
+                }
+            if (emblem != null && showEmblem) {
                 emblem()
                 Spacer(Modifier.width(8.dp))
             }

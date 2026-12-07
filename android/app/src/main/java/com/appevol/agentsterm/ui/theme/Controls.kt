@@ -103,10 +103,6 @@ private val RetroFieldShape = RoundedCornerShape(1.dp)
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
 
-/** True when the current theme draws retro desktop controls. */
-val isRetroControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panels is PanelStyle.Retro
-
 /**
  * A filled button. Set [isDefault] on the one a screen expects you to press, as old desktop dialogs
  * do.
@@ -1091,7 +1087,7 @@ private fun comicTextFieldColors(inks: PanelInks): TextFieldColors =
 private val RetroTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
 
 /** Draws a retro tab behind the content. The selected tab is paler and wears an orange cap. */
-fun Modifier.retroTab(selected: Boolean): Modifier =
+private fun Modifier.retroTab(selected: Boolean): Modifier =
     this.clip(RetroTabShape)
         .then(
             if (selected) Modifier.background(RetroTabPage)
@@ -1107,7 +1103,7 @@ fun Modifier.retroTab(selected: Boolean): Modifier =
         }
 
 /** The line a row of retro tabs stands on. */
-fun Modifier.retroTabBaseline(): Modifier = drawBehind {
+private fun Modifier.retroTabBaseline(): Modifier = drawBehind {
     val stroke = 1.dp.toPx()
     drawRect(
         RetroTabPageBorder,
@@ -1123,7 +1119,7 @@ private val RetroMarqueeShape = RoundedCornerShape(3.dp)
  * returns a value from 0 to 1 for one crossing and is read inside draw to avoid recomposition.
  */
 @Composable
-fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
+private fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
     Canvas(
         modifier
             .size(width = 46.dp, height = 11.dp)
@@ -1153,18 +1149,12 @@ fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Overload of [RetroMarquee] for callers holding a static [phase] value. */
-@Composable
-fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
-    RetroMarquee(phase = { phase }, modifier = modifier)
-}
-
 /**
  * A backdrop in the spirit of an old desktop wallpaper: a deep blue sky with a few clouds over a
  * rolling green hill. Drawn rather than bundled, so it scales to any size.
  */
 @Composable
-fun RetroHillBackdrop(modifier: Modifier = Modifier) {
+internal fun RetroHillBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height

@@ -20,17 +20,13 @@ import androidx.compose.ui.graphics.drawscope.clipRect
  * [solid].
  */
 
-/** True when the current theme's panes are see-through over a backdrop of lights. */
-val isGlassPanels: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panesShowBackdrop
-
 /**
  * This container color for something that floats over content: laid on the theme's surface, so a
  * see-through one becomes solid. Colors that are already solid come back unchanged.
  */
 @Composable
 @ReadOnlyComposable
-fun Color.solid(): Color =
+internal fun Color.solid(): Color =
     if (alpha == 1f) this else compositeOver(MaterialTheme.colorScheme.surface)
 
 /**

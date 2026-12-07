@@ -26,6 +26,40 @@ style:
   UnusedPrivateMember:
     # @Preview composables are only referenced by the IDE.
     ignoreAnnotated: ['Preview']
+  ForbiddenImport:
+    active: true
+    # Theme internals may only be imported inside ui/theme/ (and its unit/golden tests).
+    excludes: ['**/ui/theme/**']
+    imports:
+      - value: 'com.appevol.agentsterm.ui.theme.isRetroControls'
+        reason: 'Theme-family flags are banned outside ui/theme/. Use semantic primitives.'
+      - value: 'com.appevol.agentsterm.ui.theme.isInkedControls'
+        reason: 'Theme-family flags are banned outside ui/theme/. Use semantic primitives.'
+      - value: 'com.appevol.agentsterm.ui.theme.isGlassPanels'
+        reason: 'Theme-family flags are banned outside ui/theme/. Use semantic primitives.'
+      - value: 'com.appevol.agentsterm.ui.theme.solid'
+        reason: 'Use AppTheme.surfaces.floatingContainer or ThemedDropdownMenu instead of Color.solid().'
+      - value: 'com.appevol.agentsterm.ui.theme.ChromeStyle'
+        reason: 'ChromeStyle internals belong in ui/theme/. Use semantic AppTheme tokens or Themed* composables.'
+      - value: 'com.appevol.agentsterm.ui.theme.PanelStyle'
+        reason: 'PanelStyle dispatch belongs in ui/theme/. Use semantic primitives.'
+      - value: 'com.appevol.agentsterm.ui.theme.Backdrop'
+        reason: 'Backdrop dispatch belongs in ui/theme/. Use screenBackdrop(), sidebarBackdrop(), or ThemedHeroCard.'
+      - value: 'com.appevol.agentsterm.ui.theme.PrimaryActionStyle'
+        reason: 'PrimaryActionStyle belongs in ui/theme/. Use PrimaryActionButton or ThemePreviewSwatch.'
+      - value: 'com.appevol.agentsterm.ui.theme.PanelInks'
+        reason: 'PanelInks belongs in ui/theme/. Use semantic primitives.'
+      - value: 'com.appevol.agentsterm.ui.theme.PanelFrame'
+        reason: 'PanelFrame belongs in ui/theme/. Use semantic primitives.'
+      - value: 'com.appevol.agentsterm.ui.theme.BarStyle'
+        reason: 'Use AppTheme.titleBar (BarContentColors), TitleBarBackground, or ThemedPanelHeaderCard.'
+      - value: 'com.appevol.agentsterm.ui.theme.FontStyle'
+        reason: 'Use AppTheme.markdownFonts instead of branching on FontStyle outside ui/theme/.'
+      - value: 'com.appevol.agentsterm.ui.theme.AppThemeSpec'
+        reason: 'AppThemeSpec belongs in ui/theme/. Use AppTheme semantic tokens or ThemePreviewSwatch.'
+      - value: 'com.appevol.agentsterm.ui.theme.appThemeSpec'
+        reason: 'appThemeSpec belongs in ui/theme/. Use ThemePreviewSwatch for theme previews.'
+    forbiddenPatterns: '^com\.appevol\.agentsterm\.ui\.theme\.((Backdrop|PanelStyle|PrimaryActionStyle|PanelFrame|FontStyle)(\.|$)|Retro|Comic|Brass|Steam|Hacking90s|Glass|Midnight|Daylight|Dark|Light|AgentsTerm(Blue|Purple|Amber|Emerald|Red|IdleSlate|Typography)|SkyTrim|Gearwork|Glow|Paper|BandedGradient|DisplayFont|BodyFont|MonoTextFont|appTypography|inkPanel|inkBorder|panelEdges|halftoneEnds|popStrokes|barBackground|background$|heroSky|HeroBanner|MascotRobot|CodeRain|retroTab)'
 
 complexity:
   LargeClass:

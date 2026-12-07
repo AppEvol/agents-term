@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 
-val DisplayFontFamily =
+private val DisplayFontFamily =
     FontFamily(
         Font(R.font.space_grotesk, FontWeight.Normal),
         Font(R.font.space_grotesk, FontWeight.Medium),
@@ -18,7 +18,7 @@ val DisplayFontFamily =
         Font(R.font.space_grotesk, FontWeight.Bold),
     )
 
-val BodyFontFamily =
+private val BodyFontFamily =
     FontFamily(
         Font(R.font.plus_jakarta_sans, FontWeight.Normal),
         Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -34,7 +34,7 @@ val MonoFontFamily =
     )
 
 /** [MonoFontFamily] for whole screens of text: the heavier weights use the real bold file. */
-val MonoTextFontFamily =
+internal val MonoTextFontFamily =
     FontFamily(
         Font(R.font.jetbrains_mono, FontWeight.Normal),
         Font(R.font.jetbrains_mono, FontWeight.Medium),
@@ -43,7 +43,7 @@ val MonoTextFontFamily =
     )
 
 /** Comic Neue: hand-lettered, like the captions of a comic. */
-val ComicFontFamily =
+internal val ComicFontFamily =
     FontFamily(
         Font(R.font.comic_neue, FontWeight.Normal),
         Font(R.font.comic_neue, FontWeight.Medium),
@@ -51,7 +51,8 @@ val ComicFontFamily =
         Font(R.font.comic_neue_bold, FontWeight.Bold),
     )
 
-val AgentsTermTypography = appTypography(display = DisplayFontFamily, body = BodyFontFamily)
+internal val AgentsTermTypography =
+    appTypography(display = DisplayFontFamily, body = BodyFontFamily)
 
 private fun style(
     family: FontFamily,
@@ -69,7 +70,7 @@ private fun style(
     )
 
 /** The app's type scale, set in the given families. */
-fun appTypography(display: FontFamily, body: FontFamily) =
+internal fun appTypography(display: FontFamily, body: FontFamily) =
     Typography(
         displayLarge = style(display, FontWeight.Bold, 36.sp, 42.sp, (-0.5).sp),
         headlineMedium = style(display, FontWeight.Bold, 26.sp, 32.sp, (-0.25).sp),

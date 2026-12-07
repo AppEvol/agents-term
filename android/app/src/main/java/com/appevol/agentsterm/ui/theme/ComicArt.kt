@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -134,15 +133,6 @@ internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modi
     }
 }
 
-/**
- * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to
- * [ThemedHeroCard].
- */
-@Composable
-fun HeroBanner(text: String, modifier: Modifier = Modifier) {
-    HeroBanner(text = text, inks = AppTheme.inks, modifier = modifier)
-}
-
 // The robot is drawn on a sheet this many units wide and tall, then scaled to fit.
 private const val ROBOT_WIDTH = 124f
 private const val ROBOT_HEIGHT = 130f
@@ -202,15 +192,6 @@ internal fun MascotRobot(inks: PanelInks, modifier: Modifier = Modifier) {
         val unit = size.height / ROBOT_HEIGHT
         scale(unit, pivot = Offset.Zero) { RobotSheet(this, look, inks, goggles = brass).draw() }
     }
-}
-
-/**
- * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to
- * [ThemedHeroCard] and [DrawerBackdropMascot].
- */
-@Composable
-fun MascotRobot(modifier: Modifier = Modifier) {
-    MascotRobot(inks = AppTheme.inks, modifier = modifier)
 }
 
 private val RobotInk = Stroke(ROBOT_INK_WIDTH, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -395,12 +376,6 @@ internal fun Modifier.heroSky(inks: PanelInks): Modifier =
         PanelFrame.BRASS -> steampunkSky()
         PanelFrame.INK -> comicSky()
     }
-
-/**
- * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to
- * [ThemedHeroCard].
- */
-@Composable @ReadOnlyComposable fun Modifier.heroSky(): Modifier = heroSky(AppTheme.inks)
 
 private fun Modifier.comicSky(): Modifier = drawWithCache {
     val w = size.width

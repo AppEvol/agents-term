@@ -37,10 +37,10 @@ import kotlin.random.Random
  */
 
 /** The width of the brass frame around steampunk panels and controls. */
-val BrassFrameWidth = 3.dp
+private val BrassFrameWidth = 3.dp
 
 /** Polished brass, lit from the top left. */
-val BrassBrush =
+internal val BrassBrush =
     Brush.linearGradient(listOf(SteamBrassLight, SteamBrass, SteamBrassDeep, SteamBrass))
 
 /** A soft sheen down the face of a panel: lit at the top, a little darker at the bottom. */

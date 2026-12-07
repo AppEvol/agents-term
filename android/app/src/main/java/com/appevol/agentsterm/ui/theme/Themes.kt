@@ -425,7 +425,7 @@ private val RetroBar =
             Shadow(color = RetroTitleTextShadow, offset = Offset(2f, 2f), blurRadius = 1f),
     )
 
-val MidnightTheme =
+internal val MidnightTheme =
     AppThemeSpec(
         id = AppThemeId.MIDNIGHT,
         isDark = true,
@@ -436,7 +436,7 @@ val MidnightTheme =
         shapes = RoundedShapes,
     )
 
-val DaylightTheme =
+internal val DaylightTheme =
     AppThemeSpec(
         id = AppThemeId.DAYLIGHT,
         isDark = false,
@@ -447,7 +447,7 @@ val DaylightTheme =
         shapes = RoundedShapes,
     )
 
-val RetroDesktopTheme =
+internal val RetroDesktopTheme =
     AppThemeSpec(
         id = AppThemeId.RETRO_DESKTOP,
         isDark = false,
@@ -481,7 +481,7 @@ val RetroDesktopTheme =
 
 private val Hacking90sFlatChrome = flatChrome(Hacking90sColors, Hacking90sSemantic, isDark = true)
 
-val Hacking90sTheme =
+internal val Hacking90sTheme =
     AppThemeSpec(
         id = AppThemeId.HACKING_90S,
         isDark = true,
@@ -518,7 +518,7 @@ val Hacking90sTheme =
         terminalPalette = TerminalThemePalette.Hacking90s,
     )
 
-internal val ComicInks =
+private val ComicInks =
     PanelInks(
         frame = PanelFrame.INK,
         ink = ComicInk,
@@ -550,7 +550,7 @@ private val ComicPanelBar =
         semantic = ComicSemantic,
     )
 
-val ComicTheme =
+internal val ComicTheme =
     AppThemeSpec(
         id = AppThemeId.COMIC,
         isDark = false,
@@ -629,7 +629,7 @@ private val SteampunkPanelBar =
         semantic = SteampunkSemantic,
     )
 
-val SteampunkTheme =
+internal val SteampunkTheme =
     AppThemeSpec(
         id = AppThemeId.STEAMPUNK,
         isDark = false,
@@ -683,7 +683,7 @@ val SteampunkTheme =
 
 private val NightGlassFlatChrome = flatChrome(NightGlassColors, NightGlassSemantic, isDark = true)
 
-val NightGlassTheme =
+internal val NightGlassTheme =
     AppThemeSpec(
         id = AppThemeId.NIGHT_GLASS,
         isDark = true,
@@ -737,7 +737,7 @@ val NightGlassTheme =
     )
 
 /** The spec for [id]. [systemInDarkTheme] only matters for [AppThemeId.SYSTEM]. */
-fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
+internal fun appThemeSpec(id: AppThemeId, systemInDarkTheme: Boolean): AppThemeSpec =
     when (id) {
         AppThemeId.RETRO_DESKTOP -> RetroDesktopTheme
         AppThemeId.MIDNIGHT -> MidnightTheme
