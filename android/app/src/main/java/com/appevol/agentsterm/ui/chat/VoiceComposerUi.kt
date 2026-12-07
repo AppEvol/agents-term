@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,10 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.ui.icons.AppIcons
-import com.appevol.agentsterm.ui.theme.inkBorder
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.isRetroControls
-import com.appevol.agentsterm.ui.theme.themedCorner
+import com.appevol.agentsterm.ui.theme.AppTheme
 
 /** Provides the speech recognizer engine factory; overridden in tests with a deterministic fake. */
 internal val LocalVoiceRecognizerFactory =
@@ -76,7 +72,7 @@ internal fun ComposerMicButton(
     compact: Boolean = false,
 ) {
     val description = stringResource(R.string.action_voice_input)
-    val buttonShape = if (isRetroControls) themedCorner(4.dp) else CircleShape
+    val buttonShape = AppTheme.composer.actionButtonShape
     val width: Dp = if (compact) 42.dp else 48.dp
     Box(
         contentAlignment = Alignment.Center,
@@ -115,8 +111,9 @@ internal fun VoiceRecordingBar(
     modifier: Modifier = Modifier,
 ) {
     val isTranscribing = uiState.phase == VoiceInputPhase.TRANSCRIBING
-    val buttonShape = if (isRetroControls) themedCorner(4.dp) else CircleShape
-    val comicBorder = if (isInkedControls) inkBorder(1.5.dp) else null
+    val composer = AppTheme.composer
+    val buttonShape = composer.actionButtonShape
+    val buttonBorder = composer.actionButtonBorder
     val cancelLabel = stringResource(R.string.action_voice_cancel)
     val stopLabel = stringResource(R.string.action_voice_stop)
     val sendLabel = stringResource(R.string.action_voice_send)
@@ -135,7 +132,7 @@ internal fun VoiceRecordingBar(
         Surface(
             shape = buttonShape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            border = comicBorder,
+            border = buttonBorder,
             modifier =
                 Modifier.size(44.dp)
                     .clip(buttonShape)
@@ -167,7 +164,7 @@ internal fun VoiceRecordingBar(
         Surface(
             shape = buttonShape,
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            border = comicBorder,
+            border = buttonBorder,
             modifier =
                 Modifier.size(44.dp)
                     .clip(buttonShape)
@@ -214,7 +211,7 @@ internal fun VoiceRecordingBar(
         Surface(
             shape = buttonShape,
             color = sendBg,
-            border = if (canSend) comicBorder else null,
+            border = if (canSend) buttonBorder else null,
             modifier =
                 Modifier.size(44.dp)
                     .clip(buttonShape)
