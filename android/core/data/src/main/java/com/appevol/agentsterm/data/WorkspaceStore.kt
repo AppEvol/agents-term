@@ -451,7 +451,7 @@ class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState(
         val nextPending = store?.pendingOutgoing?.value.orEmpty()
         val nextArtifacts = store?.artifacts?.value.orEmpty()
         val nextHistory = store?.history?.value ?: TabHistoryUiState(isSynced = false)
-        val nextDetail = store?.statusDetail?.value ?: activeTab.statusDetail
+        val nextDetail = if (store != null) store.statusDetail.value else activeTab.statusDetail
 
         if (nextMessages !== mutableActiveMessages.value) {
             mutableActiveMessages.value = nextMessages

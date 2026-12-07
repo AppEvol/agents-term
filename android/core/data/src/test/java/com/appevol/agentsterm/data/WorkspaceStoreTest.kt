@@ -89,6 +89,23 @@ class WorkspaceStoreTest {
         assertEquals("Active step 8", snap.tabs.first { it.id == "t1" }.statusDetail)
         assertEquals("Background step 3", snap.tabs.first { it.id == "t2" }.statusDetail)
         assertEquals(9L, snap.tabs.first { it.id == "t1" }.seq)
+
+        // Clearing statusDetail to null via progress-only TabStatus must not resurrect the stale
+        // chrome tab statusDetail when switching away and back.
+        store.applyEvent(
+            WsServerEvent.TabStatus(
+                tabId = "t1",
+                status = TabStatus.WORKING,
+                statusDetail = null,
+                updatedAt = 50L,
+            ),
+        )
+        assertSame(chromeRef, store.chromeState.value)
+        assertNull(store.activeStatusDetail.value)
+        store.updateChrome { it.copy(selectedTabId = "t2") }
+        assertEquals("Background step 3", store.activeStatusDetail.value)
+        store.updateChrome { it.copy(selectedTabId = "t1") }
+        assertNull(store.activeStatusDetail.value)
     }
 
     @Test
