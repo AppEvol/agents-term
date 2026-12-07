@@ -1,16 +1,23 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.decodeAgentsTermJson
@@ -61,32 +68,47 @@ class StreamingPerfTest {
 
     private class FakeWebSocket(
         private val onOpenCb: () -> Unit,
-        private val onEventCb: (WsServerEnvelope) -> Unit,
-        private val onSubscribe: (FakeWebSocket, WsTabSubscribeMessage) -> Unit = { ws, req ->
-            ws.emitEvent(
-                WsServerEnvelope(
-                    type = "tab_sync",
-                    tabId = req.tabId,
-                    mode = "up_to_date",
-                    syncId = req.syncId,
-                    seq = req.afterSeq ?: 0L,
-                    streamEpoch = "perf_ep",
-                ),
-            )
-        },
+        private val onEventCb: (WsServerEvent) -> Unit,
+        private val onSubscribe: (FakeWebSocket, WsClientMessage.TabSubscribe) -> Unit =
+            { ws, req ->
+                ws.emitEvent(
+                    WsServerEvent.TabSync(
+                        tabId = req.tabId,
+                        tab = ws.tabFor(req.tabId),
+                        mode = TabSyncMode.UP_TO_DATE,
+                        syncId = req.syncId,
+                        seq = req.afterSeq ?: 0L,
+                        streamEpoch = "perf_ep",
+                    ),
+                )
+            },
     ) : WebSocket {
+        private val knownTabs = mutableMapOf<String, TabRecord>()
+
+        fun tabFor(tabId: String): TabRecord =
+            knownTabs[tabId]
+                ?: TabRecord(id = tabId, title = tabId, agent = AgentKind.Agy, cwd = "/tmp")
+
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(env: WsServerEnvelope) = onEventCb(env)
+        fun emitEvent(env: WsServerEvent) {
+            when (env) {
+                is WsServerEvent.Snapshot -> env.tabs.forEach { knownTabs[it.id] = it }
+                is WsServerEvent.TabCreated -> knownTabs[env.tab.id] = env.tab
+                is WsServerEvent.TabUpdated -> knownTabs[env.tab.id] = env.tab
+                else -> Unit
+            }
+            onEventCb(env)
+        }
 
         override fun request(): Request = Request.Builder().url("http://127.0.0.1:7501/ws").build()
 
         override fun queueSize(): Long = 0L
 
         override fun send(text: String): Boolean {
-            if (text.contains(""""type":"tab_subscribe"""")) {
-                val req = decodeAgentsTermJson<WsTabSubscribeMessage>(text)
-                onSubscribe(this, req)
+            val parsed = runCatching { decodeAgentsTermJson<WsClientMessage>(text) }.getOrNull()
+            if (parsed is WsClientMessage.TabSubscribe) {
+                onSubscribe(this, parsed)
             }
             return true
         }
@@ -114,9 +136,9 @@ class StreamingPerfTest {
             TabRecord(
                 id = tabId,
                 title = body.title ?: tabId,
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = body.cwd ?: "/tmp",
-                status = body.status ?: "idle",
+                status = body.status ?: TabStatus.IDLE,
                 pinned = body.pinned ?: false,
             )
 
@@ -131,7 +153,7 @@ class StreamingPerfTest {
                 error("refresh disabled in test")
             }
             return TabMessagesResponse(
-                tab = TabRecord(id = tabId, title = tabId, agent = "agy", cwd = "/tmp"),
+                tab = TabRecord(id = tabId, title = tabId, agent = AgentKind.Agy, cwd = "/tmp"),
                 messages = tabMessages[tabId].orEmpty(),
             )
         }
@@ -139,7 +161,7 @@ class StreamingPerfTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket =
             FakeWebSocket(
@@ -149,10 +171,10 @@ class StreamingPerfTest {
                         val seeded = tabMessages[req.tabId]
                         if (seeded != null) {
                             ws.emitEvent(
-                                WsServerEnvelope(
-                                    type = "tab_sync",
+                                WsServerEvent.TabSync(
                                     tabId = req.tabId,
-                                    mode = "reset",
+                                    tab = ws.tabFor(req.tabId),
+                                    mode = TabSyncMode.RESET,
                                     syncId = req.syncId,
                                     messages = seeded,
                                     seq = seeded.size.toLong(),
@@ -161,10 +183,10 @@ class StreamingPerfTest {
                             )
                         } else {
                             ws.emitEvent(
-                                WsServerEnvelope(
-                                    type = "tab_sync",
+                                WsServerEvent.TabSync(
                                     tabId = req.tabId,
-                                    mode = "up_to_date",
+                                    tab = ws.tabFor(req.tabId),
+                                    mode = TabSyncMode.UP_TO_DATE,
                                     syncId = req.syncId,
                                     seq = req.afterSeq ?: 0L,
                                     streamEpoch = "perf_ep",
@@ -193,24 +215,29 @@ class StreamingPerfTest {
             )
 
         val tab =
-            TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
+            TabRecord(
+                id = "t1",
+                title = "Tab 1",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.WORKING,
+            )
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(tab), activeTabId = "t1"),
         )
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
+            WsServerEvent.MessageCreated(
                 tabId = "t1",
                 message =
                     ChatMessage(
                         id = "m1",
                         tabId = "t1",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = "",
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                     ),
             ),
         )
@@ -228,8 +255,7 @@ class StreamingPerfTest {
 
         // First delta flushes immediately (leading edge).
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "chunk0 ",
@@ -243,8 +269,7 @@ class StreamingPerfTest {
         for (i in 1..9) {
             nowMs += 5L
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t1",
                     messageId = "m1",
                     textDelta = "chunk$i ",
@@ -280,31 +305,35 @@ class StreamingPerfTest {
             )
 
         val tab =
-            TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
+            TabRecord(
+                id = "t1",
+                title = "Tab 1",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.WORKING,
+            )
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(tab), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(tab), activeTabId = "t1"),
         )
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
+            WsServerEvent.MessageCreated(
                 tabId = "t1",
                 message =
                     ChatMessage(
                         id = "m1",
                         tabId = "t1",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = "",
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                     ),
             ),
         )
         // Leading delta flushes immediately, second delta is buffered inside the 60ms window.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "Before ",
@@ -312,8 +341,7 @@ class StreamingPerfTest {
         )
         nowMs += 10L
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "tool.",
@@ -321,8 +349,7 @@ class StreamingPerfTest {
         )
         // Tool call arrives before the 60ms timer fires: buffered text must be flushed first.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "tool_update",
+            WsServerEvent.ToolUpdate(
                 tabId = "t1",
                 messageId = "m1",
                 toolCall =
@@ -330,14 +357,13 @@ class StreamingPerfTest {
                         id = "tc1",
                         name = "Bash",
                         inputSummary = "ls",
-                        status = "running",
+                        status = ToolCallStatus.RUNNING,
                     ),
             ),
         )
         nowMs += 10L
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "\n\nAfter tool.",
@@ -351,9 +377,9 @@ class StreamingPerfTest {
         assertEquals("Before tool.\n\nAfter tool.", msg.text)
         assertEquals(
             listOf(
-                MessageSegment(type = "text", text = "Before tool."),
-                MessageSegment(type = "tool", toolCallId = "tc1"),
-                MessageSegment(type = "text", text = "After tool."),
+                MessageSegment(type = MessageSegmentType.TEXT, text = "Before tool."),
+                MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tc1"),
+                MessageSegment(type = MessageSegmentType.TEXT, text = "After tool."),
             ),
             msg.segments,
         )
@@ -372,9 +398,9 @@ class StreamingPerfTest {
                                 ChatMessage(
                                     id = "m2",
                                     tabId = "t2",
-                                    role = "assistant",
+                                    role = MessageRole.ASSISTANT,
                                     text = expectedText,
-                                    status = "streaming",
+                                    status = MessageStatus.STREAMING,
                                 ),
                             ),
                     ),
@@ -388,20 +414,26 @@ class StreamingPerfTest {
             )
 
         val t1 =
-            TabRecord(id = "t1", title = "Active", agent = "agy", cwd = "/tmp", status = "idle")
+            TabRecord(
+                id = "t1",
+                title = "Active",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.IDLE,
+            )
         val t2 =
             TabRecord(
                 id = "t2",
                 title = "Background",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/tmp",
-                status = "working",
+                status = TabStatus.WORKING,
             )
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(t1, t2), activeTabId = "t1"),
         )
         runCurrent()
 
@@ -416,8 +448,7 @@ class StreamingPerfTest {
         // Unsubscribed background tab frames are ignored with zero WorkspaceState emissions.
         repeat(25) { i ->
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t2",
                     messageId = "m2",
                     textDelta = "part$i ",
@@ -449,8 +480,7 @@ class StreamingPerfTest {
         repeat(500) { i ->
             nowMs += 5L // 2.5s total, still within the 5s batch window
             aggregator.onFrame(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t${i % 3}",
                     messageId = "m1",
                     textDelta = "abcd",
@@ -463,8 +493,7 @@ class StreamingPerfTest {
 
         nowMs += 3_000L // crosses 5s window on next delta
         aggregator.onFrame(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t0",
                 messageId = "m1",
                 textDelta = "z",
@@ -505,9 +534,9 @@ class StreamingPerfTest {
                 TabRecord(
                     id = "t$i",
                     title = "Tab $i",
-                    agent = if (i == 9) "shell" else "agy",
+                    agent = if (i == 9) AgentKind.Shell else AgentKind.Agy,
                     cwd = "/tmp/p$i",
-                    status = if (i == 10) "working" else "idle",
+                    status = if (i == 10) TabStatus.WORKING else TabStatus.IDLE,
                     lastMessagePreview =
                         when {
                             i <= 4 -> "All done!\n$WORK_DONE_TOKEN"
@@ -520,19 +549,18 @@ class StreamingPerfTest {
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = tabs, activeTabId = "t10"),
+            WsServerEvent.Snapshot(tabs = tabs, activeTabId = "t10"),
         )
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
+            WsServerEvent.MessageCreated(
                 tabId = "t10",
                 message =
                     ChatMessage(
                         id = "m-10",
                         tabId = "t10",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = "",
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                     ),
             ),
         )
@@ -554,8 +582,7 @@ class StreamingPerfTest {
         repeat(100) { idx ->
             nowMs += 15L
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t10",
                     messageId = "m-10",
                     textDelta = "chunk-$idx ",
@@ -594,30 +621,50 @@ class StreamingPerfTest {
                 ioDispatcher = dispatcher,
             )
 
-        val t1 = TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "idle")
-        val t2 = TabRecord(id = "t2", title = "Tab 2", agent = "agy", cwd = "/tmp", status = "idle")
-        val t3 = TabRecord(id = "t3", title = "Tab 3", agent = "agy", cwd = "/tmp", status = "idle")
+        val t1 =
+            TabRecord(
+                id = "t1",
+                title = "Tab 1",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.IDLE,
+            )
+        val t2 =
+            TabRecord(
+                id = "t2",
+                title = "Tab 2",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.IDLE,
+            )
+        val t3 =
+            TabRecord(
+                id = "t3",
+                title = "Tab 3",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.IDLE,
+            )
         repo.connect(testConfig)
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2, t3), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(t1, t2, t3), activeTabId = "t1"),
         )
         runCurrent()
         assertEquals(emptySet<String>(), repo.chromeState.value.finishedTabIds)
 
         // 1. message_updated with WORK_DONE_TOKEN marks idle tab t1 finished.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_updated",
+            WsServerEvent.MessageUpdated(
                 tabId = "t1",
                 message =
                     ChatMessage(
                         id = "m1",
                         tabId = "t1",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = "Task complete.\n$WORK_DONE_TOKEN",
-                        status = "complete",
+                        status = MessageStatus.COMPLETE,
                     ),
             ),
         )
@@ -625,28 +672,28 @@ class StreamingPerfTest {
         assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
 
-        // 2. tab_updated to status="done" marks t2 finished.
+        // 2. tab_updated to status=DONE marks t2 finished.
         socket.emitEvent(
-            WsServerEnvelope(type = "tab_updated", tab = t2.copy(status = "done")),
+            WsServerEvent.TabUpdated(tab = t2.copy(status = TabStatus.DONE)),
         )
         runCurrent()
         assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
 
-        // 3. Manual reopen via updateTabStatus("t1", "idle") clears t1 from finishedTabIds.
-        repo.updateTabStatus("t1", "idle")
+        // 3. Manual reopen via updateTabStatus("t1", TabStatus.IDLE) clears t1 from finishedTabIds.
+        repo.updateTabStatus("t1", TabStatus.IDLE)
         runCurrent()
         assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
         assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
 
-        // 4. tab_updated to "working" clears reopened state; finishing again restores finished.
+        // 4. tab_updated to WORKING clears reopened state; finishing again restores finished.
         socket.emitEvent(
-            WsServerEnvelope(type = "tab_updated", tab = t1.copy(status = "working")),
+            WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.WORKING)),
         )
         runCurrent()
         assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
         socket.emitEvent(
-            WsServerEnvelope(type = "tab_updated", tab = t1.copy(status = "idle")),
+            WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.IDLE)),
         )
         runCurrent()
         assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
@@ -654,7 +701,7 @@ class StreamingPerfTest {
 
         // 5. tab_deleted removes t2 while preserving t1.
         socket.emitEvent(
-            WsServerEnvelope(type = "tab_deleted", tabId = "t2"),
+            WsServerEvent.TabDeleted(tabId = "t2"),
         )
         runCurrent()
         assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
@@ -676,9 +723,9 @@ class StreamingPerfTest {
             ChatMessage(
                 id = "m1",
                 tabId = "t1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "",
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
         repeat(25) { idx ->
             msg =
@@ -692,10 +739,16 @@ class StreamingPerfTest {
         assertEquals((0 until 25).joinToString("") { "segment-$it " }, msg.text)
         assertEquals("think-0 think-5 think-10 think-15 think-20 ", msg.thinking)
 
-        // Also verify reduceWorkspaceEvent("message_delta") shares exact reference and handles
+        // Also verify reduceWorkspaceEvent(MessageDelta) shares exact reference and handles
         // multi-segment tool interleaving.
         val tab =
-            TabRecord(id = "t1", title = "Tab 1", agent = "agy", cwd = "/tmp", status = "working")
+            TabRecord(
+                id = "t1",
+                title = "Tab 1",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.WORKING,
+            )
         var state =
             WorkspaceState(
                 tabs = listOf(tab),
@@ -707,9 +760,9 @@ class StreamingPerfTest {
                                 ChatMessage(
                                     id = "m2",
                                     tabId = "t1",
-                                    role = "assistant",
+                                    role = MessageRole.ASSISTANT,
                                     text = "",
-                                    status = "streaming",
+                                    status = MessageStatus.STREAMING,
                                 ),
                             ),
                     ),
@@ -717,8 +770,7 @@ class StreamingPerfTest {
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t1",
                     messageId = "m2",
                     textDelta = "Intro ",
@@ -727,8 +779,7 @@ class StreamingPerfTest {
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t1",
                     messageId = "m2",
                     textDelta = "text.",
@@ -741,18 +792,17 @@ class StreamingPerfTest {
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "tool_update",
+                WsServerEvent.ToolUpdate(
                     tabId = "t1",
                     messageId = "m2",
-                    toolCall = ToolCallItem(id = "tc1", name = "Bash", status = "done"),
+                    toolCall =
+                        ToolCallItem(id = "tc1", name = "Bash", status = ToolCallStatus.DONE),
                 ),
             )
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t1",
                     messageId = "m2",
                     textDelta = "\n\nMiddle ",
@@ -761,8 +811,7 @@ class StreamingPerfTest {
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t1",
                     messageId = "m2",
                     textDelta = "body.",
@@ -771,18 +820,17 @@ class StreamingPerfTest {
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "tool_update",
+                WsServerEvent.ToolUpdate(
                     tabId = "t1",
                     messageId = "m2",
-                    toolCall = ToolCallItem(id = "tc2", name = "Read", status = "done"),
+                    toolCall =
+                        ToolCallItem(id = "tc2", name = "Read", status = ToolCallStatus.DONE),
                 ),
             )
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = "t1",
                     messageId = "m2",
                     textDelta = "\r\nFinal.",
@@ -793,11 +841,11 @@ class StreamingPerfTest {
         assertEquals("Intro text.\n\nMiddle body.\r\nFinal.", interleaved.text)
         assertEquals(
             listOf(
-                MessageSegment(type = "text", text = "Intro text."),
-                MessageSegment(type = "tool", toolCallId = "tc1"),
-                MessageSegment(type = "text", text = "Middle body."),
-                MessageSegment(type = "tool", toolCallId = "tc2"),
-                MessageSegment(type = "text", text = "Final."),
+                MessageSegment(type = MessageSegmentType.TEXT, text = "Intro text."),
+                MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tc1"),
+                MessageSegment(type = MessageSegmentType.TEXT, text = "Middle body."),
+                MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tc2"),
+                MessageSegment(type = MessageSegmentType.TEXT, text = "Final."),
             ),
             interleaved.segments,
         )
@@ -827,7 +875,13 @@ class StreamingPerfTest {
                 ioDispatcher = dispatcher,
             )
         val tab =
-            TabRecord(id = "t1", title = "Bench", agent = "agy", cwd = "/tmp", status = "working")
+            TabRecord(
+                id = "t1",
+                title = "Bench",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.WORKING,
+            )
         repo.replaceStateForBenchmark(
             WorkspaceState(
                 tabs = listOf(tab),
@@ -839,9 +893,9 @@ class StreamingPerfTest {
                                 ChatMessage(
                                     id = "m1",
                                     tabId = "t1",
-                                    role = "assistant",
+                                    role = MessageRole.ASSISTANT,
                                     text = "",
-                                    status = "streaming",
+                                    status = MessageStatus.STREAMING,
                                 ),
                             ),
                     ),
@@ -854,8 +908,7 @@ class StreamingPerfTest {
         chromeEmissions = 0
 
         repo.applyBenchmarkDeltaBuffered(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "first ",
@@ -866,8 +919,7 @@ class StreamingPerfTest {
 
         nowMs += 10L
         repo.applyBenchmarkDeltaBuffered(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "second ",
@@ -878,8 +930,7 @@ class StreamingPerfTest {
         assertEquals("first ", repo.activeMessages.value.single().text)
 
         repo.applyBenchmarkDeltaBuffered(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
                 textDelta = "third",
@@ -899,18 +950,18 @@ class StreamingPerfTest {
             TabRecord(
                 id = "t1",
                 title = "Active",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/tmp",
-                status = "working",
+                status = TabStatus.WORKING,
                 statusDetail = "Starting agy…",
             )
         val tBg =
             TabRecord(
                 id = "t2",
                 title = "Background",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/tmp",
-                status = "working",
+                status = TabStatus.WORKING,
                 statusDetail = "Starting claude…",
             )
         val api = FakeApi()
@@ -925,7 +976,7 @@ class StreamingPerfTest {
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(tActive, tBg), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(tActive, tBg), activeTabId = "t1"),
         )
         runCurrent()
 
@@ -950,10 +1001,9 @@ class StreamingPerfTest {
         // activeStatusDetail, while still updating canonical state.
         repeat(25) { i ->
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "tab_status",
+                WsServerEvent.TabStatus(
                     tabId = "t2",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Background step $i",
                     updatedAt = 2_000L + i * 500L,
                 ),
@@ -970,10 +1020,9 @@ class StreamingPerfTest {
         // chromeState.
         repeat(10) { i ->
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "tab_status",
+                WsServerEvent.TabStatus(
                     tabId = "t1",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Active step $i",
                     updatedAt = 20_000L + i * 500L,
                 ),
@@ -986,10 +1035,9 @@ class StreamingPerfTest {
 
         // Status transitions (working -> done) MUST emit chromeState and update finishedTabIds.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "tab_status",
+            WsServerEvent.TabStatus(
                 tabId = "t2",
-                status = "done",
+                status = TabStatus.DONE,
                 statusDetail = "Task finished",
                 updatedAt = 30_000L,
             ),
@@ -1005,8 +1053,22 @@ class StreamingPerfTest {
     @Test
     fun pinningAndUnpinningTabEmitsChromeStateAndUpdatesOrder() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val t1 = TabRecord(id = "t1", title = "t1", agent = "agy", cwd = "/tmp", status = "idle")
-        val t2 = TabRecord(id = "t2", title = "t2", agent = "agy", cwd = "/tmp", status = "done")
+        val t1 =
+            TabRecord(
+                id = "t1",
+                title = "t1",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.IDLE,
+            )
+        val t2 =
+            TabRecord(
+                id = "t2",
+                title = "t2",
+                agent = AgentKind.Agy,
+                cwd = "/tmp",
+                status = TabStatus.DONE,
+            )
         val api = FakeApi()
         val repo =
             AgentsTermRepository(
@@ -1019,7 +1081,7 @@ class StreamingPerfTest {
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(t1, t2), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(t1, t2), activeTabId = "t1"),
         )
         runCurrent()
 
@@ -1037,8 +1099,7 @@ class StreamingPerfTest {
 
         // Pin via HTTP PATCH (changing only pinned + updatedAt) must emit chromeState.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "tab_updated",
+            WsServerEvent.TabUpdated(
                 tab = t2.copy(pinned = true, updatedAt = 10_000L),
             ),
         )
@@ -1048,7 +1109,8 @@ class StreamingPerfTest {
         assertEquals(emptySet<String>(), repo.chromeState.value.closableFinishedTabIds)
 
         // Unpin via HTTP updateTab (changing only pinned) must emit chromeState and restore order.
-        val unpinned = repo.updateTab("t2", UpdateTabRequest(status = "done", pinned = false))
+        val unpinned =
+            repo.updateTab("t2", UpdateTabRequest(status = TabStatus.DONE, pinned = false))
         assertTrue(unpinned.isSuccess)
         assertEquals(2, chromeEmissions)
         assertTrue(!repo.chromeState.value.tabs.first { it.id == "t2" }.pinned)

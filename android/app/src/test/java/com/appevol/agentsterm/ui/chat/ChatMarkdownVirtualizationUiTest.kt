@@ -14,8 +14,12 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.AnnotatedString
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.markdown.LocalMarkdownTableColumnWidthCache
 import com.appevol.agentsterm.ui.markdown.MarkdownTableColumnWidthCache
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -39,9 +43,9 @@ class ChatMarkdownVirtualizationUiTest {
         TabRecord(
             id = "tab_virt",
             title = "Claude · agents-term",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Test
@@ -62,9 +66,9 @@ class ChatMarkdownVirtualizationUiTest {
                 ChatMessage(
                     id = "m_table",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = rowsMarkdown,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -123,9 +127,9 @@ class ChatMarkdownVirtualizationUiTest {
                 ChatMessage(
                     id = "m_wide",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = wideTableMarkdown,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -191,9 +195,9 @@ class ChatMarkdownVirtualizationUiTest {
                 ChatMessage(
                     id = "m_code",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = markdown,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 

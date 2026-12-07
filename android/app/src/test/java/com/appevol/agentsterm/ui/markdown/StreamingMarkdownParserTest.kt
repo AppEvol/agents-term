@@ -2,6 +2,8 @@ package com.appevol.agentsterm.ui.markdown
 
 import androidx.compose.ui.graphics.Color
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -423,9 +425,9 @@ class StreamingMarkdownParserTest {
                 ChatMessage(
                     id = "m$idx",
                     tabId = "tab1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Message $idx: " + "a".repeat(88),
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             }
 

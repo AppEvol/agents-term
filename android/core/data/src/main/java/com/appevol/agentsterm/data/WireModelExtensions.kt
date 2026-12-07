@@ -1,12 +1,18 @@
 package com.appevol.agentsterm.data
 
 // What the app adds on top of the wire models. The models themselves (ServerInfo, TabRecord,
-// ChatMessage, the request and response bodies, WsServerEnvelope, ...) are generated from the
+// ChatMessage, the request and response bodies, WsServerEvent, ...) are generated from the
 // daemon's Rust types into WireModels.kt, so properties the app computes from them live here.
 
 /** Limits used before the daemon has reported its own in [ServerInfo]. */
 const val DEFAULT_MAX_SKILLS_PER_MESSAGE = 5
 const val DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE = 8
+
+val AgentKind.isShell: Boolean
+    get() = this == AgentKind.Shell
+
+val AvailableAgentInfo.displayLabel: String
+    get() = label.trim().ifEmpty { name.trim() }.ifEmpty { type.wireValue }
 
 val ServerInfo.supportsSelfUpdate: Boolean
     get() = selfUpdate.supported
@@ -18,31 +24,38 @@ val DaemonUpdateStatus.effectiveActiveTurnCount: Int
     get() = if (activeTabIds.isNotEmpty()) activeTabIds.size else activeTurnsCount
 
 val DaemonUpdateStatus.isCheckingOrApplying: Boolean
-    get() = state == "checking" || state == "downloading" || state == "verifying"
+    get() =
+        state == DaemonUpdatePhase.Checking ||
+            state == DaemonUpdatePhase.Downloading ||
+            state == DaemonUpdatePhase.Verifying
 
 val DaemonUpdateStatus.isPendingRestart: Boolean
-    get() = state == "pending_restart"
+    get() = state == DaemonUpdatePhase.PendingRestart
 
 val DaemonUpdateStatus.isRestarting: Boolean
-    get() = state == "restarting"
+    get() = state == DaemonUpdatePhase.Restarting
 
 val DaemonUpdateStatus.isError: Boolean
-    get() = state == "error"
+    get() = state == DaemonUpdatePhase.Error
 
 val DaemonUpdateStatus.isUpToDate: Boolean
-    get() = state == "up_to_date"
+    get() = state == DaemonUpdatePhase.UpToDate
 
 val DaemonUpdateStatus.isActiveOverlay: Boolean
     get() = isCheckingOrApplying || isPendingRestart || isRestarting || isError
 
 val DaemonUpdateStatus.isDismissibleTerminal: Boolean
-    get() = isError || isUpToDate || state == "idle"
+    get() =
+        isError ||
+            isUpToDate ||
+            state == DaemonUpdatePhase.Idle ||
+            state is DaemonUpdatePhase.Unknown
 
 val TabRecord.isPtyShell: Boolean
-    get() = agent == "shell" && shellMode == SHELL_MODE_PTY
+    get() = agent.isShell && shellMode == ShellMode.PTY
 
 val TabRecord.isCommandShell: Boolean
-    get() = agent == "shell" && !isPtyShell
+    get() = agent.isShell && !isPtyShell
 
 /**
  * True when tab metadata indicates a freshly created tab with no conversation history yet. Used to
@@ -54,7 +67,7 @@ val TabRecord.isLikelyEmpty: Boolean
         messageCount == 0 &&
             lastMessageId.isNullOrBlank() &&
             seq == 0L &&
-            status == "idle" &&
+            status == TabStatus.IDLE &&
             lastMessagePreview.isNullOrBlank() &&
             taskSummary.isNullOrBlank() &&
             sessionRef == null &&
@@ -67,16 +80,13 @@ val TabRecord.hasServerHistory: Boolean
 val TabRecord.folderName: String
     get() = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
 
-val TabRecord.agentLabel: String
-    get() =
-        when {
-            isPtyShell -> "Terminal"
-            agent == "agy" -> "Antigravity"
-            agent == "claude" -> "Claude"
-            agent == "codex" -> "Codex"
-            agent == "shell" -> "Shell"
-            else -> agent
-        }
+fun TabRecord.agentLabel(availableAgents: List<AvailableAgentInfo>): String {
+    if (isPtyShell) return "Terminal"
+    val info = availableAgents.firstOrNull { it.type == agent }
+    return info?.displayLabel ?: agent.wireValue
+}
+
+fun TabRecord.agentLabel(serverInfo: ServerInfo?): String = agentLabel(serverInfo?.agents.orEmpty())
 
 /**
  * True when every chrome-relevant field matches [other], ignoring ephemeral `statusDetail` progress

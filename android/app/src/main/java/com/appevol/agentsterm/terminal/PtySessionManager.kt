@@ -4,9 +4,9 @@ import androidx.compose.runtime.Immutable
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.PtyClientCommand
-import com.appevol.agentsterm.data.PtyServerControlMessage
+import com.appevol.agentsterm.data.PtyServerControl
 import com.appevol.agentsterm.data.WorkspaceChromeState
-import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.decodePtyServerControl
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.debug.DebugRecorder
@@ -382,7 +382,7 @@ class PtyTabSession(
                 reconnectAttempt = 0
                 if (pendingRestart) {
                     pendingRestart = false
-                    PtyClientCommand(type = "restart", cols = desiredCols, rows = desiredRows)
+                    PtyClientCommand.Restart(cols = desiredCols, rows = desiredRows)
                 } else {
                     null
                 }
@@ -393,17 +393,17 @@ class PtyTabSession(
     }
 
     private fun handleTextFrame(generation: Long, socket: WebSocket, raw: String) {
-        val msg =
-            runCatching { decodeAgentsTermJson<PtyServerControlMessage>(raw) }.getOrNull() ?: return
-        when (msg.type) {
-            "ready" -> handleReady(generation, socket, msg)
-            "replay_end" -> handleReplayEnd(generation, socket, msg)
-            "exit" -> handleExit(generation, socket, msg)
-            "error" -> handleError(generation, socket, msg)
+        val msg = runCatching { decodePtyServerControl(raw) }.getOrNull() ?: return
+        when (msg) {
+            is PtyServerControl.Ready -> handleReady(generation, socket, msg)
+            is PtyServerControl.ReplayEnd -> handleReplayEnd(generation, socket, msg)
+            is PtyServerControl.Exit -> handleExit(generation, socket, msg)
+            is PtyServerControl.Error -> handleError(generation, socket, msg)
+            is PtyServerControl.Unknown -> Unit
         }
     }
 
-    private fun handleReady(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+    private fun handleReady(generation: Long, socket: WebSocket, msg: PtyServerControl.Ready) {
         synchronized(vtWriteLock) {
             val action =
                 synchronized(stateLock) {
@@ -416,16 +416,16 @@ class PtyTabSession(
     private fun prepareReadyActionLocked(
         generation: Long,
         socket: WebSocket,
-        msg: PtyServerControlMessage,
+        msg: PtyServerControl.Ready,
     ): ReadyEngineAction? {
         if (isClosed || generation != socketGeneration) return null
         if (activeWebSocket == null) activeWebSocket = socket
         val eng = ensureEngineLocked()
-        val serverCols = (msg.cols ?: desiredCols).coerceIn(MIN_COLS, MAX_COLS)
-        val serverRows = (msg.rows ?: desiredRows).coerceIn(MIN_ROWS, MAX_ROWS)
-        val replayFrom = msg.replayFrom ?: 0L
-        val sessionChanged = msg.sessionId != null && msg.sessionId != currentSessionId
-        val isColdReset = msg.truncated == true || currentSessionId == null || sessionChanged
+        val serverCols = msg.cols.coerceIn(MIN_COLS, MAX_COLS)
+        val serverRows = msg.rows.coerceIn(MIN_ROWS, MAX_ROWS)
+        val replayFrom = msg.replayFrom
+        val sessionChanged = msg.sessionId != currentSessionId
+        val isColdReset = msg.truncated || currentSessionId == null || sessionChanged
         currentSessionId = msg.sessionId
         daemonCols = serverCols
         daemonRows = serverRows
@@ -454,14 +454,18 @@ class PtyTabSession(
         )
     }
 
-    private fun handleReplayEnd(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+    private fun handleReplayEnd(
+        generation: Long,
+        socket: WebSocket,
+        msg: PtyServerControl.ReplayEnd,
+    ) {
         val action =
             synchronized(stateLock) {
                 if (isClosed || generation != socketGeneration) return
                 if (activeWebSocket == null) activeWebSocket = socket
                 val eng = ensureEngineLocked()
                 isReplaying = false
-                msg.seq?.let { if (it > appliedSeq) appliedSeq = it }
+                if (msg.seq > appliedSeq) appliedSeq = msg.seq
                 val resizeTarget =
                     if (desiredCols != daemonCols || desiredRows != daemonRows) {
                         engineCols = desiredCols
@@ -484,7 +488,7 @@ class PtyTabSession(
         completeReplayEndAction(action, socket, statePublisher)
     }
 
-    private fun handleExit(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+    private fun handleExit(generation: Long, socket: WebSocket, msg: PtyServerControl.Exit) {
         val eng =
             synchronized(stateLock) {
                 if (isClosed || generation != socketGeneration) return
@@ -494,7 +498,7 @@ class PtyTabSession(
         completeExitAction(tabId, eng, msg, debugRecorder, statePublisher)
     }
 
-    private fun handleError(generation: Long, socket: WebSocket, msg: PtyServerControlMessage) {
+    private fun handleError(generation: Long, socket: WebSocket, msg: PtyServerControl.Error) {
         synchronized(stateLock) {
             if (isClosed || generation != socketGeneration) return
             if (activeWebSocket == null) activeWebSocket = socket
@@ -758,7 +762,7 @@ class PtyTabSession(
         if (action.sendToDaemon) {
             activeWebSocket?.send(
                 encodeAgentsTermJson(
-                    PtyClientCommand(type = "resize", cols = action.cols, rows = action.rows),
+                    PtyClientCommand.Resize(cols = action.cols, rows = action.rows),
                 ),
             )
         }
@@ -781,7 +785,7 @@ class PtyTabSession(
             }
         if (ws != null) {
             ws.send(
-                encodeAgentsTermJson(PtyClientCommand(type = "restart", cols = cols, rows = rows)),
+                encodeAgentsTermJson(PtyClientCommand.Restart(cols = cols, rows = rows)),
             )
         } else {
             connect()
@@ -1179,7 +1183,7 @@ private fun writeVtChunked(
 private fun completeReadyAction(
     tabId: String,
     action: ReadyEngineAction,
-    msg: PtyServerControlMessage,
+    msg: PtyServerControl.Ready,
     debugRecorder: DebugRecorder?,
     statePublisher: PtyStatePublisher,
 ) {
@@ -1198,7 +1202,7 @@ private fun completeReadyAction(
             "tab=$tabId cols=${action.geometry.cols} rows=${action.geometry.rows} " +
                 "replayFrom=${action.replayFrom} truncated=${msg.truncated} running=${msg.running}",
     )
-    val running = msg.running == true
+    val running = msg.running
     val nextConnState = if (running) PtyConnectionState.CONNECTED else PtyConnectionState.EXITED
     statePublisher.update {
         it.copy(
@@ -1233,14 +1237,14 @@ private fun completeReplayEndAction(
             )
     }
     action.resizeTarget?.let { (c, r) ->
-        socket.send(encodeAgentsTermJson(PtyClientCommand(type = "resize", cols = c, rows = r)))
+        socket.send(encodeAgentsTermJson(PtyClientCommand.Resize(cols = c, rows = r)))
     }
 }
 
 private fun completeExitAction(
     tabId: String,
     eng: GhosttyTerminalEngine,
-    msg: PtyServerControlMessage,
+    msg: PtyServerControl.Exit,
     debugRecorder: DebugRecorder?,
     statePublisher: PtyStatePublisher,
 ) {
@@ -1265,11 +1269,11 @@ private fun completeExitAction(
 
 private fun completeErrorAction(
     tabId: String,
-    msg: PtyServerControlMessage,
+    msg: PtyServerControl.Error,
     debugRecorder: DebugRecorder?,
     statePublisher: PtyStatePublisher,
 ) {
-    val errText = msg.error ?: "PTY error"
+    val errText = msg.error.ifBlank { "PTY error" }
     debugRecorder?.record(
         category = "error",
         event = "pty_error",

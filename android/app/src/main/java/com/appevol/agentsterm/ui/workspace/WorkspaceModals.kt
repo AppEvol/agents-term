@@ -34,10 +34,12 @@ import com.appevol.agentsterm.artifacts.HtmlArtifactShareSheet
 import com.appevol.agentsterm.artifacts.HtmlArtifactViewerDialog
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.formatModelChipLabel
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
 import com.appevol.agentsterm.data.resolvePreferredNewTabCwd
@@ -104,6 +106,7 @@ internal fun WorkspaceModalHost(
                     }
                 },
                 onDismiss = onDismiss,
+                availableAgents = state.serverInfo?.agents.orEmpty(),
             )
         }
 
@@ -153,7 +156,7 @@ internal fun WorkspaceModalHost(
 
         WorkspaceModal.ModelPicker -> {
             val current = state.activeTab
-            if (current != null && current.agent != "shell") {
+            if (current != null && !current.agent.isShell) {
                 val isRefreshingModels by viewModel.isRefreshingModels.collectAsStateWithLifecycle()
                 val usageByAgent by
                     viewModel.usageController.usageByAgent.collectAsStateWithLifecycle()
@@ -163,7 +166,7 @@ internal fun WorkspaceModalHost(
                     }
                 ModelPickerSheet(
                     throughput = rememberThroughputLabels(state.throughput, current.agent),
-                    agentLabel = current.agentLabel,
+                    agentLabel = current.agentLabel(state.serverInfo),
                     currentModel = current.model,
                     defaultModel = defaultModel,
                     models = models,
@@ -221,7 +224,7 @@ internal fun WorkspaceModalHost(
 
         WorkspaceModal.SystemPrompt -> {
             val current = state.activeTab
-            if (current != null && current.agent != "shell") {
+            if (current != null && !current.agent.isShell) {
                 val tabDefaultPrompt =
                     resolveDefaultSystemPrompt(
                         state.serverInfo,
@@ -380,16 +383,16 @@ private fun RenameTabDialog(
 
 @Composable
 private fun PermissionModeDialog(
-    currentMode: String,
-    onSelectMode: (String) -> Unit,
+    currentMode: PermissionMode,
+    onSelectMode: (PermissionMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val modes =
         listOf(
-            "full-access" to "Full Access (auto-approve tools)",
-            "accept-edits" to "Accept Edits",
-            "plan" to "Plan Only (read-only)",
-            "default" to "Default / Ask",
+            PermissionMode.FULL_ACCESS to "Full Access (auto-approve tools)",
+            PermissionMode.ACCEPT_EDITS to "Accept Edits",
+            PermissionMode.PLAN to "Plan Only (read-only)",
+            PermissionMode.DEFAULT to "Default / Ask",
         )
     ThemedAlertDialog(
         onDismissRequest = onDismiss,

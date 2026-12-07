@@ -18,11 +18,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,9 +49,9 @@ class ChatToolCallsUiTest {
         TabRecord(
             id = "tab_1",
             title = "Claude · agents-term",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Test
@@ -57,7 +64,7 @@ class ChatToolCallsUiTest {
                     "cd ~/projects/app && git status",
                     """{"command":"cd ~/projects/app && git status","description":"Check git status"}""",
                     "clean",
-                    "done",
+                    ToolCallStatus.DONE,
                     120L,
                 ),
                 ToolCallItem(
@@ -66,7 +73,7 @@ class ChatToolCallsUiTest {
                     "cd ~/projects/app && git diff",
                     """{"command":"cd ~/projects/app && git diff","description":"Inspect diff"}""",
                     "0 changes",
-                    "done",
+                    ToolCallStatus.DONE,
                     90L,
                 ),
                 ToolCallItem(
@@ -75,7 +82,7 @@ class ChatToolCallsUiTest {
                     "cd ~/projects/app && git log -n 5",
                     """{"command":"cd ~/projects/app && git log -n 5","description":"Read recent commits"}""",
                     "abc123",
-                    "done",
+                    ToolCallStatus.DONE,
                     80L,
                 ),
                 ToolCallItem(
@@ -84,7 +91,7 @@ class ChatToolCallsUiTest {
                     "cd ~/projects/app && ls -la",
                     """{"command":"cd ~/projects/app && ls -la","description":"List workspace files"}""",
                     "README.md",
-                    "done",
+                    ToolCallStatus.DONE,
                     60L,
                 ),
                 ToolCallItem(
@@ -93,7 +100,7 @@ class ChatToolCallsUiTest {
                     "cd ~/projects/app && pytest",
                     """{"command":"cd ~/projects/app && pytest","description":"Run daemon tests"}""",
                     "28 passed",
-                    "done",
+                    ToolCallStatus.DONE,
                     450L,
                 ),
                 ToolCallItem(
@@ -102,7 +109,7 @@ class ChatToolCallsUiTest {
                     "cd ~/projects/app && gradle test",
                     """{"command":"cd ~/projects/app && gradle test","description":"Run Android unit tests"}""",
                     null,
-                    "running",
+                    ToolCallStatus.RUNNING,
                     null,
                 ),
             )
@@ -110,13 +117,14 @@ class ChatToolCallsUiTest {
             ChatMessage(
                 id = "msg_running",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Checking the repository.",
                 toolCalls = tools,
                 segments =
-                    listOf(MessageSegment("text", text = "Checking the repository.")) +
-                        tools.map { MessageSegment("tool", toolCallId = it.id) },
-                status = "streaming",
+                    listOf(
+                        MessageSegment(MessageSegmentType.TEXT, text = "Checking the repository."),
+                    ) + tools.map { MessageSegment(MessageSegmentType.TOOL, toolCallId = it.id) },
+                status = MessageStatus.STREAMING,
             )
 
         composeRule.setContent {
@@ -124,7 +132,7 @@ class ChatToolCallsUiTest {
                 ChatWorkspace(
                     tab =
                         testTab.copy(
-                            status = "working",
+                            status = TabStatus.WORKING,
                             statusDetail = "Running Bash: Run Android unit tests",
                         ),
                     messages = listOf(message),
@@ -170,7 +178,7 @@ class ChatToolCallsUiTest {
                 "t1",
                 "Bash",
                 "cd ~/projects/app && git status",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 110L,
             )
         val t2 =
@@ -178,7 +186,7 @@ class ChatToolCallsUiTest {
                 "t2",
                 "Bash",
                 "cd ~/projects/app && git diff",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 140L,
             )
         val t3 =
@@ -186,7 +194,7 @@ class ChatToolCallsUiTest {
                 "t3",
                 "Bash",
                 "cd ~/projects/app && pytest",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 300L,
             )
         val t4 =
@@ -194,28 +202,31 @@ class ChatToolCallsUiTest {
                 "t4",
                 "Bash",
                 "cd ~/projects/app && gradle test",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 900L,
             )
         val message =
             ChatMessage(
                 id = "msg_interleaved",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text =
                     "First I will inspect git.\n\nNow I will run the suites.\n\nEverything passed.",
                 toolCalls = listOf(t1, t2, t3, t4),
                 segments =
                     listOf(
-                        MessageSegment("text", text = "First I will inspect git."),
-                        MessageSegment("tool", toolCallId = "t1"),
-                        MessageSegment("tool", toolCallId = "t2"),
-                        MessageSegment("text", text = "Now I will run the suites."),
-                        MessageSegment("tool", toolCallId = "t3"),
-                        MessageSegment("tool", toolCallId = "t4"),
-                        MessageSegment("text", text = "Everything passed."),
+                        MessageSegment(MessageSegmentType.TEXT, text = "First I will inspect git."),
+                        MessageSegment(MessageSegmentType.TOOL, toolCallId = "t1"),
+                        MessageSegment(MessageSegmentType.TOOL, toolCallId = "t2"),
+                        MessageSegment(
+                            MessageSegmentType.TEXT,
+                            text = "Now I will run the suites.",
+                        ),
+                        MessageSegment(MessageSegmentType.TOOL, toolCallId = "t3"),
+                        MessageSegment(MessageSegmentType.TOOL, toolCallId = "t4"),
+                        MessageSegment(MessageSegmentType.TEXT, text = "Everything passed."),
                     ),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
 
         composeRule.setContent {
@@ -270,7 +281,12 @@ class ChatToolCallsUiTest {
 
     @Test
     fun liveRunKeepsCardHeightConstantAcrossRunningGapsTextAndCompletion() {
-        fun call(id: String, description: String, status: String, durationMs: Long? = null) =
+        fun call(
+            id: String,
+            description: String,
+            status: ToolCallStatus,
+            durationMs: Long? = null,
+        ) =
             ToolCallItem(
                 id = id,
                 name = "Bash",
@@ -279,23 +295,25 @@ class ChatToolCallsUiTest {
                 status = status,
                 durationMs = durationMs,
             )
-        val t1Done = call("t1", "Check git status", "done", 100L)
-        val t2Running = call("t2", "Inspect diff", "running")
-        val t2Done = call("t2", "Inspect diff", "done", 100L)
+        val t1Done = call("t1", "Check git status", ToolCallStatus.DONE, 100L)
+        val t2Running = call("t2", "Inspect diff", ToolCallStatus.RUNNING)
+        val t2Done = call("t2", "Inspect diff", ToolCallStatus.DONE, 100L)
 
         fun message(
             calls: List<ToolCallItem>,
-            status: String,
+            status: MessageStatus,
             trailingText: String? = null,
         ): ChatMessage {
             val segments = buildList {
-                calls.forEach { add(MessageSegment("tool", toolCallId = it.id)) }
-                if (trailingText != null) add(MessageSegment("text", text = trailingText))
+                calls.forEach { add(MessageSegment(MessageSegmentType.TOOL, toolCallId = it.id)) }
+                if (trailingText != null) {
+                    add(MessageSegment(MessageSegmentType.TEXT, text = trailingText))
+                }
             }
             return ChatMessage(
                 id = "msg_between_calls",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = trailingText.orEmpty(),
                 toolCalls = calls,
                 segments = segments,
@@ -303,12 +321,12 @@ class ChatToolCallsUiTest {
             )
         }
 
-        var current by mutableStateOf(message(listOf(t1Done, t2Running), "streaming"))
+        var current by mutableStateOf(message(listOf(t1Done, t2Running), MessageStatus.STREAMING))
 
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = testTab.copy(status = "working"),
+                    tab = testTab.copy(status = TabStatus.WORKING),
                     messages = listOf(current),
                     isLoading = false,
                     isConnected = true,
@@ -326,7 +344,7 @@ class ChatToolCallsUiTest {
 
         // Inter-call gap while still streaming: header stays active without flashing duration or
         // changing height.
-        current = message(listOf(t1Done, t2Done), "streaming")
+        current = message(listOf(t1Done, t2Done), MessageStatus.STREAMING)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("2 tool calls · 2 done").assertIsDisplayed()
         composeRule
@@ -341,7 +359,8 @@ class ChatToolCallsUiTest {
         // Assistant starts streaming text after the tool run: icon flips from sandclock to
         // checkmark
         // and duration appears, while card height stays strictly identical.
-        current = message(listOf(t1Done, t2Done), "streaming", trailingText = "Looks clean.")
+        current =
+            message(listOf(t1Done, t2Done), MessageStatus.STREAMING, trailingText = "Looks clean.")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("2 tool calls · 2 done").assertIsDisplayed()
         composeRule.onNodeWithText("200ms").assertIsDisplayed()
@@ -354,7 +373,8 @@ class ChatToolCallsUiTest {
         )
 
         // Turn completes: height stays identical.
-        current = message(listOf(t1Done, t2Done), "complete", trailingText = "Looks clean.")
+        current =
+            message(listOf(t1Done, t2Done), MessageStatus.COMPLETE, trailingText = "Looks clean.")
         composeRule.waitForIdle()
         assertEquals(
             runningHeight,
@@ -364,7 +384,7 @@ class ChatToolCallsUiTest {
 
     @Test
     fun parallelRunningCallsKeepCollapsedCardHeightConstantAndRevealAllWhenExpanded() {
-        fun tool(id: String, desc: String, status: String, durationMs: Long? = null) =
+        fun tool(id: String, desc: String, status: ToolCallStatus, durationMs: Long? = null) =
             ToolCallItem(
                 id = id,
                 name = "read_file",
@@ -374,27 +394,28 @@ class ChatToolCallsUiTest {
                 durationMs = durationMs,
             )
 
-        fun msg(calls: List<ToolCallItem>, status: String = "streaming") =
+        fun msg(calls: List<ToolCallItem>, status: MessageStatus = MessageStatus.STREAMING) =
             ChatMessage(
                 id = "msg_parallel",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 toolCalls = calls,
-                segments = calls.map { MessageSegment("tool", toolCallId = it.id) },
+                segments =
+                    calls.map { MessageSegment(MessageSegmentType.TOOL, toolCallId = it.id) },
                 status = status,
             )
 
-        val t1Done = tool("t1", "Read ChatScreen.kt", "done", 90L)
-        val t2Run = tool("t2", "Read WorkingIndicators.kt", "running")
-        val t3Run = tool("t3", "Read Controls.kt", "running")
-        val t4Run = tool("t4", "Read Models.kt", "running")
+        val t1Done = tool("t1", "Read ChatScreen.kt", ToolCallStatus.DONE, 90L)
+        val t2Run = tool("t2", "Read WorkingIndicators.kt", ToolCallStatus.RUNNING)
+        val t3Run = tool("t3", "Read Controls.kt", ToolCallStatus.RUNNING)
+        val t4Run = tool("t4", "Read Models.kt", ToolCallStatus.RUNNING)
 
         var current by mutableStateOf(msg(listOf(t1Done, t2Run)))
 
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = testTab.copy(status = "working"),
+                    tab = testTab.copy(status = TabStatus.WORKING),
                     messages = listOf(current),
                     isLoading = false,
                     isConnected = true,
@@ -427,17 +448,17 @@ class ChatToolCallsUiTest {
             msg(
                 listOf(
                     t1Done,
-                    t2Run.copy(status = "done", durationMs = 50L),
-                    t3Run.copy(status = "done", durationMs = 60L),
+                    t2Run.copy(status = ToolCallStatus.DONE, durationMs = 50L),
+                    t3Run.copy(status = ToolCallStatus.DONE, durationMs = 60L),
                     ToolCallItem(
                         id = "t4",
                         name = "update_steps",
                         inputSummary = "",
-                        status = "done",
+                        status = ToolCallStatus.DONE,
                         durationMs = 40L,
                     ),
                 ),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("4 tool calls · 4 done").assertIsDisplayed()
@@ -476,20 +497,34 @@ class ChatToolCallsUiTest {
                     "Bash",
                     "git status",
                     output = "clean",
-                    status = "done",
+                    status = ToolCallStatus.DONE,
                     durationMs = 80L,
                 )
-            val t2 = ToolCallItem("t2", "Bash", "git diff", output = "no diff", status = "running")
+            val t2 =
+                ToolCallItem(
+                    "t2",
+                    "Bash",
+                    "git diff",
+                    output = "no diff",
+                    status = ToolCallStatus.RUNNING,
+                )
             val t3 =
-                ToolCallItem("t3", "Bash", "gradle test", output = "all passed", status = "running")
+                ToolCallItem(
+                    "t3",
+                    "Bash",
+                    "gradle test",
+                    output = "all passed",
+                    status = ToolCallStatus.RUNNING,
+                )
 
-            fun msg(calls: List<ToolCallItem>, status: String = "streaming") =
+            fun msg(calls: List<ToolCallItem>, status: MessageStatus = MessageStatus.STREAMING) =
                 ChatMessage(
                     id = "msg_no_anim",
                     tabId = "tab_1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     toolCalls = calls,
-                    segments = calls.map { MessageSegment("tool", toolCallId = it.id) },
+                    segments =
+                        calls.map { MessageSegment(MessageSegmentType.TOOL, toolCallId = it.id) },
                     status = status,
                 )
 
@@ -498,7 +533,7 @@ class ChatToolCallsUiTest {
             composeRule.setContent {
                 AgentsTermTheme {
                     ChatWorkspace(
-                        tab = testTab.copy(status = "working"),
+                        tab = testTab.copy(status = TabStatus.WORKING),
                         messages = listOf(current),
                         isLoading = false,
                         isConnected = true,
@@ -521,10 +556,10 @@ class ChatToolCallsUiTest {
                 msg(
                     listOf(
                         t1,
-                        t2.copy(status = "done", durationMs = 50L),
-                        t3.copy(status = "done", durationMs = 70L),
+                        t2.copy(status = ToolCallStatus.DONE, durationMs = 50L),
+                        t3.copy(status = ToolCallStatus.DONE, durationMs = 70L),
                     ),
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             composeRule.waitForIdle()
             assertEquals(
@@ -558,22 +593,22 @@ class ChatToolCallsUiTest {
                 name = "Bash",
                 inputSummary = "cd ~/projects/app && git status",
                 output = "On branch main\nnothing to commit",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 120L,
             )
         val message =
             ChatMessage(
                 id = "msg_single",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Repository is clean.",
                 toolCalls = listOf(onlyTool),
                 segments =
                     listOf(
-                        MessageSegment("tool", toolCallId = "t_only"),
-                        MessageSegment("text", text = "Repository is clean."),
+                        MessageSegment(MessageSegmentType.TOOL, toolCallId = "t_only"),
+                        MessageSegment(MessageSegmentType.TEXT, text = "Repository is clean."),
                     ),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
 
         composeRule.setContent {
@@ -600,7 +635,7 @@ class ChatToolCallsUiTest {
             ChatMessage(
                 id = "msg_full_access_denied",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Toolchain install didn't happen because curl was denied.",
                 deniedActions =
                     listOf(
@@ -618,7 +653,7 @@ class ChatToolCallsUiTest {
                 // Null permissionMode verifies fallback to tab.permissionMode for older daemon
                 // messages.
                 permissionMode = null,
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
 
         composeRule.setContent {
@@ -626,9 +661,9 @@ class ChatToolCallsUiTest {
                 ChatWorkspace(
                     tab =
                         testTab.copy(
-                            agent = "claude",
-                            permissionMode = "full-access",
-                            status = "idle",
+                            agent = AgentKind.Claude,
+                            permissionMode = PermissionMode.FULL_ACCESS,
+                            status = TabStatus.IDLE,
                         ),
                     messages = listOf(message),
                     isLoading = false,
@@ -670,16 +705,16 @@ class ChatToolCallsUiTest {
             ChatMessage(
                 id = "msg_u1",
                 tabId = "tab_1",
-                role = "user",
+                role = MessageRole.USER,
                 text = "hi",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val failed =
             ChatMessage(
                 id = "msg_a1",
                 tabId = "tab_1",
-                role = "assistant",
-                status = "error",
+                role = MessageRole.ASSISTANT,
+                status = MessageStatus.ERROR,
                 error = "Antigravity is not signed in on this VM.",
                 signInCommand = "agy",
             )
@@ -687,10 +722,11 @@ class ChatToolCallsUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = testTab.copy(agent = "agy", status = "blocked"),
+                    tab = testTab.copy(agent = AgentKind.Agy, status = TabStatus.BLOCKED),
                     messages = listOf(user, failed),
                     isLoading = false,
                     isConnected = true,
+                    agentLabel = "Antigravity",
                     actions =
                         ChatWorkspaceActions(
                             onSignIn = { signIns++ },
@@ -721,26 +757,30 @@ class ChatToolCallsUiTest {
             ChatMessage(
                 id = "msg_u1",
                 tabId = "tab_1",
-                role = "user",
+                role = MessageRole.USER,
                 text = "Run tests",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val blockedAssistant =
             ChatMessage(
                 id = "msg_a1",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Need permission.",
                 deniedActions = listOf(DeniedAction("Bash", "Bash", "gradle test")),
-                permissionMode = "default",
-                status = "complete",
+                permissionMode = PermissionMode.DEFAULT,
+                status = MessageStatus.COMPLETE,
             )
         var currentMessages by mutableStateOf(listOf(firstUser, blockedAssistant))
 
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = testTab.copy(permissionMode = "default", status = "blocked"),
+                    tab =
+                        testTab.copy(
+                            permissionMode = PermissionMode.DEFAULT,
+                            status = TabStatus.BLOCKED,
+                        ),
                     messages = currentMessages,
                     isLoading = false,
                     isConnected = true,
@@ -767,19 +807,19 @@ class ChatToolCallsUiTest {
                 ChatMessage(
                     id = "msg_u2",
                     tabId = "tab_1",
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Run tests",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
                 ChatMessage(
                     id = "msg_a2",
                     tabId = "tab_1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Still denied by deny rule.",
                     deniedActions =
                         listOf(DeniedAction("Bash", "Bash", "curl https://example.com")),
-                    permissionMode = "full-access",
-                    status = "complete",
+                    permissionMode = PermissionMode.FULL_ACCESS,
+                    status = MessageStatus.COMPLETE,
                 ),
             )
         composeRule.waitForIdle()

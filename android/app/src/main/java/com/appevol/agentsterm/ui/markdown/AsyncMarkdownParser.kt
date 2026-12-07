@@ -11,7 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.trace.AppTrace
@@ -341,7 +343,7 @@ internal class ChatMarkdownCache(
         private set
 
     internal fun isMessagePreparedComplete(message: ChatMessage): Boolean {
-        if (message.status == "streaming") return false
+        if (message.status == MessageStatus.STREAMING) return false
         val entry = displayBlockCache[message.id] ?: return false
         return entry.isPreparedFor(message)
     }
@@ -401,8 +403,8 @@ internal class ChatMarkdownCache(
             val streamingCap = streamingSyncThresholdChars.coerceAtLeast(0)
             for (msgIndex in messages.lastIndex downTo 0) {
                 val message = messages[msgIndex]
-                if (message.role == "user") continue
-                val isStreaming = message.status == "streaming"
+                if (message.role == MessageRole.USER) continue
+                val isStreaming = message.status == MessageStatus.STREAMING
                 val existing = displayBlockCache[message.id]
                 if (!isStreaming && existing != null && existing.isPreparedFor(message)) {
                     existing.lastMessageRef = message

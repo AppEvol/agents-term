@@ -1,5 +1,6 @@
 package com.appevol.agentsterm
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageItem
@@ -11,10 +12,9 @@ import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.CreateTabRequest
-import com.appevol.agentsterm.data.DEFAULT_AGENT_SYSTEM_PROMPT
-import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
 import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
+import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
@@ -26,7 +26,11 @@ import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MAX_CLOSED_TABS
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PtyCapabilities
 import com.appevol.agentsterm.data.QueueActionResponse
 import com.appevol.agentsterm.data.QueuedMessage
@@ -38,16 +42,20 @@ import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallResponse
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UsageStats
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
-import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
+import com.appevol.agentsterm.data.WhenBusy
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.toClosedTabSummary
 import com.appevol.agentsterm.updates.EXPECTED_DAEMON_PROTOCOL_VERSION
 import java.net.InetAddress
@@ -78,12 +86,19 @@ class FakeAgentsTermDaemon(
     initialMessages: Map<String, List<ChatMessage>> = emptyMap(),
     initialClosedTabs: List<TabRecord> = emptyList(),
     initialClosedMessages: Map<String, List<ChatMessage>> = emptyMap(),
-    extraModelsByAgent: Map<String, List<AgentModelOption>> = emptyMap(),
-    private val agentUsageByType: Map<String, AgentUsageResponse> = emptyMap(),
+    extraModelsByAgent: Map<AgentKind, List<AgentModelOption>> = emptyMap(),
+    private val agentUsageByType: Map<AgentKind, AgentUsageResponse> = emptyMap(),
     protocolVersion: Int? = EXPECTED_DAEMON_PROTOCOL_VERSION,
     initialBuildHash: String = BuildConfig.EXPECTED_DAEMON_BUILD_HASH,
     initialSelfUpdate: DaemonSelfUpdateInfo? = null,
 ) : AutoCloseable {
+
+    companion object {
+        const val FAKE_DEFAULT_SYSTEM_PROMPT =
+            "You are responding inside AgentsTerm on a mobile screen. Keep formatting concise."
+        const val FAKE_DEFAULT_FULL_ACCESS_SYSTEM_PROMPT =
+            "$FAKE_DEFAULT_SYSTEM_PROMPT\n\nFull access mode is enabled."
+    }
 
     private val lock = Any()
     private val tabCounter = AtomicInteger(initialTabs.size)
@@ -189,7 +204,7 @@ class FakeAgentsTermDaemon(
 
     val interruptedTabIds = CopyOnWriteArrayList<String>()
     val markedReadTabIds = CopyOnWriteArrayList<String>()
-    val receivedOverrideModes = CopyOnWriteArrayList<String>()
+    val receivedOverrideModes = CopyOnWriteArrayList<PermissionMode>()
     val uploadedDebugDumps = CopyOnWriteArrayList<DebugDumpUploadRequest>()
     val recordedRequests = CopyOnWriteArrayList<String>()
     val recordedDaemonUpdateRequests = CopyOnWriteArrayList<DaemonUpdateRequest>()
@@ -299,8 +314,8 @@ class FakeAgentsTermDaemon(
             hostname = hostname,
             tailscaleIp = "127.0.0.1",
             defaultCwd = "/home/ci",
-            defaultSystemPrompt = DEFAULT_AGENT_SYSTEM_PROMPT,
-            defaultSystemPromptFullAccess = DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT,
+            defaultSystemPrompt = FAKE_DEFAULT_SYSTEM_PROMPT,
+            defaultSystemPromptFullAccess = FAKE_DEFAULT_FULL_ACCESS_SYSTEM_PROMPT,
             selfUpdate = initialSelfUpdate ?: DaemonSelfUpdateInfo(),
             attachments =
                 AttachmentLimits(
@@ -319,8 +334,9 @@ class FakeAgentsTermDaemon(
             agents =
                 listOf(
                     AvailableAgentInfo(
-                        type = "agy",
+                        type = AgentKind.Agy,
                         name = "Antigravity",
+                        label = "Antigravity",
                         description = "Antigravity CLI",
                         binary = "agy",
                         available = true,
@@ -340,8 +356,9 @@ class FakeAgentsTermDaemon(
                             ),
                     ),
                     AvailableAgentInfo(
-                        type = "claude",
+                        type = AgentKind.Claude,
                         name = "Claude Code",
+                        label = "Claude",
                         description = "Claude CLI",
                         binary = "claude",
                         available = true,
@@ -363,11 +380,12 @@ class FakeAgentsTermDaemon(
                                     "Haiku 5.5",
                                     "Fastest for quick answers",
                                 ),
-                            ) + extraModelsByAgent["claude"].orEmpty(),
+                            ) + extraModelsByAgent[AgentKind.Claude].orEmpty(),
                     ),
                     AvailableAgentInfo(
-                        type = "codex",
+                        type = AgentKind.Codex,
                         name = "Codex",
+                        label = "Codex",
                         description = "Codex CLI",
                         binary = "codex",
                         available = true,
@@ -376,9 +394,16 @@ class FakeAgentsTermDaemon(
                             listOf(
                                 AgentModelOption("gpt-6.2-sol", "GPT-6.2-Sol"),
                                 AgentModelOption("gpt-6-astra", "GPT-6-Astra", isDefault = true),
-                            ) + extraModelsByAgent["codex"].orEmpty(),
+                            ) + extraModelsByAgent[AgentKind.Codex].orEmpty(),
                     ),
-                    AvailableAgentInfo("shell", "Shell", "Persistent bash", "bash", true),
+                    AvailableAgentInfo(
+                        type = AgentKind.Shell,
+                        name = "Shell",
+                        label = "Shell",
+                        description = "Persistent bash",
+                        binary = "bash",
+                        available = true,
+                    ),
                 ),
         )
 
@@ -387,7 +412,7 @@ class FakeAgentsTermDaemon(
             tabs.firstOrNull { it.id == tabId }?.model
         }
 
-    fun tabPermissionMode(tabId: String): String? =
+    fun tabPermissionMode(tabId: String): PermissionMode? =
         synchronized(lock) {
             tabs.firstOrNull { it.id == tabId }?.permissionMode
         }
@@ -412,9 +437,9 @@ class FakeAgentsTermDaemon(
                     ChatMessage(
                         id = "msg_${msgCounter.incrementAndGet()}",
                         tabId = tabId,
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = replyText,
-                        status = "complete",
+                        status = MessageStatus.COMPLETE,
                         createdAt = now,
                         updatedAt = now,
                     )
@@ -422,7 +447,7 @@ class FakeAgentsTermDaemon(
                 val next =
                     withMessageMetaLocked(
                         tabs[idx].copy(
-                            status = "idle",
+                            status = TabStatus.IDLE,
                             statusDetail = null,
                             unread = true,
                             lastMessagePreview = replyText,
@@ -432,8 +457,8 @@ class FakeAgentsTermDaemon(
                 tabs[idx] = next
                 next to msg
             }
-        broadcast(WsServerEnvelope(type = "message_created", tabId = tabId, message = replyMsg))
-        broadcast(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
+        broadcast(WsServerEvent.MessageCreated(tabId = tabId, message = replyMsg))
+        broadcast(WsServerEvent.TabUpdated(tab = updatedTab))
     }
 
     private val fsListings =
@@ -600,7 +625,7 @@ class FakeAgentsTermDaemon(
         val agentModelsMatch =
             Regex("^/api/agents/([^/]+)/models$").matchEntire(path) ?: return null
         if (method != "GET") return null
-        val agentType = agentModelsMatch.groupValues[1]
+        val agentType = AgentKind.fromWireValue(agentModelsMatch.groupValues[1])
         val found = serverInfo.agents.firstOrNull { it.type == agentType }
         val resp =
             AgentModelsResponse(
@@ -638,28 +663,30 @@ class FakeAgentsTermDaemon(
     private fun handleCreateTab(body: String): MockResponse {
         val req = decodeAgentsTermJson<CreateTabRequest>(body)
         val id = "tab_${tabCounter.incrementAndGet()}"
+        val agent = req.agent ?: AgentKind.Agy
         val cwd = req.cwd?.ifBlank { null } ?: serverInfo.defaultCwd
         val folder = cwd.trimEnd('/').substringAfterLast('/').ifBlank { cwd }
         val defaultLabel =
-            when (req.agent) {
-                "agy" -> "Antigravity"
-                "claude" -> "Claude"
-                "codex" -> "Codex"
-                "shell" -> "Shell"
-                else -> req.agent
+            when (agent) {
+                AgentKind.Agy -> "Antigravity"
+                AgentKind.Claude -> "Claude"
+                AgentKind.Codex -> "Codex"
+                AgentKind.Shell -> "Shell"
+                is AgentKind.Other -> agent.wireValue
             }
         val now = System.currentTimeMillis()
         val tab =
             TabRecord(
                 id = id,
                 title = req.title?.ifBlank { null } ?: "$defaultLabel · $folder",
-                agent = req.agent.orEmpty(),
+                agent = agent,
                 cwd = cwd,
-                permissionMode = req.permissionMode ?: "full-access",
+                permissionMode = req.permissionMode ?: PermissionMode.FULL_ACCESS,
                 model = req.model?.trim()?.ifEmpty { null },
                 systemPrompt =
-                    if (req.agent == "shell") null else req.systemPrompt?.trim()?.ifEmpty { null },
-                status = "idle",
+                    if (agent.isShell) null else req.systemPrompt?.trim()?.ifEmpty { null },
+                shellMode = req.shellMode,
+                status = TabStatus.IDLE,
                 createdAt = now,
                 updatedAt = now,
             )
@@ -667,7 +694,7 @@ class FakeAgentsTermDaemon(
             tabs.add(tab)
             messagesByTab[id] = mutableListOf()
         }
-        broadcast(WsServerEnvelope(type = "tab_created", tab = tab))
+        broadcast(WsServerEvent.TabCreated(tab = tab))
         return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(tab)))
     }
 
@@ -748,8 +775,7 @@ class FakeAgentsTermDaemon(
                         activeSockets.add(webSocket)
                         val snapshot =
                             synchronized(lock) {
-                                WsServerEnvelope(
-                                    type = "snapshot",
+                                WsServerEvent.Snapshot(
                                     server = serverInfo,
                                     tabs = tabs.map(::withMessageMetaLocked),
                                     closedTabs = closedTabs.map { it.toClosedTabSummary() },
@@ -806,20 +832,20 @@ class FakeAgentsTermDaemon(
                 val reqSystemPrompt = req.systemPrompt
                 val nextSystemPrompt =
                     if (reqSystemPrompt != null) {
-                        if (cur.agent == "shell") null else reqSystemPrompt.trim().ifEmpty { null }
+                        if (cur.agent.isShell) null else reqSystemPrompt.trim().ifEmpty { null }
                     } else {
                         cur.systemPrompt
                     }
                 val nextStatus =
-                    if (req.status in setOf("done", "idle") && cur.agent != "shell") {
+                    if (req.status in setOf(TabStatus.DONE, TabStatus.IDLE) && !cur.agent.isShell) {
                         req.status!!
                     } else {
                         cur.status
                     }
                 val nextStatusDetail =
                     when {
-                        req.status == "done" && cur.agent != "shell" -> "Task finished"
-                        req.status == "idle" && cur.agent != "shell" -> null
+                        req.status == TabStatus.DONE && !cur.agent.isShell -> "Task finished"
+                        req.status == TabStatus.IDLE && !cur.agent.isShell -> null
                         else -> cur.statusDetail
                     }
                 val next =
@@ -837,14 +863,14 @@ class FakeAgentsTermDaemon(
                 tabs[idx] = next
                 next
             }
-        broadcast(WsServerEnvelope(type = "tab_updated", tab = updated))
+        broadcast(WsServerEvent.TabUpdated(tab = updated))
         return jsonResponse(200, encodeAgentsTermJson(SingleTabResponse(updated)))
     }
 
     private fun handleAgentUsageRoute(method: String, path: String): MockResponse? {
         val match = Regex("^/api/agents/([^/]+)/usage$").matchEntire(path) ?: return null
         if (method != "GET") return jsonResponse(405, """{"error":"Method not allowed"}""")
-        val agentType = match.groupValues[1]
+        val agentType = AgentKind.fromWireValue(match.groupValues[1])
         usageFetchCount.incrementAndGet()
         val now = System.currentTimeMillis()
         val resp =
@@ -894,7 +920,7 @@ class FakeAgentsTermDaemon(
                 val archived = closedTabs.removeAt(idx)
                 val restored =
                     archived.copy(
-                        status = "idle",
+                        status = TabStatus.IDLE,
                         statusDetail = null,
                         pinned = false,
                         closedAt = null,
@@ -916,7 +942,7 @@ class FakeAgentsTermDaemon(
                 enriched to msgs.toList()
             }
         broadcast(
-            WsServerEnvelope(type = "tab_created", tab = revived),
+            WsServerEvent.TabCreated(tab = revived),
         )
         return jsonResponse(
             200,
@@ -960,8 +986,7 @@ class FakeAgentsTermDaemon(
             }
         subscribedTabBySocket.entries.removeIf { it.value == tabId }
         broadcast(
-            WsServerEnvelope(
-                type = "tab_deleted",
+            WsServerEvent.TabDeleted(
                 tabId = tabId,
                 closedTab = archived?.toClosedTabSummary(),
                 prunedTabIds = prunedIds,
@@ -1175,7 +1200,7 @@ class FakeAgentsTermDaemon(
                     null
                 } else {
                     val cur = tabs[idx]
-                    if (cur.status == "working") {
+                    if (cur.status == TabStatus.WORKING) {
                         val item =
                             QueuedMessage(
                                 id = "q_${msgCounter.incrementAndGet()}",
@@ -1202,7 +1227,7 @@ class FakeAgentsTermDaemon(
         }
         if (queuedResult != null) {
             val (updatedTab, item) = queuedResult
-            broadcast(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
+            broadcast(WsServerEvent.TabUpdated(tab = updatedTab))
             return jsonResponse(
                 200,
                 encodeAgentsTermJson(
@@ -1270,9 +1295,9 @@ class FakeAgentsTermDaemon(
                 ChatMessage(
                     id = "msg_${msgCounter.incrementAndGet()}",
                     tabId = tabId,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = combinedText,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     createdAt = now,
                     updatedAt = now,
                     clientMutationId = allMutIds.firstOrNull(),
@@ -1283,9 +1308,9 @@ class FakeAgentsTermDaemon(
                 ChatMessage(
                     id = "msg_${msgCounter.incrementAndGet()}",
                     tabId = tabId,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "streaming",
+                    status = MessageStatus.STREAMING,
                     createdAt = now + 1,
                     updatedAt = now + 1,
                 )
@@ -1301,7 +1326,7 @@ class FakeAgentsTermDaemon(
             }
             val updated =
                 cur.copy(
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Processing prompt...",
                     lastMessagePreview = combinedText,
                     queuedMessages = emptyList(),
@@ -1331,7 +1356,7 @@ class FakeAgentsTermDaemon(
                 tabs[idx] = next
                 next
             }
-        broadcast(WsServerEnvelope(type = "tab_updated", tab = updated))
+        broadcast(WsServerEvent.TabUpdated(tab = updated))
         return jsonResponse(
             200,
             encodeAgentsTermJson(QueueActionResponse(ok = true, tab = updated)),
@@ -1342,8 +1367,7 @@ class FakeAgentsTermDaemon(
         val doneText =
             "All done! This task is finished — you can close this tab whenever you're ready."
         broadcast(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = tab.id,
                 messageId = assistantMsg.id,
                 textDelta = doneText,
@@ -1352,15 +1376,16 @@ class FakeAgentsTermDaemon(
         val completeMsg =
             assistantMsg.copy(
                 text = doneText,
-                status = "complete",
+                status = MessageStatus.COMPLETE,
                 usage = UsageStats(inputTokens = 60L, outputTokens = 20L, durationMs = 200L),
                 updatedAt = System.currentTimeMillis(),
             )
         replaceMessage(tab.id, completeMsg)
-        val doneTab = updateTabState(tab.id, status = "done", statusDetail = "Task finished")
-        broadcast(WsServerEnvelope(type = "message_updated", tabId = tab.id, message = completeMsg))
+        val doneTab =
+            updateTabState(tab.id, status = TabStatus.DONE, statusDetail = "Task finished")
+        broadcast(WsServerEvent.MessageUpdated(tabId = tab.id, message = completeMsg))
         if (doneTab != null) {
-            broadcast(WsServerEnvelope(type = "tab_updated", tab = doneTab))
+            broadcast(WsServerEvent.TabUpdated(tab = doneTab))
         }
     }
 
@@ -1369,13 +1394,13 @@ class FakeAgentsTermDaemon(
         userMsg: ChatMessage,
         assistantMsg: ChatMessage,
         prompt: String,
-        overridePermissionMode: String?,
+        overridePermissionMode: PermissionMode?,
     ) {
-        broadcast(WsServerEnvelope(type = "message_created", tabId = tab.id, message = userMsg))
+        broadcast(WsServerEvent.MessageCreated(tabId = tab.id, message = userMsg))
         broadcast(
-            WsServerEnvelope(type = "message_created", tabId = tab.id, message = assistantMsg),
+            WsServerEvent.MessageCreated(tabId = tab.id, message = assistantMsg),
         )
-        broadcast(WsServerEnvelope(type = "tab_updated", tab = tab))
+        broadcast(WsServerEvent.TabUpdated(tab = tab))
 
         if (prompt.contains("hold_working")) {
             // Stay in working state until client calls POST /api/tabs/:id/interrupt
@@ -1393,17 +1418,17 @@ class FakeAgentsTermDaemon(
             val emptyComplete =
                 assistantMsg.copy(
                     text = "",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     usage = UsageStats(durationMs = 320L),
                     updatedAt = System.currentTimeMillis(),
                 )
             replaceMessage(tab.id, emptyComplete)
-            val idleTab = updateTabState(tab.id, status = "idle", statusDetail = null)
+            val idleTab = updateTabState(tab.id, status = TabStatus.IDLE, statusDetail = null)
             broadcast(
-                WsServerEnvelope(type = "message_updated", tabId = tab.id, message = emptyComplete),
+                WsServerEvent.MessageUpdated(tabId = tab.id, message = emptyComplete),
             )
             if (idleTab != null) {
-                broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+                broadcast(WsServerEvent.TabUpdated(tab = idleTab))
             }
             return
         }
@@ -1411,8 +1436,7 @@ class FakeAgentsTermDaemon(
         if (prompt.contains("multi_tool_turn")) {
             val step1 = "Checking repository state first."
             broadcast(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tab.id,
                     messageId = assistantMsg.id,
                     textDelta = step1,
@@ -1426,7 +1450,7 @@ class FakeAgentsTermDaemon(
                     inputJson =
                         """{"command":"cd ~/projects/agents-term && git status","description":"Check git status"}""",
                     output = "On branch main",
-                    status = "done",
+                    status = ToolCallStatus.DONE,
                     durationMs = 110L,
                 )
             val tool2 =
@@ -1436,7 +1460,7 @@ class FakeAgentsTermDaemon(
                     inputSummary = "git diff --stat",
                     inputJson = """{"command":"cd ~/projects/agents-term && git diff --stat"}""",
                     output = "0 files changed",
-                    status = "done",
+                    status = ToolCallStatus.DONE,
                     durationMs = 140L,
                 )
             val tool3 =
@@ -1447,21 +1471,24 @@ class FakeAgentsTermDaemon(
                     inputJson =
                         """{"command":"cd ~/projects/agents-term && pytest","description":"Run unit tests"}""",
                     output = "28 passed",
-                    status = "done",
+                    status = ToolCallStatus.DONE,
                     durationMs = 350L,
                 )
             for (tc in listOf(tool1, tool2, tool3)) {
                 broadcast(
-                    WsServerEnvelope(
-                        type = "tool_update",
+                    WsServerEvent.ToolUpdate(
                         tabId = tab.id,
                         messageId = assistantMsg.id,
-                        toolCall = tc.copy(status = "running", output = null, durationMs = null),
+                        toolCall =
+                            tc.copy(
+                                status = ToolCallStatus.RUNNING,
+                                output = null,
+                                durationMs = null,
+                            ),
                     ),
                 )
                 broadcast(
-                    WsServerEnvelope(
-                        type = "tool_update",
+                    WsServerEvent.ToolUpdate(
                         tabId = tab.id,
                         messageId = assistantMsg.id,
                         toolCall = tc,
@@ -1470,8 +1497,7 @@ class FakeAgentsTermDaemon(
             }
             val step2 = "All repository checks passed."
             broadcast(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tab.id,
                     messageId = assistantMsg.id,
                     textDelta = "\n\n$step2",
@@ -1483,28 +1509,31 @@ class FakeAgentsTermDaemon(
                     toolCalls = listOf(tool1, tool2, tool3),
                     segments =
                         listOf(
-                            MessageSegment("text", text = step1),
-                            MessageSegment("tool", toolCallId = tool1.id),
-                            MessageSegment("tool", toolCallId = tool2.id),
-                            MessageSegment("tool", toolCallId = tool3.id),
-                            MessageSegment("text", text = step2),
+                            MessageSegment(MessageSegmentType.TEXT, text = step1),
+                            MessageSegment(MessageSegmentType.TOOL, toolCallId = tool1.id),
+                            MessageSegment(MessageSegmentType.TOOL, toolCallId = tool2.id),
+                            MessageSegment(MessageSegmentType.TOOL, toolCallId = tool3.id),
+                            MessageSegment(MessageSegmentType.TEXT, text = step2),
                         ),
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     usage = UsageStats(inputTokens = 210L, outputTokens = 64L, durationMs = 720L),
                     updatedAt = System.currentTimeMillis(),
                 )
             replaceMessage(tab.id, completeMsg)
-            val idleTab = updateTabState(tab.id, status = "idle", statusDetail = null)
+            val idleTab = updateTabState(tab.id, status = TabStatus.IDLE, statusDetail = null)
             broadcast(
-                WsServerEnvelope(type = "message_updated", tabId = tab.id, message = completeMsg),
+                WsServerEvent.MessageUpdated(tabId = tab.id, message = completeMsg),
             )
             if (idleTab != null) {
-                broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+                broadcast(WsServerEvent.TabUpdated(tab = idleTab))
             }
             return
         }
 
-        if (prompt.contains("needs_permission") && overridePermissionMode != "full-access") {
+        if (
+            prompt.contains("needs_permission") &&
+                overridePermissionMode != PermissionMode.FULL_ACCESS
+        ) {
             val blockedMsg =
                 assistantMsg.copy(
                     text = "I need permission before running the command.",
@@ -1516,25 +1545,28 @@ class FakeAgentsTermDaemon(
                                 detail = "gradle test",
                             ),
                         ),
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     updatedAt = System.currentTimeMillis(),
                 )
             val blockedTab =
-                updateTabState(tab.id, status = "blocked", statusDetail = "Waiting for approval")
+                updateTabState(
+                    tab.id,
+                    status = TabStatus.BLOCKED,
+                    statusDetail = "Waiting for approval",
+                )
             replaceMessage(tab.id, blockedMsg)
             broadcast(
-                WsServerEnvelope(type = "message_updated", tabId = tab.id, message = blockedMsg),
+                WsServerEvent.MessageUpdated(tabId = tab.id, message = blockedMsg),
             )
             if (blockedTab != null) {
-                broadcast(WsServerEnvelope(type = "tab_updated", tab = blockedTab))
+                broadcast(WsServerEvent.TabUpdated(tab = blockedTab))
             }
             return
         }
 
         val thinkingText = "Inspecting repository context for: $prompt"
         broadcast(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = tab.id,
                 messageId = assistantMsg.id,
                 thinkingDelta = thinkingText,
@@ -1547,11 +1579,10 @@ class FakeAgentsTermDaemon(
                 name = "Bash",
                 inputSummary = "git status",
                 inputJson = """{"command":"git status"}""",
-                status = "running",
+                status = ToolCallStatus.RUNNING,
             )
         broadcast(
-            WsServerEnvelope(
-                type = "tool_update",
+            WsServerEvent.ToolUpdate(
                 tabId = tab.id,
                 messageId = assistantMsg.id,
                 toolCall = runningTool,
@@ -1561,12 +1592,11 @@ class FakeAgentsTermDaemon(
         val doneTool =
             runningTool.copy(
                 output = "On branch main\nnothing to commit",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 120L,
             )
         broadcast(
-            WsServerEnvelope(
-                type = "tool_update",
+            WsServerEvent.ToolUpdate(
                 tabId = tab.id,
                 messageId = assistantMsg.id,
                 toolCall = doneTool,
@@ -1574,13 +1604,13 @@ class FakeAgentsTermDaemon(
         )
 
         val chunk1 =
-            if (overridePermissionMode == "full-access") {
+            if (overridePermissionMode == PermissionMode.FULL_ACCESS) {
                 "Full access granted. "
             } else {
                 "Repository is clean on "
             }
         val chunk2 =
-            if (overridePermissionMode == "full-access") {
+            if (overridePermissionMode == PermissionMode.FULL_ACCESS) {
                 "Command completed successfully."
             } else {
                 "main branch."
@@ -1588,16 +1618,14 @@ class FakeAgentsTermDaemon(
         val fullText = chunk1 + chunk2
 
         broadcast(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = tab.id,
                 messageId = assistantMsg.id,
                 textDelta = chunk1,
             ),
         )
         broadcast(
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = tab.id,
                 messageId = assistantMsg.id,
                 textDelta = chunk2,
@@ -1609,15 +1637,15 @@ class FakeAgentsTermDaemon(
                 text = fullText,
                 thinking = thinkingText,
                 toolCalls = listOf(doneTool),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
                 usage = UsageStats(inputTokens = 120L, outputTokens = 45L, durationMs = 450L),
                 updatedAt = System.currentTimeMillis(),
             )
         replaceMessage(tab.id, completeMsg)
-        val idleTab = updateTabState(tab.id, status = "idle", statusDetail = null)
-        broadcast(WsServerEnvelope(type = "message_updated", tabId = tab.id, message = completeMsg))
+        val idleTab = updateTabState(tab.id, status = TabStatus.IDLE, statusDetail = null)
+        broadcast(WsServerEvent.MessageUpdated(tabId = tab.id, message = completeMsg))
         if (idleTab != null) {
-            broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+            broadcast(WsServerEvent.TabUpdated(tab = idleTab))
         }
     }
 
@@ -1636,11 +1664,13 @@ class FakeAgentsTermDaemon(
     private fun interruptStreamingAssistantMessage(tabId: String): ChatMessage? =
         synchronized(lock) {
             val list = messagesByTab[tabId] ?: return@synchronized null
-            val idx = list.indexOfLast { it.role == "assistant" && it.status == "streaming" }
+            val idx = list.indexOfLast {
+                it.role == MessageRole.ASSISTANT && it.status == MessageStatus.STREAMING
+            }
             if (idx < 0) return@synchronized null
             val updated =
                 list[idx].copy(
-                    status = "interrupted",
+                    status = MessageStatus.INTERRUPTED,
                     updatedAt = System.currentTimeMillis(),
                 )
             list[idx] = updated
@@ -1651,7 +1681,7 @@ class FakeAgentsTermDaemon(
         tabId: String,
         req: InterruptTabRequest,
         mutId: String?,
-    ): Triple<String, String?, List<String>>? =
+    ): Triple<String, PermissionMode?, List<String>>? =
         synchronized(lock) {
             val idx = tabs.indexOfFirst { it.id == tabId }
             if (idx < 0) return@synchronized null
@@ -1688,7 +1718,7 @@ class FakeAgentsTermDaemon(
                 tabs[idx] =
                     cur.copy(
                         queuedMessages = allQueued,
-                        status = "idle",
+                        status = TabStatus.IDLE,
                         statusDetail = null,
                         updatedAt = System.currentTimeMillis(),
                     )
@@ -1715,7 +1745,7 @@ class FakeAgentsTermDaemon(
         interruptedTabIds.add(tabId)
         interruptStreamingAssistantMessage(tabId)?.let { interruptedMsg ->
             broadcast(
-                WsServerEnvelope(type = "message_updated", tabId = tabId, message = interruptedMsg),
+                WsServerEvent.MessageUpdated(tabId = tabId, message = interruptedMsg),
             )
         }
         val combinedToRun = applyInterruptQueueMutation(tabId, req, mutId)
@@ -1742,7 +1772,7 @@ class FakeAgentsTermDaemon(
 
         val idleTab = synchronized(lock) { tabs.firstOrNull { it.id == tabId } }
         if (idleTab != null) {
-            broadcast(WsServerEnvelope(type = "tab_updated", tab = idleTab))
+            broadcast(WsServerEvent.TabUpdated(tab = idleTab))
         }
         return jsonResponse(
             200,
@@ -1761,7 +1791,11 @@ class FakeAgentsTermDaemon(
         return jsonResponse(200, """{"ok":true}""")
     }
 
-    private fun updateTabState(tabId: String, status: String, statusDetail: String?): TabRecord? {
+    private fun updateTabState(
+        tabId: String,
+        status: TabStatus,
+        statusDetail: String?,
+    ): TabRecord? {
         return synchronized(lock) {
             val idx = tabs.indexOfFirst { it.id == tabId }
             if (idx < 0) return null
@@ -1795,29 +1829,24 @@ class FakeAgentsTermDaemon(
     }
 
     private fun handleClientWsFrame(webSocket: WebSocket, raw: String) {
-        val type = parseFrame(raw)["type"] as? String ?: return
-        when (type) {
-            "tab_subscribe" -> {
-                val req =
-                    runCatching { decodeAgentsTermJson<WsTabSubscribeMessage>(raw) }.getOrNull()
-                        ?: return
-                handleTabSubscribe(webSocket, req)
-            }
-            "tab_unsubscribe" -> {
-                val req =
-                    runCatching { decodeAgentsTermJson<WsTabUnsubscribeMessage>(raw) }.getOrNull()
-                        ?: return
-                val target = req.tabId?.trim()?.takeIf { it.isNotEmpty() }
+        val msg = runCatching { decodeAgentsTermJson<WsClientMessage>(raw) }.getOrNull() ?: return
+        when (msg) {
+            is WsClientMessage.TabSubscribe -> handleTabSubscribe(webSocket, msg)
+            is WsClientMessage.TabUnsubscribe -> {
+                val target = msg.tabId?.trim()?.takeIf { it.isNotEmpty() }
                 if (target == null) {
                     subscribedTabBySocket.remove(webSocket)
                 } else {
                     subscribedTabBySocket.remove(webSocket, target)
                 }
             }
+            is WsClientMessage.AppHello,
+            is WsClientMessage.AppStateResponse,
+            is WsClientMessage.SendStdin -> Unit
         }
     }
 
-    private fun handleTabSubscribe(webSocket: WebSocket, req: WsTabSubscribeMessage) {
+    private fun handleTabSubscribe(webSocket: WebSocket, req: WsClientMessage.TabSubscribe) {
         val tabId = req.tabId.trim()
         if (tabId.isEmpty()) return
         val needsPayloadFetch =
@@ -1848,7 +1877,7 @@ class FakeAgentsTermDaemon(
                     val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
                     val limit = (req.limit ?: 20).coerceIn(1, 200)
                     subscribedTabBySocket[webSocket] = tabId
-                    buildTabSyncEnvelope(
+                    buildTabSyncEvent(
                         tabId = tabId,
                         syncId = req.syncId,
                         enrichedTab = enrichedTab,
@@ -1870,7 +1899,7 @@ class FakeAgentsTermDaemon(
         }
     }
 
-    private fun buildTabSyncEnvelope(
+    private fun buildTabSyncEvent(
         tabId: String,
         syncId: Long,
         enrichedTab: TabRecord,
@@ -1879,12 +1908,11 @@ class FakeAgentsTermDaemon(
         updatedSeqs: Map<String, Long>,
         effectiveAfter: Long?,
         limit: Int,
-    ): WsServerEnvelope {
+    ): WsServerEvent.TabSync {
         if (effectiveAfter == tabSeq) {
-            return WsServerEnvelope(
-                type = "tab_sync",
+            return WsServerEvent.TabSync(
                 tabId = tabId,
-                mode = "up_to_date",
+                mode = TabSyncMode.UP_TO_DATE,
                 syncId = syncId,
                 tab = enrichedTab,
                 messages = emptyList(),
@@ -1899,10 +1927,9 @@ class FakeAgentsTermDaemon(
         if (effectiveAfter != null && effectiveAfter < tabSeq) {
             val firstPos = all.indexOfFirst { (updatedSeqs[it.id] ?: 0L) > effectiveAfter }
             if (firstPos < 0) {
-                return WsServerEnvelope(
-                    type = "tab_sync",
+                return WsServerEvent.TabSync(
                     tabId = tabId,
-                    mode = "up_to_date",
+                    mode = TabSyncMode.UP_TO_DATE,
                     syncId = syncId,
                     tab = enrichedTab,
                     messages = emptyList(),
@@ -1915,10 +1942,9 @@ class FakeAgentsTermDaemon(
                 )
             }
             if (all.size - firstPos <= limit) {
-                return WsServerEnvelope(
-                    type = "tab_sync",
+                return WsServerEvent.TabSync(
                     tabId = tabId,
-                    mode = "delta",
+                    mode = TabSyncMode.DELTA,
                     syncId = syncId,
                     tab = enrichedTab,
                     messages = all.subList(firstPos, all.size),
@@ -1932,10 +1958,9 @@ class FakeAgentsTermDaemon(
             }
         }
         val start = (all.size - limit).coerceAtLeast(0)
-        return WsServerEnvelope(
-            type = "tab_sync",
+        return WsServerEvent.TabSync(
             tabId = tabId,
-            mode = "reset",
+            mode = TabSyncMode.RESET,
             syncId = syncId,
             tab = enrichedTab,
             messages = all.subList(start, all.size),
@@ -1947,32 +1972,67 @@ class FakeAgentsTermDaemon(
         )
     }
 
-    private fun broadcast(envelope: WsServerEnvelope) {
-        val isLiveTail =
-            envelope.type in
-                setOf(
-                    "message_created",
-                    "message_delta",
-                    "tool_update",
-                    "message_updated",
-                    "artifact_created",
-                    "artifact_updated",
-                )
-        val targetTabId = if (isLiveTail) envelope.tabId ?: envelope.artifact?.tabId else null
+    private fun allocateNextSeqLocked(targetTabId: String, msgId: String?): Long {
+        val nextSeq = (tabSeqById[targetTabId] ?: 0L) + 1L
+        tabSeqById[targetTabId] = nextSeq
+        if (msgId != null) {
+            messageUpdatedSeqByTab.getOrPut(targetTabId) { mutableMapOf() }[msgId] = nextSeq
+        }
+        return nextSeq
+    }
+
+    private fun broadcast(event: WsServerEvent) {
+        val targetTabId =
+            when (event) {
+                is WsServerEvent.MessageCreated -> event.tabId
+                is WsServerEvent.MessageDelta -> event.tabId
+                is WsServerEvent.ToolUpdate -> event.tabId
+                is WsServerEvent.MessageUpdated -> event.tabId
+                is WsServerEvent.ArtifactCreated -> event.tabId
+                is WsServerEvent.ArtifactUpdated -> event.tabId
+                else -> null
+            }
         val sequenced =
-            if (envelope.seq == null && isLiveTail && targetTabId != null) {
-                synchronized(lock) {
-                    val nextSeq = (tabSeqById[targetTabId] ?: 0L) + 1L
-                    tabSeqById[targetTabId] = nextSeq
-                    val msgId = envelope.message?.id ?: envelope.messageId
-                    if (msgId != null) {
-                        messageUpdatedSeqByTab.getOrPut(targetTabId) { mutableMapOf() }[msgId] =
-                            nextSeq
-                    }
-                    envelope.copy(seq = nextSeq)
+            synchronized(lock) {
+                when (event) {
+                    is WsServerEvent.MessageCreated ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, event.message.id))
+                        } else {
+                            event
+                        }
+                    is WsServerEvent.MessageDelta ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, event.messageId))
+                        } else {
+                            event
+                        }
+                    is WsServerEvent.ToolUpdate ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, event.messageId))
+                        } else {
+                            event
+                        }
+                    is WsServerEvent.MessageUpdated ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, event.message.id))
+                        } else {
+                            event
+                        }
+                    is WsServerEvent.ArtifactCreated ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, null))
+                        } else {
+                            event
+                        }
+                    is WsServerEvent.ArtifactUpdated ->
+                        if (event.seq <= 0L) {
+                            event.copy(seq = allocateNextSeqLocked(event.tabId, null))
+                        } else {
+                            event
+                        }
+                    else -> event
                 }
-            } else {
-                envelope
             }
         val json = encodeAgentsTermJson(sequenced)
         for (ws in activeSockets) {
@@ -1986,7 +2046,7 @@ class FakeAgentsTermDaemon(
     @Volatile
     private var currentUpdateStatus: DaemonUpdateStatus =
         DaemonUpdateStatus(
-            state = "idle",
+            state = DaemonUpdatePhase.Idle,
             currentBuildHash = initialBuildHash,
             rollbackAvailable = initialSelfUpdate?.rollbackAvailable == true,
             previousBuildHash = initialSelfUpdate?.previousBuildHash,
@@ -1997,31 +2057,30 @@ class FakeAgentsTermDaemon(
         recordedDaemonUpdateRequests.add(req)
         val workingIds =
             synchronized(lock) {
-                tabs.filter { it.status == "working" }.map { it.id }
+                tabs.filter { it.status == TabStatus.WORKING }.map { it.id }
             }
-        val oldHash = serverInfo.buildHash ?: "e2e0000000000000000000000000000000000001"
+        val oldHash = serverInfo.buildHash.ifBlank { "e2e0000000000000000000000000000000000001" }
         val upgradedHash =
             req.expectedHash?.takeIf { it.isNotBlank() }
                 ?: "e2e9999000000000000000000000000000000002"
-        if (workingIds.isNotEmpty() && req.whenBusy == "defer") {
+        if (workingIds.isNotEmpty() && req.whenBusy == WhenBusy.DEFER) {
             val pending =
                 DaemonUpdateStatus(
-                    state = "pending_restart",
+                    state = DaemonUpdatePhase.PendingRestart,
                     targetVersion = req.version,
                     targetBuildHash = upgradedHash,
                     currentBuildHash = oldHash,
                     activeTabIds = workingIds,
                     activeTurnsCount = workingIds.size,
-                    whenBusy = "defer",
+                    whenBusy = WhenBusy.DEFER,
                     detail = "Staged update; waiting for ${workingIds.size} active tab(s)",
-                    rollbackAvailable = serverInfo.selfUpdate?.rollbackAvailable == true,
-                    previousBuildHash = serverInfo.selfUpdate?.previousBuildHash,
+                    rollbackAvailable = serverInfo.selfUpdate.rollbackAvailable,
+                    previousBuildHash = serverInfo.selfUpdate.previousBuildHash,
                     updatedAt = System.currentTimeMillis(),
                 )
             currentUpdateStatus = pending
             broadcast(
-                WsServerEnvelope(
-                    type = "daemon_update_status",
+                WsServerEvent.DaemonUpdateStatus(
                     update = pending,
                     ts = System.currentTimeMillis(),
                 ),
@@ -2031,7 +2090,7 @@ class FakeAgentsTermDaemon(
 
         val restarting =
             DaemonUpdateStatus(
-                state = "restarting",
+                state = DaemonUpdatePhase.Restarting,
                 targetVersion = req.version,
                 targetBuildHash = upgradedHash,
                 currentBuildHash = oldHash,
@@ -2043,8 +2102,7 @@ class FakeAgentsTermDaemon(
             )
         currentUpdateStatus = restarting
         broadcast(
-            WsServerEnvelope(
-                type = "daemon_update_status",
+            WsServerEvent.DaemonUpdateStatus(
                 update = restarting,
                 ts = System.currentTimeMillis(),
             ),
@@ -2071,7 +2129,7 @@ class FakeAgentsTermDaemon(
                 )
             currentUpdateStatus =
                 DaemonUpdateStatus(
-                    state = "idle",
+                    state = DaemonUpdatePhase.Idle,
                     currentBuildHash = upgradedHash,
                     rollbackAvailable = true,
                     previousBuildHash = oldHash,
@@ -2085,16 +2143,15 @@ class FakeAgentsTermDaemon(
         daemonUpdateCancelCount.incrementAndGet()
         val idle =
             DaemonUpdateStatus(
-                state = "idle",
+                state = DaemonUpdatePhase.Idle,
                 currentBuildHash = serverInfo.buildHash,
-                rollbackAvailable = serverInfo.selfUpdate?.rollbackAvailable == true,
-                previousBuildHash = serverInfo.selfUpdate?.previousBuildHash,
+                rollbackAvailable = serverInfo.selfUpdate.rollbackAvailable,
+                previousBuildHash = serverInfo.selfUpdate.previousBuildHash,
                 updatedAt = System.currentTimeMillis(),
             )
         currentUpdateStatus = idle
         broadcast(
-            WsServerEnvelope(
-                type = "daemon_update_status",
+            WsServerEvent.DaemonUpdateStatus(
                 update = idle,
                 ts = System.currentTimeMillis(),
             ),
@@ -2112,11 +2169,11 @@ class FakeAgentsTermDaemon(
             }
         recordedDaemonRollbackRequests.add(req)
         val prevHash =
-            serverInfo.selfUpdate?.previousBuildHash
+            serverInfo.selfUpdate.previousBuildHash
                 ?: return jsonResponse(404, """{"error":"No previous daemon backup available"}""")
         val restarting =
             DaemonUpdateStatus(
-                state = "restarting",
+                state = DaemonUpdatePhase.Restarting,
                 targetBuildHash = prevHash,
                 currentBuildHash = serverInfo.buildHash,
                 detail = "Reverting to previous daemon...",
@@ -2126,8 +2183,7 @@ class FakeAgentsTermDaemon(
             )
         currentUpdateStatus = restarting
         broadcast(
-            WsServerEnvelope(
-                type = "daemon_update_status",
+            WsServerEvent.DaemonUpdateStatus(
                 update = restarting,
                 ts = System.currentTimeMillis(),
             ),
@@ -2148,7 +2204,7 @@ class FakeAgentsTermDaemon(
                 )
             currentUpdateStatus =
                 DaemonUpdateStatus(
-                    state = "idle",
+                    state = DaemonUpdatePhase.Idle,
                     currentBuildHash = prevHash,
                     rollbackAvailable = false,
                     previousBuildHash = null,

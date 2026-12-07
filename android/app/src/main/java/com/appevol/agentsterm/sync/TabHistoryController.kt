@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.sync
 
 import com.appevol.agentsterm.data.TabHistoryUiState
+import com.appevol.agentsterm.data.ToolCallStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,7 +43,7 @@ class TabHistoryController(
     fun loadToolDetailsForActiveTab(
         messageId: String,
         toolCallId: String,
-        expectedStatus: String? = null,
+        expectedStatus: ToolCallStatus? = null,
         force: Boolean = false,
     ) {
         val activeId = repo.state.value.activeTab?.id ?: return

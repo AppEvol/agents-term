@@ -5,20 +5,26 @@ import androidx.benchmark.MicrobenchmarkConfig
 import androidx.benchmark.junit4.BenchmarkRule
 import androidx.benchmark.junit4.measureRepeated
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentSessionRef
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.buildAssistantDisplayBlocks
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
-import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.hasSameChromeAs
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
@@ -49,7 +55,7 @@ class StreamingStateMicrobenchmark {
             for (batch in chunksPerFlush) {
                 for (delta in batch) {
                     buffer.recordDelta(
-                        envelope = delta,
+                        event = delta,
                         activeTabId = null,
                         flushNow = {},
                         onScheduledFlush = {},
@@ -73,7 +79,7 @@ class StreamingStateMicrobenchmark {
             for (step in steps) {
                 for (delta in step.deltas) {
                     buffer.recordDelta(
-                        envelope = delta,
+                        event = delta,
                         activeTabId = null,
                         flushNow = {},
                         onScheduledFlush = {},
@@ -125,7 +131,7 @@ class StreamingStateMicrobenchmark {
             var finished = initialFinished
             var chromeChanges = 0
             for (raw in statusFramesJson) {
-                val event = decodeAgentsTermJson<WsServerEnvelope>(raw)
+                val event = decodeWsServerEvent(raw)
                 val next = reduceWorkspaceEvent(prev, event)
                 val sameChrome =
                     prev.tabs.size == next.tabs.size &&
@@ -143,8 +149,8 @@ class StreamingStateMicrobenchmark {
     }
 
     private data class InterleavedStep(
-        val deltas: List<WsServerEnvelope>,
-        val toolEvent: WsServerEnvelope?,
+        val deltas: List<WsServerEvent.MessageDelta>,
+        val toolEvent: WsServerEvent.ToolUpdate?,
     )
 
     private companion object {
@@ -153,11 +159,10 @@ class StreamingStateMicrobenchmark {
 
         val WORKSPACE_10_TABS: WorkspaceState = buildTenTabWorkspace()
 
-        val PURE_TEXT_FLUSH_BATCHES: List<List<WsServerEnvelope>> =
+        val PURE_TEXT_FLUSH_BATCHES: List<List<WsServerEvent.MessageDelta>> =
             List(200) { flushIdx ->
                 List(4) { chunkIdx ->
-                    WsServerEnvelope(
-                        type = "message_delta",
+                    WsServerEvent.MessageDelta(
                         tabId = ACTIVE_TAB_ID,
                         messageId = STREAMING_MSG_ID,
                         textDelta = "line_${flushIdx}_$chunkIdx: streaming payload token ",
@@ -170,16 +175,14 @@ class StreamingStateMicrobenchmark {
                 val leading = if (stepIdx > 0 && stepIdx % 10 == 0) "\n\n" else ""
                 val deltas =
                     listOf(
-                        WsServerEnvelope(
-                            type = "message_delta",
+                        WsServerEvent.MessageDelta(
                             tabId = ACTIVE_TAB_ID,
                             messageId = STREAMING_MSG_ID,
                             textDelta =
                                 "${leading}Analyzing module step $stepIdx with incremental checks. ",
                             thinkingDelta = if (stepIdx % 3 == 0) "check_$stepIdx " else null,
                         ),
-                        WsServerEnvelope(
-                            type = "message_delta",
+                        WsServerEvent.MessageDelta(
                             tabId = ACTIVE_TAB_ID,
                             messageId = STREAMING_MSG_ID,
                             textDelta = "Applying update batch $stepIdx to state reducer.\n",
@@ -188,8 +191,7 @@ class StreamingStateMicrobenchmark {
                 val toolEvent =
                     if (stepIdx % 10 == 9) {
                         val toolNum = stepIdx / 10
-                        WsServerEnvelope(
-                            type = "tool_update",
+                        WsServerEvent.ToolUpdate(
                             tabId = ACTIVE_TAB_ID,
                             messageId = STREAMING_MSG_ID,
                             toolCall =
@@ -197,7 +199,7 @@ class StreamingStateMicrobenchmark {
                                     id = "tc-$toolNum",
                                     name = "Bash",
                                     inputSummary = "gradle :app:testDebugUnitTest --tests '*Perf*'",
-                                    status = "done",
+                                    status = ToolCallStatus.DONE,
                                     durationMs = 420L,
                                 ),
                         )
@@ -207,10 +209,9 @@ class StreamingStateMicrobenchmark {
                 InterleavedStep(deltas = deltas, toolEvent = toolEvent)
             }
 
-        val INCREMENTAL_TAB_DELTAS: List<WsServerEnvelope> =
+        val INCREMENTAL_TAB_DELTAS: List<WsServerEvent.MessageDelta> =
             List(100) { idx ->
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = ACTIVE_TAB_ID,
                     messageId = STREAMING_MSG_ID,
                     textDelta = "delta chunk $idx with markdown **bold** and `code` tokens.\n",
@@ -228,10 +229,9 @@ class StreamingStateMicrobenchmark {
                         else -> "tab-8"
                     }
                 encodeAgentsTermJson(
-                    WsServerEnvelope(
-                        type = "tab_status",
+                    WsServerEvent.TabStatus(
                         tabId = targetTabId,
-                        status = "working",
+                        status = TabStatus.WORKING,
                         statusDetail = "Running edit_file: WorkspaceState.kt (step $idx)",
                         updatedAt = 1_700_000_000_000L + idx * 500L,
                     ),
@@ -264,10 +264,10 @@ class StreamingStateMicrobenchmark {
                     TabRecord(
                         id = tabId,
                         title = "Workspace Tab $tabIdx",
-                        agent = "agy",
+                        agent = AgentKind.Agy,
                         cwd = "/workspace/repo-$tabIdx",
                         systemPrompt = BENCH_SYSTEM_PROMPT,
-                        status = if (isWorking) "working" else "idle",
+                        status = if (isWorking) TabStatus.WORKING else TabStatus.IDLE,
                         statusDetail = if (isWorking) "Starting agy…" else null,
                         sessionRef = AgentSessionRef(kind = "agy", value = "sess-micro-$tabIdx"),
                         queuedMessages =
@@ -283,12 +283,12 @@ class StreamingStateMicrobenchmark {
                 val msgs =
                     List(40) { msgIdx ->
                         val isLast = msgIdx == 39
-                        val role = if (msgIdx % 2 == 0) "user" else "assistant"
+                        val role = if (msgIdx % 2 == 0) MessageRole.USER else MessageRole.ASSISTANT
                         val text =
                             when {
                                 isActive && isLast -> ""
                                 isFinishedTab && isLast -> "$longBody\n$WORK_DONE_TOKEN"
-                                role == "assistant" -> longBody
+                                role == MessageRole.ASSISTANT -> longBody
                                 else -> "Please run check #$msgIdx in tab $tabIdx"
                             }
                         ChatMessage(
@@ -297,12 +297,19 @@ class StreamingStateMicrobenchmark {
                             role = role,
                             text = text,
                             segments =
-                                if (role == "assistant" && text.isNotEmpty()) {
-                                    listOf(MessageSegment(type = "text", text = text))
+                                if (role == MessageRole.ASSISTANT && text.isNotEmpty()) {
+                                    listOf(
+                                        MessageSegment(
+                                            type = MessageSegmentType.TEXT,
+                                            text = text,
+                                        ),
+                                    )
                                 } else {
                                     emptyList()
                                 },
-                            status = if (isActive && isLast) "streaming" else "complete",
+                            status =
+                                if (isActive && isLast) MessageStatus.STREAMING
+                                else MessageStatus.COMPLETE,
                         )
                     }
                 messagesByTab[tabId] = msgs
@@ -320,9 +327,9 @@ class StreamingStateMicrobenchmark {
                 ChatMessage(
                     id = "snap-pure",
                     tabId = ACTIVE_TAB_ID,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "streaming",
+                    status = MessageStatus.STREAMING,
                 )
             repeat(60) { i ->
                 pureText =
@@ -341,35 +348,40 @@ class StreamingStateMicrobenchmark {
                         id = "snap-tc-$idx",
                         name = "ReadFile",
                         inputSummary = "WorkspaceState.kt",
-                        status = "done",
+                        status = ToolCallStatus.DONE,
                     )
                 }
             var interleaved =
                 ChatMessage(
                     id = "snap-interleaved",
                     tabId = ACTIVE_TAB_ID,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Starting analysis across core-data modules.",
                     toolCalls = tools,
                     segments =
                         buildList {
                             add(
                                 MessageSegment(
-                                    type = "text",
+                                    type = MessageSegmentType.TEXT,
                                     text = "Starting analysis across core-data modules.",
                                 ),
                             )
                             for (tc in tools) {
-                                add(MessageSegment(type = "tool", toolCallId = tc.id))
                                 add(
                                     MessageSegment(
-                                        type = "text",
+                                        type = MessageSegmentType.TOOL,
+                                        toolCallId = tc.id,
+                                    ),
+                                )
+                                add(
+                                    MessageSegment(
+                                        type = MessageSegmentType.TEXT,
                                         text = "Inspected result of ${tc.id} with clean diff.",
                                     ),
                                 )
                             }
                         },
-                    status = "streaming",
+                    status = MessageStatus.STREAMING,
                 )
             repeat(20) { i ->
                 interleaved =

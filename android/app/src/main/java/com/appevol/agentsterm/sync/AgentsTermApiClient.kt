@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.ArtifactsResponse
@@ -18,6 +19,8 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.MessageAttachment
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
@@ -30,13 +33,17 @@ import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallItem
 import com.appevol.agentsterm.data.ToolCallResponse
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WhenBusy
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.trace.AppTrace
@@ -286,7 +293,7 @@ open class AgentsTermApiClient(
 
     open suspend fun rollbackDaemon(
         config: ConnectionConfig,
-        body: DaemonRollbackRequest = DaemonRollbackRequest(whenBusy = "force"),
+        body: DaemonRollbackRequest = DaemonRollbackRequest(whenBusy = WhenBusy.FORCE),
     ): DaemonUpdateStatus {
         val json = encodeAgentsTermJson(body)
         val req =
@@ -300,7 +307,7 @@ open class AgentsTermApiClient(
 
     open suspend fun getAgentModels(
         config: ConnectionConfig,
-        agent: String,
+        agent: AgentKind,
         refresh: Boolean = false,
     ): AgentModelsResponse {
         val url =
@@ -308,7 +315,7 @@ open class AgentsTermApiClient(
                 config,
                 "api",
                 "agents",
-                agent,
+                agent.wireValue,
                 "models",
                 queryParams = if (refresh) mapOf("refresh" to "1") else emptyMap(),
             )
@@ -318,9 +325,9 @@ open class AgentsTermApiClient(
 
     open suspend fun getAgentUsage(
         config: ConnectionConfig,
-        agent: String,
+        agent: AgentKind,
     ): AgentUsageResponse {
-        val url = buildApiUrl(config, "api", "agents", agent, "usage")
+        val url = buildApiUrl(config, "api", "agents", agent.wireValue, "usage")
         val req = Request.Builder().url(url).withAuth(config).get().build()
         return executeJson(req)
     }
@@ -475,7 +482,7 @@ open class AgentsTermApiClient(
         config: ConnectionConfig,
         tabId: String,
         text: String,
-        overridePermissionMode: String? = null,
+        overridePermissionMode: PermissionMode? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
         clientMutationId: String? = null,
@@ -711,7 +718,7 @@ open class AgentsTermApiClient(
         tabId: String,
         processQueue: Boolean = false,
         text: String? = null,
-        overridePermissionMode: String? = null,
+        overridePermissionMode: PermissionMode? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
         clientMutationId: String? = null,
@@ -793,7 +800,7 @@ open class AgentsTermApiClient(
     open fun openWebSocket(
         config: ConnectionConfig,
         onOpen: () -> Unit,
-        onEvent: (WsServerEnvelope) -> Unit,
+        onEvent: (WsServerEvent) -> Unit,
         onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
     ): WebSocket {
         val req = Request.Builder().url(config.wsUrl()).withAuth(config).build()
@@ -832,13 +839,11 @@ open class AgentsTermApiClient(
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     runCatching {
-                        appTrace(AppTrace.WS_DECODE_ENVELOPE) {
-                            decodeAgentsTermJson<WsServerEnvelope>(text)
-                        }
+                        appTrace(AppTrace.WS_DECODE_ENVELOPE) { decodeWsServerEvent(text) }
                     }
-                        .onSuccess { env ->
-                            frameLogAggregator.onFrame(env, text)
-                            onEvent(env)
+                        .onSuccess { event ->
+                            frameLogAggregator.onFrame(event, text)
+                            onEvent(event)
                         }
                         .onFailure { err ->
                             debugRecorder?.record(
@@ -921,17 +926,17 @@ internal class WsFrameLogAggregator(
     private var appStateRequests = 0
     private val tabIds = LinkedHashSet<String>()
     private var windowStartMs = 0L
-    private val lastTabStatus = HashMap<String, String>()
+    private val lastTabStatus = HashMap<String, TabStatus>()
 
-    fun onFrame(env: WsServerEnvelope, rawText: String) {
+    fun onFrame(event: WsServerEvent, rawText: String) {
         if (debugRecorder == null) return
-        if (isRoutine(env)) {
-            countRoutine(env)
+        if (isRoutine(event)) {
+            countRoutine(event)
         } else {
             debugRecorder.record(
                 category = "ws",
                 event = "ws_event",
-                detail = describe(env),
+                detail = describe(event),
                 payload = rawText,
                 payloadLimit = EVENT_PAYLOAD_CHARS,
             )
@@ -950,60 +955,84 @@ internal class WsFrameLogAggregator(
         debugRecorder.record(category = "ws", event = BATCH_EVENT, detail = summary, ts = ts)
     }
 
-    private fun isRoutine(env: WsServerEnvelope): Boolean =
-        when (env.type) {
-            "message_delta",
-            "model_throughput",
-            "app_state_request" -> true
+    private fun isRoutine(event: WsServerEvent): Boolean =
+        when (event) {
+            is WsServerEvent.MessageDelta,
+            is WsServerEvent.ModelThroughput,
+            is WsServerEvent.AppStateRequest -> true
 
-            "tool_update" -> env.toolCall?.status in ROUTINE_TOOL_STATUSES
+            is WsServerEvent.ToolUpdate -> event.toolCall.status in ROUTINE_TOOL_STATUSES
 
-            "tab_updated" -> {
-                val tab = env.tab
-                if (tab == null) {
+            is WsServerEvent.TabUpdated ->
+                synchronized(lock) {
+                    lastTabStatus.put(event.tab.id, event.tab.status) == event.tab.status
+                }
+
+            is WsServerEvent.TabStatus ->
+                if (event.tabId.isBlank()) {
                     false
                 } else {
-                    synchronized(lock) { lastTabStatus.put(tab.id, tab.status) == tab.status }
+                    synchronized(lock) {
+                        lastTabStatus.put(event.tabId, event.status) == event.status
+                    }
                 }
-            }
 
-            "tab_status" -> {
-                val tabId = env.tabId
-                val status = env.status
-                if (tabId.isNullOrBlank() || status.isNullOrBlank()) {
-                    false
-                } else {
-                    synchronized(lock) { lastTabStatus.put(tabId, status) == status }
-                }
-            }
-
-            else -> false
+            is WsServerEvent.Snapshot,
+            is WsServerEvent.TabCreated,
+            is WsServerEvent.TabDeleted,
+            is WsServerEvent.TabSync,
+            is WsServerEvent.MessageCreated,
+            is WsServerEvent.MessageUpdated,
+            is WsServerEvent.ArtifactCreated,
+            is WsServerEvent.ArtifactUpdated,
+            is WsServerEvent.DaemonUpdateStatus,
+            is WsServerEvent.Unknown -> false
         }
 
-    private fun countRoutine(env: WsServerEnvelope) {
+    private fun countRoutine(event: WsServerEvent) {
         val summary: String?
         val ts: Long
         synchronized(lock) {
             val now = clockMs()
             if (frames == 0) windowStartMs = now
             frames++
-            when (env.type) {
-                "message_delta" -> {
-                    deltas++
-                    textChars += env.textDelta?.length ?: 0
-                    thinkingChars += env.thinkingDelta?.length ?: 0
+            val tabId =
+                when (event) {
+                    is WsServerEvent.MessageDelta -> {
+                        deltas++
+                        textChars += event.textDelta?.length ?: 0
+                        thinkingChars += event.thinkingDelta?.length ?: 0
+                        event.tabId
+                    }
+
+                    is WsServerEvent.TabUpdated -> {
+                        tabUpdates++
+                        event.tab.id
+                    }
+
+                    is WsServerEvent.TabStatus -> {
+                        tabUpdates++
+                        event.tabId
+                    }
+
+                    is WsServerEvent.ToolUpdate -> {
+                        toolUpdates++
+                        event.tabId
+                    }
+
+                    is WsServerEvent.ModelThroughput -> {
+                        throughput++
+                        null
+                    }
+
+                    is WsServerEvent.AppStateRequest -> {
+                        appStateRequests++
+                        null
+                    }
+
+                    else -> null
                 }
-
-                "tab_updated",
-                "tab_status" -> tabUpdates++
-
-                "tool_update" -> toolUpdates++
-
-                "model_throughput" -> throughput++
-
-                "app_state_request" -> appStateRequests++
-            }
-            (env.tabId ?: env.tab?.id)?.takeIf { it.isNotBlank() }?.let { tabIds.add(it) }
+            tabId?.takeIf { it.isNotBlank() }?.let { tabIds.add(it) }
             if (now - windowStartMs >= flushIntervalMs) {
                 summary = drainSummaryLocked(now)
                 ts = now
@@ -1044,20 +1073,69 @@ internal class WsFrameLogAggregator(
         return detail
     }
 
-    private fun describe(env: WsServerEnvelope): String = buildString {
-        append("type=${env.type}")
-        env.tabId?.takeIf { it.isNotBlank() }?.let { append(" tab=$it") }
-        env.messageId?.takeIf { it.isNotBlank() }?.let { append(" msg=$it") }
-        env.tab?.let { append(" tabStatus=${it.status}") }
-            ?: env.status?.takeIf { it.isNotBlank() }?.let { append(" tabStatus=$it") }
-        env.message?.let { append(" msgStatus=${it.status}") }
-        env.toolCall?.let { append(" tool=${it.name}:${it.status}") }
+    private fun describe(event: WsServerEvent): String =
+        when (event) {
+            is WsServerEvent.Snapshot -> "type=snapshot"
+            is WsServerEvent.TabCreated -> formatDetail("tab_created", tabStatus = event.tab.status)
+            is WsServerEvent.TabUpdated -> formatDetail("tab_updated", tabStatus = event.tab.status)
+            is WsServerEvent.TabStatus ->
+                formatDetail("tab_status", tabId = event.tabId, tabStatus = event.status)
+            is WsServerEvent.TabDeleted -> formatDetail("tab_deleted", tabId = event.tabId)
+            is WsServerEvent.TabSync ->
+                formatDetail("tab_sync", tabId = event.tabId, tabStatus = event.tab.status)
+            is WsServerEvent.MessageCreated ->
+                formatDetail(
+                    "message_created",
+                    tabId = event.tabId,
+                    messageId = event.message.id,
+                    messageStatus = event.message.status,
+                )
+            is WsServerEvent.MessageDelta ->
+                formatDetail("message_delta", tabId = event.tabId, messageId = event.messageId)
+            is WsServerEvent.ToolUpdate ->
+                formatDetail(
+                    "tool_update",
+                    tabId = event.tabId,
+                    messageId = event.messageId,
+                    tool = event.toolCall,
+                )
+            is WsServerEvent.MessageUpdated ->
+                formatDetail(
+                    "message_updated",
+                    tabId = event.tabId,
+                    messageId = event.message.id,
+                    messageStatus = event.message.status,
+                )
+            is WsServerEvent.ArtifactCreated ->
+                formatDetail("artifact_created", tabId = event.tabId)
+            is WsServerEvent.ArtifactUpdated ->
+                formatDetail("artifact_updated", tabId = event.tabId)
+            is WsServerEvent.ModelThroughput -> "type=model_throughput"
+            is WsServerEvent.DaemonUpdateStatus -> "type=daemon_update_status"
+            is WsServerEvent.AppStateRequest -> "type=app_state_request"
+            is WsServerEvent.Unknown -> "type=${event.type}"
+        }
+
+    private fun formatDetail(
+        type: String,
+        tabId: String? = null,
+        messageId: String? = null,
+        tabStatus: TabStatus? = null,
+        messageStatus: MessageStatus? = null,
+        tool: ToolCallItem? = null,
+    ): String = buildString {
+        append("type=").append(type)
+        tabId?.takeIf { it.isNotBlank() }?.let { append(" tab=").append(it) }
+        messageId?.takeIf { it.isNotBlank() }?.let { append(" msg=").append(it) }
+        tabStatus?.let { append(" tabStatus=").append(it.wireValue) }
+        messageStatus?.let { append(" msgStatus=").append(it.wireValue) }
+        tool?.let { append(" tool=").append(it.name).append(':').append(it.status.wireValue) }
     }
 
     companion object {
         const val BATCH_EVENT = "ws_frame_batch"
         private const val DEFAULT_FLUSH_INTERVAL_MS = 10_000L
         private const val EVENT_PAYLOAD_CHARS = 512
-        private val ROUTINE_TOOL_STATUSES = setOf("running", "done")
+        private val ROUTINE_TOOL_STATUSES = setOf(ToolCallStatus.RUNNING, ToolCallStatus.DONE)
     }
 }

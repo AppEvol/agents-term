@@ -24,19 +24,25 @@ import com.appevol.agentsterm.connect.SshBootstrapResult
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.connect.buildDaemonRollbackCommand
 import com.appevol.agentsterm.connect.displayBreakglassRollbackCommand
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
+import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.WhenBusy
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.effectiveActiveTurnCount
+import com.appevol.agentsterm.data.isActiveOverlay
+import com.appevol.agentsterm.data.isDismissibleTerminal
 import com.appevol.agentsterm.data.isPendingRestart
 import com.appevol.agentsterm.data.isRestarting
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
@@ -227,7 +233,7 @@ class DaemonSelfUpdateTest {
             }
             """
                 .trimIndent()
-        val env = decodeAgentsTermJson<WsServerEnvelope>(wsJson)
+        val env = decodeAgentsTermJson<WsServerEvent>(wsJson)
         val pending = reduceWorkspaceEvent(WorkspaceState(), env)
         assertTrue(pending.daemonUpdateStatus?.isPendingRestart == true)
         assertEquals(2, pending.daemonUpdateStatus?.effectiveActiveTurnCount)
@@ -235,9 +241,8 @@ class DaemonSelfUpdateTest {
         val restarting =
             reduceWorkspaceEvent(
                 pending,
-                WsServerEnvelope(
-                    type = "daemon_update_status",
-                    update = DaemonUpdateStatus(state = "restarting"),
+                WsServerEvent.DaemonUpdateStatus(
+                    update = DaemonUpdateStatus(state = DaemonUpdatePhase.Restarting),
                 ),
             )
         assertTrue(restarting.daemonUpdateStatus?.isRestarting == true)
@@ -245,8 +250,7 @@ class DaemonSelfUpdateTest {
         val reconnected =
             reduceWorkspaceEvent(
                 restarting,
-                WsServerEnvelope(
-                    type = "snapshot",
+                WsServerEvent.Snapshot(
                     server =
                         ServerInfo(
                             version = "0.3.0",
@@ -274,27 +278,27 @@ class DaemonSelfUpdateTest {
             val cfg =
                 ConnectionConfig(host = server.hostName, port = server.port, token = "tok-123")
 
-            assertEquals("idle", api.getDaemonUpdateStatus(cfg).state)
+            assertEquals(DaemonUpdatePhase.Idle, api.getDaemonUpdateStatus(cfg).state)
             assertEquals("Bearer tok-123", server.takeRequest().getHeader("Authorization"))
 
             val reqBody =
                 DaemonUpdateRequest(
                     version = "v0.3.360-abcdef1",
                     expectedHash = "2".repeat(40),
-                    whenBusy = "defer",
+                    whenBusy = WhenBusy.DEFER,
                 )
-            assertEquals("downloading", api.startDaemonUpdate(cfg, reqBody).state)
+            assertEquals(DaemonUpdatePhase.Downloading, api.startDaemonUpdate(cfg, reqBody).state)
             val startReq = server.takeRequest()
             assertEquals("POST", startReq.method)
             assertEquals("/api/daemon/update", startReq.path)
             assertTrue(startReq.body.readUtf8().contains("v0.3.360-abcdef1"))
 
-            assertEquals("idle", api.cancelDaemonUpdate(cfg).state)
+            assertEquals(DaemonUpdatePhase.Idle, api.cancelDaemonUpdate(cfg).state)
             assertEquals("DELETE", server.takeRequest().method)
 
             assertEquals(
-                "restarting",
-                api.rollbackDaemon(cfg, DaemonRollbackRequest(whenBusy = "force")).state,
+                DaemonUpdatePhase.Restarting,
+                api.rollbackDaemon(cfg, DaemonRollbackRequest(whenBusy = WhenBusy.FORCE)).state,
             )
             val rbReq = server.takeRequest()
             assertEquals("POST", rbReq.method)
@@ -369,7 +373,7 @@ class DaemonSelfUpdateTest {
 
             controller.startUpdate(compat)
             advanceUntilIdle()
-            assertEquals("defer", fakeApi.startedRequests.last().whenBusy)
+            assertEquals(WhenBusy.DEFER, fakeApi.startedRequests.last().whenBusy)
             assertTrue(repo.state.value.daemonUpdateStatus?.isPendingRestart == true)
 
             controller.cancelPendingUpdate()
@@ -378,11 +382,14 @@ class DaemonSelfUpdateTest {
             assertNull(repo.state.value.daemonUpdateStatus)
 
             controller.restartNow(
-                DaemonUpdateStatus(state = "pending_restart", targetVersion = "v0.3.360-abcdef1"),
+                DaemonUpdateStatus(
+                    state = DaemonUpdatePhase.PendingRestart,
+                    targetVersion = "v0.3.360-abcdef1",
+                ),
                 compat,
             )
             advanceUntilIdle()
-            assertEquals("force", fakeApi.startedRequests.last().whenBusy)
+            assertEquals(WhenBusy.FORCE, fakeApi.startedRequests.last().whenBusy)
             assertTrue(controller.uiState.value.awaitingReconnectAfterRestart)
 
             advanceTimeBy(1_500L)
@@ -430,7 +437,7 @@ class DaemonSelfUpdateTest {
                         sampleMismatchServer(lastError = "New binary crashed during startup"),
                     daemonUpdateStatus =
                         DaemonUpdateStatus(
-                            state = "pending_restart",
+                            state = DaemonUpdatePhase.PendingRestart,
                             activeTabIds = listOf("t1", "t2"),
                         ),
                 ),
@@ -473,7 +480,7 @@ class DaemonSelfUpdateTest {
             wsState.copy(
                 connectionState = ConnectionState.ERROR,
                 connectionError = "Connection refused",
-                daemonUpdateStatus = DaemonUpdateStatus(state = "restarting"),
+                daemonUpdateStatus = DaemonUpdateStatus(state = DaemonUpdatePhase.Restarting),
             )
         updateUi =
             updateUi.copy(awaitingReconnectAfterRestart = true, reconnectTimedOutAfterUpdate = true)
@@ -495,7 +502,7 @@ class DaemonSelfUpdateTest {
                 config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
                 connectionState = ConnectionState.ERROR,
                 connectionError = "Connection refused",
-                daemonUpdateStatus = DaemonUpdateStatus(state = "restarting"),
+                daemonUpdateStatus = DaemonUpdateStatus(state = DaemonUpdatePhase.Restarting),
             )
         val updateUi =
             DaemonUpdateUiState(
@@ -566,9 +573,9 @@ class DaemonSelfUpdateTest {
                         TabRecord(
                             id = "tab_1",
                             title = "Working",
-                            agent = "claude",
+                            agent = AgentKind.Claude,
                             cwd = "/tmp",
-                            status = "working",
+                            status = TabStatus.WORKING,
                         ),
                     ),
             )
@@ -611,6 +618,42 @@ class DaemonSelfUpdateTest {
         assertEquals(1, rollbackCalls)
     }
 
+    @Test
+    fun unknownDaemonUpdatePhaseIsHandledGracefullyInStateAndUi() {
+        val unknownStatus =
+            decodeAgentsTermJson<DaemonUpdateStatus>(
+                """{"state":"staging_future","whenBusy":"unknown_policy","detail":"Preparing update"}""",
+            )
+        assertEquals(DaemonUpdatePhase.fromWireValue("staging_future"), unknownStatus.state)
+        assertTrue(unknownStatus.state is DaemonUpdatePhase.Unknown)
+        assertNull(unknownStatus.whenBusy)
+        assertFalse(unknownStatus.isActiveOverlay)
+        assertTrue(unknownStatus.isDismissibleTerminal)
+
+        val wsState =
+            WorkspaceChromeState(
+                config = ConnectionConfig(host = "dev-vm", port = 7501, token = "tok"),
+                connectionState = ConnectionState.CONNECTED,
+                serverInfo = sampleMismatchServer(),
+                daemonUpdateStatus = unknownStatus,
+            )
+        var renderedPhaseLabel = ""
+        composeRule.setContent {
+            AgentsTermTheme {
+                renderedPhaseLabel = formatUpdatePhaseLabel(unknownStatus)
+                TestUpdateWorkspaceScaffold(
+                    state = wsState,
+                    compat = sampleMismatchCompat(),
+                    updateUi = DaemonUpdateUiState(),
+                    actions = DaemonUpdateActions(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals("Preparing update", renderedPhaseLabel)
+        composeRule.onNodeWithTag("daemon_update_status_banner").assertDoesNotExist()
+    }
+
     private fun sampleMismatchServer(lastError: String? = null): ServerInfo =
         ServerInfo(
             version = "0.3.0",
@@ -643,11 +686,14 @@ class DaemonSelfUpdateTest {
             body: DaemonUpdateRequest,
         ): DaemonUpdateStatus {
             startedRequests += body
-            return if (body.whenBusy == "force") {
-                DaemonUpdateStatus(state = "restarting", targetVersion = body.version)
+            return if (body.whenBusy == WhenBusy.FORCE) {
+                DaemonUpdateStatus(
+                    state = DaemonUpdatePhase.Restarting,
+                    targetVersion = body.version,
+                )
             } else {
                 DaemonUpdateStatus(
-                    state = "pending_restart",
+                    state = DaemonUpdatePhase.PendingRestart,
                     targetVersion = body.version,
                     targetBuildHash = body.expectedHash,
                     activeTabIds = listOf("tab_1"),
@@ -657,7 +703,7 @@ class DaemonSelfUpdateTest {
 
         override suspend fun cancelDaemonUpdate(config: ConnectionConfig): DaemonUpdateStatus {
             cancelCalls++
-            return DaemonUpdateStatus(state = "idle")
+            return DaemonUpdateStatus(state = DaemonUpdatePhase.Idle)
         }
 
         override suspend fun rollbackDaemon(
@@ -665,7 +711,7 @@ class DaemonSelfUpdateTest {
             body: DaemonRollbackRequest,
         ): DaemonUpdateStatus {
             rollbackCalls++
-            return DaemonUpdateStatus(state = "restarting")
+            return DaemonUpdateStatus(state = DaemonUpdatePhase.Restarting)
         }
     }
 

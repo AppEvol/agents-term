@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.metrics.performance.JankStats
 import androidx.metrics.performance.PerformanceMetricsState
+import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.debug.ForegroundActivityTracker
 import com.appevol.agentsterm.debug.JankStatsTracker
 import com.appevol.agentsterm.debug.ScreenCaptureConsent
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity(), ScreenCaptureConsentHost {
                     val tab = chromeState.activeTab
                     when {
                         tab == null -> "workspace:empty"
-                        tab.agent == "shell" && tab.shellMode == "pty" -> "workspace:terminal"
+                        tab.isPtyShell -> "workspace:terminal"
                         else -> "workspace:chat"
                     }
                 }

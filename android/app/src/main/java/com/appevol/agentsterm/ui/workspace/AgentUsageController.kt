@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.ui.workspace
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentUsageUiState
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.isUnknownEndpointError
 import com.appevol.agentsterm.updates.formatDaemonRequestError
@@ -15,11 +17,11 @@ class AgentUsageController(
     private val repo: AgentsTermRepository,
     private val scope: CoroutineScope,
 ) {
-    private val _usageByAgent = MutableStateFlow<Map<String, AgentUsageUiState>>(emptyMap())
-    val usageByAgent: StateFlow<Map<String, AgentUsageUiState>> = _usageByAgent.asStateFlow()
+    private val _usageByAgent = MutableStateFlow<Map<AgentKind, AgentUsageUiState>>(emptyMap())
+    val usageByAgent: StateFlow<Map<AgentKind, AgentUsageUiState>> = _usageByAgent.asStateFlow()
 
-    fun checkUsage(agent: String) {
-        if (agent == "shell") return
+    fun checkUsage(agent: AgentKind) {
+        if (agent.isShell) return
         if (_usageByAgent.value[agent]?.isLoading == true) return
         scope.launch {
             _usageByAgent.update { cur ->

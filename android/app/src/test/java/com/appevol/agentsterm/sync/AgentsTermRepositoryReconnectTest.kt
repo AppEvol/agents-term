@@ -1,17 +1,24 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.debug.AppStateRequestHandler
 import com.appevol.agentsterm.debug.DebugRecorder
 import com.appevol.agentsterm.storage.ConnectionSettings
@@ -69,7 +76,7 @@ class AgentsTermRepositoryReconnectTest {
     private class FakeWebSocketHandle(
         val index: Int,
         private val onOpenCb: () -> Unit,
-        private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onEventCb: (WsServerEvent) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
         private val fireClosedOnCancel: Boolean,
         private val cancelReason: String = "Canceled",
@@ -84,7 +91,7 @@ class AgentsTermRepositoryReconnectTest {
 
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(envelope: WsServerEnvelope) = onEventCb(envelope)
+        fun emitEvent(envelope: WsServerEvent) = onEventCb(envelope)
 
         fun emitClosed(reason: String?, httpStatusCode: Int? = null) =
             onClosedCb(reason, httpStatusCode)
@@ -94,10 +101,9 @@ class AgentsTermRepositoryReconnectTest {
 
         override fun queueSize(): Long = 0L
 
-        fun sentSubscribes(): List<WsTabSubscribeMessage> = sentTexts.mapNotNull { raw ->
-            runCatching { decodeAgentsTermJson<WsTabSubscribeMessage>(raw) }
-                .getOrNull()
-                ?.takeIf { it.type == "tab_subscribe" }
+        fun sentSubscribes(): List<WsClientMessage.TabSubscribe> = sentTexts.mapNotNull { raw ->
+            runCatching { decodeAgentsTermJson<WsClientMessage>(raw) }.getOrNull()
+                as? WsClientMessage.TabSubscribe
         }
 
         override fun send(text: String): Boolean {
@@ -138,7 +144,7 @@ class AgentsTermRepositoryReconnectTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket {
             val handle =
@@ -164,9 +170,9 @@ class AgentsTermRepositoryReconnectTest {
             return TabRecord(
                 id = "tab_created_$createTabCalls",
                 title = body.title ?: "Tab",
-                agent = body.agent.orEmpty(),
+                agent = body.agent ?: AgentKind.Agy,
                 cwd = cwd,
-                permissionMode = body.permissionMode ?: "full-access",
+                permissionMode = body.permissionMode ?: PermissionMode.FULL_ACCESS,
                 model = body.model,
             )
         }
@@ -194,7 +200,8 @@ class AgentsTermRepositoryReconnectTest {
             limit: Int?,
         ): TabMessagesResponse =
             TabMessagesResponse(
-                tab = TabRecord(id = tabId, title = "Tab", agent = "agy", cwd = "/home/test"),
+                tab =
+                    TabRecord(id = tabId, title = "Tab", agent = AgentKind.Agy, cwd = "/home/test"),
                 messages = emptyList(),
             )
     }
@@ -267,11 +274,15 @@ class AgentsTermRepositoryReconnectTest {
 
         // Stale callbacks from Socket 1 arrive out-of-order after Socket 2 is already live
         socket1.emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs =
                     listOf(
-                        TabRecord(id = "stale_tab", title = "Stale", agent = "agy", cwd = "/tmp"),
+                        TabRecord(
+                            id = "stale_tab",
+                            title = "Stale",
+                            agent = AgentKind.Agy,
+                            cwd = "/tmp",
+                        ),
                     ),
                 activeTabId = "stale_tab",
             ),
@@ -508,19 +519,24 @@ class AgentsTermRepositoryReconnectTest {
             )
         val tabs =
             (1..9).map {
-                TabRecord(id = "t$it", title = "Tab $it", agent = "shell", cwd = "/home/test")
+                TabRecord(
+                    id = "t$it",
+                    title = "Tab $it",
+                    agent = AgentKind.Shell,
+                    cwd = "/home/test",
+                )
             }
         repo.connect(testConfig)
         val socket = api.sockets.single()
-        socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = tabs))
+        socket.emitEvent(WsServerEvent.Snapshot(tabs = tabs))
 
-        val request = CreateTabRequest(agent = "claude")
+        val request = CreateTabRequest(agent = AgentKind.Claude)
         val results = List(2) { async { repo.createTab(request) } }.awaitAll()
         assertEquals(1, results.count { it.isSuccess })
         assertEquals(1, api.createTabCalls)
         assertEquals(10, repo.state.value.tabs.size)
 
-        socket.emitEvent(WsServerEnvelope(type = "tab_deleted", tabId = tabs.first().id))
+        socket.emitEvent(WsServerEvent.TabDeleted(tabId = tabs.first().id))
         assertTrue(repo.createTab(request).isSuccess)
         assertEquals(10, repo.state.value.tabs.size)
     }
@@ -563,8 +579,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
         api.sockets[0].emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 server = ServerInfo(version = "0.1.0", hostname = "vm", defaultCwd = "/home/test"),
                 tabs = emptyList(),
             ),
@@ -572,7 +587,9 @@ class AgentsTermRepositoryReconnectTest {
 
         // Creating a tab persists lastCwd in both WorkspaceState and ConnectionSettings
         val created =
-            repo.createTab(CreateTabRequest(agent = "agy", cwd = "/home/test/projects/worktree-a"))
+            repo.createTab(
+                CreateTabRequest(agent = AgentKind.Agy, cwd = "/home/test/projects/worktree-a"),
+            )
         assertTrue(created.isSuccess)
         assertEquals("/home/test/projects/worktree-a", repo.state.value.lastCwd)
         assertEquals("/home/test/projects/worktree-a", settings.loadLastCwd(testConfig.host))
@@ -627,33 +644,32 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "t1",
                 title = "Visible",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/test",
-                status = "working",
+                status = TabStatus.WORKING,
             )
         val other =
             TabRecord(
                 id = "t2",
                 title = "Other",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/test",
-                status = "working",
+                status = TabStatus.WORKING,
             )
 
         repo.connect(testConfig)
         val socket = api.sockets[0]
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = listOf(visible, other), activeTabId = "t1"),
+            WsServerEvent.Snapshot(tabs = listOf(visible, other), activeTabId = "t1"),
         )
         runCurrent()
         assertEquals(emptyList<String>(), api.markReadCalls)
 
         // The daemon flags every finished turn unread, including the tab on screen.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "tab_updated",
-                tab = visible.copy(status = "done", unread = true),
+            WsServerEvent.TabUpdated(
+                tab = visible.copy(status = TabStatus.DONE, unread = true),
             ),
         )
         runCurrent()
@@ -661,9 +677,8 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals(0, repo.state.value.attentionCount)
 
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "tab_updated",
-                tab = other.copy(status = "done", unread = true),
+            WsServerEvent.TabUpdated(
+                tab = other.copy(status = TabStatus.DONE, unread = true),
             ),
         )
         runCurrent()
@@ -687,14 +702,13 @@ class AgentsTermRepositoryReconnectTest {
         repo.connect(testConfig)
         val socket = api.sockets[0]
         socket.emitOpen()
-        socket.emitEvent(WsServerEnvelope(type = "snapshot", tabs = emptyList()))
+        socket.emitEvent(WsServerEvent.Snapshot(tabs = emptyList()))
         runCurrent()
         assertEquals(listOf("""{"type":"app_hello"}"""), socket.sentTexts)
 
         val stateBefore = repo.state.value
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "app_state_request",
+            WsServerEvent.AppStateRequest(
                 requestId = "r1",
                 command = "logs",
                 args = mapOf("limit" to 5.0),
@@ -732,7 +746,7 @@ class AgentsTermRepositoryReconnectTest {
         val socket1 = api.sockets[0]
         socket1.emitOpen()
         socket1.emitEvent(
-            WsServerEnvelope(type = "app_state_request", requestId = "r1", command = "state"),
+            WsServerEvent.AppStateRequest(requestId = "r1", command = "state"),
         )
         // Reconnect before the handler coroutine runs.
         repo.connect(testConfig)
@@ -747,9 +761,10 @@ class AgentsTermRepositoryReconnectTest {
     @Test
     fun appStateRequestDecodesFromDaemonJson() {
         val env =
-            com.appevol.agentsterm.data.decodeAgentsTermJson<WsServerEnvelope>(
+            decodeWsServerEvent(
                 """{"type":"app_state_request","requestId":"abc","command":"logs","args":{"limit":5,"categories":["http"]}}""",
             )
+                as WsServerEvent.AppStateRequest
         assertEquals("abc", env.requestId)
         assertEquals("logs", env.command)
         assertEquals(5.0, (env.args as Map<*, *>)["limit"])
@@ -971,7 +986,7 @@ class AgentsTermRepositoryReconnectTest {
 
         var createCancelled = false
         try {
-            repo.createTab(CreateTabRequest(agent = "agy"))
+            repo.createTab(CreateTabRequest(agent = AgentKind.Agy))
         } catch (_: CancellationException) {
             createCancelled = true
         }
@@ -1018,9 +1033,9 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "tab_pop",
                 title = "Populated",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/test",
-                status = "done",
+                status = TabStatus.DONE,
                 lastMessagePreview = "Hello",
                 messageCount = 1,
                 lastMessageId = "m1",
@@ -1030,25 +1045,24 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "tab_empty",
                 title = "Empty",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/test",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val msg =
             ChatMessage(
                 id = "m1",
                 tabId = "tab_pop",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Hello",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
 
         repo.connect(testConfig)
         val sock = api.sockets[0]
         sock.emitOpen()
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs = listOf(populatedTab, emptyTab),
                 activeTabId = "tab_pop",
                 streamEpoch = "ep_1",
@@ -1060,10 +1074,9 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals("tab_pop", sub1.tabId)
         assertNull(sub1.afterSeq)
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_pop",
-                mode = "reset",
+                mode = TabSyncMode.RESET,
                 syncId = sub1.syncId,
                 tab = populatedTab,
                 messages = listOf(msg),
@@ -1081,10 +1094,9 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals("tab_empty", subEmpty.tabId)
         assertEquals(0L, subEmpty.afterSeq)
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_empty",
-                mode = "up_to_date",
+                mode = TabSyncMode.UP_TO_DATE,
                 syncId = subEmpty.syncId,
                 tab = emptyTab,
                 seq = 0L,
@@ -1101,10 +1113,9 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals(1L, subPop2.afterSeq)
         assertEquals("ep_1", subPop2.streamEpoch)
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_pop",
-                mode = "up_to_date",
+                mode = TabSyncMode.UP_TO_DATE,
                 syncId = subPop2.syncId,
                 tab = populatedTab,
                 seq = 1L,
@@ -1124,9 +1135,9 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "tab_new",
                 title = "New Tab",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/test",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         var fetchCount = 0
         val api =
@@ -1157,12 +1168,12 @@ class AgentsTermRepositoryReconnectTest {
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
         api.sockets[0].emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = emptyList(), streamEpoch = "ep_1"),
+            WsServerEvent.Snapshot(tabs = emptyList(), streamEpoch = "ep_1"),
         )
         runCurrent()
 
         // Simulate tab_created WS arriving when workspace had 0 tabs before POST /api/tabs returns.
-        api.sockets[0].emitEvent(WsServerEnvelope(type = "tab_created", tab = createdTab))
+        api.sockets[0].emitEvent(WsServerEvent.TabCreated(tab = createdTab))
         assertTrue(
             "Fresh empty tab from tab_created must not enter loadingTabIds",
             repo.state.value.loadingTabIds.isEmpty(),
@@ -1172,7 +1183,7 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals(0, fetchCount)
 
         // Switching back after createTab must not re-fetch or show a loading indicator.
-        val res = repo.createTab(CreateTabRequest(agent = "claude", cwd = "/home/test"))
+        val res = repo.createTab(CreateTabRequest(agent = AgentKind.Claude, cwd = "/home/test"))
         assertTrue(res.isSuccess)
         repo.selectTab("tab_new")
         runCurrent()
@@ -1195,9 +1206,9 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "tab_a",
                 title = "A",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/test",
-                status = "done",
+                status = TabStatus.DONE,
                 lastMessagePreview = "Msg A",
                 messageCount = 1,
                 lastMessageId = "ma1",
@@ -1207,9 +1218,9 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "tab_b",
                 title = "B",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/test",
-                status = "done",
+                status = TabStatus.DONE,
                 lastMessagePreview = "Msg B",
                 messageCount = 1,
                 lastMessageId = "mb1",
@@ -1219,25 +1230,24 @@ class AgentsTermRepositoryReconnectTest {
             TabRecord(
                 id = "tab_empty",
                 title = "Empty",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/test",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val msgB =
             ChatMessage(
                 id = "mb1",
                 tabId = "tab_b",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Msg B",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
 
         repo.connect(testConfig)
         val sock = api.sockets[0]
         sock.emitOpen()
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs = listOf(tabA, tabB, tabEmpty),
                 activeTabId = "tab_a",
                 streamEpoch = "ep_1",
@@ -1257,10 +1267,9 @@ class AgentsTermRepositoryReconnectTest {
 
         // Stale tab_sync for tab_a is ignored.
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_a",
-                mode = "reset",
+                mode = TabSyncMode.RESET,
                 syncId = subA.syncId,
                 tab = tabA,
                 messages = emptyList(),
@@ -1271,10 +1280,9 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals(setOf("tab_b"), repo.state.value.loadingTabIds)
 
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_b",
-                mode = "reset",
+                mode = TabSyncMode.RESET,
                 syncId = subB.syncId,
                 tab = tabB,
                 messages = listOf(msgB),
@@ -1289,15 +1297,14 @@ class AgentsTermRepositoryReconnectTest {
         // while tab_empty that gained messages while offline DOES show loading when selected.
         val tabEmptyNowPopulated =
             tabEmpty.copy(
-                status = "done",
+                status = TabStatus.DONE,
                 lastMessagePreview = "Arrived offline",
                 messageCount = 1,
                 lastMessageId = "me1",
                 seq = 1L,
             )
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs = listOf(tabA, tabB, tabEmptyNowPopulated),
                 activeTabId = "tab_b",
                 streamEpoch = "ep_1",
@@ -1311,10 +1318,9 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals("tab_b", subBReconnect.tabId)
         assertEquals(1L, subBReconnect.afterSeq)
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_b",
-                mode = "up_to_date",
+                mode = TabSyncMode.UP_TO_DATE,
                 syncId = subBReconnect.syncId,
                 tab = tabB,
                 seq = 1L,
@@ -1332,10 +1338,9 @@ class AgentsTermRepositoryReconnectTest {
         assertEquals("tab_empty", subEmpty.tabId)
         assertNull(subEmpty.afterSeq)
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "tab_empty",
-                mode = "reset",
+                mode = TabSyncMode.RESET,
                 syncId = subEmpty.syncId,
                 tab = tabEmptyNowPopulated,
                 messages =
@@ -1343,9 +1348,9 @@ class AgentsTermRepositoryReconnectTest {
                         ChatMessage(
                             id = "me1",
                             tabId = "tab_empty",
-                            role = "assistant",
+                            role = MessageRole.ASSISTANT,
                             text = "Arrived offline",
-                            status = "complete",
+                            status = MessageStatus.COMPLETE,
                         ),
                     ),
                 seq = 1L,

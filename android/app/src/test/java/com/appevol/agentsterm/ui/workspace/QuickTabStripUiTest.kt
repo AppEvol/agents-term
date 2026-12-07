@@ -20,9 +20,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
@@ -46,9 +48,9 @@ class QuickTabStripUiTest {
             TabRecord(
                 id = "tab_$index",
                 title = "Workspace tab $index",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ned/projects/agents-term",
-                status = if (index % 2 == 0) "working" else "idle",
+                status = if (index % 2 == 0) TabStatus.WORKING else TabStatus.IDLE,
                 unread = index == 2,
             )
         }
@@ -353,11 +355,11 @@ class QuickTabStripUiTest {
     fun workspaceScaffoldShowsPinnedTabsLeftWithIconAndOverflowPinToggle() {
         val tabs =
             listOf(
-                TabRecord(id = "tab_1", title = "Unpinned", agent = "agy", cwd = "/home"),
+                TabRecord(id = "tab_1", title = "Unpinned", agent = AgentKind.Agy, cwd = "/home"),
                 TabRecord(
                     id = "tab_2",
                     title = "Pinned",
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/home",
                     pinned = true,
                 ),

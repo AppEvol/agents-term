@@ -9,6 +9,7 @@ import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DaemonRollbackRequest
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
+import com.appevol.agentsterm.data.WhenBusy
 import com.appevol.agentsterm.data.isDismissibleTerminal
 import com.appevol.agentsterm.data.isRestarting
 import com.appevol.agentsterm.data.isUpToDate
@@ -127,7 +128,7 @@ class DaemonUpdateController(
         }
     }
 
-    fun startUpdateForCurrentDaemon(whenBusy: String = "defer") {
+    fun startUpdateForCurrentDaemon(whenBusy: WhenBusy = WhenBusy.DEFER) {
         val compat = evaluateDaemonCompatibility(repo.state.value.serverInfo)
         startUpdate(compat, whenBusy = whenBusy)
     }
@@ -140,7 +141,7 @@ class DaemonUpdateController(
 
     fun startUpdate(
         compat: DaemonCompatibilityInfo,
-        whenBusy: String = "defer",
+        whenBusy: WhenBusy = WhenBusy.DEFER,
     ) {
         startUpdate(
             version = compat.targetUpdateVersion,
@@ -152,7 +153,7 @@ class DaemonUpdateController(
     fun startUpdate(
         version: String,
         expectedHash: String? = null,
-        whenBusy: String = "defer",
+        whenBusy: WhenBusy = WhenBusy.DEFER,
     ) {
         if (_uiState.value.isSubmitting) return
         val cfg = repo.state.value.config
@@ -165,7 +166,7 @@ class DaemonUpdateController(
             debugRecorder?.record(
                 "ui",
                 "daemon_update_start",
-                "Requesting daemon update version=$version whenBusy=$whenBusy",
+                "Requesting daemon update version=$version whenBusy=${whenBusy.wireValue}",
             )
             val result = runCatching {
                 api.startDaemonUpdate(
@@ -208,7 +209,7 @@ class DaemonUpdateController(
             currentStatus?.targetVersion?.takeIf { it.isNotBlank() } ?: compat.targetUpdateVersion
         val expectedHash =
             currentStatus?.targetBuildHash?.takeIf { it.isNotBlank() } ?: compat.targetExpectedHash
-        startUpdate(version = version, expectedHash = expectedHash, whenBusy = "force")
+        startUpdate(version = version, expectedHash = expectedHash, whenBusy = WhenBusy.FORCE)
     }
 
     fun cancelPendingUpdate() {
@@ -239,7 +240,7 @@ class DaemonUpdateController(
         }
     }
 
-    fun rollbackDaemon(whenBusy: String = "force") {
+    fun rollbackDaemon(whenBusy: WhenBusy = WhenBusy.FORCE) {
         if (_uiState.value.isSubmitting) return
         val cfg = repo.state.value.config
         if (!cfg.isValid) return
@@ -248,7 +249,7 @@ class DaemonUpdateController(
             debugRecorder?.record(
                 "ui",
                 "daemon_rollback_start",
-                "Requesting daemon rollback whenBusy=$whenBusy",
+                "Requesting daemon rollback whenBusy=${whenBusy.wireValue}",
             )
             runCatching { api.rollbackDaemon(cfg, DaemonRollbackRequest(whenBusy = whenBusy)) }
                 .onSuccess { status ->

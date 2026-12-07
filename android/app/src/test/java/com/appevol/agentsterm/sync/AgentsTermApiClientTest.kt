@@ -1,11 +1,12 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.InterruptTabRequest
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.UpdateTabRequest
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.debug.DebugRecorder
@@ -155,8 +156,8 @@ class AgentsTermApiClientTest {
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
         server.enqueue(MockResponse().setBody(Buffer().write(byteArrayOf(1, 2, 3))))
 
-        api.getAgentModels(config, "agent/with space?x#y", refresh = true)
-        api.getAgentUsage(config, "agent/with space")
+        api.getAgentModels(config, AgentKind.fromWireValue("agent/with space?x#y"), refresh = true)
+        api.getAgentUsage(config, AgentKind.fromWireValue("agent/with space"))
         api.getTabMessages(config, "tab/1?a=b#frag")
         api.removeQueuedMessage(config, "tab/1", "q/2?z#3")
         api.downloadAttachment(config, "tab/1", "att/9?raw=1#h")
@@ -320,15 +321,14 @@ class AgentsTermApiClientTest {
         val api = AgentsTermApiClient(debugRecorder = recorder)
         val opened = CountDownLatch(1)
         val received = CountDownLatch(1)
-        var decoded: WsServerEnvelope? = null
+        var decoded: WsServerEvent? = null
         val largeDelta = buildString {
             repeat(40) { idx ->
                 append("### Section $idx: compressed WebSocket Markdown delta payload.\n")
             }
         }
         val expectedEnvelope =
-            WsServerEnvelope(
-                type = "message_delta",
+            WsServerEvent.MessageDelta(
                 tabId = "tab_1",
                 seq = 7L,
                 messageId = "msg_1",
@@ -366,10 +366,11 @@ class AgentsTermApiClientTest {
                 "OkHttp should advertise permessage-deflate",
                 req?.getHeader("Sec-WebSocket-Extensions")?.contains("permessage-deflate") == true,
             )
-            assertEquals("message_delta", decoded?.type)
-            assertEquals("tab_1", decoded?.tabId)
-            assertEquals(7L, decoded?.seq)
-            assertEquals(largeDelta, decoded?.textDelta)
+            assertTrue(decoded is WsServerEvent.MessageDelta)
+            val delta = decoded as WsServerEvent.MessageDelta
+            assertEquals("tab_1", delta.tabId)
+            assertEquals(7L, delta.seq)
+            assertEquals(largeDelta, delta.textDelta)
             val openEvent = recorder.snapshot().firstOrNull { it.event == "ws_open" }
             assertTrue(
                 "ws_open should record negotiated extension: ${openEvent?.detail}",
@@ -387,7 +388,7 @@ class AgentsTermApiClientTest {
         server.enqueue(MockResponse().setBody(tabJson))
         server.enqueue(MockResponse().setBody(tabJson))
 
-        api.createTab(config, CreateTabRequest(agent = "shell", title = "Shell"))
+        api.createTab(config, CreateTabRequest(agent = AgentKind.Shell, title = "Shell"))
         api.updateTab(config, "t1", UpdateTabRequest(title = "Renamed"))
 
         val postReq = server.takeRequest(2, TimeUnit.SECONDS)

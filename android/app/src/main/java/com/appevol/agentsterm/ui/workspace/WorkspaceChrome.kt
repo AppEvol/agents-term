@@ -99,6 +99,8 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
@@ -106,6 +108,7 @@ import com.appevol.agentsterm.data.formatModelChipLabel
 import com.appevol.agentsterm.data.isActiveOverlay
 import com.appevol.agentsterm.data.isPtyShell
 import com.appevol.agentsterm.data.isRestarting
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveTabLatestDetail
 import com.appevol.agentsterm.data.resolveTabTaskSummary
@@ -232,7 +235,7 @@ internal data class WorkspaceChatActions(
         ((
             messageId: String,
             toolCallId: String,
-            expectedStatus: String?,
+            expectedStatus: ToolCallStatus?,
             force: Boolean,
         ) -> Unit)? =
         null,
@@ -385,7 +388,7 @@ internal fun WorkspaceScaffold(
     val resolvedPtyPalette = uiState.ptyPalette ?: terminalThemePalette()
     val activeModelInfo =
         remember(activeTab?.agent, activeTab?.model, state.serverInfo?.agents) {
-            if (activeTab == null || activeTab.agent == "shell") {
+            if (activeTab == null || activeTab.agent.isShell) {
                 null
             } else {
                 val (models, defaultModel) =
@@ -516,7 +519,7 @@ internal fun WorkspaceScaffold(
                                         }
                                         Text(
                                             text =
-                                                "${activeTab.agentLabel} · ${activeTab.folderName}",
+                                                "${activeTab.agentLabel(state.serverInfo)} · ${activeTab.folderName}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = MonoFontFamily,
                                             color = titleBar.mutedContent,
@@ -536,7 +539,7 @@ internal fun WorkspaceScaffold(
                                                 modifier = Modifier.testTag("topbar_done_badge"),
                                             ) {
                                                 Text(
-                                                    text = statusLabel("done"),
+                                                    text = statusLabel(TabStatus.DONE),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = titleBar.semantic.success,
@@ -691,7 +694,7 @@ internal fun WorkspaceScaffold(
                                             },
                                             modifier = Modifier.testTag("menu_toggle_pin_tab"),
                                         )
-                                        if (activeTab.agent != "shell") {
+                                        if (!activeTab.agent.isShell) {
                                             DropdownMenuItem(
                                                 text = {
                                                     Text("Model (${activeModelInfo ?: "Default"})")
@@ -705,7 +708,7 @@ internal fun WorkspaceScaffold(
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        "Permission mode (${activeTab.permissionMode})",
+                                                        "Permission mode (${activeTab.permissionMode.wireValue})",
                                                     )
                                                 },
                                                 onClick = {
@@ -732,7 +735,7 @@ internal fun WorkspaceScaffold(
                                                 },
                                                 modifier = Modifier.testTag("menu_system_prompt"),
                                             )
-                                            if (activeTab.status != "working") {
+                                            if (activeTab.status != TabStatus.WORKING) {
                                                 DropdownMenuItem(
                                                     text = {
                                                         Text(
@@ -1040,6 +1043,7 @@ internal fun WorkspaceScaffold(
                             throughput =
                                 rememberThroughputLabels(state.throughput, activeTab.agent),
                             tab = activeTab,
+                            agentLabel = activeTab.agentLabel(state.serverInfo),
                             draft = requireNotNull(activeDraft),
                             activeMessagesFlow = activeMessagesFlow,
                             fallbackMessages = activeMessages,
@@ -1055,7 +1059,7 @@ internal fun WorkspaceScaffold(
                             modelLabel = activeModelInfo,
                             hasCustomModel = !activeTab.model.isNullOrBlank(),
                             onOpenModelPicker =
-                                if (activeTab.agent != "shell") actions.onChangeModel else null,
+                                if (!activeTab.agent.isShell) actions.onChangeModel else null,
                         ),
                     chatActions = chatActions,
                     attachments = composerAttachments,
@@ -1207,6 +1211,7 @@ private fun ActiveTabSummaryBanner(
 private data class ActiveTabChatBindings(
     val throughput: Map<String, String>,
     val tab: TabRecord,
+    val agentLabel: String,
     val draft: TextFieldState,
     val activeMessagesFlow: StateFlow<List<ChatMessage>>?,
     val fallbackMessages: List<ChatMessage>,
@@ -1261,7 +1266,7 @@ private fun ActiveTabChatContent(
             ChatWorkspaceActions(
                 onOpenModelPicker = bindings.onOpenModelPicker,
                 onSendMessage = chatActions.onSendMessage,
-                onSendStdin = if (bindings.tab.agent == "shell") chatActions.onSendStdin else null,
+                onSendStdin = if (bindings.tab.agent.isShell) chatActions.onSendStdin else null,
                 onInterrupt = chatActions.onInterrupt,
                 onForceInterrupt = chatActions.onForceInterrupt,
                 onRemoveQueuedMessage = chatActions.onRemoveQueuedMessage,
@@ -1280,6 +1285,7 @@ private fun ActiveTabChatContent(
     ChatWorkspace(
         throughput = bindings.throughput,
         tab = bindings.tab,
+        agentLabel = bindings.agentLabel,
         draft = bindings.draft,
         messages = messages,
         pendingOutgoing = pendingOutgoing,
@@ -1313,7 +1319,7 @@ private fun TabTaskSummaryCard(
         }
     val badgeColor =
         if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)
-    val badgeLabel = statusLabel(if (isTaskFinished) "done" else tab.status)
+    val badgeLabel = statusLabel(if (isTaskFinished) TabStatus.DONE else tab.status)
 
     val comic = isInkedControls
     Surface(
@@ -1438,7 +1444,7 @@ private fun TabTaskSummaryCard(
 
                 if (latestDetail != null) {
                     val latestText =
-                        if (tab.status == "idle") {
+                        if (tab.status == TabStatus.IDLE) {
                             stringResource(R.string.task_summary_latest_prefix, latestDetail)
                         } else {
                             latestDetail

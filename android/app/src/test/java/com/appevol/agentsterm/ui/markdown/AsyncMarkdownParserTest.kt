@@ -1,6 +1,8 @@
 package com.appevol.agentsterm.ui.markdown
 
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -102,9 +104,9 @@ class AsyncMarkdownParserTest {
                 ChatMessage(
                     id = "idle_$idx",
                     tabId = "tab1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Completed message $idx with `code_$idx`.",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             }
         val streamingId = "stream_1"
@@ -117,9 +119,9 @@ class AsyncMarkdownParserTest {
             ChatMessage(
                 id = streamingId,
                 tabId = "tab1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = initialTable,
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
         val initialList = idleMessages + initialStreamingMsg
 
@@ -201,7 +203,7 @@ class AsyncMarkdownParserTest {
 
         // Finalizing the streaming message (streaming -> complete) runs once, then all 7 messages
         // fast-skip on the following frame.
-        val finalizedMsg = streamingMsg.copy(text = growingText, status = "complete")
+        val finalizedMsg = streamingMsg.copy(text = growingText, status = MessageStatus.COMPLETE)
         val allComplete = withEdit.dropLast(1) + finalizedMsg
         val checksBeforeFinalize = cache.prepareFrameSessionChecks
         cache.prepareFrame(allComplete)
@@ -228,9 +230,9 @@ class AsyncMarkdownParserTest {
                 ChatMessage(
                     id = "replaced_$idx",
                     tabId = "tab1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Fresh $idx",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             }
         cache.prepareFrame(replacement)

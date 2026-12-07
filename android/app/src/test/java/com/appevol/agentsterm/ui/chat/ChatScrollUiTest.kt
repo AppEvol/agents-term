@@ -13,8 +13,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,9 +37,9 @@ class ChatScrollUiTest {
         TabRecord(
             id = "tab_scroll",
             title = "Antigravity · agents-term",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     private fun longParagraphs(prefix: String, count: Int): String =
@@ -62,9 +66,9 @@ class ChatScrollUiTest {
             ChatMessage(
                 id = "a1",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = text,
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             ),
         )
 
@@ -73,31 +77,41 @@ class ChatScrollUiTest {
             ChatMessage(
                 id = "u1",
                 tabId = testTab.id,
-                role = "user",
+                role = MessageRole.USER,
                 text = "FIRST_USER_TURN_MARKER",
             ),
             ChatMessage(
                 id = "a1",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = longParagraphs("Turn 1", 12),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             ),
-            ChatMessage(id = "u2", tabId = testTab.id, role = "user", text = "Second question"),
+            ChatMessage(
+                id = "u2",
+                tabId = testTab.id,
+                role = MessageRole.USER,
+                text = "Second question",
+            ),
             ChatMessage(
                 id = "a2",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = longParagraphs("Turn 2", 12),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             ),
-            ChatMessage(id = "u3", tabId = testTab.id, role = "user", text = "Third question"),
+            ChatMessage(
+                id = "u3",
+                tabId = testTab.id,
+                role = MessageRole.USER,
+                text = "Third question",
+            ),
             ChatMessage(
                 id = "a3",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "${longParagraphs("Turn 3", 12)}\n\nFINAL_BOTTOM_MARKER",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             ),
         )
 
@@ -143,12 +157,17 @@ class ChatScrollUiTest {
     fun tallStreamingMessageStaysPinnedToBottomAndStopsYankingWhenUserScrollsUp() {
         var messages by mutableStateOf<List<ChatMessage>>(emptyList())
         val baseUser =
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "FIRST_PROMPT_AT_TOP")
+            ChatMessage(
+                id = "u1",
+                tabId = testTab.id,
+                role = MessageRole.USER,
+                text = "FIRST_PROMPT_AT_TOP",
+            )
 
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = testTab.copy(status = "working"),
+                    tab = testTab.copy(status = TabStatus.WORKING),
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
@@ -202,16 +221,16 @@ class ChatScrollUiTest {
                 ChatMessage(
                     id = "u1",
                     tabId = testTab.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Explain everything",
                 ),
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text =
                         "START_OF_TALL_MESSAGE\n\n${longParagraphs("Detail", 22)}\n\nEND_OF_TALL_MESSAGE",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -249,7 +268,7 @@ class ChatScrollUiTest {
     @Test
     fun manuallyScrollingBackToBottomHidesFabAndResumesAutoScroll() {
         val baseUser =
-            ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "Keep going")
+            ChatMessage(id = "u1", tabId = testTab.id, role = MessageRole.USER, text = "Keep going")
         var streamText = longParagraphs("Initial", 20) + "\n\nSTREAM_BEFORE_SCROLL"
         var messages by
             mutableStateOf(
@@ -258,9 +277,9 @@ class ChatScrollUiTest {
                     ChatMessage(
                         id = "a1",
                         tabId = testTab.id,
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = streamText,
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                     ),
                 ),
             )
@@ -268,7 +287,7 @@ class ChatScrollUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = testTab.copy(status = "working"),
+                    tab = testTab.copy(status = TabStatus.WORKING),
                     messages = messages,
                     isLoading = false,
                     isConnected = true,
@@ -305,9 +324,9 @@ class ChatScrollUiTest {
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = streamText,
-                    status = "streaming",
+                    status = MessageStatus.STREAMING,
                 ),
             )
         composeRule.waitForIdle()
@@ -335,7 +354,7 @@ class ChatScrollUiTest {
                                         ChatMessage(
                                             id = "u_new",
                                             tabId = testTab.id,
-                                            role = "user",
+                                            role = MessageRole.USER,
                                             text = text,
                                         )
                             },

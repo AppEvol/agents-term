@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.skills
 
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.InterruptTabRequest
@@ -102,9 +103,10 @@ class SkillsApiAndControllerTest {
 
     @Test
     fun skillsAreEnabledOnlyOnAgentTabs() {
-        val claudeTab = TabRecord(id = "t1", title = "Claude", agent = "claude", cwd = "/home")
-        val agyTab = claudeTab.copy(id = "t2", agent = "agy")
-        val shellTab = claudeTab.copy(id = "t3", agent = "shell")
+        val claudeTab =
+            TabRecord(id = "t1", title = "Claude", agent = AgentKind.Claude, cwd = "/home")
+        val agyTab = claudeTab.copy(id = "t2", agent = AgentKind.Agy)
+        val shellTab = claudeTab.copy(id = "t3", agent = AgentKind.Shell)
 
         assertTrue(skillsEnabledForTab(claudeTab))
         assertTrue(skillsEnabledForTab(agyTab))

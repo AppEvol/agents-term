@@ -31,8 +31,11 @@ import com.appevol.agentsterm.connect.ConnectScreenState
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DEFAULT_MAX_SKILLS_PER_MESSAGE
 import com.appevol.agentsterm.data.ModelSlashCommand
+import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.attachmentLimitsForTab
 import com.appevol.agentsterm.data.formatModelChipLabel
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.parseModelSlashCommand
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
@@ -281,7 +284,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
         ) {
             resolveDefaultSystemPrompt(
                 state.serverInfo,
-                permissionMode = state.activeTab?.permissionMode ?: "full-access",
+                permissionMode = state.activeTab?.permissionMode ?: PermissionMode.FULL_ACCESS,
             )
         }
 
@@ -298,7 +301,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
             {
                 val currentState = viewModel.chromeState.value
                 val current = currentState.activeTab
-                if (current != null && current.agent != "shell") {
+                if (current != null && !current.agent.isShell) {
                     activeModal = WorkspaceModal.ModelPicker
                     val serverAgent =
                         currentState.serverInfo?.agents?.firstOrNull { it.type == current.agent }
@@ -417,7 +420,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     }
                 },
                 onToggleTaskDone = { tab, markDone ->
-                    val nextStatus = if (markDone) "done" else "idle"
+                    val nextStatus = if (markDone) TabStatus.DONE else TabStatus.IDLE
                     viewModel.updateTabStatus(tab.id, nextStatus) {
                         scope.launch {
                             snackbarHostState.showSnackbar(
@@ -528,7 +531,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                     val currentState = viewModel.chromeState.value
                     val current = currentState.activeTab
                     val modelCmd =
-                        if (current != null && current.agent != "shell") {
+                        if (current != null && !current.agent.isShell) {
                             parseModelSlashCommand(rawText)
                         } else {
                             null
@@ -576,7 +579,9 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                 onRetryPendingOutgoing = { mutId -> viewModel.retryPendingOutgoing(mutId) },
                 onDismissPendingOutgoing = { mutId -> viewModel.dismissPendingOutgoing(mutId) },
                 onRetryFullAccess = {
-                    viewModel.retryLastUserPrompt(overridePermissionMode = "full-access")
+                    viewModel.retryLastUserPrompt(
+                        overridePermissionMode = PermissionMode.FULL_ACCESS,
+                    )
                 },
                 onSignIn = {
                     state.activeTab?.let { viewModel.newTabController.openSignInTab(it.id) }

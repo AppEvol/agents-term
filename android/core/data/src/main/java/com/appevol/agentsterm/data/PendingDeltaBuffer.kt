@@ -64,17 +64,17 @@ class PendingDeltaBuffer(
      * [flushIntervalMs]; background-tab deltas stay buffered without emitting state.
      */
     fun recordDelta(
-        envelope: WsServerEnvelope,
+        event: WsServerEvent.MessageDelta,
         activeTabId: String?,
         flushNow: (tabId: String) -> Unit,
         onScheduledFlush: () -> Unit,
     ) {
-        val tabId = envelope.tabId ?: return
-        val messageId = envelope.messageId ?: return
-        if (envelope.textDelta == null && envelope.thinkingDelta == null) return
+        val tabId = event.tabId
+        val messageId = event.messageId
+        if (event.textDelta == null && event.thinkingDelta == null) return
         entries
             .getOrPut(Key(tabId, messageId)) { Entry() }
-            .append(envelope.textDelta, envelope.thinkingDelta, envelope.seq)
+            .append(event.textDelta, event.thinkingDelta, event.seq.takeIf { it > 0L })
         if (tabId != activeTabId) return
         val now = clockMs()
         val elapsed = now - lastActiveFlushMs
@@ -131,43 +131,47 @@ class PendingDeltaBuffer(
         }
     }
 
-    fun prepareStateForEvent(current: WorkspaceState, envelope: WsServerEnvelope): WorkspaceState =
-        when (envelope.type) {
-            "snapshot" -> {
+    fun prepareStateForEvent(current: WorkspaceState, event: WsServerEvent): WorkspaceState =
+        when (event) {
+            is WsServerEvent.Snapshot -> {
                 clear()
                 current
             }
 
-            "tab_deleted" -> {
-                envelope.tabId?.let { clear(tabId = it) }
+            is WsServerEvent.TabDeleted -> {
+                clear(tabId = event.tabId)
                 current
             }
 
-            "tool_update",
-            "message_updated",
-            "message_created" -> {
-                envelope.tabId?.let { applyTo(current, tabId = it, consume = true) } ?: current
-            }
+            is WsServerEvent.ToolUpdate -> applyTo(current, tabId = event.tabId, consume = true)
 
-            "tab_updated" -> {
-                val tab = envelope.tab
-                if (tab != null && tab.status != "working") {
-                    applyTo(current, tabId = tab.id, consume = true)
+            is WsServerEvent.MessageUpdated -> applyTo(current, tabId = event.tabId, consume = true)
+
+            is WsServerEvent.MessageCreated -> applyTo(current, tabId = event.tabId, consume = true)
+
+            is WsServerEvent.TabUpdated ->
+                if (event.tab.status != TabStatus.WORKING) {
+                    applyTo(current, tabId = event.tab.id, consume = true)
                 } else {
                     current
                 }
-            }
 
-            "tab_status" -> {
-                val tabId = envelope.tabId
-                if (tabId != null && envelope.status != "working") {
-                    applyTo(current, tabId = tabId, consume = true)
+            is WsServerEvent.TabStatus ->
+                if (event.status != TabStatus.WORKING) {
+                    applyTo(current, tabId = event.tabId, consume = true)
                 } else {
                     current
                 }
-            }
 
-            else -> current
+            is WsServerEvent.TabCreated,
+            is WsServerEvent.TabSync,
+            is WsServerEvent.MessageDelta,
+            is WsServerEvent.ArtifactCreated,
+            is WsServerEvent.ArtifactUpdated,
+            is WsServerEvent.ModelThroughput,
+            is WsServerEvent.DaemonUpdateStatus,
+            is WsServerEvent.AppStateRequest,
+            is WsServerEvent.Unknown -> current
         }
 
     fun applyTo(

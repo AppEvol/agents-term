@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.debug
 
+import com.appevol.agentsterm.data.RawJson
 import com.squareup.moshi.JsonReader
 import kotlinx.coroutines.test.runTest
 import okio.Buffer

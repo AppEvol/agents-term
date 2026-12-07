@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.MessageStatus
 import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -27,7 +28,7 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1"))
         try {
             harness.connectInitial(listOf("t1"))
-            harness.serverCreateMessage("t1", status = "streaming")
+            harness.serverCreateMessage("t1", status = MessageStatus.STREAMING)
             // First active-tab delta flushes immediately (leading edge).
             harness.serverStreamDelta("t1", textDelta = "A", advanceClockMs = 100L)
 
@@ -61,7 +62,7 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
-            harness.serverCreateMessage("t1", status = "done", text = "hello")
+            harness.serverCreateMessage("t1", status = MessageStatus.COMPLETE, text = "hello")
 
             // Hold WS FIFO so tab_sync for t1 is queued while tab_deleted arrives.
             harness.holdWsFifo = true
@@ -92,7 +93,7 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
-            harness.serverCreateMessage("t1", status = "streaming")
+            harness.serverCreateMessage("t1", status = MessageStatus.STREAMING)
             harness.serverStreamDelta("t1", thinkingDelta = "T1", advanceClockMs = 100L)
             harness.serverStreamDelta("t1", thinkingDelta = "T2", advanceClockMs = 10L)
 
@@ -122,7 +123,7 @@ class TabHistorySyncVerificationTest {
             // Disconnect while server creates > 1 page of messages so tab_sync sets hasMore=true.
             harness.disconnect()
             repeat(MESSAGES_PAGE_SIZE + 2) {
-                harness.serverCreateMessage("t1", status = "done", text = "x")
+                harness.serverCreateMessage("t1", status = MessageStatus.COMPLETE, text = "x")
             }
             harness.reconnectSnapshot()
             assertTrue(harness.repo.state.value.hasMoreBeforeByTab["t1"] == true)
@@ -157,7 +158,7 @@ class TabHistorySyncVerificationTest {
             assertEquals("t1", harness.repo.state.value.selectedTabId)
 
             // Background tab t2 streams while unsubscribed -> zero live frames arrive on client.
-            harness.serverCreateMessage("t2", status = "streaming")
+            harness.serverCreateMessage("t2", status = MessageStatus.STREAMING)
             harness.serverStreamDelta("t2", textDelta = "bg1", advanceClockMs = 10L)
             harness.serverStreamDelta("t2", thinkingDelta = "th1", advanceClockMs = 10L)
             assertTrue(harness.repo.state.value.messagesByTab["t2"].isNullOrEmpty())
@@ -171,7 +172,7 @@ class TabHistorySyncVerificationTest {
             harness.disconnect()
             harness.serverStreamDelta("t2", textDelta = "+off", advanceClockMs = 10L)
             harness.serverFinishMessage("t2")
-            harness.serverCreateMessage("t2", status = "done", text = "second")
+            harness.serverCreateMessage("t2", status = MessageStatus.COMPLETE, text = "second")
             harness.reconnectSnapshot()
             harness.settleAndCheck()
 
@@ -192,12 +193,12 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
-            harness.serverCreateMessage("t1", status = "streaming", text = "a")
+            harness.serverCreateMessage("t1", status = MessageStatus.STREAMING, text = "a")
 
             // Hold WS FIFO and execute rapid t1 -> t2 -> t1 switch while live events interleave.
             harness.holdWsFifo = true
             harness.selectTab("t2")
-            harness.serverCreateMessage("t2", status = "done", text = "b1")
+            harness.serverCreateMessage("t2", status = MessageStatus.COMPLETE, text = "b1")
             harness.selectTab("t1")
             harness.serverStreamDelta("t1", textDelta = "2", advanceClockMs = 100L)
             harness.serverFinishMessage("t1")
@@ -208,7 +209,10 @@ class TabHistorySyncVerificationTest {
             harness.settleAndCheck()
 
             assertEquals("a2", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
-            assertEquals("done", harness.repo.state.value.messagesByTab["t1"]?.single()?.status)
+            assertEquals(
+                MessageStatus.COMPLETE,
+                harness.repo.state.value.messagesByTab["t1"]?.single()?.status,
+            )
             assertEquals("b1", harness.repo.state.value.messagesByTab["t2"]?.single()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
@@ -226,7 +230,7 @@ class TabHistorySyncVerificationTest {
         try {
             harness.connectInitial(listOf("t1", "t2"))
             harness.selectTab("t2")
-            harness.serverCreateMessage("t2", status = "done", text = "stale")
+            harness.serverCreateMessage("t2", status = MessageStatus.COMPLETE, text = "stale")
 
             harness.disconnect()
             harness.serverDeleteTab("t2")
@@ -275,7 +279,7 @@ class TabHistorySyncVerificationTest {
                 harness.settleAndCheck()
                 // Also finalize any remaining streaming messages and confirm byte-for-byte match.
                 for (tab in harness.serverTabs.toList()) {
-                    if (harness.serverMsgs[tab]?.lastOrNull()?.status == "streaming") {
+                    if (harness.serverMsgs[tab]?.lastOrNull()?.status == MessageStatus.STREAMING) {
                         harness.serverFinishMessage(tab)
                     }
                 }
@@ -336,9 +340,9 @@ class TabHistorySyncVerificationTest {
     ) {
         val msgs = harness.serverMsgs[tab].orEmpty()
         val tail = msgs.lastOrNull()
-        if (tail == null || tail.status == "done") {
+        if (tail == null || tail.status == MessageStatus.COMPLETE) {
             if (msgs.size < 4) {
-                add { harness.serverCreateMessage(tab, status = "streaming") }
+                add { harness.serverCreateMessage(tab, status = MessageStatus.STREAMING) }
             }
             return
         }

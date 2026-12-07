@@ -1,11 +1,18 @@
 package com.appevol.agentsterm.ui.chat
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.VIRTUALIZED_CODE_BLOCK_THRESHOLD_LINES
@@ -27,10 +34,10 @@ class ChatFeedCacheTest {
         TabRecord(
             id = "tab_cache_test",
             title = "Claude · agents-term",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/agents-term",
-            permissionMode = "default",
-            status = "working",
+            permissionMode = PermissionMode.DEFAULT,
+            status = TabStatus.WORKING,
         )
 
     @Test
@@ -58,10 +65,10 @@ class ChatFeedCacheTest {
                 ChatMessage(
                     id = streamingId,
                     tabId = defaultTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = streamingText,
                     thinking = "Planning the response carefully.",
-                    status = "streaming",
+                    status = MessageStatus.STREAMING,
                     model = "sonnet",
                 )
 
@@ -101,10 +108,10 @@ class ChatFeedCacheTest {
                     ChatMessage(
                         id = streamingId,
                         tabId = defaultTab.id,
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = streamingText,
                         thinking = "Planning the response carefully.",
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                         model = "sonnet",
                     )
 
@@ -236,10 +243,10 @@ class ChatFeedCacheTest {
                 currentMessages
                     .last()
                     .copy(
-                        status = "complete",
+                        status = MessageStatus.COMPLETE,
                         usage = UsageStats(inputTokens = 1200, outputTokens = 850),
                     )
-        val idleTab = defaultTab.copy(status = "idle")
+        val idleTab = defaultTab.copy(status = TabStatus.IDLE)
         val finalizedFeed1 =
             buildChatFeedItems(
                 tab = idleTab,
@@ -282,21 +289,24 @@ class ChatFeedCacheTest {
                 id = "tool_1",
                 name = "Read",
                 inputSummary = "ChatScreen.kt",
-                status = "running",
+                status = ToolCallStatus.RUNNING,
             )
         val msg1 =
             ChatMessage(
                 id = "m_multi",
                 tabId = defaultTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Checking files first.",
                 toolCalls = listOf(toolRunning),
                 segments =
                     listOf(
-                        MessageSegment(type = "text", text = "Checking files first."),
-                        MessageSegment(type = "tool", toolCallId = "tool_1"),
+                        MessageSegment(
+                            type = MessageSegmentType.TEXT,
+                            text = "Checking files first.",
+                        ),
+                        MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tool_1"),
                     ),
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
 
         val feed1 = buildChatFeedItems(defaultTab, listOf(msg1), emptyList(), emptyMap(), cache)
@@ -311,17 +321,20 @@ class ChatFeedCacheTest {
         assertSame(toolItem1, feed1Repeat.first { it is ChatFeedItem.ToolRun })
 
         // Tool completes and post-tool TextBlock(2) starts streaming.
-        val toolDone = toolRunning.copy(status = "done", durationMs = 120L)
+        val toolDone = toolRunning.copy(status = ToolCallStatus.DONE, durationMs = 120L)
         val msg2 =
             msg1.copy(
                 text = "Checking files first.\n\nFirst post-tool paragraph.\n\nSecond\n",
                 toolCalls = listOf(toolDone),
                 segments =
                     listOf(
-                        MessageSegment(type = "text", text = "Checking files first."),
-                        MessageSegment(type = "tool", toolCallId = "tool_1"),
                         MessageSegment(
-                            type = "text",
+                            type = MessageSegmentType.TEXT,
+                            text = "Checking files first.",
+                        ),
+                        MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tool_1"),
+                        MessageSegment(
+                            type = MessageSegmentType.TEXT,
                             text = "First post-tool paragraph.\n\nSecond\n",
                         ),
                     ),
@@ -340,10 +353,13 @@ class ChatFeedCacheTest {
                     "Checking files first.\n\nFirst post-tool paragraph.\n\nSecond\ngrowing tail",
                 segments =
                     listOf(
-                        MessageSegment(type = "text", text = "Checking files first."),
-                        MessageSegment(type = "tool", toolCallId = "tool_1"),
                         MessageSegment(
-                            type = "text",
+                            type = MessageSegmentType.TEXT,
+                            text = "Checking files first.",
+                        ),
+                        MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tool_1"),
+                        MessageSegment(
+                            type = MessageSegmentType.TEXT,
                             text = "First post-tool paragraph.\n\nSecond\ngrowing tail",
                         ),
                     ),
@@ -377,23 +393,24 @@ class ChatFeedCacheTest {
     fun invalidatesSignInAndBlockedPermissionsOnLatestStatusAndPermissionModeChanges() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val cache = ChatMarkdownCache(scope = this, parseDispatcher = dispatcher)
-        val idleTab = defaultTab.copy(status = "idle", permissionMode = "default")
+        val idleTab =
+            defaultTab.copy(status = TabStatus.IDLE, permissionMode = PermissionMode.DEFAULT)
 
         val normalHistorical =
             ChatMessage(
                 id = "m_normal",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Ordinary reply.",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val signInMsg =
             ChatMessage(
                 id = "m_sign_in",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "",
-                status = "error",
+                status = MessageStatus.ERROR,
                 signInCommand = "claude login",
             )
 
@@ -414,7 +431,7 @@ class ChatFeedCacheTest {
 
         // tab.status changes to "working" -> SignInRequired invalidates (canAct = false),
         // while normalHistorical stays exact same reference.
-        val workingTab = idleTab.copy(status = "working")
+        val workingTab = idleTab.copy(status = TabStatus.WORKING)
         val feedSignInWorking =
             buildChatFeedItems(
                 workingTab,
@@ -439,7 +456,7 @@ class ChatFeedCacheTest {
             ChatMessage(
                 id = "u_follow",
                 tabId = idleTab.id,
-                role = "user",
+                role = MessageRole.USER,
                 text = "Retry",
             )
         val feedAfterAppend =
@@ -461,9 +478,9 @@ class ChatFeedCacheTest {
             ChatMessage(
                 id = "m_denied",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Blocked tool.",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
                 deniedActions = listOf(DeniedAction(action = "bash", displayName = "Bash")),
                 permissionMode = null,
             )
@@ -482,7 +499,7 @@ class ChatFeedCacheTest {
         assertTrue(deniedDefault.canRetryWithFullAccess)
 
         // Change tab.permissionMode -> "full-access" -> invalidates BlockedPermissions only.
-        val fullAccessTab = idleTab.copy(permissionMode = "full-access")
+        val fullAccessTab = idleTab.copy(permissionMode = PermissionMode.FULL_ACCESS)
         val feedDeniedFullAccess =
             buildChatFeedItems(
                 fullAccessTab,
@@ -521,15 +538,15 @@ class ChatFeedCacheTest {
     fun invalidatesWhenThroughputChangesForMatchingModelOnly() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val cache = ChatMarkdownCache(scope = this, parseDispatcher = dispatcher)
-        val idleTab = defaultTab.copy(status = "idle")
+        val idleTab = defaultTab.copy(status = TabStatus.IDLE)
 
         val sonnetMsg =
             ChatMessage(
                 id = "m_sonnet",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Sonnet answer.",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
                 model = "sonnet",
                 usage = UsageStats(inputTokens = 100, outputTokens = 50),
             )
@@ -537,9 +554,9 @@ class ChatFeedCacheTest {
             ChatMessage(
                 id = "m_opus",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Opus answer.",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
                 model = "opus",
                 usage = UsageStats(inputTokens = 200, outputTokens = 80),
             )
@@ -591,7 +608,7 @@ class ChatFeedCacheTest {
                 syncThresholdChars = 120,
                 streamingSyncThresholdChars = 120,
             )
-        val idleTab = defaultTab.copy(status = "idle")
+        val idleTab = defaultTab.copy(status = TabStatus.IDLE)
 
         // prepareFrame iterates newest -> oldest: m_small parses synchronously within the 120-char
         // budget while m_large overflows onto parseDispatcher.
@@ -601,17 +618,17 @@ class ChatFeedCacheTest {
             ChatMessage(
                 id = "m_large",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = largeText,
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val smallMsg =
             ChatMessage(
                 id = "m_small",
                 tabId = idleTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Small immediate paragraph.",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val messages = listOf(largeMsg, smallMsg)
 
@@ -656,20 +673,26 @@ class ChatFeedCacheTest {
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val cache = ChatMarkdownCache(scope = this, parseDispatcher = dispatcher)
-            val idleTab = defaultTab.copy(status = "idle")
+            val idleTab = defaultTab.copy(status = TabStatus.IDLE)
 
             val embeddedArtifact = HtmlArtifact(id = "art_1", tabId = idleTab.id, title = "Chart 1")
             val standaloneArtifact =
                 HtmlArtifact(id = "art_2", tabId = idleTab.id, title = "Chart 2")
 
-            val u1 = ChatMessage(id = "u1", tabId = idleTab.id, role = "user", text = "Show chart")
+            val u1 =
+                ChatMessage(
+                    id = "u1",
+                    tabId = idleTab.id,
+                    role = MessageRole.USER,
+                    text = "Show chart",
+                )
             val a1 =
                 ChatMessage(
                     id = "a1",
                     tabId = idleTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Here is the chart.",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     artifacts = listOf(embeddedArtifact),
                 )
             val messages = listOf(u1, a1)
@@ -714,7 +737,7 @@ class ChatFeedCacheTest {
                 ChatMessage(
                     id = "m_hist_${idx.toString().padStart(2, '0')}",
                     tabId = defaultTab.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Historical prompt $idx",
                 )
             } else {
@@ -747,9 +770,9 @@ class ChatFeedCacheTest {
                 ChatMessage(
                     id = "m_hist_${idx.toString().padStart(2, '0')}",
                     tabId = defaultTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = body,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     model = "sonnet",
                     usage =
                         UsageStats(

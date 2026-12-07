@@ -9,7 +9,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
@@ -31,14 +33,14 @@ class AgentIconTest {
 
     @Test
     fun emptyChatStateRendersDistinctHarnessIcons() {
-        var agent by mutableStateOf("agy")
+        var agent by mutableStateOf<AgentKind>(AgentKind.Agy)
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
                     tab =
                         TabRecord(
-                            id = "tab_$agent",
-                            title = "$agent · agents-term",
+                            id = "tab_${agent.wireValue}",
+                            title = "${agent.wireValue} · agents-term",
                             agent = agent,
                             cwd = "/home/ned/projects/agents-term",
                         ),
@@ -51,10 +53,11 @@ class AgentIconTest {
         }
 
         val captured =
-            listOf("agy", "claude", "codex", "shell").associateWith { candidate ->
+            listOf(AgentKind.Agy, AgentKind.Claude, AgentKind.Codex, AgentKind.Shell).associate {
+                candidate ->
                 agent = candidate
                 composeRule.waitForIdle()
-                captureNodeBitmap("empty_chat_agent_icon")
+                candidate.wireValue to captureNodeBitmap("empty_chat_agent_icon")
             }
 
         assertDistinctBitmaps(captured)
@@ -62,14 +65,14 @@ class AgentIconTest {
 
     @Test
     fun assistantMessageHeaderRendersDistinctHarnessIcons() {
-        var agent by mutableStateOf("agy")
+        var agent by mutableStateOf<AgentKind>(AgentKind.Agy)
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
                     tab =
                         TabRecord(
-                            id = "tab_$agent",
-                            title = "$agent · agents-term",
+                            id = "tab_${agent.wireValue}",
+                            title = "${agent.wireValue} · agents-term",
                             agent = agent,
                             cwd = "/home/ned/projects/agents-term",
                         ),
@@ -77,8 +80,8 @@ class AgentIconTest {
                         listOf(
                             ChatMessage(
                                 id = "msg_1",
-                                tabId = "tab_$agent",
-                                role = "assistant",
+                                tabId = "tab_${agent.wireValue}",
+                                role = MessageRole.ASSISTANT,
                                 text = "Ready.",
                             ),
                         ),
@@ -90,10 +93,11 @@ class AgentIconTest {
         }
 
         val captured =
-            listOf("agy", "claude", "codex", "shell").associateWith { candidate ->
+            listOf(AgentKind.Agy, AgentKind.Claude, AgentKind.Codex, AgentKind.Shell).associate {
+                candidate ->
                 agent = candidate
                 composeRule.waitForIdle()
-                captureNodeBitmap("assistant_header_agent_icon")
+                candidate.wireValue to captureNodeBitmap("assistant_header_agent_icon")
             }
 
         assertDistinctBitmaps(captured)

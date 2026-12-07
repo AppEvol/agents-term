@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ModelThroughput
 import java.text.NumberFormat
 import kotlinx.coroutines.delay
@@ -13,7 +14,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun rememberThroughputLabels(
     rates: List<ModelThroughput>,
-    agent: String,
+    agent: AgentKind,
 ): Map<String, String> {
     var now by remember(rates, agent) { mutableLongStateOf(System.currentTimeMillis()) }
     val active =

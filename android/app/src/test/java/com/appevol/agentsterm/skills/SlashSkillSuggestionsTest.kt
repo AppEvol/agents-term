@@ -16,12 +16,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
@@ -61,9 +63,19 @@ class SlashSkillSuggestionsTest {
         )
 
     private val agentTab =
-        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+        TabRecord(
+            id = "tab_1",
+            title = "Claude · app",
+            agent = AgentKind.Claude,
+            cwd = "/home/ned/app",
+        )
     private val shellTab =
-        TabRecord(id = "tab_sh", title = "Shell · app", agent = "shell", cwd = "/home/ned/app")
+        TabRecord(
+            id = "tab_sh",
+            title = "Shell · app",
+            agent = AgentKind.Shell,
+            cwd = "/home/ned/app",
+        )
 
     private fun ids(query: String) = matchSlashSkills(query, fakeSkills).map { it.id }
 
@@ -142,7 +154,7 @@ class SlashSkillSuggestionsTest {
                     isLoading = false,
                     isConnected = true,
                     skills =
-                        if (tab.agent == "shell") {
+                        if (tab.agent.isShell) {
                             null
                         } else {
                             ComposerSkills(

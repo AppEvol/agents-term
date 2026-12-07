@@ -786,4 +786,67 @@ class PtySessionManagerTest {
             serverSocket?.close(1000, null)
         }
     }
+
+    @Test
+    fun unknownServerControlFrameIsIgnoredCleanly() {
+        val opened = CountDownLatch(1)
+        var serverSocket: WebSocket? = null
+
+        server.enqueue(
+            MockResponse()
+                .withWebSocketUpgrade(
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            serverSocket = webSocket
+                            webSocket.send(
+                                """{"type":"ready","sessionId":"sess_unknown","cols":80,"rows":24,""" +
+                                    """"baseSeq":0,"nextSeq":2,"replayFrom":0,"truncated":false,"running":true}""",
+                            )
+                            webSocket.send(
+                                """{"nested":{"items":[1,2]},"type":"future_control","flag":true}""",
+                            )
+                            webSocket.send(packOutput(0L, "OK"))
+                            webSocket.send("""{"type":"replay_end","seq":2}""")
+                            opened.countDown()
+                        }
+
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(1000, null)
+                        }
+                    },
+                ),
+        )
+
+        val config =
+            ConnectionConfig(host = server.hostName, port = server.port, token = "tok_test")
+        val session =
+            PtyTabSession(
+                tabId = "tab_pty_unknown_ctrl",
+                initialConfig = config,
+                initialPalette = TerminalThemePalette.Dark,
+                socketClient = OkHttpPtySocketClient(),
+                frameFlushIntervalMs = 5L,
+            )
+
+        try {
+            session.connect()
+            assertTrue(opened.await(5, TimeUnit.SECONDS))
+            waitUntil {
+                session.uiState.value.connectionState == PtyConnectionState.CONNECTED &&
+                    !session.uiState.value.isReplaying &&
+                    session.uiState.value.frame?.toPlainText()?.contains("OK") == true
+            }
+            // Send another unknown control frame while live and ensure subsequent output renders.
+            val liveSocket = requireNotNull(serverSocket)
+            liveSocket.send("""{"type":"another_future_event","value":42}""")
+            liveSocket.send(packOutput(2L, " STILL_LIVE"))
+            waitUntil {
+                session.uiState.value.frame?.toPlainText()?.contains("OK STILL_LIVE") == true
+            }
+            assertEquals(PtyConnectionState.CONNECTED, session.uiState.value.connectionState)
+        } finally {
+            session.close()
+            serverSocket?.close(1000, null)
+        }
+    }
 }

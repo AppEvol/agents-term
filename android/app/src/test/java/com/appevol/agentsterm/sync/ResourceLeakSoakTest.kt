@@ -1,17 +1,23 @@
 package com.appevol.agentsterm.sync
 
 import androidx.compose.ui.graphics.Color
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MAX_CLOSED_TABS
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.toClosedTabSummary
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.terminal.PtyConnectRequest
@@ -84,7 +90,7 @@ class ResourceLeakSoakTest {
 
     private class TrackedWebSocket(
         private val onOpenCb: () -> Unit,
-        private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onEventCb: (WsServerEvent) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
     ) : WebSocket {
         private val ended = AtomicBoolean(false)
@@ -94,7 +100,7 @@ class ResourceLeakSoakTest {
 
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(envelope: WsServerEnvelope) = onEventCb(envelope)
+        fun emitEvent(envelope: WsServerEvent) = onEventCb(envelope)
 
         fun emitDropped() {
             if (ended.compareAndSet(false, true)) {
@@ -131,7 +137,7 @@ class ResourceLeakSoakTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket {
             val ws = TrackedWebSocket(onOpen, onEvent, onClosed)
@@ -147,7 +153,13 @@ class ResourceLeakSoakTest {
             limit: Int?,
         ): TabMessagesResponse =
             TabMessagesResponse(
-                tab = TabRecord(id = tabId, title = "Tab $tabId", agent = "claude", cwd = "/tmp"),
+                tab =
+                    TabRecord(
+                        id = tabId,
+                        title = "Tab $tabId",
+                        agent = AgentKind.Claude,
+                        cwd = "/tmp",
+                    ),
                 messages = emptyList(),
             )
 
@@ -156,9 +168,9 @@ class ResourceLeakSoakTest {
                 TabRecord(
                     id = tabId,
                     title = "Tab $tabId",
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/tmp",
-                    status = "closed",
+                    status = TabStatus.IDLE,
                     closedAt = System.currentTimeMillis(),
                 )
             return DeleteTabResponse(
@@ -180,7 +192,7 @@ class ResourceLeakSoakTest {
             return ToolCallItem(
                 id = toolCallId,
                 name = "Bash",
-                status = "completed",
+                status = ToolCallStatus.DONE,
                 inputJson = "{\"command\":\"echo $toolCallId\"}",
                 output = "ok-$toolCallId",
             )
@@ -271,7 +283,7 @@ class ResourceLeakSoakTest {
         repo.connect(testConfig)
         var activeWs = api.sockets.last()
         activeWs.emitOpen()
-        activeWs.emitEvent(WsServerEnvelope(type = "snapshot", tabs = emptyList()))
+        activeWs.emitEvent(WsServerEvent.Snapshot(tabs = emptyList()))
         runCurrent()
 
         // Exercise 160 tabs: mix live tab_deleted events and offline snapshot pruning (tabs deleted
@@ -281,34 +293,32 @@ class ResourceLeakSoakTest {
             val tabId = "tab_soak_$i"
             val msgId = "msg_soak_$i"
             val toolId = "tc_soak_$i"
-            val tab = TabRecord(id = tabId, title = "Soak $i", agent = "claude", cwd = "/tmp")
+            val tab =
+                TabRecord(id = tabId, title = "Soak $i", agent = AgentKind.Claude, cwd = "/tmp")
 
-            activeWs.emitEvent(WsServerEnvelope(type = "tab_created", tab = tab))
+            activeWs.emitEvent(WsServerEvent.TabCreated(tab = tab))
             activeWs.emitEvent(
-                WsServerEnvelope(
-                    type = "message_created",
+                WsServerEvent.MessageCreated(
                     tabId = tabId,
                     message =
                         ChatMessage(
                             id = msgId,
                             tabId = tabId,
-                            role = "assistant",
+                            role = MessageRole.ASSISTANT,
                             text = "Start $i ",
-                            status = "streaming",
+                            status = MessageStatus.STREAMING,
                         ),
                 ),
             )
             activeWs.emitEvent(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tabId,
                     messageId = msgId,
                     textDelta = "chunk-$i ",
                 ),
             )
             activeWs.emitEvent(
-                WsServerEnvelope(
-                    type = "artifact_created",
+                WsServerEvent.ArtifactCreated(
                     tabId = tabId,
                     artifact =
                         HtmlArtifact(
@@ -333,16 +343,14 @@ class ResourceLeakSoakTest {
                 activeWs = api.sockets.last()
                 activeWs.emitOpen()
                 activeWs.emitEvent(
-                    WsServerEnvelope(
-                        type = "snapshot",
+                    WsServerEvent.Snapshot(
                         tabs = emptyList(),
                         closedTabs = emptyList(),
                     ),
                 )
             } else {
                 activeWs.emitEvent(
-                    WsServerEnvelope(
-                        type = "tab_deleted",
+                    WsServerEvent.TabDeleted(
                         tabId = tabId,
                         closedTab = tab.copy(closedAt = i * 1_000L).toClosedTabSummary(),
                     ),
@@ -379,8 +387,8 @@ class ResourceLeakSoakTest {
 
         // Also verify repeated tool-detail errors on a live tab never exceed the 120-entry LRU cap.
         val liveTab =
-            TabRecord(id = "tab_err_cap", title = "ErrCap", agent = "claude", cwd = "/tmp")
-        activeWs.emitEvent(WsServerEnvelope(type = "tab_created", tab = liveTab))
+            TabRecord(id = "tab_err_cap", title = "ErrCap", agent = AgentKind.Claude, cwd = "/tmp")
+        activeWs.emitEvent(WsServerEvent.TabCreated(tab = liveTab))
         api.failToolDetails = true
         for (i in 1..150) {
             repo.loadToolCallDetails(tabId = liveTab.id, messageId = "m_err", toolCallId = "tc_$i")
@@ -423,7 +431,7 @@ class ResourceLeakSoakTest {
         // Churn 150 distinct tabs through streaming markdown + feed items + inline cache builds.
         for (i in 1..150) {
             val tabId = "tab_md_$i"
-            val tab = TabRecord(id = tabId, title = "MD $i", agent = "claude", cwd = "/tmp")
+            val tab = TabRecord(id = tabId, title = "MD $i", agent = AgentKind.Claude, cwd = "/tmp")
             val cache = cacheStore.cacheFor(tabId)
             val msgId = "msg_md_$i"
             val text = buildString {
@@ -435,9 +443,9 @@ class ResourceLeakSoakTest {
                 ChatMessage(
                     id = msgId,
                     tabId = tabId,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = text,
-                    status = "streaming",
+                    status = MessageStatus.STREAMING,
                 )
             val items =
                 buildChatFeedItems(
@@ -476,16 +484,21 @@ class ResourceLeakSoakTest {
 
         // Churn 150 distinct messages in one tab and verify flushPending evicts inactive messages.
         val singleTab =
-            TabRecord(id = "tab_inline_heavy", title = "Heavy", agent = "claude", cwd = "/tmp")
+            TabRecord(
+                id = "tab_inline_heavy",
+                title = "Heavy",
+                agent = AgentKind.Claude,
+                cwd = "/tmp",
+            )
         var lastMsg: ChatMessage? = null
         for (i in 1..150) {
             val msg =
                 ChatMessage(
                     id = "m_single_$i",
                     tabId = singleTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Reply $i with `code_$i`",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             buildChatFeedItems(
                 tab = singleTab,
@@ -536,8 +549,8 @@ class ResourceLeakSoakTest {
                         TabRecord(
                             id = id,
                             title = "PTY $id",
-                            agent = "shell",
-                            shellMode = "pty",
+                            agent = AgentKind.Shell,
+                            shellMode = ShellMode.PTY,
                             cwd = "/tmp",
                         )
                     }

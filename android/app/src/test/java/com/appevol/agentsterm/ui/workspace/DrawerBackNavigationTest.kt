@@ -24,9 +24,11 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import kotlinx.coroutines.launch
@@ -54,9 +56,9 @@ class DrawerBackNavigationTest {
                     TabRecord(
                         id = "tab_1",
                         title = "Antigravity · agents-term",
-                        agent = "agy",
+                        agent = AgentKind.Agy,
                         cwd = "/home/ned/projects/agents-term",
-                        status = "idle",
+                        status = TabStatus.IDLE,
                     ),
                 ),
             selectedTabId = "tab_1",

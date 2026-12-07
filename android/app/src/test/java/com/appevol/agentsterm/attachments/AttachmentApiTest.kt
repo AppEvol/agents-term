@@ -1,5 +1,6 @@
 package com.appevol.agentsterm.attachments
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -189,8 +190,9 @@ class AttachmentApiTest {
 
     @Test
     fun attachingIsOfferedOnlyWhenADaemonIsConnectedAndTheTabRunsAnAgent() {
-        val agentTab = TabRecord(id = "t1", title = "Claude", agent = "claude", cwd = "/home")
-        val shellTab = agentTab.copy(id = "t2", agent = "shell")
+        val agentTab =
+            TabRecord(id = "t1", title = "Claude", agent = AgentKind.Claude, cwd = "/home")
+        val shellTab = agentTab.copy(id = "t2", agent = AgentKind.Shell)
         val newDaemon =
             decodeAgentsTermJson<ServerInfo>(
                 """{"version":"0.3.0","attachments":{"maxBytes":8388608,"maxPerMessage":8,"mimeTypes":["image/png"]}}""",

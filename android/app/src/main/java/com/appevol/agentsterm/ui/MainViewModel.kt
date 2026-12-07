@@ -19,6 +19,7 @@ import com.appevol.agentsterm.connect.SshBootstrapController
 import com.appevol.agentsterm.connect.SshProfile
 import com.appevol.agentsterm.connect.SshSetupAutofill
 import com.appevol.agentsterm.connect.parseSshSetupUri
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
@@ -28,10 +29,15 @@ import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DebugEvent
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.PendingOutgoingMessage
+import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.ShellMode
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.debug.AndroidScreenRecorder
 import com.appevol.agentsterm.debug.AndroidUiDriver
 import com.appevol.agentsterm.debug.AppStateCommandException
@@ -605,7 +611,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.updateTab(tabId, UpdateTabRequest(title = newTitle)) }
     }
 
-    fun updatePermissionMode(tabId: String, mode: String) {
+    fun updatePermissionMode(tabId: String, mode: PermissionMode) {
         viewModelScope.launch { repo.updateTab(tabId, UpdateTabRequest(permissionMode = mode)) }
     }
 
@@ -629,8 +635,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshModelsForAgent(agent: String, forceRefresh: Boolean = false) {
-        if (agent == "shell") return
+    fun refreshModelsForAgent(agent: AgentKind, forceRefresh: Boolean = false) {
+        if (agent.isShell) return
         viewModelScope.launch {
             _isRefreshingModels.value = true
             try {
@@ -682,7 +688,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTabStatus(
         tabId: String,
-        status: String,
+        status: TabStatus,
         onUpdated: ((com.appevol.agentsterm.data.TabRecord) -> Unit)? = null,
     ) {
         viewModelScope.launch {
@@ -725,7 +731,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendMessage(text: String, overridePermissionMode: String? = null) {
+    fun sendMessage(text: String, overridePermissionMode: PermissionMode? = null) {
         val currentState = state.value
         val tabId = currentState.activeTab?.id ?: return
         val readyAttachments = attachments.takeReady(tabId)
@@ -744,15 +750,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendShellStdin(data: String? = null, eof: Boolean = false) {
         val tab = state.value.activeTab ?: return
-        if (tab.agent != "shell") return
+        if (!tab.agent.isShell) return
         viewModelScope.launch { repo.sendStdin(tab.id, data = data, eof = eof) }
     }
 
     /** Sends the active tab's last prompt again, optionally with a different permission mode. */
-    fun retryLastUserPrompt(overridePermissionMode: String? = null) {
+    fun retryLastUserPrompt(overridePermissionMode: PermissionMode? = null) {
         val currentState = state.value
         val activeTab = currentState.activeTab ?: return
-        val lastUser = currentState.activeMessages.lastOrNull { it.role == "user" } ?: return
+        val lastUser =
+            currentState.activeMessages.lastOrNull { it.role == MessageRole.USER } ?: return
         val retrySkills = skills.resolveAvailablePayloads(lastUser.skills, currentState.serverInfo)
         viewModelScope.launch {
             repo.sendMessage(
@@ -841,13 +848,13 @@ class NewTabController(
     suspend fun loadDirectories(path: String?): Result<FsListResponse> = repo.listDirectories(path)
 
     fun createTab(
-        agent: String,
+        agent: AgentKind,
         cwd: String?,
-        permissionMode: String,
+        permissionMode: PermissionMode,
         title: String?,
         model: String? = null,
         systemPrompt: String? = null,
-        shellMode: String? = null,
+        shellMode: ShellMode? = null,
         onCreated: () -> Unit = {},
     ) {
         if (_isCreating.value) return
@@ -864,10 +871,8 @@ class NewTabController(
                             permissionMode = permissionMode,
                             model = model?.trim()?.takeIf { it.isNotEmpty() },
                             systemPrompt =
-                                if (agent == "shell") null else systemPrompt?.trim().orEmpty(),
-                            shellMode =
-                                if (agent == "shell") shellMode?.trim()?.takeIf { it.isNotEmpty() }
-                                else null,
+                                if (agent.isShell) null else systemPrompt?.trim().orEmpty(),
+                            shellMode = if (agent.isShell) shellMode else null,
                         ),
                     )
                 res.onSuccess {

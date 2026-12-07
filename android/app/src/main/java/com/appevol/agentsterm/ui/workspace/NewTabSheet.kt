@@ -52,14 +52,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AvailableAgentInfo
-import com.appevol.agentsterm.data.DEFAULT_AGENT_SYSTEM_PROMPT
-import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.ModelThroughput
-import com.appevol.agentsterm.data.SHELL_MODE_COMMAND
-import com.appevol.agentsterm.data.SHELL_MODE_PTY
+import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.ShellMode
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.resolveAgentModelCatalog
 import com.appevol.agentsterm.ui.agentIcon
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -97,21 +97,18 @@ fun NewTabSheet(
     agents: List<AvailableAgentInfo>,
     defaultCwd: String,
     canCreateTab: Boolean,
-    defaultSystemPromptForMode: (String) -> String = { mode ->
-        if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
-        else DEFAULT_AGENT_SYSTEM_PROMPT
-    },
+    defaultSystemPromptForMode: (PermissionMode) -> String = { "" },
     onLoadDirectories: suspend (String?) -> Result<FsListResponse>,
     onDismiss: () -> Unit,
     onCreate:
         (
-            agent: String,
+            agent: AgentKind,
             cwd: String,
-            permissionMode: String,
+            permissionMode: PermissionMode,
             title: String,
             model: String?,
             systemPrompt: String?,
-            shellMode: String?,
+            shellMode: ShellMode?,
         ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     createError: String? = null,
@@ -146,52 +143,29 @@ internal fun NewTabSheetContent(
     agents: List<AvailableAgentInfo>,
     defaultCwd: String,
     canCreateTab: Boolean,
-    defaultSystemPromptForMode: (String) -> String = { mode ->
-        if (mode == "full-access") DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
-        else DEFAULT_AGENT_SYSTEM_PROMPT
-    },
+    defaultSystemPromptForMode: (PermissionMode) -> String = { "" },
     onLoadDirectories: suspend (String?) -> Result<FsListResponse>,
     onCreate:
         (
-            agent: String,
+            agent: AgentKind,
             cwd: String,
-            permissionMode: String,
+            permissionMode: PermissionMode,
             title: String,
             model: String?,
             systemPrompt: String?,
-            shellMode: String?,
+            shellMode: ShellMode?,
         ) -> Unit,
     onLoadInitialDirectories: (suspend (String?) -> Result<FsListResponse>)? = null,
     createError: String? = null,
     isCreating: Boolean = false,
     throughput: List<ModelThroughput> = emptyList(),
 ) {
-    val effectiveAgents =
-        remember(agents) {
-            if (agents.isNotEmpty()) {
-                agents
-            } else {
-                listOf(
-                    AvailableAgentInfo("agy", "Antigravity", "Antigravity CLI", "agy", true),
-                    AvailableAgentInfo("claude", "Claude Code", "Claude CLI", "claude", true),
-                    AvailableAgentInfo("codex", "Codex", "Codex CLI", "codex", true),
-                    AvailableAgentInfo(
-                        "shell",
-                        "Shell",
-                        "Persistent bash (keeps directory, env vars, and stdin)",
-                        "bash",
-                        true,
-                    ),
-                )
-            }
-        }
-
     val initialCwd = remember { defaultCwd }
     var selectedAgent by remember {
-        mutableStateOf(effectiveAgents.firstOrNull { it.available }?.type ?: "agy")
+        mutableStateOf(agents.firstOrNull { it.available }?.type ?: agents.firstOrNull()?.type)
     }
     var selectedModel by remember { mutableStateOf<String?>(null) }
-    var selectedShellMode by remember { mutableStateOf(SHELL_MODE_PTY) }
+    var selectedShellMode by remember { mutableStateOf(ShellMode.PTY) }
     var cwdField by remember {
         mutableStateOf(
             TextFieldValue(
@@ -200,14 +174,23 @@ internal fun NewTabSheetContent(
             ),
         )
     }
-    var permissionMode by remember { mutableStateOf("full-access") }
+    var permissionMode by remember { mutableStateOf(PermissionMode.FULL_ACCESS) }
     var customTitle by remember { mutableStateOf("") }
     var includeSystemPrompt by remember { mutableStateOf(true) }
-    var systemPromptText by remember { mutableStateOf(defaultSystemPromptForMode("full-access")) }
+    var systemPromptText by remember {
+        mutableStateOf(defaultSystemPromptForMode(PermissionMode.FULL_ACCESS))
+    }
     var showSystemPromptEditor by remember { mutableStateOf(false) }
     var fsListing by remember { mutableStateOf<FsListResponse?>(null) }
     var fsError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(agents) {
+        if (selectedAgent == null || agents.none { it.type == selectedAgent }) {
+            selectedAgent = agents.firstOrNull { it.available }?.type ?: agents.firstOrNull()?.type
+            selectedModel = null
+        }
+    }
 
     fun setCwdWithEndSelection(path: String) {
         cwdField =
@@ -249,10 +232,13 @@ internal fun NewTabSheetContent(
 
     val scrollState = rememberScrollState()
 
+    val isShellSelected = selectedAgent?.isShell == true
+
     fun submitCreateTab() {
+        val agent = selectedAgent ?: return
         if (!canCreateTab || isCreating) return
         val effectiveSystemPrompt =
-            if (selectedAgent == "shell") {
+            if (agent.isShell) {
                 null
             } else if (includeSystemPrompt) {
                 systemPromptText.trim()
@@ -260,17 +246,17 @@ internal fun NewTabSheetContent(
                 ""
             }
         val effectiveShellMode =
-            if (selectedAgent == "shell") {
+            if (agent.isShell) {
                 selectedShellMode
             } else {
                 null
             }
         onCreate(
-            selectedAgent,
+            agent,
             cwdField.text.trim(),
             permissionMode,
             customTitle.trim(),
-            if (selectedAgent == "shell") null else selectedModel,
+            if (agent.isShell) null else selectedModel,
             effectiveSystemPrompt,
             effectiveShellMode,
         )
@@ -290,7 +276,7 @@ internal fun NewTabSheetContent(
         ) {
             Text(
                 text =
-                    if (selectedAgent == "shell") {
+                    if (isShellSelected) {
                         stringResource(R.string.new_tab_shell_sheet_title)
                     } else {
                         stringResource(R.string.new_tab_sheet_title)
@@ -309,7 +295,7 @@ internal fun NewTabSheetContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (rowAgents in effectiveAgents.chunked(2)) {
+                    for (rowAgents in agents.chunked(2)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -341,7 +327,7 @@ internal fun NewTabSheetContent(
                                                     selectedModel = null
                                                 }
                                             }
-                                            .testTag("agent_option_${agent.type}"),
+                                            .testTag("agent_option_${agent.type.wireValue}"),
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
                                         Icon(
@@ -389,8 +375,8 @@ internal fun NewTabSheetContent(
             }
 
             // Shell mode selector (PTY by default) and capability description
-            if (selectedAgent == "shell") {
-                val isPtyMode = selectedShellMode == SHELL_MODE_PTY
+            if (isShellSelected) {
+                val isPtyMode = selectedShellMode == ShellMode.PTY
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.new_tab_shell_mode_label),
@@ -400,13 +386,13 @@ internal fun NewTabSheetContent(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemedFilterChip(
                             selected = isPtyMode,
-                            onClick = { selectedShellMode = SHELL_MODE_PTY },
+                            onClick = { selectedShellMode = ShellMode.PTY },
                             label = { Text(stringResource(R.string.new_tab_shell_mode_pty)) },
                             modifier = Modifier.testTag("new_tab_shell_mode_pty"),
                         )
                         ThemedFilterChip(
                             selected = !isPtyMode,
-                            onClick = { selectedShellMode = SHELL_MODE_COMMAND },
+                            onClick = { selectedShellMode = ShellMode.COMMAND },
                             label = {
                                 Text(stringResource(R.string.new_tab_shell_mode_command))
                             },
@@ -414,7 +400,7 @@ internal fun NewTabSheetContent(
                         )
                     }
                 }
-                val shellInfo = effectiveAgents.firstOrNull { it.type == "shell" }
+                val shellInfo = agents.firstOrNull { it.type.isShell }
                 val shellDescription =
                     if (isPtyMode) {
                         stringResource(R.string.new_tab_shell_pty_description)
@@ -579,12 +565,13 @@ internal fun NewTabSheetContent(
             }
 
             // Model selector (coding agents only)
-            if (selectedAgent != "shell") {
+            val activeAgent = selectedAgent
+            if (activeAgent != null && !activeAgent.isShell) {
                 val (availableModels, defaultModel) =
-                    remember(selectedAgent, effectiveAgents) {
-                        resolveAgentModelCatalog(selectedAgent, effectiveAgents)
+                    remember(activeAgent, agents) {
+                        resolveAgentModelCatalog(activeAgent, agents)
                     }
-                val rates = rememberThroughputLabels(throughput, selectedAgent)
+                val rates = rememberThroughputLabels(throughput, activeAgent)
                 val defaultChipText =
                     remember(defaultModel, availableModels) {
                         val defName = defaultModel?.let { defId ->
@@ -633,7 +620,7 @@ internal fun NewTabSheetContent(
             }
 
             // Permission mode (coding agents only)
-            if (selectedAgent != "shell") {
+            if (!isShellSelected) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.new_tab_permission_label),
@@ -642,10 +629,10 @@ internal fun NewTabSheetContent(
                     )
                     val modes =
                         listOf(
-                            "full-access" to "Full Access",
-                            "accept-edits" to "Accept Edits",
-                            "plan" to "Plan Only",
-                            "default" to "Ask / Safe",
+                            PermissionMode.FULL_ACCESS to "Full Access",
+                            PermissionMode.ACCEPT_EDITS to "Accept Edits",
+                            PermissionMode.PLAN to "Plan Only",
+                            PermissionMode.DEFAULT to "Ask / Safe",
                         )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((value, label) in modes) {
@@ -662,7 +649,8 @@ internal fun NewTabSheetContent(
                                     }
                                 },
                                 label = { Text(label) },
-                                modifier = Modifier.testTag("new_tab_permission_$value"),
+                                modifier =
+                                    Modifier.testTag("new_tab_permission_${value.wireValue}"),
                             )
                         }
                     }
@@ -670,7 +658,7 @@ internal fun NewTabSheetContent(
             }
 
             // System prompt (coding agents only)
-            if (selectedAgent != "shell") {
+            if (!isShellSelected) {
                 val activeDefaultSystemPrompt = defaultSystemPromptForMode(permissionMode)
                 val trimmedPrompt = systemPromptText.trim()
                 val isEmptyEffective = !includeSystemPrompt || trimmedPrompt.isEmpty()
@@ -849,7 +837,7 @@ internal fun NewTabSheetContent(
 
             ThemedButton(
                 onClick = ::submitCreateTab,
-                enabled = canCreateTab && !isCreating,
+                enabled = canCreateTab && !isCreating && selectedAgent != null,
                 modifier = Modifier.fillMaxWidth().height(52.dp).testTag("create_tab_button"),
                 shape = themedCorner(14.dp),
             ) {

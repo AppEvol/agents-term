@@ -14,12 +14,17 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
@@ -70,11 +75,11 @@ class TabStatusIsolationTest {
 
     private class FakeWebSocket(
         private val onOpenCb: () -> Unit,
-        private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onEventCb: (WsServerEvent) -> Unit,
     ) : WebSocket {
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(env: WsServerEnvelope) = onEventCb(env)
+        fun emitEvent(env: WsServerEvent) = onEventCb(env)
 
         override fun request(): Request = Request.Builder().url("http://127.0.0.1:7501/ws").build()
 
@@ -109,7 +114,7 @@ class TabStatusIsolationTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket = FakeWebSocket(onOpen, onEvent).also { sockets.add(it) }
     }
@@ -121,18 +126,18 @@ class TabStatusIsolationTest {
                 TabRecord(
                     id = "tab_active",
                     title = "Active Tab",
-                    agent = "agy",
+                    agent = AgentKind.Agy,
                     cwd = "/workspace/app",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Starting agy…",
                     taskSummary = "Verify tab status isolation",
                 ),
                 TabRecord(
                     id = "tab_bg",
                     title = "Background Tab",
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/workspace/daemon",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Starting claude…",
                 ),
             )
@@ -143,20 +148,25 @@ class TabStatusIsolationTest {
         val socket = api.sockets.single()
         socket.emitOpen()
         socket.emitEvent(
-            WsServerEnvelope(type = "snapshot", tabs = tabs, activeTabId = "tab_active"),
+            WsServerEvent.Snapshot(tabs = tabs, activeTabId = "tab_active"),
         )
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
+            WsServerEvent.MessageCreated(
                 tabId = "tab_active",
                 message =
                     ChatMessage(
                         id = "m_stream",
                         tabId = "tab_active",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = "Working on #186…",
-                        segments = listOf(MessageSegment(type = "text", text = "Working on #186…")),
-                        status = "streaming",
+                        segments =
+                            listOf(
+                                MessageSegment(
+                                    type = MessageSegmentType.TEXT,
+                                    text = "Working on #186…",
+                                ),
+                            ),
+                        status = MessageStatus.STREAMING,
                     ),
             ),
         )
@@ -192,10 +202,9 @@ class TabStatusIsolationTest {
         // 10 background-tab progress updates -> 0 chrome recompositions.
         for (i in 0 until 10) {
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "tab_status",
+                WsServerEvent.TabStatus(
                     tabId = "tab_bg",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Background tool step $i",
                     updatedAt = 1_700_000_010_000L + i * 500L,
                 ),
@@ -208,10 +217,9 @@ class TabStatusIsolationTest {
         // line and expanded task summary card reflect the latest detail live.
         for (i in 0 until 10) {
             socket.emitEvent(
-                WsServerEnvelope(
-                    type = "tab_status",
+                WsServerEvent.TabStatus(
                     tabId = "tab_active",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Running cargo test #$i",
                     updatedAt = 1_700_000_020_000L + i * 500L,
                 ),
@@ -231,10 +239,9 @@ class TabStatusIsolationTest {
 
         // Structural status transition (working -> done) MUST recompose chrome so badges update.
         socket.emitEvent(
-            WsServerEnvelope(
-                type = "tab_status",
+            WsServerEvent.TabStatus(
                 tabId = "tab_bg",
-                status = "done",
+                status = TabStatus.DONE,
                 statusDetail = "Task finished",
                 updatedAt = 1_700_000_040_000L,
             ),

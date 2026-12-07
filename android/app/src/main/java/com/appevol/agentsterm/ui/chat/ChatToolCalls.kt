@@ -45,8 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.formatToolCallSummary
 import com.appevol.agentsterm.data.formatToolRunSummary
 import com.appevol.agentsterm.sync.ToolCallDetailKey
@@ -148,18 +150,18 @@ internal fun ToolCallRunCard(
         ((
             messageId: String,
             toolCallId: String,
-            expectedStatus: String?,
+            expectedStatus: ToolCallStatus?,
             force: Boolean,
         ) -> Unit)? =
         null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isGroup = toolCalls.size > 1
-    val hasRunning = remember(toolCalls) { toolCalls.any { it.status == "running" } }
+    val hasRunning = remember(toolCalls) { toolCalls.any { it.status == ToolCallStatus.RUNNING } }
     // Keep the header icon steady across brief inter-call gaps while this live run is still open.
     val isActive = hasRunning || isLive
-    val hasError = remember(toolCalls) { toolCalls.any { it.status == "error" } }
-    val hasDenied = remember(toolCalls) { toolCalls.any { it.status == "denied" } }
+    val hasError = remember(toolCalls) { toolCalls.any { it.status == ToolCallStatus.ERROR } }
+    val hasDenied = remember(toolCalls) { toolCalls.any { it.status == ToolCallStatus.DENIED } }
     val summaryText = remember(toolCalls) { formatToolRunSummary(toolCalls) }
     val totalDurationMs =
         remember(toolCalls) {
@@ -215,7 +217,9 @@ internal fun ToolCallRunCard(
                         messageId = messageId,
                         toolCall = tc,
                         emphasized =
-                            tc.status == "running" || tc.status == "error" || tc.status == "denied",
+                            tc.status == ToolCallStatus.RUNNING ||
+                                tc.status == ToolCallStatus.ERROR ||
+                                tc.status == ToolCallStatus.DENIED,
                         onLoadToolDetails = onLoadToolDetails,
                     )
                 }
@@ -327,7 +331,12 @@ private fun ToolCallRow(
     toolCall: ToolCallItem,
     emphasized: Boolean,
     onLoadToolDetails:
-        ((messageId: String, toolCallId: String, expectedStatus: String?, force: Boolean) -> Unit)?,
+        ((
+            messageId: String,
+            toolCallId: String,
+            expectedStatus: ToolCallStatus?,
+            force: Boolean,
+        ) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable(toolCall.id) { mutableStateOf(false) }
@@ -387,7 +396,7 @@ private fun ToolCallRow(
             val iconPainters = LocalChatIconPainters.current
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(15.dp)) {
                 when (toolCall.status) {
-                    "running" ->
+                    ToolCallStatus.RUNNING ->
                         Icon(
                             painter =
                                 iconPainters?.toolStatus?.build
@@ -396,7 +405,7 @@ private fun ToolCallRow(
                             tint = AppTheme.colors.info,
                         )
 
-                    "done" ->
+                    ToolCallStatus.DONE ->
                         Icon(
                             painter =
                                 iconPainters?.toolStatus?.checkCircle
@@ -406,7 +415,7 @@ private fun ToolCallRow(
                                 AppTheme.colors.success.copy(alpha = if (emphasized) 1f else 0.72f),
                         )
 
-                    "denied" ->
+                    ToolCallStatus.DENIED ->
                         Icon(
                             painter =
                                 iconPainters?.toolStatus?.shield
@@ -415,22 +424,13 @@ private fun ToolCallRow(
                             tint = AppTheme.colors.warning,
                         )
 
-                    "error" ->
+                    ToolCallStatus.ERROR ->
                         Icon(
                             painter =
                                 iconPainters?.toolStatus?.errorOutline
                                     ?: rememberVectorPainter(AppIcons.ErrorOutline),
                             contentDescription = null,
                             tint = AppTheme.colors.danger,
-                        )
-
-                    else ->
-                        Icon(
-                            painter =
-                                iconPainters?.toolStatus?.build
-                                    ?: rememberVectorPainter(Icons.Rounded.Build),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                 }
             }
@@ -602,7 +602,7 @@ internal fun formatDeniedActionsSummary(deniedActions: List<DeniedAction>): Stri
 
 @Composable
 internal fun BlockedPermissionCard(
-    agent: String,
+    agent: AgentKind,
     deniedActions: List<DeniedAction>,
     deniedUnderFullAccess: Boolean,
     canRetryWithFullAccess: Boolean,
@@ -648,7 +648,7 @@ internal fun BlockedPermissionCard(
             val bodyResId =
                 when {
                     !deniedUnderFullAccess -> R.string.permission_required_body
-                    agent == "claude" -> R.string.permission_denied_full_access_claude_body
+                    agent == AgentKind.Claude -> R.string.permission_denied_full_access_claude_body
                     else -> R.string.permission_denied_full_access_body
                 }
             Text(

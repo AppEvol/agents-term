@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.RetroMarquee
 import com.appevol.agentsterm.ui.theme.SemanticColors
@@ -67,13 +68,13 @@ fun UnreadDot(modifier: Modifier = Modifier) {
 /** Status dot that emits a pulsing radar halo while a tab is actively working. */
 @Composable
 fun TabStatusDot(
-    status: String,
+    status: TabStatus,
     modifier: Modifier = Modifier,
     dotSize: Dp = 8.dp,
     colors: SemanticColors = AppTheme.colors,
 ) {
     val color = statusColor(status, colors)
-    if (status == "working") {
+    if (status == TabStatus.WORKING) {
         val transition = rememberInfiniteTransition(label = "tab_working_dot")
         val progress by
             transition.animateFloat(

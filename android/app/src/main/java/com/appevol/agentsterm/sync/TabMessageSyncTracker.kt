@@ -6,10 +6,10 @@ import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
-import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.hasServerHistory
 import com.appevol.agentsterm.data.reconcilePendingOutgoingMap
@@ -22,21 +22,51 @@ import kotlinx.coroutines.launch
 
 const val MESSAGES_PAGE_SIZE = 20
 
-private val LIVE_TAIL_EVENT_TYPES =
-    setOf(
-        "message_created",
-        "message_delta",
-        "tool_update",
-        "message_updated",
-        "artifact_created",
-        "artifact_updated",
-    )
+internal val WsServerEvent.isLiveTailEvent: Boolean
+    get() =
+        when (this) {
+            is WsServerEvent.MessageCreated,
+            is WsServerEvent.MessageDelta,
+            is WsServerEvent.ToolUpdate,
+            is WsServerEvent.MessageUpdated,
+            is WsServerEvent.ArtifactCreated,
+            is WsServerEvent.ArtifactUpdated -> true
 
-internal val WsServerEnvelope.isLiveTailEvent: Boolean
-    get() = type in LIVE_TAIL_EVENT_TYPES
+            is WsServerEvent.Snapshot,
+            is WsServerEvent.TabCreated,
+            is WsServerEvent.TabUpdated,
+            is WsServerEvent.TabStatus,
+            is WsServerEvent.TabDeleted,
+            is WsServerEvent.TabSync,
+            is WsServerEvent.ModelThroughput,
+            is WsServerEvent.DaemonUpdateStatus,
+            is WsServerEvent.AppStateRequest,
+            is WsServerEvent.Unknown -> false
+        }
 
-internal fun WsServerEnvelope.liveTailTabId(): String? =
-    tabId?.takeIf { it.isNotBlank() } ?: artifact?.tabId?.takeIf { it.isNotBlank() }
+internal fun WsServerEvent.liveTailTabId(): String? =
+    when (this) {
+        is WsServerEvent.MessageCreated -> tabId.takeIf { it.isNotBlank() }
+        is WsServerEvent.MessageDelta -> tabId.takeIf { it.isNotBlank() }
+        is WsServerEvent.ToolUpdate -> tabId.takeIf { it.isNotBlank() }
+        is WsServerEvent.MessageUpdated -> tabId.takeIf { it.isNotBlank() }
+        is WsServerEvent.ArtifactCreated ->
+            tabId.takeIf { it.isNotBlank() } ?: artifact.tabId.takeIf { it.isNotBlank() }
+        is WsServerEvent.ArtifactUpdated ->
+            tabId.takeIf { it.isNotBlank() } ?: artifact.tabId.takeIf { it.isNotBlank() }
+        else -> null
+    }
+
+internal fun WsServerEvent.liveTailSeq(): Long? =
+    when (this) {
+        is WsServerEvent.MessageCreated -> seq.takeIf { it > 0L }
+        is WsServerEvent.MessageDelta -> seq.takeIf { it > 0L }
+        is WsServerEvent.ToolUpdate -> seq.takeIf { it > 0L }
+        is WsServerEvent.MessageUpdated -> seq.takeIf { it > 0L }
+        is WsServerEvent.ArtifactCreated -> seq.takeIf { it > 0L }
+        is WsServerEvent.ArtifactUpdated -> seq.takeIf { it > 0L }
+        else -> null
+    }
 
 internal enum class LiveTailDecision {
     /** Apply the event directly onto state (or [PendingDeltaBuffer] for `message_delta`). */
@@ -201,12 +231,12 @@ internal class TabMessageSyncTracker(
      * Gates an incoming active-tab live-tail WS frame (`message_*` / `artifact_*`) against the
      * current subscription and [appliedSeqByTab] + [PendingDeltaBuffer].
      */
-    fun classifyLiveTailEventLocked(envelope: WsServerEnvelope): LiveTailDecision {
-        val tabId = envelope.liveTailTabId() ?: return LiveTailDecision.APPLY
+    fun classifyLiveTailEventLocked(event: WsServerEvent): LiveTailDecision {
+        val tabId = event.liveTailTabId() ?: return LiveTailDecision.APPLY
         val curState = readState()
         if (curState.tabs.none { it.id == tabId }) return LiveTailDecision.DROP
         if (subscribedTabId != tabId || pendingSyncId != null) return LiveTailDecision.DROP
-        val evSeq = envelope.seq?.takeIf { it > 0L } ?: return LiveTailDecision.APPLY
+        val evSeq = event.liveTailSeq() ?: return LiveTailDecision.APPLY
         val effSeq = effectiveSeqLocked(tabId) ?: return LiveTailDecision.RESUBSCRIBE
         return when {
             evSeq <= effSeq -> LiveTailDecision.DROP
@@ -255,7 +285,7 @@ internal class TabMessageSyncTracker(
     ): String {
         val afterSeq = if (forceReset || tabId !in syncedTabIds) null else appliedSeqByTab[tabId]
         return encodeAgentsTermJson(
-            WsTabSubscribeMessage(
+            WsClientMessage.TabSubscribe(
                 tabId = tabId,
                 syncId = syncId,
                 streamEpoch = if (afterSeq != null) currentStreamEpoch else null,
@@ -288,7 +318,7 @@ internal class TabMessageSyncTracker(
         pendingSyncId = null
         if (currentTab != null) {
             updateState { it.copy(loadingTabIds = it.loadingTabIds - currentTab) }
-            sendWsFrame(encodeAgentsTermJson(WsTabUnsubscribeMessage(tabId = currentTab)))
+            sendWsFrame(encodeAgentsTermJson(WsClientMessage.TabUnsubscribe(tabId = currentTab)))
         }
     }
 
@@ -305,26 +335,26 @@ internal class TabMessageSyncTracker(
      * Applies an atomic `tab_sync` WS frame. Returns the visible tab ID if its `unread` flag was
      * cleared locally and should be acknowledged to the daemon.
      */
-    fun onTabSyncLocked(envelope: WsServerEnvelope): String? {
-        val tabId = envelope.tabId?.takeIf { it.isNotBlank() } ?: return null
-        if (!matchesPendingTabSyncLocked(tabId, envelope.syncId)) return null
-        val existingTab = readState().tabs.firstOrNull { it.id == tabId } ?: return null
+    fun onTabSyncLocked(event: WsServerEvent.TabSync): String? {
+        val tabId = event.tabId.takeIf { it.isNotBlank() } ?: return null
+        if (!matchesPendingTabSyncLocked(tabId, event.syncId)) return null
+        if (readState().tabs.none { it.id == tabId }) return null
 
-        if (envelope.syncId == pendingSyncId) pendingSyncId = null
-        envelope.streamEpoch?.takeIf { it.isNotBlank() }?.let { currentStreamEpoch = it }
+        if (event.syncId == pendingSyncId) pendingSyncId = null
+        event.streamEpoch.takeIf { it.isNotBlank() }?.let { currentStreamEpoch = it }
         pendingDeltas.clear(tabId = tabId)
 
-        val mode = envelope.mode ?: "reset"
-        val seq = envelope.seq ?: envelope.tab?.seq ?: 0L
-        val syncedTab = envelope.tab ?: existingTab
-        recordTabSyncDebug(tabId, mode, envelope, seq)
+        val mode = event.mode
+        val seq = if (event.seq > 0L) event.seq else event.tab.seq
+        val syncedTab = event.tab
+        recordTabSyncDebug(tabId, mode, event, seq)
 
         syncedTabIds.add(tabId)
         appliedSeqByTab[tabId] = seq
 
         var unreadVisibleTabId: String? = null
         updateState { cur ->
-            val next = applyTabSyncToState(cur, tabId, mode, syncedTab, envelope, seq)
+            val next = applyTabSyncToState(cur, tabId, mode, syncedTab, event, seq)
             val (cleared, visibleId) = clearVisibleUnreadOnTab(next, tabId)
             unreadVisibleTabId = visibleId
             cleared
@@ -332,20 +362,20 @@ internal class TabMessageSyncTracker(
         return unreadVisibleTabId
     }
 
-    private fun matchesPendingTabSyncLocked(tabId: String, syncId: Long?): Boolean =
+    private fun matchesPendingTabSyncLocked(tabId: String, syncId: Long): Boolean =
         subscribedTabId == tabId && (pendingSyncId == null || syncId == pendingSyncId)
 
     private fun recordTabSyncDebug(
         tabId: String,
-        mode: String,
-        envelope: WsServerEnvelope,
+        mode: TabSyncMode,
+        event: WsServerEvent.TabSync,
         seq: Long,
     ) {
         debugRecorder?.record(
             "state",
             "tab_sync_ok",
-            "Synced tab $tabId (mode=$mode, syncId=${envelope.syncId}, " +
-                "msgs=${envelope.messages?.size ?: 0}, seq=$seq, hasMore=${envelope.hasMore == true})",
+            "Synced tab $tabId (mode=${mode.wireValue}, syncId=${event.syncId}, " +
+                "msgs=${event.messages.size}, seq=$seq, hasMore=${event.hasMore})",
         )
     }
 
@@ -366,12 +396,12 @@ internal class TabMessageSyncTracker(
     private fun applyTabSyncToState(
         cur: WorkspaceState,
         tabId: String,
-        mode: String,
+        mode: TabSyncMode,
         syncedTab: TabRecord,
-        envelope: WsServerEnvelope,
+        event: WsServerEvent.TabSync,
         seq: Long,
     ): WorkspaceState {
-        if (mode == "up_to_date") {
+        if (mode == TabSyncMode.UP_TO_DATE) {
             val nextPending =
                 reconcilePendingOutgoingMap(
                     pendingByTab = cur.pendingOutgoingByTab,
@@ -390,20 +420,20 @@ internal class TabMessageSyncTracker(
         val response =
             TabMessagesResponse(
                 tab = syncedTab,
-                messages = envelope.messages.orEmpty(),
-                artifacts = envelope.artifacts.orEmpty(),
-                hasMore = envelope.hasMore == true,
-                totalCount = envelope.totalCount ?: envelope.messages?.size ?: 0,
-                incremental = mode == "delta",
+                messages = event.messages,
+                artifacts = event.artifacts,
+                hasMore = event.hasMore,
+                totalCount = if (event.totalCount > 0) event.totalCount else event.messages.size,
+                incremental = mode == TabSyncMode.DELTA,
                 seq = seq,
-                streamEpoch = envelope.streamEpoch.orEmpty(),
-                prevMessageId = envelope.prevMessageId,
+                streamEpoch = event.streamEpoch,
+                prevMessageId = event.prevMessageId,
             )
         return applyTabMessagesLoaded(cur, tabId, response)
             .copy(
                 syncedTabIds = syncedTabIds.toSet(),
                 olderPageErrorByTab =
-                    if (mode == "reset") cur.olderPageErrorByTab - tabId
+                    if (mode == TabSyncMode.RESET) cur.olderPageErrorByTab - tabId
                     else cur.olderPageErrorByTab,
             )
     }
@@ -442,37 +472,39 @@ internal class TabMessageSyncTracker(
         }
     }
 
-    fun onWorkspaceEnvelopeAppliedLocked(envelope: WsServerEnvelope) {
-        when (envelope.type) {
-            "snapshot" -> onSnapshotAppliedLocked(envelope.tabs.orEmpty(), envelope.streamEpoch)
-            "tab_deleted" -> envelope.tabId?.let { onTabDeletedLocked(it) }
-            "tab_created" -> onTabCreatedLocked(envelope.tab)
+    fun onWorkspaceEnvelopeAppliedLocked(event: WsServerEvent) {
+        when (event) {
+            is WsServerEvent.Snapshot -> onSnapshotAppliedLocked(event.tabs, event.streamEpoch)
+            is WsServerEvent.TabDeleted -> onTabDeletedLocked(event.tabId)
+            is WsServerEvent.TabCreated -> onTabCreatedLocked(event.tab)
+            else -> Unit
         }
     }
 
     fun dispatchWorkspaceEnvelopeEffects(
-        envelope: WsServerEnvelope,
+        event: WsServerEvent,
         selectedBefore: String?,
         selectedAfter: String?,
         onSnapshot: () -> Unit,
         toolCallDetailsCache: ToolCallDetailsCache,
     ) {
-        when (envelope.type) {
-            "tab_deleted" -> {
-                envelope.tabId?.let(toolCallDetailsCache::clearTab)
+        when (event) {
+            is WsServerEvent.TabDeleted -> {
+                toolCallDetailsCache.clearTab(event.tabId)
                 if (selectedBefore != selectedAfter) {
                     selectedAfter?.let { subscribeTab(it) }
                 }
             }
-            "snapshot" -> {
-                val openIds = envelope.tabs.orEmpty().mapTo(HashSet()) { it.id }
+            is WsServerEvent.Snapshot -> {
+                val openIds = event.tabs.mapTo(HashSet()) { it.id }
                 toolCallDetailsCache.retainTabs(openIds)
                 onSnapshot()
                 selectedAfter?.let { subscribeTab(it) }
             }
-            "tab_created" -> {
+            is WsServerEvent.TabCreated -> {
                 if (selectedBefore == null) selectedAfter?.let { subscribeTab(it) }
             }
+            else -> Unit
         }
     }
 

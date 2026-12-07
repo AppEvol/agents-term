@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageUiState
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -156,7 +157,7 @@ class DaemonCompatibilityTest {
             val cfg = ConnectionConfig(host = server.hostName, port = server.port, token = "tok")
 
             try {
-                api.getAgentUsage(cfg, "claude")
+                api.getAgentUsage(cfg, AgentKind.Claude)
                 fail("Expected HttpStatusException for unknown usage endpoint")
             } catch (err: HttpStatusException) {
                 assertEquals(HTTP_NOT_FOUND, err.statusCode)
@@ -184,7 +185,7 @@ class DaemonCompatibilityTest {
             object : AgentsTermApiClient() {
                 override suspend fun getAgentUsage(
                     config: ConnectionConfig,
-                    agent: String,
+                    agent: AgentKind,
                 ) =
                     throw HttpStatusException(
                         statusCode = HTTP_NOT_FOUND,
@@ -198,10 +199,10 @@ class DaemonCompatibilityTest {
         repo.initializeAutoConnect()
 
         val controller = AgentUsageController(repo = repo, scope = this)
-        controller.checkUsage("claude")
+        controller.checkUsage(AgentKind.Claude)
         advanceUntilIdle()
 
-        val state = controller.usageByAgent.value["claude"]
+        val state = controller.usageByAgent.value[AgentKind.Claude]
         assertEquals(OUTDATED_DAEMON_ENDPOINT_ERROR, state?.error)
         assertEquals(true, state?.needsDaemonUpdate)
         repo.disconnect()

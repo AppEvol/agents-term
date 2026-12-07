@@ -3,9 +3,13 @@ package com.appevol.agentsterm.ui.chat
 import com.appevol.agentsterm.data.AssistantDisplayBlock
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.trace.AppTrace
@@ -37,6 +41,7 @@ internal fun buildChatFeedItems(
     throughput: Map<String, String>,
     markdownCache: ChatMarkdownCache,
     pendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
+    agentLabel: String = tab.agentLabel(emptyList()),
 ): List<ChatFeedItem> =
     appTrace(AppTrace.CHAT_FEED_BUILD_ITEMS) {
         val pendingFeedMessages =
@@ -54,7 +59,7 @@ internal fun buildChatFeedItems(
         val emittedArtifactIds = if (tabArtifacts.isEmpty()) null else HashSet<String>()
         messages.forEachIndexed { msgIndex, msg ->
             val addMessageGap = msgIndex > 0
-            if (msg.role == "user") {
+            if (msg.role == MessageRole.USER) {
                 items.appendCachedUserFeedItem(msg, addMessageGap, feedCache)
             } else {
                 if (emittedArtifactIds != null) {
@@ -62,6 +67,7 @@ internal fun buildChatFeedItems(
                 }
                 items.appendAssistantFeedItems(
                     tab = tab,
+                    agentLabel = agentLabel,
                     message = msg,
                     addMessageGap = addMessageGap,
                     isLatestMessage = msgIndex == messages.lastIndex,
@@ -160,18 +166,20 @@ private fun MutableList<ChatFeedItem>.appendCachedUserFeedItem(
 
 private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     tab: TabRecord,
+    agentLabel: String,
     message: ChatMessage,
     addMessageGap: Boolean,
     isLatestMessage: Boolean,
     throughput: Map<String, String>,
     markdownCache: ChatMarkdownCache,
 ) {
-    val isStreaming = message.status == "streaming"
+    val isStreaming = message.status == MessageStatus.STREAMING
     val rate = if (throughput.isEmpty()) null else message.model?.let { throughput[it] }
     val feedCache = markdownCache.feedItemCache
     if (isStreaming) {
         appendStreamingAssistantFeedItems(
             tab = tab,
+            agentLabel = agentLabel,
             message = message,
             addMessageGap = addMessageGap,
             isLatestMessage = isLatestMessage,
@@ -183,7 +191,7 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     }
     val hasActionableBanner =
         message.deniedActions.isNotEmpty() || !message.signInCommand.isNullOrBlank()
-    val canAct = hasActionableBanner && isLatestMessage && tab.status != "working"
+    val canAct = hasActionableBanner && isLatestMessage && tab.status != TabStatus.WORKING
     val effectivePermissionMode =
         if (message.deniedActions.isNotEmpty()) {
             message.permissionMode ?: tab.permissionMode
@@ -200,6 +208,7 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
         feedCache.getAssistantItems(
             message = message,
             tab = tab,
+            agentLabel = agentLabel,
             addMessageGap = addMessageGap,
             rate = rate,
             canAct = canAct,
@@ -213,6 +222,7 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     val built = ArrayList<ChatFeedItem>(4)
     built.buildStaticAssistantFeedItems(
         tab = tab,
+        agentLabel = agentLabel,
         message = message,
         addMessageGap = addMessageGap,
         isLatestMessage = isLatestMessage,
@@ -222,6 +232,7 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
     feedCache.putAssistantItems(
         message = message,
         tab = tab,
+        agentLabel = agentLabel,
         addMessageGap = addMessageGap,
         rate = rate,
         canAct = canAct,
@@ -234,6 +245,7 @@ private fun MutableList<ChatFeedItem>.appendAssistantFeedItems(
 
 private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
     tab: TabRecord,
+    agentLabel: String,
     message: ChatMessage,
     addMessageGap: Boolean,
     isLatestMessage: Boolean,
@@ -241,7 +253,7 @@ private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
     markdownCache: ChatMarkdownCache,
     streamingFeed: StreamingMessageFeed,
 ) {
-    add(streamingFeed.headerFor(message.id, addMessageGap, tab, rate))
+    add(streamingFeed.headerFor(message.id, addMessageGap, tab, agentLabel, rate))
     val thinking = message.thinking
     if (!thinking.isNullOrBlank()) {
         add(streamingFeed.thinkingFor(message.id, thinking))
@@ -266,6 +278,7 @@ private fun MutableList<ChatFeedItem>.appendStreamingAssistantFeedItems(
     appendAssistantStatusAndFooter(
         items = this,
         tab = tab,
+        agentLabel = agentLabel,
         message = message,
         isStreaming = true,
         isLatestMessage = isLatestMessage,
@@ -315,6 +328,7 @@ private fun appendStreamingDisplayBlocks(
 
 private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
     tab: TabRecord,
+    agentLabel: String,
     message: ChatMessage,
     addMessageGap: Boolean,
     isLatestMessage: Boolean,
@@ -327,7 +341,7 @@ private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
             addMessageGap = addMessageGap,
             isStreaming = false,
             agent = tab.agent,
-            agentLabel = tab.agentLabel,
+            agentLabel = agentLabel,
             rate = null,
         ),
     )
@@ -360,6 +374,7 @@ private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
     appendAssistantStatusAndFooter(
         items = this,
         tab = tab,
+        agentLabel = agentLabel,
         message = message,
         isStreaming = false,
         isLatestMessage = isLatestMessage,
@@ -368,7 +383,7 @@ private fun MutableList<ChatFeedItem>.buildStaticAssistantFeedItems(
 }
 
 private fun isEmptyAssistantResponse(message: ChatMessage): Boolean {
-    if (message.status != "complete") return false
+    if (message.status != MessageStatus.COMPLETE) return false
     return message.error.isNullOrBlank() &&
         message.deniedActions.isEmpty() &&
         message.artifacts.isEmpty() &&
@@ -389,6 +404,7 @@ internal fun shouldShowAssistantErrorBanner(message: ChatMessage): Boolean {
 private fun appendAssistantOutcome(
     items: MutableList<ChatFeedItem>,
     tab: TabRecord,
+    agentLabel: String,
     message: ChatMessage,
     isStreaming: Boolean,
     isLatestMessage: Boolean,
@@ -398,14 +414,14 @@ private fun appendAssistantOutcome(
         items.add(
             ChatFeedItem.SignInRequired(
                 key = "${message.id}:sign_in",
-                agentLabel = tab.agentLabel,
+                agentLabel = agentLabel,
                 command = signInCommand,
-                canAct = isLatestMessage && !isStreaming && tab.status != "working",
+                canAct = isLatestMessage && !isStreaming && tab.status != TabStatus.WORKING,
             ),
         )
     } else if (shouldShowAssistantErrorBanner(message)) {
         items.add(ChatFeedItem.AssistantError(key = "${message.id}:error", error = message.error!!))
-    } else if (message.status == "interrupted") {
+    } else if (message.status == MessageStatus.INTERRUPTED) {
         items.add(ChatFeedItem.AssistantInterrupted(key = "${message.id}:interrupted"))
     }
 }
@@ -413,6 +429,7 @@ private fun appendAssistantOutcome(
 private fun appendAssistantStatusAndFooter(
     items: MutableList<ChatFeedItem>,
     tab: TabRecord,
+    agentLabel: String,
     message: ChatMessage,
     isStreaming: Boolean,
     isLatestMessage: Boolean,
@@ -420,9 +437,12 @@ private fun appendAssistantStatusAndFooter(
 ) {
     if (message.deniedActions.isNotEmpty()) {
         val effectivePermissionMode = message.permissionMode ?: tab.permissionMode
-        val deniedUnderFullAccess = effectivePermissionMode == "full-access"
+        val deniedUnderFullAccess = effectivePermissionMode == PermissionMode.FULL_ACCESS
         val canRetryWithFullAccess =
-            !deniedUnderFullAccess && isLatestMessage && !isStreaming && tab.status != "working"
+            !deniedUnderFullAccess &&
+                isLatestMessage &&
+                !isStreaming &&
+                tab.status != TabStatus.WORKING
         items.add(
             ChatFeedItem.BlockedPermissions(
                 key = "${message.id}:denied",
@@ -433,7 +453,7 @@ private fun appendAssistantStatusAndFooter(
             ),
         )
     }
-    appendAssistantOutcome(items, tab, message, isStreaming, isLatestMessage)
+    appendAssistantOutcome(items, tab, agentLabel, message, isStreaming, isLatestMessage)
     if (!isStreaming) {
         val baseUsageSummary = formatUsage(message.usage)
         val hasFooterContent =

@@ -61,7 +61,9 @@ import com.appevol.agentsterm.connect.TailscaleStatus
 import com.appevol.agentsterm.connect.displayBreakglassRollbackCommand
 import com.appevol.agentsterm.connect.rememberTailscaleStatus
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateStatus
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.effectiveActiveTurnCount
 import com.appevol.agentsterm.data.isActiveOverlay
@@ -92,26 +94,28 @@ internal fun formatUpdatePhaseLabel(status: DaemonUpdateStatus): String {
             return it
         }
     return when (status.state) {
-        "checking" -> stringResource(R.string.status_daemon_update_checking)
+        DaemonUpdatePhase.Checking -> stringResource(R.string.status_daemon_update_checking)
 
-        "downloading" -> stringResource(R.string.status_daemon_update_downloading)
+        DaemonUpdatePhase.Downloading -> stringResource(R.string.status_daemon_update_downloading)
 
-        "verifying" -> stringResource(R.string.status_daemon_update_verifying)
+        DaemonUpdatePhase.Verifying -> stringResource(R.string.status_daemon_update_verifying)
 
-        "restarting" -> stringResource(R.string.status_daemon_update_restarting)
+        DaemonUpdatePhase.Restarting -> stringResource(R.string.status_daemon_update_restarting)
 
-        "pending_restart" -> {
+        DaemonUpdatePhase.PendingRestart -> {
             val count = status.effectiveActiveTurnCount.coerceAtLeast(1)
             pluralStringResource(R.plurals.status_daemon_update_pending_restart, count, count)
         }
 
-        "error" ->
+        DaemonUpdatePhase.Error ->
             stringResource(
                 R.string.status_daemon_update_error_prefix,
                 status.error?.ifBlank { null } ?: "Unknown error",
             )
 
-        else -> stringResource(R.string.status_daemon_update_checking)
+        DaemonUpdatePhase.Idle,
+        DaemonUpdatePhase.UpToDate,
+        is DaemonUpdatePhase.Unknown -> stringResource(R.string.status_daemon_update_checking)
     }
 }
 
@@ -1192,7 +1196,7 @@ internal fun DaemonUpdateDialogs(
         null -> Unit
 
         DaemonUpdateDialog.FORCE_RESTART -> {
-            val workingTabCount = workspaceState.tabs.count { it.status == "working" }
+            val workingTabCount = workspaceState.tabs.count { it.status == TabStatus.WORKING }
             val activeCount =
                 workspaceState.daemonUpdateStatus?.effectiveActiveTurnCount?.takeIf { it > 0 }
                     ?: workingTabCount.coerceAtLeast(1)
@@ -1207,7 +1211,7 @@ internal fun DaemonUpdateDialogs(
         }
 
         DaemonUpdateDialog.ROLLBACK -> {
-            val workingTabCount = workspaceState.tabs.count { it.status == "working" }
+            val workingTabCount = workspaceState.tabs.count { it.status == TabStatus.WORKING }
             val prevShort =
                 daemonCompat.shortPreviousBuildHash
                     ?: workspaceState.daemonUpdateStatus
