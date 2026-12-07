@@ -49,11 +49,21 @@ DEFAULT_APP_VERSION_CODE = 100
 DEFAULT_MOCK_OFFICIAL_TAG = "v99.0.1-1234567"
 
 # Critical R8 audit expectations verified against mapping.txt before running emulator tests.
+# KSP-generated Moshi adapters keep sealed wire envelope subtypes (`Outer$Inner`) and their
+# `*JsonAdapter` classes un-obfuscated via merged `META-INF/proguard/moshi-*.pro` rules.
+# Closed `@JsonClass(generateAdapter = false)` wire enums (e.g. `TabStatus`) intentionally have
+# obfuscated class names in mapping.txt while `moshi.pro` preserves their enum constant fields.
 REQUIRED_KEPT_CLASSES: Tuple[str, ...] = (
     "com.appevol.agentsterm.terminal.GhosttyVtNative",
     "com.appevol.agentsterm.terminal.GhosttyVtSelectionNative",
-    "com.appevol.agentsterm.data.WsServerEnvelope",
-    "com.appevol.agentsterm.data.WsServerEnvelopeJsonAdapter",
+    "com.appevol.agentsterm.data.WsServerEvent$Snapshot",
+    "com.appevol.agentsterm.data.WsServerEvent_SnapshotJsonAdapter",
+    "com.appevol.agentsterm.data.WsClientMessage$TabSubscribe",
+    "com.appevol.agentsterm.data.WsClientMessage_TabSubscribeJsonAdapter",
+    "com.appevol.agentsterm.data.PtyServerControl$Ready",
+    "com.appevol.agentsterm.data.PtyServerControl_ReadyJsonAdapter",
+    "com.appevol.agentsterm.data.PtyClientCommand$Resize",
+    "com.appevol.agentsterm.data.PtyClientCommand_ResizeJsonAdapter",
     "com.appevol.agentsterm.data.DebugEvent",
     "com.appevol.agentsterm.data.DebugEventJsonAdapter",
     "com.appevol.agentsterm.data.DaemonUpdateStatus",

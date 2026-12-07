@@ -463,7 +463,7 @@ class DaemonChangeCheckTest(unittest.TestCase):
                 "false",
                 "false",
             ),
-            ("android/core/data/src/main/java/com/appevol/agentsterm/data/Models.kt", "false", "false", "false"),
+            ("android/core/data/src/main/java/com/appevol/agentsterm/data/WireJson.kt", "false", "false", "false"),
             ("daemon/tests/integration.rs", "true", "false", "false"),
             ("daemon/fuzz/corpus/protocol_wire/seed.json", "true", "false", "false"),
             ("scripts/ci/run_rust_fuzz.sh", "true", "false", "false"),

@@ -39,17 +39,24 @@ class AndroidReleaseE2ERunnerTest(unittest.TestCase):
         mapping = self.tmp / "mapping.txt"
         lines = [
             "com.appevol.agentsterm.terminal.GhosttyVtNative -> x1:\n",
+            "com.appevol.agentsterm.data.WsServerEvent$Snapshot -> x2:\n",
             "com.appevol.agentsterm.debug.AppStateReporter -> com.appevol.agentsterm.debug.AppStateReporter:\n",
         ]
         mapping.write_text("".join(lines), encoding="utf-8")
 
         errors = r.verify_r8_mapping_invariants(
             mapping,
-            required_kept=("com.appevol.agentsterm.terminal.GhosttyVtNative",),
+            required_kept=(
+                "com.appevol.agentsterm.terminal.GhosttyVtNative",
+                "com.appevol.agentsterm.data.WsServerEvent$Snapshot",
+                "com.appevol.agentsterm.data.WsServerEvent_SnapshotJsonAdapter",
+            ),
             required_obfuscated=("com.appevol.agentsterm.debug.AppStateReporter",),
         )
-        self.assertEqual(len(errors), 2, errors)
+        self.assertEqual(len(errors), 4, errors)
         self.assertTrue(any("GhosttyVtNative" in err for err in errors))
+        self.assertTrue(any("WsServerEvent$Snapshot" in err for err in errors))
+        self.assertTrue(any("WsServerEvent_SnapshotJsonAdapter" in err for err in errors))
         self.assertTrue(any("AppStateReporter" in err for err in errors))
 
     def test_mock_app_update_server_serves_official_tag_and_latest_redirect(self) -> None:
