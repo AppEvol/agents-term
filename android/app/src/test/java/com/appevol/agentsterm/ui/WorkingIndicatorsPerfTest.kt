@@ -15,7 +15,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
-import com.appevol.agentsterm.ui.theme.RetroMarquee
+import com.appevol.agentsterm.ui.theme.ThemedWorkingIndicator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -122,7 +122,7 @@ class WorkingIndicatorsPerfTest {
             inComposition = true
             SideEffect { inComposition = false }
             AgentsTermTheme(theme = AppThemeId.RETRO_DESKTOP) {
-                RetroMarquee(
+                ThemedWorkingIndicator(
                     phase = {
                         if (inComposition) readDuringComposition = true
                         phaseReads += 1
@@ -140,9 +140,16 @@ class WorkingIndicatorsPerfTest {
             drawCurrentFrame()
         }
 
-        assertFalse("RetroMarquee must not read phase() during composition", readDuringComposition)
-        assertEquals("RetroMarquee host must not recompose when phase changes", 1, hostCompositions)
-        assertTrue("RetroMarquee should read phase() during draw", phaseReads > 0)
+        assertFalse(
+            "ThemedWorkingIndicator must not read phase() during composition",
+            readDuringComposition,
+        )
+        assertEquals(
+            "ThemedWorkingIndicator host must not recompose when phase changes",
+            1,
+            hostCompositions,
+        )
+        assertTrue("ThemedWorkingIndicator should read phase() during draw", phaseReads > 0)
     }
 
     @Test

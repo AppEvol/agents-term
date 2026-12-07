@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.trace.AppTrace
 import com.appevol.agentsterm.trace.appTrace
-import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.themedCornerRadius
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -159,7 +159,7 @@ internal fun VirtualizedMarkdownTableRow(
                 scrollStore?.stateFor(spec.tableScrollKey) ?: SharedHorizontalScrollState()
             }
 
-    val effectiveCorner = tableStyle.cornerRadius.coerceAtMost(AppTheme.chrome.maxCorner)
+    val effectiveCorner = themedCornerRadius(tableStyle.cornerRadius)
     val rowShape =
         remember(effectiveCorner, spec.isFirstRow, spec.isLastRow) {
             slicedRowShape(effectiveCorner, spec.isFirstRow, spec.isLastRow)

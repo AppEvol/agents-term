@@ -5,8 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,11 +31,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,12 +48,10 @@ import com.appevol.agentsterm.data.resolveTabLatestDetail
 import com.appevol.agentsterm.data.resolveTabTaskSummary
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.SectionCaptionRole
+import com.appevol.agentsterm.ui.theme.ThemedSummaryCard
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
-import com.appevol.agentsterm.ui.theme.inkBorder
-import com.appevol.agentsterm.ui.theme.isGlassPanels
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.panelEdges
+import com.appevol.agentsterm.ui.theme.sectionCaptionStyle
 import com.appevol.agentsterm.ui.theme.statusColor
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
@@ -360,31 +353,14 @@ private fun TabTaskSummaryCard(
         if (isTaskFinished) AppTheme.colors.success else statusColor(tab.status, AppTheme.colors)
     val badgeLabel = statusLabel(if (isTaskFinished) TabStatus.DONE else tab.status)
 
-    val comic = isInkedControls
     Surface(
-        color =
-            if (comic || isGlassPanels) Color.Transparent else MaterialTheme.colorScheme.surface,
+        color = AppTheme.surfaces.inlineBarContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Surface(
-            shape = themedCorner(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            // The comic look outlines it in ink and shades its corners.
-            border =
-                if (comic) inkBorder()
-                else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ThemedSummaryCard(
             modifier =
                 Modifier.fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .then(
-                        if (comic) {
-                            Modifier.clip(themedCorner(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .panelEdges(AppTheme.inks.actionDeep.copy(alpha = 0.4f))
-                        } else {
-                            Modifier
-                        },
-                    )
                     .testTag("tab_task_summary_card"),
         ) {
             Column(
@@ -404,11 +380,7 @@ private fun TabTaskSummaryCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.task_summary_label).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = if (comic) null else MonoFontFamily,
-                        fontWeight = if (comic) FontWeight.Bold else FontWeight.SemiBold,
-                        fontStyle = if (comic) FontStyle.Italic else null,
-                        color = if (comic) AppTheme.inks.ink else MaterialTheme.colorScheme.primary,
+                        style = sectionCaptionStyle(SectionCaptionRole.CARD_EYEBROW),
                     )
                     Spacer(Modifier.width(8.dp))
                     Surface(

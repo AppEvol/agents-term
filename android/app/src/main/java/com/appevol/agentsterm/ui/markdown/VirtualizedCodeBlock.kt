@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.ui.icons.AppIcons
-import com.appevol.agentsterm.ui.theme.AppTheme
+import com.appevol.agentsterm.ui.theme.themedCornerRadius
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -148,7 +148,7 @@ internal fun VirtualizedCodeBlockHeader(
         }
     }
 
-    val effectiveCorner = CodeBlockCornerRadius.coerceAtMost(AppTheme.chrome.maxCorner)
+    val effectiveCorner = themedCornerRadius(CodeBlockCornerRadius)
     val headerShape =
         remember(effectiveCorner) {
             slicedRowShape(effectiveCorner, isFirst = true, isLast = false)
@@ -229,7 +229,7 @@ internal fun VirtualizedCodeBlockChunk(
                 scrollStore?.stateFor(spec.blockScrollKey) ?: SharedHorizontalScrollState()
             }
     val textMeasurer = LocalMarkdownTextMeasurer.current ?: rememberTextMeasurer()
-    val effectiveCorner = CodeBlockCornerRadius.coerceAtMost(AppTheme.chrome.maxCorner)
+    val effectiveCorner = themedCornerRadius(CodeBlockCornerRadius)
     val chunkShape =
         remember(effectiveCorner, spec.isLastChunk) {
             slicedRowShape(effectiveCorner, isFirst = false, isLast = spec.isLastChunk)

@@ -17,13 +17,11 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -47,11 +45,9 @@ import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
+import com.appevol.agentsterm.ui.theme.ThemedDropdownMenu
 import com.appevol.agentsterm.ui.theme.TitleBarBackground
 import com.appevol.agentsterm.ui.theme.TitleBarIconButton
-import com.appevol.agentsterm.ui.theme.inkBorder
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
 import com.appevol.agentsterm.ui.theme.titleBarColors
@@ -68,7 +64,7 @@ internal fun WorkspaceTopBar(
     uiState: WorkspaceChromeUiState,
     actions: WorkspaceActions,
 ) {
-    val titleBar = AppTheme.chrome.titleBar
+    val titleBar = AppTheme.titleBar
     TitleBarBackground {
         TopAppBar(
             colors = titleBarColors(),
@@ -144,7 +140,7 @@ private fun WorkspaceTopBarTitle(
     activeTabFinished: Boolean,
     onToggleTaskSummary: () -> Unit,
 ) {
-    val titleBar = AppTheme.chrome.titleBar
+    val titleBar = AppTheme.titleBar
     Column {
         Text(
             text = activeTab?.title ?: stringResource(R.string.app_name),
@@ -228,7 +224,7 @@ private fun WorkspaceOverflowMenuButton(
     uiState: WorkspaceChromeUiState,
     actions: WorkspaceActions,
 ) {
-    val titleBar = AppTheme.chrome.titleBar
+    val titleBar = AppTheme.titleBar
     Box {
         TitleBarIconButton(
             onClick = { actions.onToggleOverflow(true) },
@@ -251,15 +247,9 @@ private fun WorkspaceOverflowMenuButton(
                 }
             }
         }
-        // The comic look prints the menu on an inked panel.
-        val comicMenu = isInkedControls
-        DropdownMenu(
+        ThemedDropdownMenu(
             expanded = uiState.showOverflowMenu,
             onDismissRequest = { actions.onToggleOverflow(false) },
-            shape = if (comicMenu) themedCorner(12.dp) else MenuDefaults.shape,
-            containerColor =
-                if (comicMenu) AppTheme.inks.panel else MenuDefaults.containerColor.solid(),
-            border = if (comicMenu) inkBorder() else null,
         ) {
             val availableRelease = uiState.appUpdateState.latestRelease
             if (uiState.appUpdateState.updateAvailable && availableRelease != null) {

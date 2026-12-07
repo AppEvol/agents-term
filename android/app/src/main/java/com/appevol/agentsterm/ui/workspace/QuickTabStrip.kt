@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.HorizontalDivider
@@ -54,11 +53,7 @@ import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.RetroTabBorder
-import com.appevol.agentsterm.ui.theme.RetroTabPageBorder
-import com.appevol.agentsterm.ui.theme.isGlassPanels
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.isRetroControls
+import com.appevol.agentsterm.ui.theme.QuickTabStripChrome
 import com.appevol.agentsterm.ui.theme.statusLabel
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlin.math.roundToInt
@@ -90,7 +85,7 @@ internal fun QuickTabStrip(
     finishedTabIds: Set<String> = emptySet(),
     onSelect: (String) -> Unit,
 ) {
-    val retro = isRetroControls
+    val strip = AppTheme.tabStrip
     val scrollState = rememberScrollState()
     val tabBounds = remember { mutableStateMapOf<String, Pair<Int, Int>>() }
     var hasAutoScrolled by remember { mutableStateOf(false) }
@@ -131,28 +126,14 @@ internal fun QuickTabStrip(
         hasAutoScrolled = true
     }
 
-    // The comic and glass looks leave the page showing behind the strip.
-    val stripBackground =
-        when {
-            retro -> MaterialTheme.colorScheme.surfaceContainerHigh
-            isInkedControls || isGlassPanels -> Color.Transparent
-            else -> MaterialTheme.colorScheme.surface
-        }
-    val baselineColor =
-        if (retro) {
-            RetroTabPageBorder
-        } else {
-            MaterialTheme.colorScheme.outlineVariant
-        }
-
     Surface(
-        color = stripBackground,
+        color = strip.background,
         modifier = Modifier.fillMaxWidth().testTag("quick_tab_strip"),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = baselineColor,
+                color = strip.baselineColor,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
             Row(
@@ -172,7 +153,7 @@ internal fun QuickTabStrip(
                                 Modifier.padding(bottom = 11.dp)
                                     .width(1.dp)
                                     .height(18.dp)
-                                    .background(baselineColor)
+                                    .background(strip.baselineColor)
                                     .testTag("quick_tab_pinned_divider"),
                         )
                     }
@@ -182,7 +163,7 @@ internal fun QuickTabStrip(
                         tab = tab,
                         selected = selected,
                         finished = finished,
-                        retro = retro,
+                        strip = strip,
                         onSelect = { onSelect(tab.id) },
                         modifier =
                             Modifier.onPlaced { coordinates ->
@@ -207,17 +188,12 @@ private fun QuickTabItem(
     tab: TabRecord,
     selected: Boolean,
     finished: Boolean,
-    retro: Boolean,
+    strip: QuickTabStripChrome,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tabShape = themedCorner(10.dp)
-    val indicatorShape =
-        if (retro) {
-            RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp)
-        } else {
-            RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
-        }
+    val indicatorShape = strip.indicatorShape
     val containerColor =
         when {
             selected -> MaterialTheme.colorScheme.primaryContainer
@@ -228,8 +204,7 @@ private fun QuickTabItem(
         when {
             selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
             finished -> BorderStroke(1.dp, AppTheme.colors.success.copy(alpha = 0.45f))
-            retro -> BorderStroke(1.dp, RetroTabBorder)
-            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+            else -> strip.unselectedTabBorder
         }
     val textColor =
         when {
