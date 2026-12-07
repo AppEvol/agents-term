@@ -18,6 +18,7 @@ Our testing strategy is built around three core principles:
 | Android unit & Compose UI tests | ViewModels, state reducers, Robolectric Compose UI, host `libghostty-vt` JNI (`android/app/src/test/java/`) | `gradle :app:testDebugUnitTest` | `android-build-and-unit` |
 | Wire contract tests | Generated Kotlin wire models (`WireModels.kt`) and shared REST/WS JSON fixtures (`contracts/wire-v1/`, `WireContractTest.kt`, daemon tests) | `gradle :app:testDebugUnitTest --tests '*WireContractTest*'` & `cargo test --manifest-path daemon/Cargo.toml protocol::` | `android-build-and-unit`, `rust-daemon-build-and-test` |
 | Markdown visual goldens | Pixel-diff Roborazzi snapshots across widths, themes, font scales (`MarkdownGoldenTest`, `VirtualizedMarkdownGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*'` | `android-build-and-unit` |
+| Chrome visual goldens | Pixel-diff Roborazzi snapshots of the theme-dependent app chrome in every theme (`ChromeGoldenTest`) | `gradle :app:testDebugUnitTest --tests '*ChromeGoldenTest*'` | `android-build-and-unit` |
 | Stateful property-based tests (PBT) | Seeded shrinking tests for sync/pagination, streaming Markdown, daemon store & turn queues (`android/app/src/test/.../pbt/`, `daemon/src/**/*pbt_tests.rs`) | `gradle :app:testDebugUnitTest --tests '*.pbt.*'` & `cargo test --manifest-path daemon/Cargo.toml pbt_tests` | `android-build-and-unit`, `rust-daemon-build-and-test` |
 | TLA+ formal verification & trace validation | Exhaustive TLC model checking (`specs/tla/`) + real Kotlin execution trace validation (`TabHistorySyncVerificationTest`) | `scripts/run-tla-checks.sh` & `gradle :app:testDebugUnitTest --tests '*TabHistorySyncVerificationTest*'` | `tla-verification`, `android-build-and-unit` |
 | Coverage-guided fuzzing (`daemon`) | 9 `cargo-fuzz`/libFuzzer + ASan targets (`daemon/fuzz/`) + stable corpus replay (`daemon/tests/fuzz_corpus_replay.rs`) | `cargo test --manifest-path daemon/Cargo.toml --test fuzz_corpus_replay` (stable) / `python3 -m infra rust-fuzz` (nightly) | `rust-daemon-fuzz`, `rust-daemon-build-and-test` |
@@ -130,6 +131,21 @@ Chat Markdown is parsed by commonmark-java (`MarkdownParser`) into an immutable 
 
 - On failure, inspect `*_compare.png` under `android/app/build/outputs/roborazzi/` (or the `golden-image-differences` CI artifact), which shows the golden, actual rendering, and pixel diff side by side.
 - To cover a new Markdown feature, add it to an existing sample document or add a new sample to `MarkdownGoldenTest`.
+
+### Chrome Visual Golden Tests
+
+`ChromeGoldenTest` (`android/app/src/test/java/com/appevol/agentsterm/ui/theme/`) is the same kind of test for the app chrome, the surfaces that each theme draws its own way. It guards changes to how themes are built (`ui/theme/`) that are meant to leave the app looking the same.
+
+- It draws each surface in every theme except System (which is Daylight or Midnight), at one phone width (412dp) and the default font size, and compares the pixels with `android/app/src/test/snapshots/chrome/<surface>__<theme>.png`.
+- The surfaces are the tab drawer, the workspace bars (top bar, quick tab strip and task summary banner), the chat composer (idle with a draft, working with a queued message, and with slash skill suggestions), the connect screen, a sheet of the themed controls (`Controls.kt`), `ThemedAlertDialog`, and the top bar's overflow menu. Their fixed app states are in `ChromeGoldenScenes.kt`.
+- The compose test clock holds animations that never end (working dots, the falling code of the 90s Hacking hero) on their first frame, and the scenes read no clock, network or build version, so reruns produce the same bytes. Keep it that way when adding a scene: a golden that changes between runs is worse than none.
+- Record, inspect and commit the images the same way as the Markdown goldens, and read failures from the same `*_compare.png` files and `golden-image-differences` CI artifact:
+
+  ```bash
+  gradle :app:testDebugUnitTest --tests '*ChromeGoldenTest*' -Pgoldens=record
+  ```
+
+- To cover another surface, add a scene to `ChromeGoldenScenes.kt` and an entry to `ChromeGoldenTest.Surface`. A dialog or a menu opens in a window of its own, so mark its entry `floating` to capture the whole screen.
 
 ---
 
