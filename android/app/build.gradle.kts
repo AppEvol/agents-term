@@ -218,7 +218,8 @@ android {
                         ghosttyHostLibDir
                     },
                 )
-                // Golden image tests (MarkdownGoldenTest) compare against src/test/snapshots.
+                // Golden image tests (MarkdownGoldenTest, ChromeGoldenTest) compare against
+                // src/test/snapshots.
                 // `-Pgoldens=record` writes new golden images instead of comparing.
                 val record = goldensMode == "record"
                 test.systemProperty("roborazzi.test.record", record)

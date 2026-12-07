@@ -1,0 +1,352 @@
+package com.appevol.agentsterm.ui.theme
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.connect.ConnectScreen
+import com.appevol.agentsterm.connect.ConnectScreenState
+import com.appevol.agentsterm.connect.TailscaleStatus
+import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.AttachmentLimits
+import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.QueuedMessage
+import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.skills.BuiltInSkill
+import com.appevol.agentsterm.skills.ComposerSkills
+import com.appevol.agentsterm.skills.SkillRegistry
+import com.appevol.agentsterm.ui.chat.AgentKeyboard
+import com.appevol.agentsterm.ui.chat.ChatComposer
+import com.appevol.agentsterm.ui.chat.ChatComposerActions
+import com.appevol.agentsterm.ui.chat.ChatComposerState
+import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.chat.LocalHasRecordAudioPermission
+import com.appevol.agentsterm.ui.chat.LocalVoiceRecognizerFactory
+import com.appevol.agentsterm.ui.chat.VoiceRecognizerCallbacks
+import com.appevol.agentsterm.ui.chat.VoiceRecognizerEngine
+import com.appevol.agentsterm.ui.workspace.ActiveTabSummaryBanner
+import com.appevol.agentsterm.ui.workspace.QuickTabStrip
+import com.appevol.agentsterm.ui.workspace.TabDrawerContent
+import com.appevol.agentsterm.ui.workspace.WorkspaceActions
+import com.appevol.agentsterm.ui.workspace.WorkspaceChromeUiState
+import com.appevol.agentsterm.ui.workspace.WorkspaceTopBar
+
+/*
+ * The fixed app states that ChromeGoldenTest draws. Nothing here reads the clock, the network or
+ * the build's version, so every run draws the same pixels.
+ */
+
+private const val CWD = "/home/dev/projects/agents-term"
+
+private val selectedTab =
+    TabRecord(
+        id = "tab_selected",
+        title = "Claude · agents-term",
+        agent = AgentKind.Claude,
+        cwd = CWD,
+        status = TabStatus.IDLE,
+        lastMessagePreview = "Which of the two layouts do you prefer?",
+        taskSummary = "Encapsulate theme styling behind semantic surface primitives",
+    )
+
+private val workingTab =
+    TabRecord(
+        id = "tab_working",
+        title = "Codex · daemon",
+        agent = AgentKind.Codex,
+        cwd = "$CWD/daemon",
+        status = TabStatus.WORKING,
+        statusDetail = "Running cargo test",
+        taskSummary = "Fix the reconnect backoff",
+    )
+
+private val finishedTab =
+    TabRecord(
+        id = "tab_finished",
+        title = "Antigravity · docs",
+        agent = AgentKind.Agy,
+        cwd = "$CWD/docs",
+        status = TabStatus.DONE,
+        unread = true,
+        lastMessagePreview = "Merged the pull request and cleaned up the worktree.",
+    )
+
+private val pinnedTab =
+    TabRecord(
+        id = "tab_pinned",
+        title = "Claude · release notes",
+        agent = AgentKind.Claude,
+        cwd = CWD,
+        status = TabStatus.IDLE,
+        pinned = true,
+    )
+
+private val shellTab =
+    TabRecord(
+        id = "tab_shell",
+        title = "Shell · agents-term",
+        agent = AgentKind.Shell,
+        cwd = CWD,
+        status = TabStatus.ERROR,
+        statusDetail = "exit 1",
+    )
+
+private val closedTab =
+    TabRecord(id = "tab_closed", title = "Claude · old task", agent = AgentKind.Claude, cwd = CWD)
+
+private val serverInfo = ServerInfo(version = "1.0.0", hostname = "dev-vm")
+
+/** A connected workspace with one tab in each state the drawer and the tab strip tell apart. */
+internal val chromeGoldenWorkspace =
+    WorkspaceChromeState(
+        config = ConnectionConfig(host = "100.71.219.26", port = 7501, token = "token"),
+        connectionState = ConnectionState.CONNECTED,
+        serverInfo = serverInfo,
+        tabs = listOf(selectedTab, workingTab, finishedTab, pinnedTab, shellTab),
+        closedTabs = listOf(closedTab, closedTab.copy(id = "tab_closed_2")),
+        selectedTabId = selectedTab.id,
+    )
+
+/** The tab drawer, as tall as the window. */
+@Composable
+internal fun DrawerScene() {
+    TabDrawerContent(
+        state = chromeGoldenWorkspace,
+        onSelectTab = {},
+        onNewTab = {},
+        onDeleteTab = {},
+        onOpenSettings = {},
+        onReconnect = {},
+    )
+}
+
+/** The top bar, the quick tab strip and the task summary banner, as the workspace stacks them. */
+@Composable
+internal fun WorkspaceBarScene(showOverflowMenu: Boolean = false) {
+    val state = chromeGoldenWorkspace
+    Column(Modifier.fillMaxWidth().screenBackdrop()) {
+        WorkspaceTopBar(
+            state = state,
+            activeTab = state.activeTab,
+            activeTabFinished = false,
+            activeModelInfo = "opus",
+            isExpanded = false,
+            uiState = WorkspaceChromeUiState(showOverflowMenu = showOverflowMenu),
+            actions = WorkspaceActions(),
+        )
+        QuickTabStrip(
+            tabs = state.orderedTabs,
+            activeTabId = state.activeTab?.id,
+            finishedTabIds = state.finishedTabIds,
+            onSelect = {},
+        )
+        ActiveTabSummaryBanner(
+            activeTab = state.activeTab,
+            showTaskSummary = true,
+            showTaskSummaryWhenEmpty = false,
+            imeVisible = false,
+            activeTabFinished = false,
+            onDismiss = {},
+        )
+        // Some of the page under the bars, where the see-through themes show it.
+        Spacer(Modifier.height(48.dp))
+    }
+}
+
+/** The overflow menu open under the top bar, over enough of the page to hold it. */
+@Composable
+internal fun OverflowMenuScene() {
+    Box(Modifier.fillMaxSize().screenBackdrop()) { WorkspaceBarScene(showOverflowMenu = true) }
+}
+
+/** What the composer is drawn with: the draft and the tab's state. */
+internal enum class ComposerScene(
+    val draft: String,
+    val isWorking: Boolean = false,
+    val withActiveSkill: Boolean = false,
+) {
+    /** A typed message ready to send, with a skill attached. */
+    IDLE(draft = "Move the drawer rows onto the new panel primitive", withActiveSkill = true),
+
+    /** A turn in progress: the status line and a queued message. */
+    WORKING(draft = "", isWorking = true),
+
+    /** `/` and part of a skill's name, which lists the matching skills above the box. */
+    SLASH(draft = "/html"),
+}
+
+private object SilentVoiceEngine : VoiceRecognizerEngine {
+    override fun isAvailable(): Boolean = true
+
+    override fun startListening(callbacks: VoiceRecognizerCallbacks) = Unit
+
+    override fun stopListening() = Unit
+
+    override fun cancel() = Unit
+
+    override fun destroy() = Unit
+}
+
+/** The chat composer at the bottom of a page, with some of the page above it. */
+@Composable
+internal fun ComposerSceneContent(scene: ComposerScene) {
+    val skills: List<BuiltInSkill> = SkillRegistry.all
+    CompositionLocalProvider(
+        LocalVoiceRecognizerFactory provides { SilentVoiceEngine },
+        LocalHasRecordAudioPermission provides { true },
+    ) {
+        Column(Modifier.fillMaxWidth().screenBackdrop()) {
+            Spacer(Modifier.height(32.dp))
+            ChatComposer(
+                state =
+                    ChatComposerState(
+                        tabId = selectedTab.id,
+                        placeholder = "Message Claude",
+                        isWorking = scene.isWorking,
+                        isConnected = true,
+                        statusDetail = if (scene.isWorking) "Running cargo test" else null,
+                        queuedMessages =
+                            if (scene.isWorking) {
+                                listOf(QueuedMessage(id = "q1", text = "Then open a pull request"))
+                            } else {
+                                emptyList()
+                            },
+                        modelLabel = "opus",
+                    ),
+                draft = remember { TextFieldState(scene.draft) },
+                keyboard = AgentKeyboard,
+                actions = ChatComposerActions(onOpenModelPicker = {}),
+                attachments =
+                    ComposerAttachments(
+                        limits = AttachmentLimits(),
+                        pending = emptyList(),
+                        onAttach = {},
+                        onRemove = {},
+                    ),
+                skills =
+                    ComposerSkills(
+                        allSkills = skills,
+                        active = if (scene.withActiveSkill) skills.take(1) else emptyList(),
+                        serverInfo = serverInfo,
+                        onToggle = {},
+                        onRemove = {},
+                    ),
+            )
+        }
+    }
+}
+
+/** The connect screen as a new user first sees it: the hero, the mode tabs and the SSH form. */
+@Composable
+internal fun ConnectScene() {
+    ConnectScreen(
+        state = ConnectScreenState(initialConfig = ConnectionConfig(), preferSshMode = true),
+        tailscaleStatus = TailscaleStatus.Active("100.80.14.113"),
+        secureWindowEnabled = false,
+    )
+}
+
+/** One of each themed control, in each state that is drawn differently. */
+@Composable
+internal fun ControlsScene() {
+    Column(
+        modifier = Modifier.fillMaxWidth().screenBackdrop().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ControlsRow {
+            ThemedButton(onClick = {}) { Text("Default") }
+            ThemedButton(onClick = {}, isDefault = false) { Text("Plain") }
+            ThemedButton(onClick = {}, enabled = false) { Text("Off") }
+        }
+        ControlsRow {
+            ThemedOutlinedButton(onClick = {}) { Text("Outlined") }
+            ThemedTextButton(onClick = {}) { Text("Text") }
+            ThemedTextButton(onClick = {}, isDefault = true) { Text("Confirm") }
+        }
+        ControlsRow {
+            ThemedFilterChip(selected = true, onClick = {}, label = { Text("Selected") })
+            ThemedFilterChip(selected = false, onClick = {}, label = { Text("Unselected") })
+        }
+        PrimaryActionButton(onClick = {}, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Text("New tab")
+        }
+        PrimaryActionButton(
+            onClick = {},
+            enabled = false,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) {
+            Text("Tab limit reached")
+        }
+        ControlsRow {
+            ThemedSwitch(checked = true, onCheckedChange = {})
+            ThemedSwitch(checked = false, onCheckedChange = {})
+            ThemedSwitch(checked = true, onCheckedChange = {}, enabled = false)
+            ThemedRadioIndicator(selected = true)
+            ThemedRadioIndicator(selected = false)
+        }
+        ThemedTextField(
+            value = "dev-vm.tailnet.ts.net",
+            onValueChange = {},
+            label = { Text("Host") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ThemedTextField(
+            value = "",
+            onValueChange = {},
+            label = { Text("Port") },
+            placeholder = { Text("7501") },
+            supportingText = { Text("Enter a port from 1 to 65535") },
+            isError = true,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = "Section title",
+            style = MaterialTheme.typography.titleSmall,
+            color = sectionTitleColor,
+        )
+    }
+}
+
+@Composable
+private fun ControlsRow(content: @Composable () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+    }
+}
+
+/** A confirmation dialog over the page. */
+@Composable
+internal fun AlertDialogScene() {
+    Box(Modifier.fillMaxSize().screenBackdrop()) {
+        ThemedAlertDialog(
+            onDismissRequest = {},
+            title = { Text("Close 3 finished tabs?") },
+            text = { Text("Closed tabs stay under Recently closed for a day.") },
+            confirmButton = { ThemedTextButton(onClick = {}) { Text("Close tabs") } },
+            dismissButton = { ThemedTextButton(onClick = {}) { Text("Cancel") } },
+        )
+    }
+}

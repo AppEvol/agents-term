@@ -48,7 +48,7 @@
 
 ## Testing & CI
 
-- **Read `docs/testing.md` to understand our full testing landscape and philosophy.** It documents our core testing philosophy (prefer tests that catch real bugs; avoid brittle change-detector / guard-changing tests), every test layer across the Android app and Rust VM daemon (unit/UI, wire contracts, Markdown visual goldens, stateful property-based tests, TLA+ formal verification & trace validation, `cargo-fuzz` + corpus replay, crash-consistency fault injection, resource-leak soak tests, multi-distro Docker VM E2E, Android Emulator E2E, micro/macrobenchmarks), local commands, Allure 3 reporting, and CI gating.
+- **Read `docs/testing.md` to understand our full testing landscape and philosophy.** It documents our core testing philosophy (prefer tests that catch real bugs; avoid brittle change-detector / guard-changing tests), every test layer across the Android app and Rust VM daemon (unit/UI, wire contracts, Markdown and chrome visual goldens, stateful property-based tests, TLA+ formal verification & trace validation, `cargo-fuzz` + corpus replay, crash-consistency fault injection, resource-leak soak tests, multi-distro Docker VM E2E, Android Emulator E2E, micro/macrobenchmarks), local commands, Allure 3 reporting, and CI gating.
 - Every test written in this repository must run in CI (`.github/workflows/ci.yml`) and hard-block PR merges into `main` (wire any new CI test job into the `ci-gate` / `All Required CI Checks` job). If a test is not valuable or reliable enough to run in CI and block PR merges, do not add or keep it.
 - Avoid running the full Android instrumented E2E suite (`android-e2e`, `python3 -m infra android-e2e`, or `:app:connectedDebugAndroidTest`) locally and rely on CI instead. Multiple agents share the same VM space, Android emulator, ADB server, and forwarded ports (`2222`/`7591`), so `python3 -m infra android-retries android-e2e` serializes runs VM-wide across worktrees. Reserve local instrumented runs for narrowly targeted single-test debugging when needed.
 - Put CI setup steps shared by several jobs in the composite actions under `.github/actions/`, and see `docs/testing.md` ("CI Timing Analysis") for investigating CI bottlenecks via `ci-timing` / `python3 -m infra ci-timing`.
@@ -63,6 +63,7 @@
 
 - Chat Markdown is parsed by commonmark-java (`MarkdownParser`) into an immutable block tree, then drawn by the composables in that package. Change syntax handling in the parser, not with string matching in the UI.
 - When a rendering change is intended, re-record Markdown visual goldens **on Linux** (`gradle :app:testDebugUnitTest --tests '*MarkdownGoldenTest*' -Pgoldens=record`), inspect every changed PNG, and commit them with the change. See `docs/testing.md` ("Markdown Visual Golden Tests") for failure diffs (`*_compare.png`) and adding samples.
+- `ChromeGoldenTest` holds the same kind of goldens for the theme-dependent app chrome (drawer, bars, composer, connect screen, themed controls, dialogs) in every theme. A theme refactor must leave them unchanged; when a change to the chrome's look is intended, re-record them with `--tests '*ChromeGoldenTest*' -Pgoldens=record` (see "Chrome Visual Golden Tests" in `docs/testing.md`).
 
 ## Debugging the Live App
 
