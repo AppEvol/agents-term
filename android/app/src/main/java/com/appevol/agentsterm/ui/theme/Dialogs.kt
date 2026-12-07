@@ -50,7 +50,6 @@ private val RetroWindowShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp
  * A dialog with a title, a body and its buttons. In the retro look it is a small window: a blue
  * title bar with a red close button, over a beige body.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ThemedAlertDialog(
     onDismissRequest: () -> Unit,
