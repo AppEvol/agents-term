@@ -2,7 +2,7 @@ package com.appevol.agentsterm.connect
 
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.debug.DebugRecorder
-import com.appevol.agentsterm.storage.SettingsStore
+import com.appevol.agentsterm.storage.SshPreferences
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
  * daemon binary, streaming live progress back to the mobile UI.
  */
 open class SshBootstrapClient(
-    private val settings: SettingsStore,
+    private val settings: SshPreferences,
     private val debugRecorder: DebugRecorder? = null,
 ) {
     internal class HostKeyTracker {

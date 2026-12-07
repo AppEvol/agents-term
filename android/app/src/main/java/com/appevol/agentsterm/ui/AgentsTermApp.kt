@@ -32,7 +32,7 @@ fun AgentsTermApp(viewModel: MainViewModel) {
     val pendingSshAutofill by viewModel.pendingSshAutofill.collectAsStateWithLifecycle()
     val sshProfile by viewModel.sshProfile.collectAsStateWithLifecycle()
     val bootstrapState by viewModel.bootstrapState.collectAsStateWithLifecycle()
-    val debugSettings by viewModel.debugSettings.collectAsStateWithLifecycle()
+    val debugSettings by viewModel.debugController.debugSettings.collectAsStateWithLifecycle()
     val ptyTheme by viewModel.ptyTheme.collectAsStateWithLifecycle()
     val ptyPalette = terminalThemePalette(ptyTheme)
     LaunchedEffect(ptyPalette) { viewModel.ptySessions.updatePalette(ptyPalette) }
@@ -92,12 +92,15 @@ fun AgentsTermApp(viewModel: MainViewModel) {
 
     when (val currentRoute = route) {
         is AppRoute.Settings -> {
-            val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
-            val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
-            val debugEventRevision by viewModel.debugEventRevision.collectAsStateWithLifecycle()
-            val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
+            val debugUploadState by
+                viewModel.debugController.debugUploadState.collectAsStateWithLifecycle()
+            val debugEventCount by
+                viewModel.debugController.debugEventCount.collectAsStateWithLifecycle()
+            val debugEventRevision by
+                viewModel.debugController.debugEventRevision.collectAsStateWithLifecycle()
+            val hasLastCrash by viewModel.debugController.hasLastCrash.collectAsStateWithLifecycle()
             val cachedSettingsScreenshot by
-                viewModel.cachedSettingsScreenshot.collectAsStateWithLifecycle()
+                viewModel.debugController.cachedSettingsScreenshot.collectAsStateWithLifecycle()
             SettingsScreen(
                 workspaceState = state,
                 sshProfile = sshProfile,
@@ -109,18 +112,24 @@ fun AgentsTermApp(viewModel: MainViewModel) {
                         eventRevision = debugEventRevision,
                         hasLastCrash = hasLastCrash,
                         cachedWorkspaceScreenshotBase64 = cachedSettingsScreenshot,
-                        recentEventsProvider = { viewModel.recentDebugEvents() },
+                        recentEventsProvider = { viewModel.debugController.recentDebugEvents() },
                     ),
                 debugActions =
                     SettingsDebugActions(
-                        onUpdateSettings = { viewModel.updateDebugSettings(it) },
+                        onUpdateSettings = { viewModel.debugController.updateDebugSettings(it) },
                         onUploadDumpToVm = { note, shot ->
-                            viewModel.uploadDebugDumpToVm(note = note, screenshotBase64 = shot)
+                            viewModel.debugController.uploadDebugDumpToVm(
+                                note = note,
+                                screenshotBase64 = shot,
+                            )
                         },
                         onExportOfflineZip = { note, shot ->
-                            viewModel.createOfflineDebugZip(note = note, screenshotBase64 = shot)
+                            viewModel.debugController.createOfflineDebugZip(
+                                note = note,
+                                screenshotBase64 = shot,
+                            )
                         },
-                        onClearBuffer = { viewModel.clearDebugLogs() },
+                        onClearBuffer = { viewModel.debugController.clearDebugLogs() },
                     ),
                 appTheme = appTheme,
                 ptyTheme = ptyTheme,

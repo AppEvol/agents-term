@@ -195,9 +195,7 @@ internal fun WorkspaceScaffold(
     val activeTab = state.activeTab
     val finishedTabIds = state.finishedTabIds
     val activeTabFinished = activeTab != null && activeTab.id in finishedTabIds
-    val daemonCompat =
-        uiState.daemonCompatibilityOverride
-            ?: remember(state.serverInfo) { evaluateDaemonCompatibility(state.serverInfo) }
+    val daemonCompat = remember(state.serverInfo) { evaluateDaemonCompatibility(state.serverInfo) }
     val daemonIdentity =
         remember(state.serverInfo, state.config.host, state.config.port) {
             state.serverInfo?.daemonIdentityKey(state.config.host, state.config.port)

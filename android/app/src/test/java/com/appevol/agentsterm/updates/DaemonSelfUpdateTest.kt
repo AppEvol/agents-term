@@ -427,7 +427,6 @@ class DaemonSelfUpdateTest {
         var dismissAutoRollbackKey: String? = null
         var sshRollbackConfig: SshBootstrapConfig? = null
 
-        val compat = sampleMismatchCompat(lastError = "New binary crashed during startup")
         var wsState by
             mutableStateOf(
                 WorkspaceChromeState(
@@ -448,7 +447,6 @@ class DaemonSelfUpdateTest {
             AgentsTermTheme {
                 TestUpdateWorkspaceScaffold(
                     state = wsState,
-                    compat = compat,
                     updateUi = updateUi,
                     actions =
                         DaemonUpdateActions(
@@ -514,7 +512,6 @@ class DaemonSelfUpdateTest {
             AgentsTermTheme {
                 TestUpdateWorkspaceScaffold(
                     state = wsState,
-                    compat = sampleMismatchCompat(),
                     updateUi = updateUi,
                     actions =
                         DaemonUpdateActions(
@@ -643,7 +640,6 @@ class DaemonSelfUpdateTest {
                 renderedPhaseLabel = formatUpdatePhaseLabel(unknownStatus)
                 TestUpdateWorkspaceScaffold(
                     state = wsState,
-                    compat = sampleMismatchCompat(),
                     updateUi = DaemonUpdateUiState(),
                     actions = DaemonUpdateActions(),
                 )
@@ -739,7 +735,6 @@ class DaemonSelfUpdateTest {
     @Composable
     private fun TestUpdateWorkspaceScaffold(
         state: WorkspaceChromeState,
-        compat: DaemonCompatibilityInfo,
         updateUi: DaemonUpdateUiState,
         actions: DaemonUpdateActions,
         sshProfile: SshProfile =
@@ -758,7 +753,6 @@ class DaemonSelfUpdateTest {
                 WorkspaceChromeUiState(
                     sshProfile = sshProfile,
                     daemonUpdateUiState = updateUi,
-                    daemonCompatibilityOverride = compat,
                 ),
             daemonUpdateActions = actions,
         )

@@ -23,7 +23,6 @@ import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.terminal.PtyTabSession
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 import com.appevol.agentsterm.updates.AppUpdateUiState
-import com.appevol.agentsterm.updates.DaemonCompatibilityInfo
 import com.appevol.agentsterm.updates.DaemonUpdateUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -104,7 +103,6 @@ internal data class WorkspaceChromeUiState(
     val appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     val sshProfile: SshProfile = SshProfile(),
     val daemonUpdateUiState: DaemonUpdateUiState = DaemonUpdateUiState(),
-    val daemonCompatibilityOverride: DaemonCompatibilityInfo? = null,
     val ptyPalette: TerminalThemePalette? = null,
     val imeVisibleOverride: Boolean? = null,
 )

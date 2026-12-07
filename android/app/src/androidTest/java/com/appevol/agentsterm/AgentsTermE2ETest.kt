@@ -232,7 +232,10 @@ class AgentsTermE2ETest {
         val focus = queryWindowFocusDiagnostics()
         val reqs = daemon?.recordedRequests?.joinToString("\n  ") ?: "(no daemon)"
         val dbg =
-            com.appevol.agentsterm.ui.MainViewModel.latestDebugRecorder
+            (InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+                    as? AgentsTermApplication)
+                ?.container
+                ?.debugRecorder
                 ?.snapshot()
                 ?.takeLast(30)
                 ?.joinToString("\n  ") { "[${it.category}] ${it.event}: ${it.detail}" }

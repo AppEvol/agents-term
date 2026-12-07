@@ -86,16 +86,17 @@ internal fun WorkspaceModalHost(
 
         WorkspaceModal.RecentlyClosed -> {
             val isRefreshingClosedTabs by
-                viewModel.isRefreshingClosedTabs.collectAsStateWithLifecycle()
-            val revivingTabId by viewModel.revivingTabId.collectAsStateWithLifecycle()
+                viewModel.closedTabsController.isRefreshing.collectAsStateWithLifecycle()
+            val revivingTabId by
+                viewModel.closedTabsController.revivingTabId.collectAsStateWithLifecycle()
             RecentlyClosedTabsSheet(
                 closedTabs = state.closedTabs,
                 canReviveTab = state.canCreateTab,
                 isRefreshing = isRefreshingClosedTabs,
                 revivingTabId = revivingTabId,
-                onRefresh = { viewModel.refreshClosedTabs() },
+                onRefresh = { viewModel.closedTabsController.refresh() },
                 onRevive = { tabId ->
-                    viewModel.reviveClosedTab(tabId) { revived ->
+                    viewModel.closedTabsController.revive(tabId) { revived ->
                         onDismiss()
                         scope.launch {
                             snackbarHostState.currentSnackbarData?.dismiss()
@@ -535,9 +536,9 @@ private fun QuickDebugDumpDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val debugUploadState by viewModel.debugUploadState.collectAsStateWithLifecycle()
-    val debugEventCount by viewModel.debugEventCount.collectAsStateWithLifecycle()
-    val hasLastCrash by viewModel.hasLastCrash.collectAsStateWithLifecycle()
+    val debugUploadState by viewModel.debugController.debugUploadState.collectAsStateWithLifecycle()
+    val debugEventCount by viewModel.debugController.debugEventCount.collectAsStateWithLifecycle()
+    val hasLastCrash by viewModel.debugController.hasLastCrash.collectAsStateWithLifecycle()
     var noteInput by remember { mutableStateOf("") }
     val isConnected = state.connectionState == ConnectionState.CONNECTED && state.config.isValid
     ThemedAlertDialog(
@@ -582,7 +583,7 @@ private fun QuickDebugDumpDialog(
                 onClick = {
                     val note = noteInput.trim().ifBlank { null }
                     onDismiss()
-                    viewModel.uploadDebugDumpToVm(
+                    viewModel.debugController.uploadDebugDumpToVm(
                         note = note,
                         screenshotBase64 = screenshotBase64,
                     ) { res ->
@@ -612,7 +613,7 @@ private fun QuickDebugDumpDialog(
                         val note = noteInput.trim().ifBlank { null }
                         onDismiss()
                         scope.launch {
-                            viewModel
+                            viewModel.debugController
                                 .createOfflineDebugZip(
                                     note = note,
                                     screenshotBase64 = screenshotBase64,

@@ -92,7 +92,6 @@ import com.appevol.agentsterm.ui.theme.titleBarColors
 import com.appevol.agentsterm.ui.theme.titleBarTitleStyle
 import com.appevol.agentsterm.updates.AppUpdateSettingsCard
 import com.appevol.agentsterm.updates.AppUpdateUiState
-import com.appevol.agentsterm.updates.DaemonCompatibilityInfo
 import com.appevol.agentsterm.updates.DaemonSelfUpdateSectionCallbacks
 import com.appevol.agentsterm.updates.DaemonSelfUpdateSettingsSection
 import com.appevol.agentsterm.updates.DaemonUpdateActions
@@ -153,7 +152,6 @@ fun SettingsScreen(
             onStartSelfUpdate = onUpdateDaemon,
             onOpenSshSetup = onOpenVmConnection,
         ),
-    daemonCompatibilityOverride: DaemonCompatibilityInfo? = null,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onCheckForAppUpdates: () -> Unit = {},
     onOpenUpdateUrl: ((String) -> Unit)? = null,
@@ -186,10 +184,9 @@ fun SettingsScreen(
     val isConnected =
         workspaceState.connectionState == ConnectionState.CONNECTED && workspaceState.config.isValid
     val daemonCompat =
-        daemonCompatibilityOverride
-            ?: remember(workspaceState.serverInfo) {
-                evaluateDaemonCompatibility(workspaceState.serverInfo)
-            }
+        remember(workspaceState.serverInfo) {
+            evaluateDaemonCompatibility(workspaceState.serverInfo)
+        }
     val copiedRollbackMsg = stringResource(R.string.snackbar_rollback_command_copied)
 
     LaunchedEffect(copiedPath) {

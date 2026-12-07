@@ -51,10 +51,49 @@ interface AppUpdatePreferences {
     fun saveDismissedAppUpdateTag(tag: String?)
 }
 
+interface SshPreferences {
+    fun loadSshProfile(): SshProfile
+
+    fun saveSshProfile(profile: SshProfile)
+
+    fun getTrustedHostFingerprint(host: String, port: Int): String?
+
+    fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String)
+
+    fun clearTrustedHostFingerprint(host: String, port: Int)
+
+    fun isHostBootstrapped(host: String): Boolean
+
+    fun markHostBootstrapped(host: String)
+}
+
+interface ThemePreferences {
+    fun loadPtyTheme(): PtyTheme
+
+    fun savePtyTheme(theme: PtyTheme)
+
+    fun loadAppTheme(): AppThemeId
+
+    fun saveAppTheme(theme: AppThemeId)
+}
+
+interface DebugPreferences {
+    fun loadDebugSharingSettings(): DebugSharingSettings
+
+    fun saveDebugSharingSettings(settings: DebugSharingSettings)
+
+    fun loadLastDebugUpload(): DebugDumpUploadState
+
+    fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long)
+}
+
+interface AppSettings :
+    ConnectionSettings, AppUpdatePreferences, SshPreferences, ThemePreferences, DebugPreferences
+
 class SettingsStore(
     context: Context,
     private val tokenCipher: TokenCipher = AesGcmTokenCipher.default(),
-) : ConnectionSettings, AppUpdatePreferences {
+) : AppSettings {
     /** Non-secret preferences eligible for Android Auto Backup across reinstalls. */
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -185,7 +224,7 @@ class SettingsStore(
      * Loads non-secret SSH fields (host, port, username, auth mode, daemon port). Passwords and
      * private keys are intentionally never stored on disk.
      */
-    fun loadSshProfile(): SshProfile {
+    override fun loadSshProfile(): SshProfile {
         val host =
             prefs.getString(KEY_SSH_HOST, null)?.takeIf { it.isNotBlank() }
                 ?: localPrefs.getString(KEY_HOST, "").orEmpty()
@@ -200,7 +239,7 @@ class SettingsStore(
         )
     }
 
-    fun saveSshProfile(profile: SshProfile) {
+    override fun saveSshProfile(profile: SshProfile) {
         prefs.edit {
             putString(KEY_SSH_HOST, profile.host.trim())
             putInt(KEY_SSH_PORT, profile.sshPort)
@@ -210,7 +249,7 @@ class SettingsStore(
         }
     }
 
-    fun getTrustedHostFingerprint(host: String, port: Int): String? {
+    override fun getTrustedHostFingerprint(host: String, port: Int): String? {
         val canonicalKey = hostKeyPrefKey(host, port)
         prefs.getString(canonicalKey, null)?.let {
             return it
@@ -232,7 +271,7 @@ class SettingsStore(
         return legacyFingerprint
     }
 
-    fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String) {
+    override fun saveTrustedHostFingerprint(host: String, port: Int, fingerprint: String) {
         val canonicalKey = hostKeyPrefKey(host, port)
         val legacyKeys = findLegacyHostKeys(canonicalKey)
         prefs.edit {
@@ -243,7 +282,7 @@ class SettingsStore(
         }
     }
 
-    fun clearTrustedHostFingerprint(host: String, port: Int) {
+    override fun clearTrustedHostFingerprint(host: String, port: Int) {
         val canonicalKey = hostKeyPrefKey(host, port)
         val legacyKeys = findLegacyHostKeys(canonicalKey)
         prefs.edit {
@@ -254,33 +293,35 @@ class SettingsStore(
         }
     }
 
-    fun isHostBootstrapped(host: String): Boolean {
+    override fun isHostBootstrapped(host: String): Boolean {
         val normalized = cleanHost(host)
         if (normalized.isBlank()) return false
         val set = prefs.getStringSet(KEY_BOOTSTRAPPED_HOSTS, emptySet()).orEmpty()
         return normalized in set
     }
 
-    fun markHostBootstrapped(host: String) {
+    override fun markHostBootstrapped(host: String) {
         val normalized = cleanHost(host)
         if (normalized.isBlank()) return
         val updated = prefs.getStringSet(KEY_BOOTSTRAPPED_HOSTS, emptySet()).orEmpty() + normalized
         prefs.edit { putStringSet(KEY_BOOTSTRAPPED_HOSTS, updated) }
     }
 
-    fun loadPtyTheme(): PtyTheme = PtyTheme.fromStorageKey(prefs.getString(KEY_PTY_THEME, null))
+    override fun loadPtyTheme(): PtyTheme =
+        PtyTheme.fromStorageKey(prefs.getString(KEY_PTY_THEME, null))
 
-    fun savePtyTheme(theme: PtyTheme) {
+    override fun savePtyTheme(theme: PtyTheme) {
         prefs.edit { putString(KEY_PTY_THEME, theme.storageKey) }
     }
 
-    fun loadAppTheme(): AppThemeId = AppThemeId.fromStorageKey(prefs.getString(KEY_APP_THEME, null))
+    override fun loadAppTheme(): AppThemeId =
+        AppThemeId.fromStorageKey(prefs.getString(KEY_APP_THEME, null))
 
-    fun saveAppTheme(theme: AppThemeId) {
+    override fun saveAppTheme(theme: AppThemeId) {
         prefs.edit { putString(KEY_APP_THEME, theme.storageKey) }
     }
 
-    fun loadDebugSharingSettings(): DebugSharingSettings {
+    override fun loadDebugSharingSettings(): DebugSharingSettings {
         migrateLegacyDebugSharingPrefs()
         return DebugSharingSettings(
             enabled = localPrefs.getBoolean(KEY_DEBUG_SHARING_ENABLED, false),
@@ -293,7 +334,7 @@ class SettingsStore(
         )
     }
 
-    fun saveDebugSharingSettings(settings: DebugSharingSettings) {
+    override fun saveDebugSharingSettings(settings: DebugSharingSettings) {
         localPrefs.edit {
             putBoolean(KEY_DEBUG_SHARING_ENABLED, settings.enabled)
             putBoolean(KEY_DEBUG_INCLUDE_SCREENSHOT, settings.includeScreenshot)
@@ -306,7 +347,7 @@ class SettingsStore(
         clearLegacyKeysFromBackupPrefs(DEBUG_SHARING_KEYS)
     }
 
-    fun loadLastDebugUpload(): DebugDumpUploadState {
+    override fun loadLastDebugUpload(): DebugDumpUploadState {
         migrateLegacyDebugUploadPrefs()
         val remoteDir = localPrefs.getString(KEY_DEBUG_LAST_REMOTE_DIR, null)
         val dumpId = localPrefs.getString(KEY_DEBUG_LAST_DUMP_ID, null)
@@ -320,7 +361,7 @@ class SettingsStore(
         )
     }
 
-    fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long) {
+    override fun saveLastDebugUpload(response: DebugDumpUploadResponse, uploadedAt: Long) {
         localPrefs.edit {
             putString(KEY_DEBUG_LAST_DUMP_ID, response.dumpId)
             putString(KEY_DEBUG_LAST_REMOTE_DIR, response.remoteDir)

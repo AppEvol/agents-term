@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.content.edit
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.di.DefaultAppContainer
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -418,7 +419,7 @@ class SshHostKeySecurityTest {
     @Test
     fun mainViewModelPinsExactFingerprintForUnknownAndMismatchFlowsWithoutClearingStoredKey() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = MainViewModel(app)
+        val vm = MainViewModel(DefaultAppContainer(app))
         val receivedConfigs = mutableListOf<SshBootstrapConfig>()
         var nextThrowable: Throwable? = null
 
