@@ -86,8 +86,7 @@ private const val BANNER_TILT = -5f
  * comic theme, a brass ribbon in the steampunk one. It is decoration: screen readers skip it.
  */
 @Composable
-fun HeroBanner(text: String, modifier: Modifier = Modifier) {
-    val inks = AppTheme.inks
+internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
     val points = if (brass) RibbonOutline else BannerOutline
     val fill = if (brass) RibbonBrush else SolidColor(inks.action)
@@ -133,6 +132,15 @@ fun HeroBanner(text: String, modifier: Modifier = Modifier) {
             softWrap = false,
         )
     }
+}
+
+/**
+ * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to
+ * [ThemedHeroCard].
+ */
+@Composable
+fun HeroBanner(text: String, modifier: Modifier = Modifier) {
+    HeroBanner(text = text, inks = AppTheme.inks, modifier = modifier)
 }
 
 // The robot is drawn on a sheet this many units wide and tall, then scaled to fit.
@@ -187,14 +195,22 @@ private const val ROBOT_HEAD_TILT = -7f
  * waving. It keeps its proportions and fills the height it is given.
  */
 @Composable
-fun MascotRobot(modifier: Modifier = Modifier) {
-    val inks = AppTheme.inks
+internal fun MascotRobot(inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
     val look = if (brass) SteampunkRobotLook else ComicRobotLook
     Canvas(modifier.aspectRatio(ROBOT_WIDTH / ROBOT_HEIGHT)) {
         val unit = size.height / ROBOT_HEIGHT
         scale(unit, pivot = Offset.Zero) { RobotSheet(this, look, inks, goggles = brass).draw() }
     }
+}
+
+/**
+ * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to
+ * [ThemedHeroCard] and [DrawerBackdropMascot].
+ */
+@Composable
+fun MascotRobot(modifier: Modifier = Modifier) {
+    MascotRobot(inks = AppTheme.inks, modifier = modifier)
 }
 
 private val RobotInk = Stroke(ROBOT_INK_WIDTH, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -374,13 +390,17 @@ private val HeroClouds =
  * the robot stands on. The comic sky is teal fading to paper, shaded with halftone dots; the
  * steampunk one is blue, with an airship crossing it and gears turning in the corner.
  */
-@Composable
-@ReadOnlyComposable
-fun Modifier.heroSky(): Modifier =
-    when (AppTheme.inks.frame) {
+internal fun Modifier.heroSky(inks: PanelInks): Modifier =
+    when (inks.frame) {
         PanelFrame.BRASS -> steampunkSky()
         PanelFrame.INK -> comicSky()
     }
+
+/**
+ * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to
+ * [ThemedHeroCard].
+ */
+@Composable @ReadOnlyComposable fun Modifier.heroSky(): Modifier = heroSky(AppTheme.inks)
 
 private fun Modifier.comicSky(): Modifier = drawWithCache {
     val w = size.width

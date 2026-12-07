@@ -53,20 +53,19 @@ val ComicInkWidth = 2.dp
 val ComicShadowOffset = 3.dp
 
 /**
- * A hand-drawn panel around [fill], framed the way the theme frames them. In the comic theme that
- * is a bold ink outline over a hard shadow of the same ink; in the steampunk one, a riveted brass
- * frame. The shadow falls into padding this adds on the right and bottom, so it is never clipped.
- * With [pressed] the shadow shrinks, as if the panel were pushed into the page.
+ * A hand-drawn panel around [fill], framed the way [inks] frames them. In the comic theme that is a
+ * bold ink outline over a hard shadow of the same ink; in the steampunk one, a riveted brass frame.
+ * The shadow falls into padding this adds on the right and bottom, so it is never clipped. With
+ * [pressed] the shadow shrinks, as if the panel were pushed into the page.
  */
-@Composable
-fun Modifier.inkPanel(
+internal fun Modifier.inkPanel(
+    inks: PanelInks,
     shape: Shape,
     fill: Color,
     pressed: Boolean = false,
     shadow: Dp = ComicShadowOffset,
-): Modifier {
-    val inks = AppTheme.inks
-    return when (inks.frame) {
+): Modifier =
+    when (inks.frame) {
         PanelFrame.BRASS -> brassPanel(shape, fill, pressed, shadow)
         PanelFrame.INK ->
             padding(end = shadow, bottom = shadow)
@@ -78,34 +77,55 @@ fun Modifier.inkPanel(
                 }
                 .border(ComicInkWidth, inks.ink, shape)
     }
-}
+
+/**
+ * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to semantic
+ * primitives.
+ */
+@Composable
+fun Modifier.inkPanel(
+    shape: Shape,
+    fill: Color,
+    pressed: Boolean = false,
+    shadow: Dp = ComicShadowOffset,
+): Modifier = inkPanel(AppTheme.inks, shape, fill, pressed, shadow)
 
 /**
  * The outline of a hand-drawn control that Material draws the rest of: ink in the comic theme. In
  * the steampunk one it is brass, or a dark line where it is too thin for the brass to show.
  */
-@Composable
-@ReadOnlyComposable
-fun inkBorder(width: Dp = ComicInkWidth): BorderStroke {
-    val inks = AppTheme.inks
-    return if (inks.frame == PanelFrame.BRASS && width >= ComicInkWidth) {
+internal fun inkBorder(inks: PanelInks, width: Dp = ComicInkWidth): BorderStroke =
+    if (inks.frame == PanelFrame.BRASS && width >= ComicInkWidth) {
         BorderStroke(width, BrassBrush)
     } else {
         BorderStroke(width, inks.outline)
     }
-}
+
+/**
+ * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to semantic
+ * primitives.
+ */
+@Composable
+@ReadOnlyComposable
+fun inkBorder(width: Dp = ComicInkWidth): BorderStroke = inkBorder(AppTheme.inks, width)
 
 /**
  * Shading in [color] on the edges of a card: halftone dots in the comic theme, toasted parchment in
  * the steampunk one.
  */
-@Composable
-@ReadOnlyComposable
-fun Modifier.panelEdges(color: Color): Modifier =
-    when (AppTheme.inks.frame) {
+internal fun Modifier.panelEdges(inks: PanelInks, color: Color): Modifier =
+    when (inks.frame) {
         PanelFrame.BRASS -> burnishedEdges(color)
         PanelFrame.INK -> halftoneEdges(color)
     }
+
+/**
+ * Legacy compatibility overload using [AppTheme.inks]; removed once callers migrate to semantic
+ * primitives.
+ */
+@Composable
+@ReadOnlyComposable
+fun Modifier.panelEdges(color: Color): Modifier = panelEdges(AppTheme.inks, color)
 
 private val HalftoneSpacing = 6.dp
 private const val HALFTONE_MAX_RADIUS = 0.46f

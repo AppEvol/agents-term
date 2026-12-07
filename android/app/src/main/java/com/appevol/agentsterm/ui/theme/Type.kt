@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -83,3 +84,54 @@ fun appTypography(display: FontFamily, body: FontFamily) =
         labelMedium = style(body, FontWeight.Medium, 12.sp, 16.sp),
         labelSmall = style(body, FontWeight.Medium, 11.sp, 14.sp, 0.25.sp),
     )
+
+/** Markdown body and heading font pairing with real bold weights for the current theme. */
+@Immutable
+data class MarkdownFontTokens(
+    val body: FontFamily,
+    val heading: FontFamily,
+    /**
+     * Explicit body font size when the font family needs scaling (e.g. monospaced 14.sp), or
+     * [TextUnit.Unspecified].
+     */
+    val bodySize: TextUnit = TextUnit.Unspecified,
+)
+
+private val MarkdownBrandBodyFont =
+    FontFamily(
+        Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+        Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    )
+
+private val MarkdownBrandHeadingFont =
+    FontFamily(
+        Font(R.font.space_grotesk, FontWeight.Normal),
+        Font(R.font.space_grotesk_semibold, FontWeight.SemiBold),
+    )
+
+private val MarkdownMonoTextFont =
+    FontFamily(
+        Font(R.font.jetbrains_mono, FontWeight.Normal),
+        Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
+    )
+
+private val BrandMarkdownFonts =
+    MarkdownFontTokens(body = MarkdownBrandBodyFont, heading = MarkdownBrandHeadingFont)
+private val SystemMarkdownFonts =
+    MarkdownFontTokens(body = FontFamily.SansSerif, heading = FontFamily.SansSerif)
+private val MonoMarkdownFonts =
+    MarkdownFontTokens(
+        body = MarkdownMonoTextFont,
+        heading = MarkdownMonoTextFont,
+        bodySize = 14.sp,
+    )
+private val ComicMarkdownFonts =
+    MarkdownFontTokens(body = ComicFontFamily, heading = ComicFontFamily)
+
+internal fun FontStyle.toMarkdownFonts(): MarkdownFontTokens =
+    when (this) {
+        FontStyle.BRAND -> BrandMarkdownFonts
+        FontStyle.SYSTEM -> SystemMarkdownFonts
+        FontStyle.MONO -> MonoMarkdownFonts
+        FontStyle.COMIC -> ComicMarkdownFonts
+    }

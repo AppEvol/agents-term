@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -19,10 +20,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -168,5 +171,40 @@ private fun RetroCloseButton(onClick: () -> Unit) {
             tint = Color.White,
             modifier = Modifier.size(20.dp),
         )
+    }
+}
+
+/**
+ * An overflow or context dropdown menu styled for the current theme and always opaque over content.
+ */
+@Composable
+fun ThemedDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    when (val panels = AppTheme.chrome.panels) {
+        is PanelStyle.Inked ->
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = onDismissRequest,
+                modifier = modifier,
+                shape = themedCorner(12.dp),
+                containerColor = panels.inks.panel,
+                border = inkBorder(panels.inks),
+                content = content,
+            )
+        PanelStyle.Material,
+        PanelStyle.Retro ->
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = onDismissRequest,
+                modifier = modifier,
+                shape = MenuDefaults.shape,
+                containerColor = MenuDefaults.containerColor.solid(),
+                border = null,
+                content = content,
+            )
     }
 }

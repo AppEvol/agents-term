@@ -1,0 +1,449 @@
+package com.appevol.agentsterm.ui.theme
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle as TextFontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Semantic surface container colors that adapt to translucent glass, textured paper, and retro
+ * chrome.
+ */
+@Immutable
+data class SurfaceTokens(
+    /**
+     * Opaque high-emphasis container color for menus, popups, FABs, and overlays floating over
+     * content.
+     */
+    val floatingContainer: Color,
+    /** Background color of the navigation drawer and permanent sidebar pane. */
+    val sidebarContainer: Color,
+    /**
+     * Background color of inline chrome bars (summary banner wrapper, composer dock) that yield to
+     * rich backdrops.
+     */
+    val inlineBarContainer: Color,
+)
+
+@Composable
+@ReadOnlyComposable
+internal fun currentSurfaceTokens(): SurfaceTokens {
+    val chrome = AppTheme.chrome
+    val scheme = MaterialTheme.colorScheme
+    val sidebar =
+        when (val panels = chrome.panels) {
+            PanelStyle.Retro -> RetroBeige
+            is PanelStyle.Inked -> panels.inks.page
+            PanelStyle.Material -> scheme.surfaceContainerLow
+        }
+    val inlineBar =
+        when (chrome.panels) {
+            is PanelStyle.Inked -> Color.Transparent
+            PanelStyle.Retro -> scheme.surface
+            PanelStyle.Material ->
+                if (chrome.panesShowBackdrop) Color.Transparent else scheme.surface
+        }
+    return SurfaceTokens(
+        floatingContainer = scheme.surfaceContainerHigh.solid(),
+        sidebarContainer = sidebar,
+        inlineBarContainer = inlineBar,
+    )
+}
+
+/** Paints the screen backdrop inside a sidebar or modal drawer when the theme's panes reveal it. */
+@Composable
+fun Modifier.sidebarBackdrop(): Modifier {
+    val show =
+        when (AppTheme.chrome.panels) {
+            is PanelStyle.Inked -> true
+            PanelStyle.Retro -> false
+            PanelStyle.Material -> AppTheme.chrome.panesShowBackdrop
+        }
+    return if (show) screenBackdrop() else this
+}
+
+private val RetroActionButtonShape = RoundedCornerShape(4.dp)
+
+/**
+ * Semantic styling tokens for the chat composer dock, input pill, voice buttons, and attach button.
+ */
+@Immutable
+data class ComposerChrome(
+    val dockColor: Color,
+    val dockTonalElevation: Dp,
+    val inputColor: Color,
+    val inputBorderColor: Color,
+    val inputBorderWidth: Dp,
+    val inputAlertBorderWidth: Dp,
+    val actionButtonShape: Shape,
+    /**
+     * Border applied to circular/square composer action controls (send, voice controls, `+`
+     * button).
+     */
+    val actionButtonBorder: BorderStroke?,
+    val attachButtonFill: Color,
+) {
+    /**
+     * Border for the composer input pill, widening and tinting with [alertColor] when [isAlert] is
+     * true.
+     */
+    fun inputBorder(isAlert: Boolean, alertColor: Color): BorderStroke =
+        BorderStroke(
+            width = if (isAlert) inputAlertBorderWidth else inputBorderWidth,
+            color = if (isAlert) alertColor else inputBorderColor,
+        )
+}
+
+@Composable
+@ReadOnlyComposable
+internal fun currentComposerChrome(): ComposerChrome {
+    val chrome = AppTheme.chrome
+    val scheme = MaterialTheme.colorScheme
+    val clearDock =
+        when (chrome.panels) {
+            is PanelStyle.Inked -> true
+            PanelStyle.Retro -> false
+            PanelStyle.Material -> chrome.panesShowBackdrop
+        }
+    return when (val panels = chrome.panels) {
+        PanelStyle.Retro ->
+            ComposerChrome(
+                dockColor = scheme.surface,
+                dockTonalElevation = 4.dp,
+                inputColor = Color.White,
+                inputBorderColor = RetroInputBorder,
+                inputBorderWidth = 1.dp,
+                inputAlertBorderWidth = 1.25.dp,
+                actionButtonShape = RetroActionButtonShape,
+                actionButtonBorder = null,
+                attachButtonFill = scheme.surfaceContainerHighest,
+            )
+        is PanelStyle.Inked ->
+            ComposerChrome(
+                dockColor = Color.Transparent,
+                dockTonalElevation = 0.dp,
+                inputColor = panels.inks.panel,
+                inputBorderColor = panels.inks.outline,
+                inputBorderWidth = ComicInkWidth,
+                inputAlertBorderWidth = ComicInkWidth,
+                actionButtonShape = CircleShape,
+                actionButtonBorder = inkBorder(panels.inks, 1.5.dp),
+                attachButtonFill = panels.inks.action,
+            )
+        PanelStyle.Material ->
+            ComposerChrome(
+                dockColor = if (clearDock) Color.Transparent else scheme.surface,
+                dockTonalElevation = if (clearDock) 0.dp else 4.dp,
+                inputColor = scheme.surfaceContainerHigh,
+                inputBorderColor = scheme.outlineVariant,
+                inputBorderWidth = 1.dp,
+                inputAlertBorderWidth = 1.25.dp,
+                actionButtonShape = CircleShape,
+                actionButtonBorder = null,
+                attachButtonFill = scheme.surfaceContainerHighest,
+            )
+    }
+}
+
+private val RetroTabIndicatorShape = RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp)
+private val DefaultTabIndicatorShape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
+private val RetroTabBorderStroke = BorderStroke(1.dp, RetroTabBorder)
+
+/** Semantic styling tokens for the horizontal quick-tab strip above workspace content. */
+@Immutable
+data class QuickTabStripChrome(
+    val background: Color,
+    val baselineColor: Color,
+    val unselectedTabBorder: BorderStroke,
+    val indicatorShape: Shape,
+)
+
+@Composable
+@ReadOnlyComposable
+internal fun currentQuickTabStripChrome(): QuickTabStripChrome {
+    val chrome = AppTheme.chrome
+    val scheme = MaterialTheme.colorScheme
+    return when (chrome.panels) {
+        PanelStyle.Retro ->
+            QuickTabStripChrome(
+                background = scheme.surfaceContainerHigh,
+                baselineColor = RetroTabPageBorder,
+                unselectedTabBorder = RetroTabBorderStroke,
+                indicatorShape = RetroTabIndicatorShape,
+            )
+        is PanelStyle.Inked ->
+            QuickTabStripChrome(
+                background = Color.Transparent,
+                baselineColor = scheme.outlineVariant,
+                unselectedTabBorder = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+                indicatorShape = DefaultTabIndicatorShape,
+            )
+        PanelStyle.Material ->
+            QuickTabStripChrome(
+                background = if (chrome.panesShowBackdrop) Color.Transparent else scheme.surface,
+                baselineColor = scheme.outlineVariant,
+                unselectedTabBorder = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
+                indicatorShape = DefaultTabIndicatorShape,
+            )
+    }
+}
+
+/** Visual role of a compact uppercase or section caption heading. */
+enum class SectionCaptionRole {
+    /** Eyebrow label inside a summary or callout card (e.g. "TASK SUMMARY"). */
+    CARD_EYEBROW,
+
+    /** Section heading above a list in a drawer or sidebar (e.g. "PERSISTENT TABS"). */
+    LIST_SECTION,
+}
+
+/**
+ * Resolved [TextStyle] (including color, family, weight, and slant) for a themed section caption.
+ */
+@Composable
+@ReadOnlyComposable
+fun sectionCaptionStyle(role: SectionCaptionRole): TextStyle {
+    val panels = AppTheme.chrome.panels
+    val type = MaterialTheme.typography
+    val scheme = MaterialTheme.colorScheme
+    return when (role) {
+        SectionCaptionRole.CARD_EYEBROW ->
+            when (panels) {
+                is PanelStyle.Inked ->
+                    type.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = TextFontStyle.Italic,
+                        color = panels.inks.ink,
+                    )
+                PanelStyle.Material,
+                PanelStyle.Retro ->
+                    type.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = scheme.primary,
+                    )
+            }
+        SectionCaptionRole.LIST_SECTION ->
+            when (panels) {
+                is PanelStyle.Inked ->
+                    type.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = TextFontStyle.Italic,
+                        color = panels.inks.ink,
+                    )
+                PanelStyle.Retro -> type.labelSmall.copy(color = scheme.onSurfaceVariant)
+                PanelStyle.Material ->
+                    type.labelSmall.copy(
+                        fontFamily = MonoFontFamily,
+                        color = scheme.onSurfaceVariant,
+                    )
+            }
+    }
+}
+
+/** Framed card container for collapsible workspace summaries (e.g. active task summary). */
+@Composable
+fun ThemedSummaryCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val panels = AppTheme.chrome.panels
+    val shape = themedCorner(14.dp)
+    val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
+    Surface(
+        shape = shape,
+        color = surfaceColor,
+        border =
+            when (panels) {
+                is PanelStyle.Inked -> inkBorder(panels.inks)
+                PanelStyle.Material,
+                PanelStyle.Retro -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            },
+        modifier =
+            modifier.then(
+                when (panels) {
+                    is PanelStyle.Inked ->
+                        Modifier.clip(shape)
+                            .background(surfaceColor)
+                            .panelEdges(panels.inks, panels.inks.actionDeep.copy(alpha = 0.4f))
+                    PanelStyle.Material,
+                    PanelStyle.Retro -> Modifier
+                },
+            ),
+        content = content,
+    )
+}
+
+/**
+ * Atmospheric hero banner card for onboarding/connect screens. Dispatches across [PanelStyle] and
+ * [Backdrop] so each theme renders its own scene (photo, live code rain, retro hill,
+ * comic/steampunk sky + mascot).
+ */
+@Composable
+fun ThemedHeroCard(
+    title: String,
+    subtitle: String,
+    badgeLabel: String,
+    badgeIcon: ImageVector,
+    bannerText: String,
+    @DrawableRes backdropImageRes: Int,
+    modifier: Modifier = Modifier,
+) {
+    val panels = AppTheme.chrome.panels
+    Surface(
+        shape = themedCorner(22.dp),
+        color = DarkBackground,
+        border =
+            when (panels) {
+                is PanelStyle.Inked -> inkBorder(panels.inks)
+                PanelStyle.Material,
+                PanelStyle.Retro -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            },
+        modifier = modifier,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (panels) {
+                is PanelStyle.Inked -> {
+                    Box(modifier = Modifier.fillMaxSize().heroSky(panels.inks))
+                    MascotRobot(
+                        inks = panels.inks,
+                        modifier =
+                            Modifier.align(Alignment.BottomEnd)
+                                .padding(end = 6.dp, bottom = 4.dp)
+                                .height(132.dp)
+                                .testTag("connect_hero_robot"),
+                    )
+                }
+                PanelStyle.Retro -> RetroHillBackdrop(modifier = Modifier.fillMaxSize())
+                PanelStyle.Material -> {
+                    when (val backdrop = AppTheme.chrome.backdrop) {
+                        is Backdrop.CodeRain ->
+                            CodeRain(
+                                color = backdrop.color,
+                                headColor = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.fillMaxSize().testTag("connect_hero_rain"),
+                            )
+                        Backdrop.Plain,
+                        is Backdrop.Paper,
+                        is Backdrop.Gearwork,
+                        is Backdrop.Glow ->
+                            Image(
+                                painter = painterResource(id = backdropImageRes),
+                                contentDescription = title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                    }
+                    Box(
+                        modifier =
+                            Modifier.fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                DarkBackground.copy(alpha = 0.92f),
+                                                DarkBackground.copy(alpha = 0.65f),
+                                                Color.Transparent,
+                                            ),
+                                    ),
+                                ),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxSize().padding(20.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                when (panels) {
+                    is PanelStyle.Inked -> HeroBanner(text = bannerText, inks = panels.inks)
+                    PanelStyle.Material,
+                    PanelStyle.Retro ->
+                        Surface(
+                            shape = themedCorner(10.dp),
+                            color = AgentsTermBlue.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, AgentsTermBlue.copy(alpha = 0.45f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = badgeIcon,
+                                    contentDescription = null,
+                                    tint = AgentsTermEmerald,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = MonoFontFamily,
+                                    color = DarkOnSurface,
+                                )
+                            }
+                        }
+                }
+                val heroText =
+                    when (panels) {
+                        is PanelStyle.Inked -> panels.inks.ink
+                        PanelStyle.Material,
+                        PanelStyle.Retro -> DarkOnSurface
+                    }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier =
+                        when (panels) {
+                            is PanelStyle.Inked -> Modifier.fillMaxWidth(0.62f)
+                            PanelStyle.Material,
+                            PanelStyle.Retro -> Modifier
+                        },
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = heroText,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = heroText.copy(alpha = 0.8f),
+                    )
+                }
+            }
+        }
+    }
+}

@@ -34,6 +34,14 @@ data class SemanticColors(
     val idle: Color,
 )
 
+/** Foreground colors that read on a filled bar (title bar or panel header). */
+@Immutable
+data class BarContentColors(
+    val content: Color,
+    val mutedContent: Color,
+    val semantic: SemanticColors,
+)
+
 /** A filled band (title bar, panel header): its background and the colors that read on it. */
 @Immutable
 data class BarStyle(
@@ -350,13 +358,60 @@ object AppTheme {
                 PanelStyle.Material,
                 PanelStyle.Retro -> ComicInks
             }
+
+    /** Foreground and semantic colors that read on the current theme's title bar. */
+    val titleBar: BarContentColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalAppThemeSpec.current.chrome.titleBar.toContentColors()
+
+    /** Whether status bar icons should be light to stay readable over the title bar. */
+    val lightStatusBarIcons: Boolean
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome.lightStatusBarIcons
+
+    /** Whether the active theme is a dark palette (used for navigation bar icon contrast). */
+    val isDark: Boolean
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.isDark
+
+    /** Terminal ANSI palette paired with this theme, or null for the stock dark/light palette. */
+    val terminalPalette: TerminalThemePalette?
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.terminalPalette
+
+    /** Markdown body and heading font pairing (with real bold weights) for the current theme. */
+    val markdownFonts: MarkdownFontTokens
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.fonts.toMarkdownFonts()
+
+    /**
+     * Semantic container colors for floating overlays, sidebars, and backdrop-aware inline bars.
+     */
+    val surfaces: SurfaceTokens
+        @Composable @ReadOnlyComposable get() = currentSurfaceTokens()
+
+    /** Semantic styling tokens for the chat composer, voice bar, and attachment button. */
+    val composer: ComposerChrome
+        @Composable @ReadOnlyComposable get() = currentComposerChrome()
+
+    /** Semantic styling tokens for the horizontal quick-tab strip. */
+    val tabStrip: QuickTabStripChrome
+        @Composable @ReadOnlyComposable get() = currentQuickTabStripChrome()
+
+    /** Semantic styling tokens for non-row badges and icons inside the tab drawer. */
+    val drawer: DrawerChrome
+        @Composable @ReadOnlyComposable get() = currentDrawerChrome()
 }
+
+internal fun BarStyle.toContentColors(): BarContentColors =
+    BarContentColors(content = content, mutedContent = mutedContent, semantic = semantic)
+
+/** A corner radius capped by the current theme. Use this for custom rounded canvas/clip chrome. */
+@Composable
+@ReadOnlyComposable
+fun themedCornerRadius(radius: Dp): Dp = radius.coerceAtMost(AppTheme.chrome.maxCorner)
 
 /** A rounded shape whose radius the theme may cap. Use this instead of `RoundedCornerShape`. */
 @Composable
 @ReadOnlyComposable
-fun themedCorner(radius: Dp): Shape =
-    RoundedCornerShape(radius.coerceAtMost(AppTheme.chrome.maxCorner))
+fun themedCorner(radius: Dp): Shape = RoundedCornerShape(themedCornerRadius(radius))
 
 @Composable
 @ReadOnlyComposable
