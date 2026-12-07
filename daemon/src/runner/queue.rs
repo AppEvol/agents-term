@@ -333,30 +333,6 @@ impl AgentRunner {
         }));
     }
 
-    /// Temporary compatibility shim forwarding to [`Self::interrupt_request`] while parallel
-    /// `server/` refactoring completes; callers should migrate to [`Self::interrupt_request`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn interrupt(
-        &self,
-        tab_id: &str,
-        process_queue: bool,
-        text: Option<&str>,
-        override_permission_mode: Option<PermissionMode>,
-        attachments: &[MessageAttachment],
-        skills: &[MessageSkillInput],
-        client_mutation_id: Option<&str>,
-    ) -> Result<bool, EnqueueMessageError> {
-        self.interrupt_request(InterruptRequest {
-            tab_id,
-            process_queue,
-            text,
-            override_permission_mode,
-            attachments,
-            skills,
-            client_mutation_id,
-        })
-    }
-
     pub fn interrupt_request(
         &self,
         req: InterruptRequest<'_>,

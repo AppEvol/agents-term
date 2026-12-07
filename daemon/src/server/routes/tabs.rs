@@ -10,6 +10,7 @@ use crate::protocol::{
     ReviveTabResponse, SendStdinRequest, ShellMode, SingleTabResponse, TabPatch, TabStatus,
     UpdateTabRequest, WsServerEvent,
 };
+use crate::runner::InterruptRequest;
 use crate::store::{
     validate_working_dir_async, MutationOutcome, ReviveTabError, DEFAULT_MESSAGES_PAGE_LIMIT,
     MAX_OPEN_TABS,
@@ -386,15 +387,15 @@ pub(in crate::server) async fn post_tab_interrupt(
             "Skills require message text or an image attachment",
         );
     }
-    if let Err(err) = st.runner.interrupt(
-        &tab_id,
+    if let Err(err) = st.runner.interrupt_request(InterruptRequest {
+        tab_id: &tab_id,
         process_queue,
         text,
-        req.override_permission_mode,
-        &attachments,
-        &skills,
-        client_mutation_id.as_deref(),
-    ) {
+        override_permission_mode: req.override_permission_mode,
+        attachments: &attachments,
+        skills: &skills,
+        client_mutation_id: client_mutation_id.as_deref(),
+    }) {
         return enqueue_error_response(err);
     }
     json_status(
