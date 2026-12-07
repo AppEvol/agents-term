@@ -170,7 +170,7 @@ private fun ThemeSwatch(spec: AppThemeSpec) {
                 modifier =
                     Modifier.size(width = 12.dp, height = 8.dp)
                         .align(Alignment.Bottom)
-                        .background(spec.chrome.primaryActionGlow ?: spec.chrome.primaryAction),
+                        .background(spec.chrome.primaryAction.swatch),
             )
         }
     }

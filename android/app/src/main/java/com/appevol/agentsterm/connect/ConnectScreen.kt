@@ -479,7 +479,7 @@ fun ConnectScreen(
                     modifier = Modifier.fillMaxWidth().height(156.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        val codeRain = AppTheme.chrome.codeRain
+                        val codeRain = AppTheme.chrome.backdrop.heroCodeRain
                         if (comicHero) {
                             // The comic look swaps the dark photo for a sky, with its robot
                             // standing on a cloud.

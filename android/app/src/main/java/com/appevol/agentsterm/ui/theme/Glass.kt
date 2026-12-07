@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 
 /*
  * The glass look: panes whose container colors are see-through, on a backdrop of soft lights
- * (`ChromeStyle.glow`). Nothing is blurred, so it costs no more to draw than a flat theme.
+ * (`Backdrop.Glow`). Nothing is blurred, so it costs no more to draw than a flat theme.
  *
  * A pane is only see-through where it sits on the page. Whatever floats over content (a menu, a
  * dialog, a toolbar over the terminal) has to hide what is under it, so it takes its color through
@@ -22,7 +22,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 
 /** True when the current theme's panes are see-through over a backdrop of lights. */
 val isGlassPanels: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.glow != null
+    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panesShowBackdrop
 
 /**
  * This container color for something that floats over content: laid on the theme's surface, so a

@@ -28,11 +28,11 @@ import androidx.compose.ui.unit.sp
 import kotlin.random.Random
 
 /*
- * What a screen is painted on: the theme's background color and, for a theme with
- * `ChromeStyle.codeRain`, faint columns of falling code, for one with `ChromeStyle.paper`, an aged
- * comic page, for one with `ChromeStyle.gearwork`, a workshop wall, or for one with
- * `ChromeStyle.glow`, soft lights. Put it on a screen's `Scaffold` and make the scaffold's own
- * container transparent.
+ * What a screen is painted on: the theme's background color under whatever its
+ * `ChromeStyle.backdrop` says. That is nothing more (`Backdrop.Plain`), faint columns of falling
+ * code (`Backdrop.CodeRain`), an aged comic page (`Backdrop.Paper`), a workshop wall
+ * (`Backdrop.Gearwork`) or soft lights (`Backdrop.Glow`). Put `screenBackdrop` on a screen's
+ * `Scaffold` and make the scaffold's own container transparent.
  */
 
 /** Plain ASCII: hex digits and the symbols of source code. */
@@ -57,19 +57,22 @@ private const val RAIN_MAX_STREAMS = 3
 
 private class RainStream(val layout: TextLayoutResult, val topLeft: Offset)
 
+/** The current theme's [Backdrop], over its background color. */
 @Composable
 fun Modifier.screenBackdrop(): Modifier {
     val background = MaterialTheme.colorScheme.background
-    AppTheme.chrome.paper?.let {
-        return paperTexture(background, it)
+    return when (val backdrop = AppTheme.chrome.backdrop) {
+        Backdrop.Plain -> background(background)
+        is Backdrop.CodeRain -> codeRainBackdrop(background, backdrop.color)
+        is Backdrop.Paper -> paperTexture(background, backdrop.texture)
+        is Backdrop.Gearwork -> gearworkBackdrop(background, backdrop.texture)
+        is Backdrop.Glow -> glowBackdrop(background, backdrop.texture)
     }
-    AppTheme.chrome.gearwork?.let {
-        return gearworkBackdrop(background, it)
-    }
-    AppTheme.chrome.glow?.let {
-        return glowBackdrop(background, it)
-    }
-    val rain = AppTheme.chrome.codeRain ?: return background(background)
+}
+
+/** [background] under faint, still columns of falling code in [rain]. */
+@Composable
+private fun Modifier.codeRainBackdrop(background: Color, rain: Color): Modifier {
     val measurer = rememberTextMeasurer()
     // Each stream fades from nothing at its tail to its brightest at the head, lowest glyph.
     val fade = Brush.verticalGradient(listOf(Color.Transparent, rain.copy(alpha = RAIN_HEAD_ALPHA)))
