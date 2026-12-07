@@ -13,12 +13,12 @@ from typing import Sequence
 from unittest import mock
 
 from infra import REPO_ROOT
-from infra.ci import baseline_profile, benchmarks
-from infra.reporters import benchmarks_page
+from infra.reporting import benchmarks, benchmarks_page
 from infra.runners import (
     android_benchmark_outputs,
     android_macrobenchmark,
     android_microbenchmark,
+    baseline_profile,
 )
 
 SAMPLE_JETPACK_JSON = {

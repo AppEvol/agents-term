@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from infra.ci.verify_release_apk import verify_release_apk
+from infra.release.verify_apk import verify_release_apk
 from infra.runners.android_release_e2e import (
     DEFAULT_APP_APK,
     DEFAULT_CONTAINER_NAME,

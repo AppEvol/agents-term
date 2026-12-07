@@ -26,6 +26,9 @@ permissions:
   contents: read
 
 jobs:
+  # Top-level jobs whose display names are required by main branch protection stay
+  # here (delegating their steps to composite actions) so GitHub reports their
+  # exact unprefixed check names.
   static-checks:
     name: Static Checks (lint, formatting, import order, dead code)
     runs-on: ubuntu-latest
@@ -38,126 +41,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      - name: Run static checks
+        uses: ./.github/actions/run-static-checks
         with:
-          distribution: temurin
-          java-version: '21'
+          event-name: ${{ github.event_name }}
+          pr-base-sha: ${{ github.event.pull_request.base.sha }}
+          merge-group-base-sha: ${{ github.event.merge_group.base_sha }}
+          push-before-sha: ${{ github.event.before }}
 
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Check commit and PR attribution
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: python3 scripts/check_commit_attribution.py --github-event
-
-      - name: Cache pinned static-check tools
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/agentsterm-static-checks
-          key: static-checks-${{ runner.os }}-${{ hashFiles('scripts/static-checks.sh') }}
-
-      - name: Cache Cargo registry and Clippy build artifacts
-        uses: ./.github/actions/cache-cargo
-        with:
-          key-prefix: cargo-static
-
-      - name: Run static checks (ruff, ty, vulture, ktfmt, detekt, rustfmt, clippy, shellcheck, actionlint)
-        run: scripts/static-checks.sh
-
-  tla-verification:
-    name: TLA+ Formal Verification (TLC)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Cache pinned TLA+ tools
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/agentsterm-tla
-          key: tla-tools-${{ runner.os }}-${{ hashFiles('scripts/run-tla-checks.sh') }}
-
-      - name: Run exhaustive TLC model checks
-        run: scripts/run-tla-checks.sh
-
-  script-tests:
-    name: CI & Utility Script Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Run CI and utility script unit tests
-        run: >-
-          python3 -W error::ResourceWarning -m infra native-retries unittest
-          --start-dir scripts/tests
-          --output allure-results/scripts
-          --parent-suite "CI & Utility Script Tests"
-          --tag scripts
-
-      - name: Upload Allure results (script tests)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-scripts
-          path: allure-results/scripts/
-          if-no-files-found: ignore
-
-      - name: Run infra unit tests
-        run: >-
-          python3 -W error::ResourceWarning -m infra native-retries unittest
-          --start-dir infra/tests
-          --top-level-dir .
-          --output allure-results/infra
-          --parent-suite "Infrastructure & Test Utilities (Python)"
-          --tag infra
-
-      - name: Upload Allure results (infra)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-infra
-          path: allure-results/infra/
-          if-no-files-found: ignore
-
-      - name: Run HTML artifact viewer unit tests
-        run: >-
-          python3 -W error::ResourceWarning -m infra native-retries unittest
-          --start-dir artifact-viewer/tests
-          --top-level-dir .
-          --output allure-results/viewer
-          --parent-suite "HTML Artifact Viewer Tests"
-          --tag viewer
-
-      - name: Upload Allure results (viewer tests)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-viewer
-          path: allure-results/viewer/
-          if-no-files-found: ignore
+  checks:
+    uses: ./.github/workflows/_checks.yml
 
   daemon-change-check:
     name: Daemon Change Check (reuse verified binaries when unchanged)
@@ -192,7 +85,7 @@ jobs:
           MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           FORCE_DAEMON_TESTS: ${{ inputs.force_daemon_tests }}
-        run: scripts/ci/daemon_change_check.sh
+        run: python3 -W error::ResourceWarning -m infra change-check
 
       - name: Upload verified cached daemon binaries (when unchanged)
         if: steps.detect.outputs.binary_changed == 'false'
@@ -215,100 +108,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust toolchain and musl targets
-        run: scripts/ci/setup_rust_toolchain.sh
-
-      - name: Cache Cargo registry and build artifacts
-        uses: ./.github/actions/cache-cargo
+      - name: Run Rust daemon checks, tests, and static musl build
+        uses: ./.github/actions/rust-daemon-build-and-test
         with:
-          key-prefix: cargo
+          binary-changed: ${{ needs.daemon-change-check.outputs.binary_changed }}
 
-      - name: Check formatting and Clippy
-        working-directory: daemon
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-
-      - name: Run Rust daemon unit and integration tests
-        env:
-          # Every test daemon records a Perfetto trace into a folder named after its test.
-          AGENTSTERM_TEST_TRACE_DIR: ${{ github.workspace }}/daemon-traces/rust-tests
-        run: >-
-          python3 -W error::ResourceWarning -m infra native-retries cargo
-          --cwd daemon
-          --output allure-results/rust-daemon
-          --parent-suite "Rust VM Daemon"
-          --tag rust-daemon
-          -- cargo test --no-fail-fast -- --show-output
-
-      - name: Upload daemon Perfetto traces (Rust integration tests)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: daemon-traces-rust-tests
-          path: daemon-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload Allure results (Rust daemon)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-rust-daemon
-          path: allure-results/rust-daemon/
-          if-no-files-found: ignore
-
-      - name: Build static musl release binaries (x86_64 and aarch64)
-        if: needs.daemon-change-check.outputs.binary_changed == 'true'
-        run: scripts/ci/build_rust_daemon.sh
-
-      - name: Upload static Rust daemon binaries
-        if: needs.daemon-change-check.outputs.binary_changed == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: daemon-binaries
-          path: dist-daemon/
-          if-no-files-found: error
-
-  rust-daemon-fuzz:
-    name: Rust VM Daemon Fuzzing (libFuzzer + ASan)
-    runs-on: ubuntu-latest
-    needs: [daemon-change-check]
-    if: needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true'
-    timeout-minutes: 15
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Cache Cargo registry, cargo-fuzz binary, and fuzz build artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin/cargo-fuzz
-            daemon/fuzz/target
-          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('scripts/ci/setup_rust_fuzz.sh', 'daemon/Cargo.toml', 'daemon/Cargo.lock', 'daemon/fuzz/Cargo.toml', 'daemon/fuzz/Cargo.lock') }}
-          restore-keys: |
-            cargo-fuzz-${{ runner.os }}-
-
-      - name: Install pinned nightly Rust toolchain and cargo-fuzz
-        run: scripts/ci/setup_rust_fuzz.sh
-
-      - name: Run coverage-guided fuzz targets (clippy, ASan build, bounded fuzzing)
-        run: scripts/ci/run_rust_fuzz.sh
-
-      - name: Upload fuzz crash artifacts on failure
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: daemon-fuzz-artifacts
-          path: daemon/fuzz/artifacts/
-          if-no-files-found: ignore
-          retention-days: 14
+  daemon:
+    needs: [daemon-change-check, rust-daemon-build-and-test]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.daemon-change-check.result == 'success' &&
+      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped') &&
+      (needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true' ||
+       needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' ||
+       needs.daemon-change-check.outputs.run_installer_tests == 'true')
+    uses: ./.github/workflows/_daemon.yml
+    with:
+      run_rust_daemon_fuzz: ${{ needs.daemon-change-check.outputs.run_rust_daemon_fuzz == 'true' }}
+      run_daemon_vm_e2e: ${{ needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' }}
+      run_installer_tests: ${{ needs.daemon-change-check.outputs.run_installer_tests == 'true' }}
 
   build-and-unit-test:
     name: Build APK & Unit Tests
@@ -325,192 +144,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK, Android SDK, Gradle and build caches
-        uses: ./.github/actions/setup-android
-        with:
-          debug-keystore: 'true'
-          # Only decode the shared debug signing key on main publishes; PR and
-          # merge-queue runs sign test builds with a throwaway generated key.
-          debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
-          cache-robolectric: 'true'
-          cache-ghostty-vt: 'true'
-
-      - name: Cache pinned TLA+ tools (for Kotlin trace validation)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/agentsterm-tla
-          key: tla-tools-${{ runner.os }}-${{ hashFiles('scripts/run-tla-checks.sh') }}
-
       - name: Run Android Lint, unit tests and build debug & test APKs
-        env:
-          APP_VERSION_CODE: ${{ github.run_number }}
-          GITHUB_SHA_FULL: ${{ github.sha }}
-          PUBLISH_RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: scripts/ci/build_and_unit_test.sh
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: ./.github/actions/android-build-and-unit
         with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
-      - name: Upload Android Lint report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: android-lint-report
-          path: android/app/build/reports/lint-results-debug.*
-          if-no-files-found: ignore
-
-      - name: Upload unit test report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: unit-test-report
-          path: android/app/build/ci-test-attempts/android-unit/
-          if-no-files-found: ignore
-
-      - name: Upload golden image differences
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: golden-image-differences
-          path: android/app/build/ci-test-attempts/android-unit/**/goldens/
-          if-no-files-found: ignore
-
-      - name: Upload Allure results (Android unit tests)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-android-unit
-          path: allure-results/android-unit/
-          if-no-files-found: ignore
-
-  installer-tests:
-    name: Daemon Installer Tests (Python ${{ matrix.python }})
-    runs-on: ubuntu-latest
-    needs: [daemon-change-check]
-    if: needs.daemon-change-check.outputs.run_installer_tests == 'true'
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.13']
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up Python ${{ matrix.python }}
-        uses: ./.github/actions/setup-python
-        with:
-          python-version: ${{ matrix.python }}
-
-      - name: Test the POSIX installer for the Rust daemon
-        env:
-          PYTHON_VERSION: ${{ matrix.python }}
-        run: >-
-          python3 -W error::ResourceWarning -m infra native-retries unittest
-          --start-dir daemon/installer
-          --output allure-results/installer
-          --parent-suite "Daemon Installer Tests"
-          --suite "Python ${PYTHON_VERSION}"
-          --variant "py${PYTHON_VERSION}"
-          --param "python=${PYTHON_VERSION}"
-          --tag installer
-
-      - name: Upload Allure results (installer tests)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-installer-py-${{ matrix.python }}
-          path: allure-results/installer/
-          if-no-files-found: ignore
-
-  docker-vm-e2e:
-    name: Rust Daemon Linux VM E2E (${{ matrix.vm.label }})
-    runs-on: ubuntu-latest
-    needs: [daemon-change-check, rust-daemon-build-and-test]
-    if: >-
-      always() &&
-      !cancelled() &&
-      needs.daemon-change-check.result == 'success' &&
-      needs.daemon-change-check.outputs.run_daemon_vm_e2e == 'true' &&
-      (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        vm:
-          - target: vm-ubuntu-2404
-            label: Ubuntu 24.04 LTS (zero-dep, curl, cron)
-          - target: vm-ubuntu-2204
-            label: Ubuntu 22.04 LTS (zero-dep, curl, cron)
-          - target: vm-debian-12
-            label: Debian 12 Bookworm (zero-dep, wget-only)
-          - target: vm-almalinux-9
-            label: AlmaLinux 9 / RHEL 9 (curl, cronie)
-          - target: vm-fedora-41
-            label: Fedora 41 (zero-dep, no cron)
-          - target: vm-amazonlinux-2023
-            label: Amazon Linux 2023 / EC2 (no cron)
-          - target: vm-alpine-321
-            label: Alpine 3.21 (musl, BusyBox ash, wget-only)
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Download static Rust daemon binary
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: daemon-binaries
-          path: dist-daemon
-
-      - name: Place static Rust binary where start_vm.sh expects it
-        run: scripts/ci/stage_daemon_binary.sh
-
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Run headless Rust daemon E2E suite on ${{ matrix.vm.target }}
-        env:
-          E2E_VM_TARGET: ${{ matrix.vm.target }}
-          VM_LABEL: ${{ matrix.vm.label }}
-          # The VM keeps its daemon recording Perfetto traces into this folder.
-          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ matrix.vm.target }}
-        run: >-
-          python3 -W error::ResourceWarning -m infra native-retries unittest
-          --start-dir e2e/docker-vm
-          --output allure-results/docker-vm
-          --parent-suite "Linux VM E2E"
-          --suite "${VM_LABEL}"
-          --variant "${E2E_VM_TARGET}"
-          --param "vm_target=${E2E_VM_TARGET}"
-          --tag docker-vm-e2e
-
-      - name: Upload daemon Perfetto traces (Linux VM E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: daemon-traces-docker-vm-${{ matrix.vm.target }}
-          path: daemon-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload Allure results (Linux VM E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-docker-vm-${{ matrix.vm.target }}
-          path: allure-results/docker-vm/
-          if-no-files-found: ignore
+          publish-release: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+          debug-keystore-base64: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DEBUG_KEYSTORE_BASE64 || '' }}
 
   e2e-tests:
     name: End-to-End Android Instrumented Tests
@@ -530,88 +168,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download static Rust daemon binary
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Run Android E2E suite
+        uses: ./.github/actions/android-emulator-suite
         with:
-          name: daemon-binaries
-          path: dist-daemon
-
-      - name: Set up JDK, Android SDK, Gradle and build caches
-        uses: ./.github/actions/setup-android
-        with:
+          suite-id: android-e2e
+          allure-suite: android-e2e
+          script: python3 -m infra android-e2e
+          with-docker-vm: 'true'
           debug-keystore: 'true'
           cache-ghostty-vt: 'true'
+          set-build-version-env: 'true'
+          extra-report-artifact-name: e2e-android-test-report
+          extra-report-path: android/app/build/ci-test-attempts/android-e2e/
 
-      - name: Set build version environment
-        run: scripts/ci/set_build_version_env.sh
-
-      - name: Start zero-dependency Docker E2E VM container
-        id: docker_vm
-        env:
-          # The VM keeps its daemon recording Perfetto traces into this folder.
-          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/android-e2e
-        run: scripts/ci/start_docker_vm.sh
-
-      - name: Run E2E instrumented tests on Android Emulator (mock + real zero-dep Docker VM)
-        uses: ./.github/actions/run-android-emulator
-        env:
-          APP_TRACE_DIR: ${{ github.workspace }}/app-traces/android-e2e
-        with:
-          script: python3 -m infra android-e2e
-
-      - name: Stop Docker E2E VM container
-        if: always()
-        env:
-          SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
-          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/android-e2e
-        run: scripts/ci/stop_docker_vm.sh
-
-      - name: Upload Android app Perfetto traces (Android E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-traces-android-e2e
-          path: app-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload daemon Perfetto traces (Android E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: daemon-traces-android-e2e
-          path: daemon-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload E2E test report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: e2e-android-test-report
-          path: android/app/build/ci-test-attempts/android-e2e/
-          if-no-files-found: ignore
-
-      - name: Upload Allure results (Android E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-android-e2e
-          path: allure-results/android-e2e/
-          if-no-files-found: ignore
-
-      - name: Upload emulator diagnostics (Android E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: emulator-diagnostics-android-e2e
-          path: emulator-diagnostics/android-e2e/
-          retention-days: 7
-          if-no-files-found: ignore
-
-  release-apk-e2e:
-    name: Release APK E2E (R8-Minified, Non-Debuggable)
-    runs-on: ubuntu-latest
+  android-emulator:
     needs: [daemon-change-check, build-and-unit-test, rust-daemon-build-and-test]
     if: >-
       always() &&
@@ -619,275 +189,12 @@ jobs:
       needs.daemon-change-check.result == 'success' &&
       needs.build-and-unit-test.result == 'success' &&
       (needs.rust-daemon-build-and-test.result == 'success' || needs.rust-daemon-build-and-test.result == 'skipped')
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Download static Rust daemon binary
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: daemon-binaries
-          path: dist-daemon
-
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Set up JDK, Android SDK, Gradle and build caches
-        uses: ./.github/actions/setup-android
-        with:
-          debug-keystore: 'true'
-          cache-ghostty-vt: 'true'
-
-      - name: Start zero-dependency Docker E2E VM container
-        id: docker_vm
-        env:
-          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/release-apk-e2e
-        run: scripts/ci/start_docker_vm.sh
-
-      - name: Run Release APK E2E tests on Android Emulator (R8-minified, non-debuggable)
-        uses: ./.github/actions/run-android-emulator
-        env:
-          APP_TRACE_DIR: ${{ github.workspace }}/app-traces/release-apk-e2e
-        with:
-          script: python3 -W error::ResourceWarning -m infra android-release-e2e
-
-      - name: Stop Docker E2E VM container
-        if: always()
-        env:
-          SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
-          E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/release-apk-e2e
-        run: scripts/ci/stop_docker_vm.sh
-
-      - name: Upload Android app Perfetto traces (Release APK E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-traces-release-apk-e2e
-          path: app-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload daemon Perfetto traces (Release APK E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: daemon-traces-release-apk-e2e
-          path: daemon-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload Allure results (Release APK E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-release-apk-e2e
-          path: allure-results/release-apk-e2e/
-          if-no-files-found: ignore
-
-      - name: Upload emulator diagnostics (Release APK E2E)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: emulator-diagnostics-release-apk-e2e
-          path: emulator-diagnostics/release-apk-e2e/
-          retention-days: 7
-          if-no-files-found: ignore
-
-  android-microbenchmark:
-    name: Android Microbenchmarks
-    runs-on: ubuntu-latest
-    needs: [daemon-change-check, build-and-unit-test]
-    if: >-
-      always() &&
-      !cancelled() &&
-      needs.daemon-change-check.result == 'success' &&
-      needs.build-and-unit-test.result == 'success'
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Set up JDK, Android SDK and Gradle
-        uses: ./.github/actions/setup-android
-
-      - name: Run Jetpack Microbenchmarks on Android Emulator
-        uses: ./.github/actions/run-android-emulator
-        env:
-          APP_TRACE_DIR: ${{ github.workspace }}/app-traces/microbenchmark
-        with:
-          script: python3 -W error::ResourceWarning -m infra android-microbenchmark
-
-      - name: Upload Android app Perfetto traces (Microbenchmarks)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-traces-microbenchmark
-          path: app-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Process benchmark results and write step summary
-        env:
-          BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
-        run: python3 -W error::ResourceWarning -m infra process-benchmarks
-
-      - name: Upload microbenchmark results
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: microbenchmark-results
-          path: benchmark-results/
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Upload Allure results (Android Microbenchmarks)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-android-microbenchmark
-          path: allure-results/android-microbenchmark/
-          if-no-files-found: ignore
-
-      - name: Upload emulator diagnostics (Android Microbenchmarks)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: emulator-diagnostics-android-microbenchmark
-          path: emulator-diagnostics/android-microbenchmark/
-          retention-days: 7
-          if-no-files-found: ignore
-
-  android-macrobenchmark:
-    name: Android Macrobenchmarks
-    runs-on: ubuntu-latest
-    needs: [daemon-change-check, build-and-unit-test]
-    if: >-
-      always() &&
-      !cancelled() &&
-      needs.daemon-change-check.result == 'success' &&
-      needs.build-and-unit-test.result == 'success'
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version: '3.13'
-
-      - name: Ensure debug.keystore exists
-        run: scripts/ensure-debug-keystore.sh
-
-      - name: Install Android SDK components
-        run: scripts/install-android-sdk.sh
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
-        with:
-          gradle-version: 9.3.1
-
-      - name: Cache libghostty-vt 1.0.2 toolchain and static libraries
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.cache/agentsterm-ghostty-vt
-          key: ghostty-vt-${{ runner.os }}-${{ hashFiles('scripts/build-libghostty-vt.sh') }}
-
-      - name: Enable KVM group permissions
-        run: scripts/ci/enable_kvm.sh
-
-      - name: Run Jetpack Macrobenchmarks on Android Emulator
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        env:
-          APP_TRACE_DIR: ${{ github.workspace }}/app-traces/macrobenchmark
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_9a
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 -W error::ResourceWarning -m infra android-macrobenchmark
-
-      - name: Upload Android app Perfetto traces (Macrobenchmarks)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-traces-macrobenchmark
-          path: app-traces/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload CI-generated Baseline Profile
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: baseline-profile
-          path: android/app/build/generated/ci-baseline-profile/
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Process macrobenchmark results and write step summary
-        env:
-          BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
-        run: python3 -W error::ResourceWarning -m infra process-benchmarks --kind macro
-
-      - name: Upload macrobenchmark results
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macrobenchmark-results
-          path: macrobenchmark-results/
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Upload Allure results (Android Macrobenchmarks)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: allure-results-android-macrobenchmark
-          path: allure-results/android-macrobenchmark/
-          if-no-files-found: ignore
-
-      - name: Upload emulator diagnostics (Android Macrobenchmarks)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: emulator-diagnostics-android-macrobenchmark
-          path: emulator-diagnostics/android-macrobenchmark/
-          retention-days: 7
-          if-no-files-found: ignore
+    uses: ./.github/workflows/_android-emulator.yml
 
   allure-report:
     name: Allure 3 Test Report
     runs-on: ubuntu-latest
-    needs:
-      - script-tests
-      - daemon-change-check
-      - rust-daemon-build-and-test
-      - build-and-unit-test
-      - installer-tests
-      - docker-vm-e2e
-      - e2e-tests
-      - release-apk-e2e
-      - android-microbenchmark
-      - android-macrobenchmark
+    needs: [checks, daemon-change-check, rust-daemon-build-and-test, daemon, build-and-unit-test, e2e-tests, android-emulator]
     if: always() && !cancelled()
     timeout-minutes: 10
     outputs:
@@ -911,7 +218,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/agentsterm-allure
-          key: allure3-${{ runner.os }}-node22-${{ hashFiles('infra/reporters/allure_cli.py', 'infra/reporters/allure-cli/package.json', 'infra/reporters/allure-cli/package-lock.json') }}
+          key: allure3-${{ runner.os }}-node22-${{ hashFiles('infra/reporting/allure_cli.py', 'infra/reporting/allure-cli/package.json', 'infra/reporting/allure-cli/package-lock.json') }}
 
       - name: Download all Allure result artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -949,17 +256,14 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  publish-allure-pages:
-    name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
-    runs-on: ubuntu-latest
-    needs: [allure-report, android-microbenchmark, android-macrobenchmark]
+  publish-pages:
+    needs: [allure-report, android-emulator]
     if: >-
       always() &&
       !cancelled() &&
       needs.allure-report.result == 'success' &&
       needs.allure-report.outputs.has_report == 'true' &&
-      (needs.android-microbenchmark.result == 'success' || needs.android-microbenchmark.result == 'skipped') &&
-      (needs.android-macrobenchmark.result == 'success' || needs.android-macrobenchmark.result == 'skipped') &&
+      (needs.android-emulator.result == 'success' || needs.android-emulator.result == 'skipped') &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
@@ -967,129 +271,23 @@ jobs:
       actions: read
       pages: write
       id-token: write
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Download Allure 3 report bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: allure-report
-          path: allure-report
-
-      - name: Download microbenchmark results
-        if: needs.android-microbenchmark.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: microbenchmark-results
-          path: benchmark-results
-
-      - name: Download macrobenchmark results
-        if: needs.android-macrobenchmark.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: macrobenchmark-results
-          path: macrobenchmark-results
-
-      - name: Download current run test outcomes
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: test-outcomes
-          path: test-outcomes
-
-      - name: Set up Python
-        uses: ./.github/actions/setup-python
-
-      - name: Sync CI Test ROI & bug-catch ledger from recent PR and merge-queue runs
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-        run: >-
-          python3 -W error::ResourceWarning -m infra test-roi
-          --pages-url https://appevol.github.io/agents-term
-          --local-outcomes test-outcomes/outcomes.json
-          --output-dir test-roi-results
-          --max-runs 50
-
-      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks, Test ROI, and HTML Artifact Viewer at /view/)
-        env:
-          BENCHMARK_RESULTS_DIR: benchmark-results
-          MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
-          TEST_ROI_RESULTS_DIR: test-roi-results
-        run: scripts/ci/stage_pages_site.sh
-
-      - name: Download daemon Perfetto traces
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: daemon-traces-*
-          path: perfetto-trace-artifacts
-
-      - name: Download Android app Perfetto traces
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: app-traces-*
-          path: perfetto-trace-artifacts
-
-      - name: Stage Perfetto traces at /traces/ (one-click links into the Perfetto UI)
-        run: >-
-          python3 -W error::ResourceWarning -m infra stage-daemon-traces
-          --artifacts-dir perfetto-trace-artifacts
-          --output-dir pages-site/traces
-          --pages-url https://appevol.github.io/agents-term
-          --recorded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
-
-      - name: Upload GitHub Pages artifact
-        id: upload_pages
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
-        with:
-          path: pages-site
-
-      - name: Wait for GitHub Pages artifact metadata to propagate
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          ARTIFACT_NAME: github-pages
-          EXPECTED_ARTIFACT_ID: ${{ steps.upload_pages.outputs.artifact_id }}
-        run: scripts/ci/wait_for_run_artifact.sh
-
-      - name: Deploy GitHub Pages bundle
-        id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+    uses: ./.github/workflows/_pages.yml
+    with:
+      download_microbenchmarks: ${{ needs.android-emulator.result == 'success' }}
+      download_macrobenchmarks: ${{ needs.android-emulator.result == 'success' }}
 
   ci-gate:
     name: All Required CI Checks
     runs-on: ubuntu-latest
     needs:
       - static-checks
-      - tla-verification
-      - script-tests
+      - checks
       - daemon-change-check
       - rust-daemon-build-and-test
-      - rust-daemon-fuzz
+      - daemon
       - build-and-unit-test
-      - installer-tests
-      - docker-vm-e2e
       - e2e-tests
-      - release-apk-e2e
-      - android-microbenchmark
-      - android-macrobenchmark
+      - android-emulator
       - allure-report
     if: always()
     timeout-minutes: 5
@@ -1100,165 +298,38 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
       - name: Verify all CI checks passed
         env:
           STATIC_CHECKS: ${{ needs.static-checks.result }}
-          TLA_VERIFICATION: ${{ needs.tla-verification.result }}
-          SCRIPT_TESTS: ${{ needs.script-tests.result }}
+          CHECKS: ${{ needs.checks.result }}
           DAEMON_CHANGE_CHECK: ${{ needs.daemon-change-check.result }}
           RUST_DAEMON: ${{ needs.rust-daemon-build-and-test.result }}
-          RUST_DAEMON_FUZZ: ${{ needs.rust-daemon-fuzz.result }}
+          DAEMON: ${{ needs.daemon.result }}
           BUILD_AND_UNIT_TEST: ${{ needs.build-and-unit-test.result }}
-          INSTALLER_TESTS: ${{ needs.installer-tests.result }}
-          DOCKER_VM_E2E: ${{ needs.docker-vm-e2e.result }}
           E2E_TESTS: ${{ needs.e2e-tests.result }}
-          RELEASE_APK_E2E: ${{ needs.release-apk-e2e.result }}
-          ANDROID_MICROBENCHMARK: ${{ needs.android-microbenchmark.result }}
-          ANDROID_MACROBENCHMARK: ${{ needs.android-macrobenchmark.result }}
+          ANDROID_EMULATOR: ${{ needs.android-emulator.result }}
           ALLURE_REPORT: ${{ needs.allure-report.result }}
           RUN_ANDROID_BUILD: ${{ needs.daemon-change-check.outputs.run_android_build }}
-        run: scripts/ci/ci_gate.sh
+          RUN_RUST_DAEMON_BUILD: ${{ needs.daemon-change-check.outputs.run_rust_daemon_build }}
+          RUN_RUST_DAEMON_FUZZ: ${{ needs.daemon-change-check.outputs.run_rust_daemon_fuzz }}
+          RUN_DAEMON_VM_E2E: ${{ needs.daemon-change-check.outputs.run_daemon_vm_e2e }}
+          RUN_INSTALLER_TESTS: ${{ needs.daemon-change-check.outputs.run_installer_tests }}
+        run: python3 -W error::ResourceWarning -m infra ci-gate
 
-  # Main only: the release keystore lives in the release-signing environment,
-  # which pull requests cannot read. Does nothing unless `official_release`
-  # equals `version` in the VERSION file.
-  build-release-apk:
-    name: Build Official Release APK
-    runs-on: ubuntu-latest
-    needs: [daemon-change-check, android-macrobenchmark]
+  release:
+    needs: [daemon-change-check, ci-gate]
     if: >-
       needs.daemon-change-check.outputs.run_android_build == 'true' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    environment:
-      name: release-signing
-    timeout-minutes: 20
-    outputs:
-      official: ${{ steps.official.outputs.official }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Check whether this version is the official release series
-        id: official
-        run: echo "official=$(scripts/ci/is_official_release_build.sh)" >> "$GITHUB_OUTPUT"
-
-      - name: Download CI-generated Baseline Profile
-        if: steps.official.outputs.official == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: baseline-profile
-          path: baseline-profile
-
-      - name: Set up JDK, Android SDK, Gradle and build caches
-        if: steps.official.outputs.official == 'true'
-        uses: ./.github/actions/setup-android
-        with:
-          cache-ghostty-vt: 'true'
-
-      - name: Build and sign the release APK
-        if: steps.official.outputs.official == 'true'
-        env:
-          APP_VERSION_CODE: ${{ github.run_number }}
-          GITHUB_SHA_FULL: ${{ github.sha }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          AGENTSTERM_BASELINE_PROFILE_DIR: ${{ github.workspace }}/baseline-profile
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: scripts/ci/build_official_release_apk.sh
-
-      - name: Upload release APK
-        if: steps.official.outputs.official == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-
-      - name: Upload R8 mapping file
-        if: steps.official.outputs.official == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: app-release-mapping
-          path: android/app/build/outputs/mapping/release/mapping.txt
-          retention-days: 90
-          if-no-files-found: error
-
-  publish-apk:
-    name: Publish Verified APK & Static Daemon Release
-    runs-on: ubuntu-latest
-    needs: [static-checks, tla-verification, script-tests, daemon-change-check, rust-daemon-build-and-test, rust-daemon-fuzz, build-and-unit-test, build-release-apk, e2e-tests, release-apk-e2e, android-microbenchmark, android-macrobenchmark, installer-tests, docker-vm-e2e, allure-report]
-    if: >-
-      always() &&
-      !cancelled() &&
-      needs.static-checks.result == 'success' &&
-      needs.tla-verification.result == 'success' &&
-      needs.script-tests.result == 'success' &&
-      needs.daemon-change-check.result == 'success' &&
-      needs.rust-daemon-build-and-test.result == 'success' &&
-      needs.rust-daemon-fuzz.result == 'success' &&
-      needs.build-and-unit-test.result == 'success' &&
-      needs.build-release-apk.result == 'success' &&
-      needs.installer-tests.result == 'success' &&
-      needs.docker-vm-e2e.result == 'success' &&
-      needs.e2e-tests.result == 'success' &&
-      needs.release-apk-e2e.result == 'success' &&
-      needs.android-microbenchmark.result == 'success' &&
-      needs.android-macrobenchmark.result == 'success' &&
-      needs.allure-report.result == 'success' &&
+      needs.ci-gate.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: write
-    environment:
-      name: release-signing
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Download verified debug APK
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: app-debug-apk
-          path: dist
-
-      - name: Download official release APK
-        if: needs.build-release-apk.outputs.official == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: app-release-apk
-          path: dist
-
-      - name: Download R8 mapping file
-        if: needs.build-release-apk.outputs.official == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: app-release-mapping
-          path: dist
-
-      - name: Download static Rust daemon binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: daemon-binaries
-          path: dist
-
-      - name: Publish versioned release and update rolling latest alias
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DAEMON_RELEASE_SIGNING_KEY: ${{ secrets.DAEMON_RELEASE_SIGNING_KEY }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: scripts/ci/publish_versioned_releases.sh
+    uses: ./.github/workflows/_release.yml
+    secrets: inherit
 
   # Runs last so it sees every other job. Reporting only: not part of ci-gate,
   # so an API hiccup here never blocks a merge.
@@ -1267,22 +338,17 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - static-checks
-      - tla-verification
-      - script-tests
+      - checks
       - daemon-change-check
       - rust-daemon-build-and-test
-      - rust-daemon-fuzz
+      - daemon
       - build-and-unit-test
-      - installer-tests
-      - docker-vm-e2e
       - e2e-tests
-      - release-apk-e2e
-      - android-microbenchmark
+      - android-emulator
       - allure-report
-      - publish-allure-pages
+      - publish-pages
       - ci-gate
-      - build-release-apk
-      - publish-apk
+      - release
     if: always()
     permissions:
       contents: read
@@ -1294,6 +360,9 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
 
       - name: Collect job and step timings, write Gantt chart to the step summary
         continue-on-error: true

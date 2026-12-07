@@ -1,0 +1,118 @@
+name: Publish GitHub Pages
+
+on:
+  workflow_call:
+    inputs:
+      download_microbenchmarks:
+        description: Download microbenchmark results artifact from this run
+        type: boolean
+        required: false
+        default: false
+      download_macrobenchmarks:
+        description: Download macrobenchmark results artifact from this run
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-allure-pages:
+    name: Publish GitHub Pages (Allure 3 & Artifact Viewer)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download Allure 3 report bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: allure-report
+          path: allure-report
+
+      - name: Download microbenchmark results
+        if: inputs.download_microbenchmarks
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: microbenchmark-results
+          path: benchmark-results
+
+      - name: Download macrobenchmark results
+        if: inputs.download_macrobenchmarks
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macrobenchmark-results
+          path: macrobenchmark-results
+
+      - name: Download current run test outcomes
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: test-outcomes
+          path: test-outcomes
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      - name: Sync CI Test ROI & bug-catch ledger from recent PR and merge-queue runs
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+        run: >-
+          python3 -W error::ResourceWarning -m infra test-roi
+          --pages-url https://appevol.github.io/agents-term
+          --local-outcomes test-outcomes/outcomes.json
+          --output-dir test-roi-results
+          --max-runs 50
+
+      - name: Stage GitHub Pages site (Allure 3 at /, benchmarks, Test ROI, and HTML Artifact Viewer at /view/)
+        env:
+          BENCHMARK_RESULTS_DIR: benchmark-results
+          MACROBENCHMARK_RESULTS_DIR: macrobenchmark-results
+          TEST_ROI_RESULTS_DIR: test-roi-results
+        run: python3 -W error::ResourceWarning -m infra stage-pages-site
+
+      - name: Download daemon Perfetto traces
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: daemon-traces-*
+          path: perfetto-trace-artifacts
+
+      - name: Download Android app Perfetto traces
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: app-traces-*
+          path: perfetto-trace-artifacts
+
+      - name: Stage Perfetto traces at /traces/ (one-click links into the Perfetto UI)
+        run: >-
+          python3 -W error::ResourceWarning -m infra stage-daemon-traces
+          --artifacts-dir perfetto-trace-artifacts
+          --output-dir pages-site/traces
+          --pages-url https://appevol.github.io/agents-term
+          --recorded-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: ./.github/actions/deploy-pages
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: pages-site

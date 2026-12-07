@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from infra import REPO_ROOT
-from infra.reporters.allure_model import read_results, write_result
+from infra.reporting.allure_model import read_results, write_result
 from infra.retry import record_attempt, retry_case
 from infra.runners.cargo_runner import (
     CARGO_DOCTEST_RE,

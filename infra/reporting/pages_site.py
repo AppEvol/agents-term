@@ -1,0 +1,169 @@
+"""Stage the unified GitHub Pages bundle (/ -> Allure 3, /view/ -> HTML artifact viewer)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Mapping, Optional, Sequence, Tuple
+
+DEFAULT_ALLURE_REPORT_DIR = "allure-report"
+DEFAULT_VIEWER_DIR = "artifact-viewer"
+DEFAULT_PAGES_OUT_DIR = "pages-site"
+
+
+def _copy_optional_suite_artifacts(
+    source_dir: Optional[Path],
+    out_dir: Path,
+    *,
+    required_file: str,
+    optional_files: Tuple[str, ...],
+    badge_file: Optional[str] = None,
+) -> None:
+    if source_dir is None:
+        return
+    primary = source_dir / required_file
+    if not primary.is_file():
+        return
+    shutil.copy2(primary, out_dir / required_file)
+    for name in optional_files:
+        src = source_dir / name
+        if src.is_file():
+            shutil.copy2(src, out_dir / name)
+    if badge_file is not None:
+        badge_src = source_dir / badge_file
+        if badge_src.is_file():
+            badges_dir = out_dir / "badges"
+            badges_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(badge_src, badges_dir / badge_file)
+
+
+def stage_pages_site(
+    *,
+    allure_report_dir: Path,
+    viewer_dir: Path,
+    pages_out_dir: Path,
+    benchmark_results_dir: Optional[Path] = None,
+    macrobenchmark_results_dir: Optional[Path] = None,
+    test_roi_results_dir: Optional[Path] = None,
+) -> Path:
+    """Assemble the GitHub Pages output directory from Allure, viewer, and optional dashboard inputs."""
+    allure_index = allure_report_dir / "index.html"
+    if not allure_index.is_file():
+        raise FileNotFoundError(f"Allure report index not found at {allure_index}")
+
+    viewer_index = viewer_dir / "index.html"
+    if not viewer_index.is_file():
+        raise FileNotFoundError(f"HTML artifact viewer not found at {viewer_index}")
+
+    if pages_out_dir.is_symlink() or pages_out_dir.is_file():
+        pages_out_dir.unlink()
+    elif pages_out_dir.exists():
+        shutil.rmtree(pages_out_dir)
+
+    shutil.copytree(allure_report_dir, pages_out_dir, symlinks=True)
+
+    view_dir = pages_out_dir / "view"
+    if view_dir.is_symlink() or view_dir.is_file():
+        view_dir.unlink()
+    elif view_dir.exists():
+        shutil.rmtree(view_dir)
+    view_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(viewer_index, view_dir / "index.html")
+
+    _copy_optional_suite_artifacts(
+        benchmark_results_dir,
+        pages_out_dir,
+        required_file="benchmarks.json",
+        optional_files=("benchmark-history.jsonl", "benchmarks.html"),
+        badge_file="benchmarks.svg",
+    )
+    _copy_optional_suite_artifacts(
+        macrobenchmark_results_dir,
+        pages_out_dir,
+        required_file="macrobenchmarks.json",
+        optional_files=("macrobenchmark-history.jsonl", "macrobenchmarks.html"),
+        badge_file="macrobenchmarks.svg",
+    )
+    _copy_optional_suite_artifacts(
+        test_roi_results_dir,
+        pages_out_dir,
+        required_file="test-roi.json",
+        optional_files=("test-roi-state.json", "bug-catches.jsonl", "test-roi.html"),
+        badge_file="bug-catches.svg",
+    )
+
+    (pages_out_dir / ".nojekyll").touch()
+
+    staged_index = pages_out_dir / "index.html"
+    staged_viewer = view_dir / "index.html"
+    if (
+        not staged_index.is_file()
+        or staged_index.stat().st_size == 0
+        or not staged_viewer.is_file()
+        or staged_viewer.stat().st_size == 0
+    ):
+        raise RuntimeError(f"Staged GitHub Pages bundle is incomplete under {pages_out_dir}")
+
+    return pages_out_dir
+
+
+def build_parser(env: Optional[Mapping[str, str]] = None) -> argparse.ArgumentParser:
+    source_env = os.environ if env is None else env
+    parser = argparse.ArgumentParser(
+        description="Stage the unified GitHub Pages bundle (/ -> Allure 3, /view/ -> HTML artifact viewer)."
+    )
+    parser.add_argument(
+        "--allure-report-dir",
+        default=source_env.get("ALLURE_REPORT_DIR") or DEFAULT_ALLURE_REPORT_DIR,
+        help="Allure 3 HTML report directory (default: $ALLURE_REPORT_DIR or allure-report).",
+    )
+    parser.add_argument(
+        "--viewer-dir",
+        default=source_env.get("VIEWER_DIR") or DEFAULT_VIEWER_DIR,
+        help="HTML artifact viewer directory containing index.html (default: $VIEWER_DIR or artifact-viewer).",
+    )
+    parser.add_argument(
+        "--benchmark-results-dir",
+        default=source_env.get("BENCHMARK_RESULTS_DIR") or "",
+        help="Optional microbenchmark output directory (default: $BENCHMARK_RESULTS_DIR).",
+    )
+    parser.add_argument(
+        "--macrobenchmark-results-dir",
+        default=source_env.get("MACROBENCHMARK_RESULTS_DIR") or "",
+        help="Optional macrobenchmark output directory (default: $MACROBENCHMARK_RESULTS_DIR).",
+    )
+    parser.add_argument(
+        "--test-roi-results-dir",
+        default=source_env.get("TEST_ROI_RESULTS_DIR") or "",
+        help="Optional Test ROI output directory (default: $TEST_ROI_RESULTS_DIR).",
+    )
+    parser.add_argument(
+        "--pages-out-dir",
+        default=source_env.get("PAGES_OUT_DIR") or DEFAULT_PAGES_OUT_DIR,
+        help="Output directory for the staged Pages bundle (default: $PAGES_OUT_DIR or pages-site).",
+    )
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    try:
+        out_dir = stage_pages_site(
+            allure_report_dir=Path(args.allure_report_dir),
+            viewer_dir=Path(args.viewer_dir),
+            pages_out_dir=Path(args.pages_out_dir),
+            benchmark_results_dir=Path(args.benchmark_results_dir) if args.benchmark_results_dir else None,
+            macrobenchmark_results_dir=(
+                Path(args.macrobenchmark_results_dir) if args.macrobenchmark_results_dir else None
+            ),
+            test_roi_results_dir=Path(args.test_roi_results_dir) if args.test_roi_results_dir else None,
+        )
+    except (FileNotFoundError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Staged GitHub Pages bundle in {out_dir} (/ -> Allure 3, /view/ -> HTML artifact viewer).")
+    return 0

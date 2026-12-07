@@ -1,0 +1,44 @@
+name: Deploy GitHub Pages
+description: >-
+  Configure GitHub Pages, upload the staged site artifact, wait for artifact
+  metadata propagation, and deploy to GitHub Pages.
+
+inputs:
+  github-token:
+    description: GitHub token used to poll artifact metadata propagation.
+    required: true
+  path:
+    description: Directory containing the staged GitHub Pages bundle.
+    required: false
+    default: pages-site
+
+outputs:
+  page_url:
+    description: URL of the deployed GitHub Pages site.
+    value: ${{ steps.deployment.outputs.page_url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Configure GitHub Pages
+      uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+
+    - name: Upload GitHub Pages artifact
+      id: upload_pages
+      uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+      with:
+        path: ${{ inputs.path }}
+
+    - name: Wait for GitHub Pages artifact metadata to propagate
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        ARTIFACT_NAME: github-pages
+        EXPECTED_ARTIFACT_ID: ${{ steps.upload_pages.outputs.artifact_id }}
+      run: python3 -W error::ResourceWarning -m infra wait-artifact
+
+    - name: Deploy GitHub Pages bundle
+      id: deployment
+      uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

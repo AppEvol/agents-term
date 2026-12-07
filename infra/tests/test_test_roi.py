@@ -14,20 +14,16 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
-from infra.analytics.outcomes import (
+from infra.reporting.allure_model import build_result, write_result
+from infra.reporting.ci_report import run_ci_report
+from infra.reporting.merger import merge_results
+from infra.reporting.outcomes import (
     OUTCOMES_FILENAME,
     extract_run_outcomes,
     parse_pr_number,
     write_run_outcomes,
 )
-from infra.analytics.test_roi import (
-    build_roi_report,
-    empty_state,
-    format_catch_events_jsonl,
-    ingest_outcomes,
-    normalize_state,
-)
-from infra.ci.sync_test_roi import (
+from infra.reporting.sync_test_roi import (
     BADGE_FILENAME,
     EVENTS_JSONL_FILENAME,
     HTML_FILENAME,
@@ -35,13 +31,17 @@ from infra.ci.sync_test_roi import (
     STATE_FILENAME,
     overlay_roi_into_pages_bundle,
 )
-from infra.ci.sync_test_roi import (
+from infra.reporting.sync_test_roi import (
     main as sync_main,
 )
-from infra.reporters.allure_model import build_result, write_result
-from infra.reporters.ci_report import run_ci_report
-from infra.reporters.merger import merge_results
-from infra.reporters.test_roi_page import render_test_roi_html
+from infra.reporting.test_roi import (
+    build_roi_report,
+    empty_state,
+    format_catch_events_jsonl,
+    ingest_outcomes,
+    normalize_state,
+)
+from infra.reporting.test_roi_page import render_test_roi_html
 from infra.retry import record_attempt
 
 

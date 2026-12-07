@@ -1,0 +1,182 @@
+name: Run Android Emulator Suite
+description: >-
+  Shared setup, optional Docker VM lifecycle, Android emulator execution,
+  optional benchmark/baseline-profile handling, and trace/report uploads for
+  Android emulator CI jobs.
+
+inputs:
+  suite-id:
+    description: Short suite identifier used in trace paths and artifact names.
+    required: true
+  allure-suite:
+    description: Suite identifier used for Allure results and emulator diagnostics.
+    required: true
+  script:
+    description: Command to run inside the booted Android emulator step.
+    required: true
+  with-docker-vm:
+    description: Download daemon binaries and start/stop the zero-dependency Docker E2E VM.
+    required: false
+    default: 'false'
+  debug-keystore:
+    description: Ensure debug.keystore exists in setup-android.
+    required: false
+    default: 'false'
+  cache-ghostty-vt:
+    description: Cache libghostty-vt toolchain and static libraries in setup-android.
+    required: false
+    default: 'false'
+  set-build-version-env:
+    description: Export APP_VERSION_CODE and APP_VERSION_NAME into GITHUB_ENV.
+    required: false
+    default: 'false'
+  extra-report-artifact-name:
+    description: Optional additional report artifact name to upload on always().
+    required: false
+    default: ''
+  extra-report-path:
+    description: Optional additional report path to upload on always().
+    required: false
+    default: ''
+  benchmark-kind:
+    description: Optional benchmark kind ('micro' or 'macro') to process and upload.
+    required: false
+    default: ''
+  upload-baseline-profile:
+    description: Upload CI-generated Baseline Profile artifact on success.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: ./.github/actions/setup-python
+
+    - name: Set up JDK, Android SDK, Gradle and build caches
+      uses: ./.github/actions/setup-android
+      with:
+        debug-keystore: ${{ inputs.debug-keystore }}
+        cache-ghostty-vt: ${{ inputs.cache-ghostty-vt }}
+
+    - name: Set build version environment
+      if: inputs.set-build-version-env == 'true'
+      shell: bash
+      run: python3 -W error::ResourceWarning -m infra set-build-version-env
+
+    - name: Download static Rust daemon binary
+      if: inputs.with-docker-vm == 'true'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: daemon-binaries
+        path: dist-daemon
+
+    - name: Start zero-dependency Docker E2E VM container
+      if: inputs.with-docker-vm == 'true'
+      id: docker_vm
+      shell: bash
+      env:
+        E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.suite-id }}
+      run: python3 -W error::ResourceWarning -m infra docker-vm start
+
+    - name: Run suite on Android emulator
+      uses: ./.github/actions/run-android-emulator
+      env:
+        APP_TRACE_DIR: ${{ github.workspace }}/app-traces/${{ inputs.suite-id }}
+      with:
+        script: ${{ inputs.script }}
+
+    - name: Stop Docker E2E VM container
+      if: always() && inputs.with-docker-vm == 'true'
+      shell: bash
+      env:
+        SNAPSHOT_DIR: ${{ steps.docker_vm.outputs.SNAPSHOT_DIR }}
+        E2E_TRACE_DIR: ${{ github.workspace }}/daemon-traces/${{ inputs.suite-id }}
+      run: python3 -W error::ResourceWarning -m infra docker-vm stop
+
+    - name: Upload CI-generated Baseline Profile
+      if: inputs.upload-baseline-profile == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: baseline-profile
+        path: android/app/build/generated/ci-baseline-profile/
+        retention-days: 30
+        if-no-files-found: error
+
+    - name: Process benchmark results and write step summary
+      if: inputs.benchmark-kind != ''
+      shell: bash
+      env:
+        BENCHMARK_PAGES_URL: https://appevol.github.io/agents-term
+        BENCHMARK_KIND: ${{ inputs.benchmark-kind }}
+      run: |
+        set -euo pipefail
+        if [ "${BENCHMARK_KIND}" = "macro" ]; then
+          python3 -W error::ResourceWarning -m infra process-benchmarks --kind macro
+        elif [ "${BENCHMARK_KIND}" = "micro" ]; then
+          python3 -W error::ResourceWarning -m infra process-benchmarks
+        else
+          echo "ERROR: Unsupported benchmark-kind '${BENCHMARK_KIND}' (expected 'micro' or 'macro')" >&2
+          exit 1
+        fi
+
+    - name: Upload microbenchmark results
+      if: inputs.benchmark-kind == 'micro'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: microbenchmark-results
+        path: benchmark-results/
+        retention-days: 30
+        if-no-files-found: error
+
+    - name: Upload macrobenchmark results
+      if: inputs.benchmark-kind == 'macro'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: macrobenchmark-results
+        path: macrobenchmark-results/
+        retention-days: 30
+        if-no-files-found: error
+
+    - name: Upload Android app Perfetto traces
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: app-traces-${{ inputs.suite-id }}
+        path: app-traces/
+        if-no-files-found: ignore
+        retention-days: 7
+
+    - name: Upload daemon Perfetto traces
+      if: always() && inputs.with-docker-vm == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: daemon-traces-${{ inputs.suite-id }}
+        path: daemon-traces/
+        if-no-files-found: ignore
+        retention-days: 7
+
+    - name: Upload extra suite report
+      if: always() && inputs.extra-report-artifact-name != '' && inputs.extra-report-path != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.extra-report-artifact-name }}
+        path: ${{ inputs.extra-report-path }}
+        if-no-files-found: ignore
+
+    - name: Upload Allure results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: allure-results-${{ inputs.allure-suite }}
+        path: allure-results/${{ inputs.allure-suite }}/
+        if-no-files-found: ignore
+
+    - name: Upload emulator diagnostics
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: emulator-diagnostics-${{ inputs.allure-suite }}
+        path: emulator-diagnostics/${{ inputs.allure-suite }}/
+        retention-days: 7
+        if-no-files-found: ignore

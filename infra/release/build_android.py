@@ -1,0 +1,185 @@
+"""Android debug/unit build and signed official release APK build orchestrators.
+
+Python port of:
+- ``scripts/ci/build_and_unit_test.sh``
+- ``scripts/ci/build_official_release_apk.sh``
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, Mapping, Optional, Sequence
+
+from infra import REPO_ROOT
+from infra.release import verify_apk
+from infra.release.version import format_app_version, read_app_major_minor
+
+SECRETS_HINT = "add it to the release-signing GitHub Environment; see 'Official Release Builds' in docs/development.md"
+
+GRADLE_BUILD_AND_UNIT_TASKS = (
+    "lintAllDebug",
+    ":app:assembleDebug",
+    ":app:assembleDebugAndroidTest",
+    ":app:assembleBenchmark",
+    ":microbenchmark:assembleReleaseAndroidTest",
+    ":macrobenchmark:assembleBenchmark",
+    "--stacktrace",
+)
+
+
+def _require_env(env: Mapping[str, str], name: str, hint: Optional[str] = None) -> str:
+    value = env.get(name, "")
+    if not value:
+        suffix = f" ({hint})" if hint else ""
+        raise ValueError(f"{name} is required{suffix}")
+    return value
+
+
+def _with_repo_pythonpath(env: Dict[str, str]) -> Dict[str, str]:
+    updated = dict(env)
+    existing = updated.get("PYTHONPATH", "")
+    repo_str = str(REPO_ROOT)
+    updated["PYTHONPATH"] = f"{repo_str}:{existing}" if existing else repo_str
+    return updated
+
+
+def build_android_unit_main(argv: Optional[Sequence[str]] = None) -> int:
+    """Build Android debug/benchmark APKs, run lint, and execute JVM unit tests with retries."""
+    parser = argparse.ArgumentParser(
+        description="Compute APK version/daemon pin env, run Android lint + assemblies, and run JVM unit tests."
+    )
+    parser.parse_args(list(argv) if argv is not None else None)
+
+    env = dict(os.environ)
+    try:
+        major_minor = read_app_major_minor(env=env)
+        version_code = _require_env(env, "APP_VERSION_CODE")
+        sha_full = _require_env(env, "GITHUB_SHA_FULL")
+        publish_release = env.get("PUBLISH_RELEASE") or "false"
+
+        app_version_name = format_app_version(major_minor, version_code, sha_full)
+        env["APP_VERSION_NAME"] = app_version_name
+
+        if publish_release == "true":
+            github_repo = _require_env(env, "GITHUB_REPOSITORY", "when PUBLISH_RELEASE=true")
+            release_tag = f"v{app_version_name}"
+            base_url = f"https://github.com/{github_repo}/releases/download/{release_tag}"
+            env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = base_url
+            env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
+            print(f"Building release APK pinned to daemon release {base_url}", flush=True)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Building AgentsTerm {app_version_name} (versionCode={version_code})", flush=True)
+    gradle_proc = subprocess.run(["gradle", *GRADLE_BUILD_AND_UNIT_TASKS], env=env, check=False)
+    if gradle_proc.returncode != 0:
+        return gradle_proc.returncode
+
+    unit_proc = subprocess.run(
+        [sys.executable, "-m", "infra", "android-retries", "android-unit"],
+        env=_with_repo_pythonpath(env),
+        check=False,
+    )
+    return unit_proc.returncode
+
+
+def _write_private_keystore(keystore_path: Path, encoded_base64: str) -> None:
+    compact = re.sub(r"[ \t\r\n]+", "", encoded_base64)
+    try:
+        raw_bytes = base64.b64decode(compact, validate=True)
+    except binascii.Error as exc:
+        raise ValueError(f"Failed to base64-decode RELEASE_KEYSTORE_BASE64: {exc}") from exc
+
+    keystore_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(keystore_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw_bytes)
+    except BaseException:
+        if keystore_path.exists():
+            keystore_path.unlink()
+        raise
+    os.chmod(keystore_path, 0o600)
+
+
+def build_release_apk_main(argv: Optional[Sequence[str]] = None) -> int:
+    """Build and verify the official signed non-debug release APK."""
+    parser = argparse.ArgumentParser(
+        description="Build the official signed non-debug Android release APK and verify its security invariants."
+    )
+    parser.parse_args(list(argv) if argv is not None else None)
+
+    env = dict(os.environ)
+    try:
+        major_minor = read_app_major_minor(env=env)
+        version_code = _require_env(env, "APP_VERSION_CODE")
+        sha_full = _require_env(env, "GITHUB_SHA_FULL")
+        github_repo = _require_env(env, "GITHUB_REPOSITORY")
+        runner_temp = _require_env(env, "RUNNER_TEMP")
+        keystore_b64 = _require_env(env, "RELEASE_KEYSTORE_BASE64", SECRETS_HINT)
+        _require_env(env, "STORE_PASSWORD", SECRETS_HINT)
+        _require_env(env, "KEY_PASSWORD", SECRETS_HINT)
+        baseline_profile_dir = _require_env(
+            env,
+            "AGENTSTERM_BASELINE_PROFILE_DIR",
+            "CI-generated baseline-profile artifact",
+        )
+    except (ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    baseline_prof_path = Path(baseline_profile_dir) / "baseline-prof.txt"
+    if not baseline_prof_path.is_file() or baseline_prof_path.stat().st_size <= 0:
+        print(f"ERROR: Missing or empty {baseline_prof_path}", file=sys.stderr)
+        return 1
+
+    keystore_path = Path(runner_temp) / "release-keystore.jks"
+    try:
+        try:
+            _write_private_keystore(keystore_path, keystore_b64)
+        except (ValueError, OSError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+
+        app_version_name = format_app_version(major_minor, version_code, sha_full)
+        release_tag = f"v{app_version_name}"
+        env["KEYSTORE_PATH"] = str(keystore_path)
+        env["APP_VERSION_NAME"] = app_version_name
+        env["AGENTSTERM_DAEMON_RELEASE_BASE_URL"] = f"https://github.com/{github_repo}/releases/download/{release_tag}"
+        env["AGENTSTERM_EXPECTED_DAEMON_RELEASE_TAG"] = release_tag
+
+        print(f"Building official release APK AgentsTerm {app_version_name} (versionCode={version_code})", flush=True)
+        gradle_proc = subprocess.run(
+            [
+                "gradle",
+                ":app:assembleRelease",
+                f"-Pagentsterm.baselineProfileDir={baseline_profile_dir}",
+                "--stacktrace",
+            ],
+            env=env,
+            check=False,
+        )
+        if gradle_proc.returncode != 0:
+            return gradle_proc.returncode
+
+        apk_path = "android/app/build/outputs/apk/release/app-release.apk"
+        mapping_path = "android/app/build/outputs/mapping/release/mapping.txt"
+        return verify_apk.main(
+            [
+                apk_path,
+                "--require-baseline-profile",
+                "--mapping-file",
+                mapping_path,
+            ]
+        )
+    finally:
+        if keystore_path.exists():
+            keystore_path.unlink()

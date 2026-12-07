@@ -441,7 +441,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--container-name",
         default=DEFAULT_CONTAINER_NAME,
-        help="Docker VM container name started by scripts/ci/start_docker_vm.sh.",
+        help="Docker VM container name started by `python3 -m infra docker-vm start`.",
     )
     parser.add_argument("--ssh-port", type=int, default=DEFAULT_SSH_PORT)
     parser.add_argument("--daemon-port", type=int, default=DEFAULT_DAEMON_PORT)

@@ -1,4 +1,4 @@
-"""Unit tests for infra.ci.ci_timing and `python3 -m infra ci-timing`."""
+"""Unit tests for infra.reporting.ci_timing and `python3 -m infra ci-timing`."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from unittest import mock
 
 from infra import REPO_ROOT
-from infra.ci.ci_timing import (
+from infra.reporting.ci_timing import (
     build_timing,
     critical_path,
     format_duration,
@@ -130,6 +130,57 @@ class CiTimingTest(unittest.TestCase):
         self.assertIn("Critical path (likely): Change check (8s) → Build: APK (6m 00s) → E2E (9m 00s)", markdown)
         self.assertIn("| Emulator tests | E2E | 8m 40s |", markdown)
         self.assertIn("| Checkout repository | 2 | 5s |", markdown)
+
+    def test_reusable_workflow_prefixed_job_names(self) -> None:
+        reusable_jobs = [
+            _job(
+                "Checks / Static Checks",
+                "00:02",
+                "00:50",
+                steps=[_step("Run static checks", "00:05", "00:48")],
+            ),
+            _job(
+                "Daemon / Build: Linux musl",
+                "00:02",
+                "02:00",
+                steps=[_step("Build daemon", "00:10", "01:55")],
+            ),
+            _job(
+                "Android Build / Build & Unit Tests",
+                "00:02",
+                "06:00",
+                steps=[_step("Gradle build", "00:15", "05:50")],
+            ),
+            _job(
+                "Android Emulator / Android Macrobenchmarks",
+                "06:05",
+                "14:05",
+                steps=[_step("Run macrobenchmarks", "06:20", "14:00")],
+            ),
+            {
+                **_job("Release / Publish APK", "14:05", "14:05"),
+                "conclusion": "skipped",
+            },
+            {
+                "name": "CI Timing Report",
+                "status": "in_progress",
+                "conclusion": None,
+                "started_at": "2026-11-29T10:14:10Z",
+            },
+        ]
+        timing = build_timing(RUN, reusable_jobs)
+        self.assertEqual(
+            timing["critical_path"],
+            ["Android Build / Build & Unit Tests", "Android Emulator / Android Macrobenchmarks"],
+        )
+        markdown = render_markdown(timing)
+        self.assertIn("  Checks / Static Checks :", markdown)
+        self.assertIn("  Daemon / Build - Linux musl :", markdown)
+        self.assertIn("  Android Emulator / Android Macrobenchmarks :", markdown)
+        self.assertIn("| Android Emulator / Android Macrobenchmarks | success |", markdown)
+        self.assertIn("| Run macrobenchmarks | Android Emulator / Android Macrobenchmarks | 7m 40s |", markdown)
+        self.assertNotIn("Release / Publish APK :", markdown)
+        self.assertNotIn("CI Timing Report :", markdown)
 
     # CI sets GITHUB_RUN_ATTEMPT etc. for the real run; the parser defaults must not see them.
     @mock.patch.dict("os.environ", {"GITHUB_RUN_ATTEMPT": "", "GITHUB_RUN_ID": "", "GITHUB_STEP_SUMMARY": ""})
