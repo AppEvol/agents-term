@@ -35,18 +35,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.ComicFontFamily
-import com.appevol.agentsterm.ui.theme.FontStyle
 
 /*
  * Renders Markdown as the app shows it in chat.
@@ -119,31 +117,20 @@ internal fun rememberMarkdownStyle(
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     val linkHandler = LocalMarkdownLinkHandler.current ?: rememberMarkdownLinkHandler()
-    val fonts = AppTheme.spec.fonts
+    val fonts = AppTheme.markdownFonts
     val density = LocalDensity.current
     return remember(colors, typography, textColor, linkHandler, fonts, density, measurer) {
-        val (bodyFont, headingFont) =
-            when (fonts) {
-                FontStyle.BRAND -> MarkdownBodyFont to MarkdownHeadingFont
-
-                // The system sans-serif has real bold weights of its own.
-                FontStyle.SYSTEM -> FontFamily.SansSerif to FontFamily.SansSerif
-
-                FontStyle.MONO -> MarkdownMonoFont to MarkdownMonoFont
-
-                // The comic family already pairs its regular file with a real bold one.
-                FontStyle.COMIC -> ComicFontFamily to ComicFontFamily
-            }
-        // Monospaced letters are wider, so a slightly smaller size keeps a similar line length.
-        val bodySize = if (fonts == FontStyle.MONO) 14.sp else typography.bodyLarge.fontSize
+        val bodySize =
+            if (fonts.bodySize != TextUnit.Unspecified) fonts.bodySize
+            else typography.bodyLarge.fontSize
         val body =
             typography.bodyLarge.copy(
-                fontFamily = bodyFont,
+                fontFamily = fonts.body,
                 fontSize = bodySize,
                 lineHeight = 23.sp,
             )
         val title =
-            typography.titleLarge.copy(fontFamily = headingFont, fontWeight = FontWeight.SemiBold)
+            typography.titleLarge.copy(fontFamily = fonts.heading, fontWeight = FontWeight.SemiBold)
         val bulletWidth = with(density) { measurer.measure(bullets[0], body).size.width.toDp() }
         MarkdownStyle(
             textColor = textColor,

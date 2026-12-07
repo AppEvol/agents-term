@@ -13,11 +13,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -35,8 +41,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldColors
@@ -59,20 +67,26 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.sin
 
 /*
  * The app's controls, drawn the way the current theme wants them. Each one takes the same
@@ -88,10 +102,6 @@ private val RetroFieldShape = RoundedCornerShape(1.dp)
 
 private const val GLOW_RINGS = 4
 private const val GLOW_ALPHA = 0.22f
-
-/** True when the current theme draws retro desktop controls. */
-val isRetroControls: Boolean
-    @Composable @ReadOnlyComposable get() = AppTheme.chrome.panels is PanelStyle.Retro
 
 /**
  * A filled button. Set [isDefault] on the one a screen expects you to press, as old desktop dialogs
@@ -113,9 +123,10 @@ fun ThemedButton(
             RetroPushButton(onClick, modifier, enabled, isDefault, 40.dp, contentPadding, content)
         is PanelStyle.Inked ->
             ComicButton(
-                onClick,
-                modifier,
-                enabled,
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                inks = panels.inks,
                 fill = if (isDefault) panels.inks.action else panels.inks.panel,
                 minHeight = 40.dp,
                 contentPadding = contentPadding,
@@ -201,9 +212,10 @@ fun ThemedOutlinedButton(
             )
         is PanelStyle.Inked ->
             ComicButton(
-                onClick,
-                modifier,
-                enabled,
+                onClick = onClick,
+                modifier = modifier,
+                enabled = enabled,
+                inks = panels.inks,
                 fill = panels.inks.panel,
                 minHeight = 40.dp,
                 contentPadding = contentPadding,
@@ -250,6 +262,7 @@ fun ThemedTextButton(
                 onClick = onClick,
                 modifier = modifier.padding(horizontal = 3.dp, vertical = 4.dp),
                 enabled = enabled,
+                inks = panels.inks,
                 fill = if (isDefault) panels.inks.action else panels.inks.panel,
                 minHeight = 34.dp,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -270,8 +283,9 @@ fun ThemedFilterChip(
     modifier: Modifier = Modifier,
     leadingIcon: @Composable (() -> Unit)? = null,
 ) {
-    when (AppTheme.chrome.panels) {
-        is PanelStyle.Inked -> ComicFilterChip(selected, onClick, label, modifier, leadingIcon)
+    when (val panels = AppTheme.chrome.panels) {
+        is PanelStyle.Inked ->
+            ComicFilterChip(selected, onClick, label, modifier, leadingIcon, panels.inks)
         PanelStyle.Material ->
             FilterChip(selected, onClick, label, modifier, leadingIcon = leadingIcon)
         PanelStyle.Retro -> RetroFilterChip(selected, onClick, label, modifier, leadingIcon)
@@ -334,6 +348,7 @@ fun PrimaryActionButton(
                 onClick = onClick,
                 modifier = modifier,
                 enabled = enabled,
+                inks = panels.inks,
                 fill = action.fill,
                 minHeight = 44.dp,
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -958,6 +973,7 @@ private fun ComicButton(
     onClick: () -> Unit,
     modifier: Modifier,
     enabled: Boolean,
+    inks: PanelInks,
     fill: Color,
     minHeight: Dp,
     contentPadding: PaddingValues,
@@ -968,7 +984,6 @@ private fun ComicButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val inks = AppTheme.inks
     // Halftone dots and pop strokes belong to the printed page, not to a brass plate.
     val printed = inks.frame == PanelFrame.INK
     Row(
@@ -976,7 +991,7 @@ private fun ComicButton(
             modifier
                 .alpha(if (enabled) 1f else DISABLED_ALPHA)
                 .then(if (pop && printed) Modifier.popStrokes(inks.pop) else Modifier)
-                .inkPanel(ComicButtonShape, fill, pressed = pressed)
+                .inkPanel(inks, ComicButtonShape, fill, pressed = pressed)
                 .then(
                     if (halftone != null && printed) {
                         Modifier.clip(ComicButtonShape).halftoneEnds(halftone)
@@ -996,7 +1011,7 @@ private fun ComicButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(LocalContentColor provides AppTheme.inks.ink) {
+        CompositionLocalProvider(LocalContentColor provides inks.ink) {
             ProvideTextStyle(textStyle) { content() }
         }
     }
@@ -1010,14 +1025,16 @@ private fun ComicFilterChip(
     label: @Composable () -> Unit,
     modifier: Modifier,
     leadingIcon: @Composable (() -> Unit)?,
+    inks: PanelInks,
 ) {
     Row(
         modifier =
             modifier
                 .padding(vertical = 4.dp)
                 .inkPanel(
+                    inks,
                     ComicButtonShape,
-                    if (selected) AppTheme.inks.accentPale else AppTheme.inks.panel,
+                    if (selected) inks.accentPale else inks.panel,
                     shadow = 2.dp,
                 )
                 .defaultMinSize(minHeight = 32.dp)
@@ -1032,7 +1049,7 @@ private fun ComicFilterChip(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(LocalContentColor provides AppTheme.inks.ink) {
+        CompositionLocalProvider(LocalContentColor provides inks.ink) {
             val weight = if (selected) FontWeight.Bold else FontWeight.Normal
             ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontWeight = weight)) {
                 leadingIcon?.invoke()
@@ -1048,29 +1065,29 @@ private fun ComicFilterChip(
  */
 @Composable
 private fun outlinedTextFieldColors(): TextFieldColors? =
-    when (AppTheme.chrome.panels) {
+    when (val panels = AppTheme.chrome.panels) {
         PanelStyle.Material -> OutlinedTextFieldDefaults.colors()
-        is PanelStyle.Inked -> comicTextFieldColors()
+        is PanelStyle.Inked -> comicTextFieldColors(panels.inks)
         PanelStyle.Retro -> null
     }
 
 /** Text boxes on comic paper: a pale panel in an ink outline that turns teal while typing. */
 @Composable
-private fun comicTextFieldColors(): TextFieldColors =
+private fun comicTextFieldColors(inks: PanelInks): TextFieldColors =
     OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = AppTheme.inks.panel,
-        unfocusedContainerColor = AppTheme.inks.panel,
-        errorContainerColor = AppTheme.inks.panel,
-        focusedBorderColor = AppTheme.inks.accent,
-        unfocusedBorderColor = AppTheme.inks.outline,
-        focusedLabelColor = AppTheme.inks.accent,
-        unfocusedLabelColor = AppTheme.inks.inkMuted,
+        focusedContainerColor = inks.panel,
+        unfocusedContainerColor = inks.panel,
+        errorContainerColor = inks.panel,
+        focusedBorderColor = inks.accent,
+        unfocusedBorderColor = inks.outline,
+        focusedLabelColor = inks.accent,
+        unfocusedLabelColor = inks.inkMuted,
     )
 
 private val RetroTabShape = RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)
 
 /** Draws a retro tab behind the content. The selected tab is paler and wears an orange cap. */
-fun Modifier.retroTab(selected: Boolean): Modifier =
+private fun Modifier.retroTab(selected: Boolean): Modifier =
     this.clip(RetroTabShape)
         .then(
             if (selected) Modifier.background(RetroTabPage)
@@ -1086,7 +1103,7 @@ fun Modifier.retroTab(selected: Boolean): Modifier =
         }
 
 /** The line a row of retro tabs stands on. */
-fun Modifier.retroTabBaseline(): Modifier = drawBehind {
+private fun Modifier.retroTabBaseline(): Modifier = drawBehind {
     val stroke = 1.dp.toPx()
     drawRect(
         RetroTabPageBorder,
@@ -1102,7 +1119,7 @@ private val RetroMarqueeShape = RoundedCornerShape(3.dp)
  * returns a value from 0 to 1 for one crossing and is read inside draw to avoid recomposition.
  */
 @Composable
-fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
+private fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
     Canvas(
         modifier
             .size(width = 46.dp, height = 11.dp)
@@ -1132,18 +1149,12 @@ fun RetroMarquee(phase: () -> Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Overload of [RetroMarquee] for callers holding a static [phase] value. */
-@Composable
-fun RetroMarquee(phase: Float, modifier: Modifier = Modifier) {
-    RetroMarquee(phase = { phase }, modifier = modifier)
-}
-
 /**
  * A backdrop in the spirit of an old desktop wallpaper: a deep blue sky with a few clouds over a
  * rolling green hill. Drawn rather than bundled, so it scales to any size.
  */
 @Composable
-fun RetroHillBackdrop(modifier: Modifier = Modifier) {
+internal fun RetroHillBackdrop(modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
@@ -1182,5 +1193,167 @@ fun RetroHillBackdrop(modifier: Modifier = Modifier) {
             nearHill,
             Brush.verticalGradient(RetroNearHillColors, startY = h * 0.58f, endY = h),
         )
+    }
+}
+
+/**
+ * Theme-appropriate busy indicator driven by [phase] in `0f..1f`. [phase] is read only during draw
+ * or graphicsLayer so animation frames never trigger recomposition.
+ */
+@Composable
+fun ThemedWorkingIndicator(
+    phase: () -> Float,
+    modifier: Modifier = Modifier,
+    color: Color = AppTheme.colors.info,
+    dotSize: Dp = 5.dp,
+) {
+    when (AppTheme.chrome.panels) {
+        PanelStyle.Retro -> RetroMarquee(phase = phase, modifier = modifier)
+        PanelStyle.Material,
+        is PanelStyle.Inked ->
+            PulseDotsIndicator(phase = phase, color = color, dotSize = dotSize, modifier = modifier)
+    }
+}
+
+@Composable
+private fun PulseDotsIndicator(
+    phase: () -> Float,
+    color: Color,
+    dotSize: Dp,
+    modifier: Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(dotSize * 0.7f),
+    ) {
+        for (i in 0..2) {
+            val dotOffset = i * 0.2f
+            Box(
+                modifier =
+                    Modifier.size(dotSize)
+                        .graphicsLayer {
+                            val shifted = (phase() - dotOffset + 1f) % 1f
+                            val wave = ((sin(shifted * 2.0 * PI) + 1.0) / 2.0).toFloat()
+                            val scale = 0.72f + 0.36f * wave
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 0.32f + 0.68f * wave
+                        }
+                        .clip(CircleShape)
+                        .background(color),
+            )
+        }
+    }
+}
+
+/**
+ * Container for a horizontal row of mutually-exclusive mode tabs (segmented pill or desktop tab
+ * strip).
+ */
+@Composable
+fun ThemedSegmentedBar(
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    when (AppTheme.chrome.panels) {
+        PanelStyle.Retro ->
+            Surface(
+                shape = RectangleShape,
+                color = Color.Transparent,
+                border = null,
+                modifier = modifier.fillMaxWidth().retroTabBaseline(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(PaddingValues(horizontal = 4.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    content = content,
+                )
+            }
+        PanelStyle.Material,
+        is PanelStyle.Inked ->
+            Surface(
+                shape = themedCorner(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(PaddingValues(4.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = content,
+                )
+            }
+    }
+}
+
+/** One selectable tab inside a [ThemedSegmentedBar]. */
+@Composable
+fun ThemedSegmentedTab(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val panels = AppTheme.chrome.panels
+    val contentColor =
+        when (panels) {
+            PanelStyle.Retro -> MaterialTheme.colorScheme.onSurface
+            PanelStyle.Material,
+            is PanelStyle.Inked ->
+                if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+        }
+    val shape =
+        when (panels) {
+            PanelStyle.Retro -> RectangleShape
+            PanelStyle.Material,
+            is PanelStyle.Inked -> themedCorner(12.dp)
+        }
+    Surface(
+        shape = shape,
+        color =
+            when (panels) {
+                PanelStyle.Retro -> Color.Transparent
+                PanelStyle.Material,
+                is PanelStyle.Inked ->
+                    if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+            },
+        modifier =
+            modifier
+                .height(44.dp)
+                .then(
+                    when (panels) {
+                        PanelStyle.Retro -> Modifier.retroTab(selected)
+                        PanelStyle.Material,
+                        is PanelStyle.Inked -> Modifier.clip(shape)
+                    },
+                )
+                .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

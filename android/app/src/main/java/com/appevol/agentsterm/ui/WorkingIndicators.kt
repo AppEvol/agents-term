@@ -9,9 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -43,12 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.RetroMarquee
 import com.appevol.agentsterm.ui.theme.SemanticColors
-import com.appevol.agentsterm.ui.theme.isRetroControls
+import com.appevol.agentsterm.ui.theme.ThemedWorkingIndicator
 import com.appevol.agentsterm.ui.theme.statusColor
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Marks a tab whose latest result the user has not opened yet. */
@@ -138,34 +133,13 @@ fun WorkingPulseDots(
                 ),
             label = "working_dots_phase",
         )
-    if (isRetroControls) {
-        val phaseProvider = remember(phaseState) { { phaseState.value } }
-        RetroMarquee(phase = phaseProvider, modifier = modifier)
-        return
-    }
-    Row(
+    val phaseProvider = remember(phaseState) { { phaseState.value } }
+    ThemedWorkingIndicator(
+        phase = phaseProvider,
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(dotSize * 0.7f),
-    ) {
-        for (i in 0..2) {
-            val dotOffset = i * 0.2f
-            Box(
-                modifier =
-                    Modifier.size(dotSize)
-                        .graphicsLayer {
-                            val shifted = (phaseState.value - dotOffset + 1f) % 1f
-                            val wave = ((sin(shifted * 2.0 * PI) + 1.0) / 2.0).toFloat()
-                            val scale = 0.72f + 0.36f * wave
-                            scaleX = scale
-                            scaleY = scale
-                            alpha = 0.32f + 0.68f * wave
-                        }
-                        .clip(CircleShape)
-                        .background(color),
-            )
-        }
-    }
+        color = color,
+        dotSize = dotSize,
+    )
 }
 
 private const val THINKING_ROBOT_MAX_DOTS = 3

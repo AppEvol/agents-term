@@ -85,7 +85,6 @@ import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import com.appevol.agentsterm.ui.theme.PtyTheme
 import com.appevol.agentsterm.ui.theme.ThemedAlertDialog
 import com.appevol.agentsterm.ui.theme.ThemedTextButton
-import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 private const val DEFAULT_TERMINAL_FONT_SP = 13f
@@ -146,7 +145,7 @@ internal fun terminalThemePalette(theme: PtyTheme = PtyTheme.FOLLOW_APP): Termin
     val isDark =
         when (theme) {
             PtyTheme.FOLLOW_APP ->
-                return AppTheme.spec.terminalPalette
+                return AppTheme.terminalPalette
                     ?: if (MaterialTheme.colorScheme.background.luminance() < 0.5f)
                         TerminalThemePalette.Dark
                     else TerminalThemePalette.Light
@@ -627,7 +626,7 @@ private fun PtySelectionBar(
 ) {
     Surface(
         shape = themedCorner(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.solid().copy(alpha = 0.96f),
+        color = AppTheme.surfaces.floatingContainer.copy(alpha = 0.96f),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("pty_selection_bar"),
@@ -720,7 +719,7 @@ private fun PtyPasteActionBar(
 ) {
     Surface(
         shape = themedCorner(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.solid().copy(alpha = 0.96f),
+        color = AppTheme.surfaces.floatingContainer.copy(alpha = 0.96f),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("pty_paste_bar"),
@@ -849,7 +848,7 @@ private fun PtyStatusBanner(
 
         PtyConnectionState.EXITED -> {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
+                color = AppTheme.surfaces.floatingContainer,
                 modifier = Modifier.fillMaxWidth().testTag("pty_status_exited"),
             ) {
                 Row(

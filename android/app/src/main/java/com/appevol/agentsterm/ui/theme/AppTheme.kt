@@ -34,9 +34,17 @@ data class SemanticColors(
     val idle: Color,
 )
 
+/** Foreground colors that read on a filled bar (title bar or panel header). */
+@Immutable
+data class BarContentColors(
+    val content: Color,
+    val mutedContent: Color,
+    val semantic: SemanticColors,
+)
+
 /** A filled band (title bar, panel header): its background and the colors that read on it. */
 @Immutable
-data class BarStyle(
+internal data class BarStyle(
     val background: Brush,
     val content: Color,
     val mutedContent: Color,
@@ -58,7 +66,7 @@ data class BarStyle(
  * and a gear in it.
  */
 @Immutable
-data class SkyTrim(
+internal data class SkyTrim(
     val sky: Color,
     val cloud: Color,
     val ink: Color,
@@ -67,7 +75,7 @@ data class SkyTrim(
 )
 
 /** What surrounds a hand-drawn panel. */
-enum class PanelFrame {
+internal enum class PanelFrame {
     /** A bold ink outline over a hard drop shadow. */
     INK,
 
@@ -77,11 +85,11 @@ enum class PanelFrame {
 
 /**
  * The colors of a theme whose panels and controls are drawn by hand instead of by Material: the
- * comic and steampunk themes. Screens that lay themselves out for such a theme take every color
- * from here, so one layout serves them all.
+ * comic and steampunk themes. Theme primitives that lay themselves out for such a theme take every
+ * color from here, so one layout serves them all.
  */
 @Immutable
-data class PanelInks(
+internal data class PanelInks(
     val frame: PanelFrame,
     /** Lettering, and the outlines of an inked panel. */
     val ink: Color,
@@ -116,14 +124,14 @@ data class PanelInks(
  * A workshop wall: parchment under faint [stain]s, with a wash of [sky] at the top and [metal]
  * gears turning in the bottom corners.
  */
-@Immutable data class GearworkTexture(val sky: Color, val metal: Color, val stain: Color)
+@Immutable internal data class GearworkTexture(val sky: Color, val metal: Color, val stain: Color)
 
 /**
  * One soft light of a [GlowTexture]: [color] at [alpha] in its middle, fading to nothing at
  * [radius]. [x], [y] and [radius] are in screen widths, with [y] measured from the top.
  */
 @Immutable
-data class GlowOrb(
+internal data class GlowOrb(
     val color: Color,
     val alpha: Float,
     val x: Float,
@@ -132,34 +140,21 @@ data class GlowOrb(
 )
 
 /** A night sky: soft lights that show through a theme's see-through panes. See Glass.kt. */
-@Immutable data class GlowTexture(val orbs: List<GlowOrb>)
+@Immutable internal data class GlowTexture(val orbs: List<GlowOrb>)
 
 /**
  * Comic paper: halftone dots that crowd toward the corners, in [sky] at the top of the page and in
  * [warm] at the bottom, over faint [stain]s.
  */
-@Immutable data class PaperTexture(val sky: Color, val warm: Color, val stain: Color)
+@Immutable internal data class PaperTexture(val sky: Color, val warm: Color, val stain: Color)
 
 /**
  * What a theme's screens are painted on, over its background color. Exactly one of these, so a new
- * kind of backdrop does not compile until `Modifier.screenBackdrop` draws it. See Backdrop.kt.
+ * kind of backdrop does not compile until `Modifier.screenBackdrop`,
+ * [ChromeStyle.panesShowBackdrop], and [ThemedHeroCard] handle it. See Backdrop.kt.
  */
 @Immutable
-sealed interface Backdrop {
-    /**
-     * The color of the live falling code that a theme with this backdrop puts in a hero picture, or
-     * null when the backdrop has no code in it.
-     */
-    val heroCodeRain: Color?
-        get() =
-            when (this) {
-                is CodeRain -> color
-                Plain,
-                is Paper,
-                is Gearwork,
-                is Glow -> null
-            }
-
+internal sealed interface Backdrop {
     /** The background color and nothing else. */
     data object Plain : Backdrop
 
@@ -180,12 +175,11 @@ sealed interface Backdrop {
 }
 
 /**
- * How a theme draws its panels, buttons, check boxes and other controls. The themed controls in
- * Controls.kt and Dialogs.kt each handle every one of these, so a new one does not compile until
- * they all draw it.
+ * How a theme draws its panels, buttons, check boxes and other controls. The themed primitives in
+ * `ui/theme` each handle every one of these, so a new one does not compile until they all draw it.
  */
 @Immutable
-sealed interface PanelStyle {
+internal sealed interface PanelStyle {
     /** Material 3 components, as they come. */
     data object Material : PanelStyle
 
@@ -208,7 +202,7 @@ sealed interface PanelStyle {
  * it. See `PrimaryActionButton` in Controls.kt.
  */
 @Immutable
-sealed interface PrimaryActionStyle {
+internal sealed interface PrimaryActionStyle {
     /**
      * The button's flat color. A style that fills the button with something else still has one, for
      * where only a flat color will do: a disabled button, a swatch in the theme picker.
@@ -254,7 +248,7 @@ sealed interface PrimaryActionStyle {
  * one value, not a set of optional fields.
  */
 @Immutable
-data class ChromeStyle(
+internal data class ChromeStyle(
     /** Top app bars. Drawn behind the status bar too. */
     val titleBar: BarStyle,
     val panels: PanelStyle,
@@ -286,7 +280,7 @@ data class ChromeStyle(
 }
 
 /** The fonts a theme sets its text in. Chat Markdown follows this too. */
-enum class FontStyle {
+internal enum class FontStyle {
     /** The app's own display and body fonts. */
     BRAND,
 
@@ -311,7 +305,7 @@ enum class FontStyle {
  * draw it. Do not add a nullable field to [ChromeStyle] for one theme's sake.
  */
 @Immutable
-data class AppThemeSpec(
+internal data class AppThemeSpec(
     val id: AppThemeId,
     val isDark: Boolean,
     val colorScheme: ColorScheme,
@@ -326,37 +320,73 @@ data class AppThemeSpec(
 
 internal val LocalAppThemeSpec = staticCompositionLocalOf { MidnightTheme }
 
-/** The current theme's extras, alongside `MaterialTheme` for the standard color scheme and type. */
+/**
+ * The current theme's semantic tokens and extras, alongside `MaterialTheme` for the standard color
+ * scheme and type.
+ */
 object AppTheme {
-    val spec: AppThemeSpec
+    internal val spec: AppThemeSpec
         @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current
 
     val colors: SemanticColors
         @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.colors
 
-    val chrome: ChromeStyle
+    internal val chrome: ChromeStyle
         @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome
 
-    /**
-     * The inks of the current theme's hand-drawn panels. Only read it where [isInkedControls] is
-     * true: other themes get the comic inks.
-     */
-    val inks: PanelInks
+    /** Foreground and semantic colors that read on the current theme's title bar. */
+    val titleBar: BarContentColors
         @Composable
         @ReadOnlyComposable
-        get() =
-            when (val panels = LocalAppThemeSpec.current.chrome.panels) {
-                is PanelStyle.Inked -> panels.inks
-                PanelStyle.Material,
-                PanelStyle.Retro -> ComicInks
-            }
+        get() = LocalAppThemeSpec.current.chrome.titleBar.toContentColors()
+
+    /** Whether status bar icons should be light to stay readable over the title bar. */
+    val lightStatusBarIcons: Boolean
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.chrome.lightStatusBarIcons
+
+    /** Whether the active theme is a dark palette (used for navigation bar icon contrast). */
+    val isDark: Boolean
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.isDark
+
+    /** Terminal ANSI palette paired with this theme, or null for the stock dark/light palette. */
+    val terminalPalette: TerminalThemePalette?
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.terminalPalette
+
+    /** Markdown body and heading font pairing (with real bold weights) for the current theme. */
+    val markdownFonts: MarkdownFontTokens
+        @Composable @ReadOnlyComposable get() = LocalAppThemeSpec.current.fonts.toMarkdownFonts()
+
+    /**
+     * Semantic container colors for floating overlays, sidebars, and backdrop-aware inline bars.
+     */
+    val surfaces: SurfaceTokens
+        @Composable @ReadOnlyComposable get() = currentSurfaceTokens()
+
+    /** Semantic styling tokens for the chat composer, voice bar, and attachment button. */
+    val composer: ComposerChrome
+        @Composable @ReadOnlyComposable get() = currentComposerChrome()
+
+    /** Semantic styling tokens for the horizontal quick-tab strip. */
+    val tabStrip: QuickTabStripChrome
+        @Composable @ReadOnlyComposable get() = currentQuickTabStripChrome()
+
+    /** Semantic styling tokens for non-row badges and icons inside the tab drawer. */
+    val drawer: DrawerChrome
+        @Composable @ReadOnlyComposable get() = currentDrawerChrome()
 }
+
+internal fun BarStyle.toContentColors(): BarContentColors =
+    BarContentColors(content = content, mutedContent = mutedContent, semantic = semantic)
+
+/** A corner radius capped by the current theme. Use this for custom rounded canvas/clip chrome. */
+@Composable
+@ReadOnlyComposable
+fun themedCornerRadius(radius: Dp): Dp = radius.coerceAtMost(AppTheme.chrome.maxCorner)
 
 /** A rounded shape whose radius the theme may cap. Use this instead of `RoundedCornerShape`. */
 @Composable
 @ReadOnlyComposable
-fun themedCorner(radius: Dp): Shape =
-    RoundedCornerShape(radius.coerceAtMost(AppTheme.chrome.maxCorner))
+fun themedCorner(radius: Dp): Shape = RoundedCornerShape(themedCornerRadius(radius))
 
 @Composable
 @ReadOnlyComposable

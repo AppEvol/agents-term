@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -86,8 +85,7 @@ private const val BANNER_TILT = -5f
  * comic theme, a brass ribbon in the steampunk one. It is decoration: screen readers skip it.
  */
 @Composable
-fun HeroBanner(text: String, modifier: Modifier = Modifier) {
-    val inks = AppTheme.inks
+internal fun HeroBanner(text: String, inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
     val points = if (brass) RibbonOutline else BannerOutline
     val fill = if (brass) RibbonBrush else SolidColor(inks.action)
@@ -187,8 +185,7 @@ private const val ROBOT_HEAD_TILT = -7f
  * waving. It keeps its proportions and fills the height it is given.
  */
 @Composable
-fun MascotRobot(modifier: Modifier = Modifier) {
-    val inks = AppTheme.inks
+internal fun MascotRobot(inks: PanelInks, modifier: Modifier = Modifier) {
     val brass = inks.frame == PanelFrame.BRASS
     val look = if (brass) SteampunkRobotLook else ComicRobotLook
     Canvas(modifier.aspectRatio(ROBOT_WIDTH / ROBOT_HEIGHT)) {
@@ -374,10 +371,8 @@ private val HeroClouds =
  * the robot stands on. The comic sky is teal fading to paper, shaded with halftone dots; the
  * steampunk one is blue, with an airship crossing it and gears turning in the corner.
  */
-@Composable
-@ReadOnlyComposable
-fun Modifier.heroSky(): Modifier =
-    when (AppTheme.inks.frame) {
+internal fun Modifier.heroSky(inks: PanelInks): Modifier =
+    when (inks.frame) {
         PanelFrame.BRASS -> steampunkSky()
         PanelFrame.INK -> comicSky()
     }

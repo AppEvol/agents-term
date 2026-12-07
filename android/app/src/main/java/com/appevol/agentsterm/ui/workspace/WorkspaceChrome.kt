@@ -79,6 +79,7 @@ import com.appevol.agentsterm.ui.markdown.LocalMarkdownSyncParseThreshold
 import com.appevol.agentsterm.ui.markdown.rememberMarkdownLinkHandler
 import com.appevol.agentsterm.ui.terminal.PtyTerminalWorkspace
 import com.appevol.agentsterm.ui.terminal.terminalThemePalette
+import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.ThemedButton
 import com.appevol.agentsterm.ui.theme.ThemedOutlinedButton
 import com.appevol.agentsterm.ui.theme.screenBackdrop
@@ -102,7 +103,7 @@ internal fun WorkspaceNavigationShell(
     if (isExpanded) {
         Row(modifier = Modifier.fillMaxSize()) {
             Surface(
-                color = sidebarColor,
+                color = AppTheme.surfaces.sidebarContainer,
                 modifier = Modifier.width(304.dp).fillMaxHeight(),
             ) {
                 TabSidebarBody(

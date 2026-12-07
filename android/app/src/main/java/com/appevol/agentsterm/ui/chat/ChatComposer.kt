@@ -103,14 +103,8 @@ import com.appevol.agentsterm.skills.matchSlashSkills
 import com.appevol.agentsterm.skills.slashSkillQuery
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.ComicInkWidth
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
-import com.appevol.agentsterm.ui.theme.RetroInputBorder
 import com.appevol.agentsterm.ui.theme.ThemedFilterChip
-import com.appevol.agentsterm.ui.theme.inkBorder
-import com.appevol.agentsterm.ui.theme.isGlassPanels
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.isRetroControls
 import com.appevol.agentsterm.ui.theme.themedCorner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -691,12 +685,10 @@ internal fun ChatComposer(
         tabIdCopied = true
     }
 
-    // The comic and glass looks leave the page showing behind the composer.
-    val comic = isInkedControls
-    val clear = comic || isGlassPanels
+    val composer = AppTheme.composer
     Surface(
-        color = if (clear) Color.Transparent else MaterialTheme.colorScheme.surface,
-        tonalElevation = if (clear) 0.dp else 4.dp,
+        color = composer.dockColor,
+        tonalElevation = composer.dockTonalElevation,
         modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -856,17 +848,6 @@ internal fun ChatComposer(
                     }
                 }
 
-                val composerBorderColor =
-                    if (state.isWorking && isHolding) {
-                        AppTheme.colors.danger.copy(alpha = 0.85f)
-                    } else if (isRetroControls) {
-                        RetroInputBorder
-                    } else if (isInkedControls) {
-                        AppTheme.inks.outline
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-
                 if (attachments != null && attachments.pending.isNotEmpty()) {
                     PendingAttachmentsRow(
                         pending = attachments.pending,
@@ -916,21 +897,11 @@ internal fun ChatComposer(
 
                 Surface(
                     shape = themedCorner(26.dp),
-                    color =
-                        when {
-                            isRetroControls -> Color.White
-                            isInkedControls -> AppTheme.inks.panel
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                    // The comic look outlines the box in ink, as bold as its panels.
+                    color = composer.inputColor,
                     border =
-                        BorderStroke(
-                            when {
-                                isInkedControls -> ComicInkWidth
-                                state.isWorking && isHolding -> 1.25.dp
-                                else -> 1.dp
-                            },
-                            composerBorderColor,
+                        composer.inputBorder(
+                            isAlert = state.isWorking && isHolding,
+                            alertColor = AppTheme.colors.danger.copy(alpha = 0.85f),
                         ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1040,10 +1011,7 @@ internal fun ChatComposer(
                                                 AppTheme.colors.danger.copy(alpha = 0.45f),
                                             )
 
-                                        // Comic buttons are always outlined in ink.
-                                        isInkedControls -> inkBorder(1.5.dp)
-
-                                        else -> null
+                                        else -> composer.actionButtonBorder
                                     }
                                 val iconTint =
                                     when {
@@ -1074,9 +1042,7 @@ internal fun ChatComposer(
                                     }
                                 val holdActionLabel =
                                     stringResource(R.string.action_hold_interrupt_queue)
-                                // The retro look has no round buttons.
-                                val sendButtonShape =
-                                    if (isRetroControls) themedCorner(4.dp) else CircleShape
+                                val sendButtonShape = composer.actionButtonShape
 
                                 Box(
                                     contentAlignment = Alignment.Center,

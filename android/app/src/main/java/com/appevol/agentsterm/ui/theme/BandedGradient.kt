@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  * three-color gradients are fine.
  */
 @Immutable
-class BandedGradient(private vararg val stops: Pair<Float, Color>) {
+internal class BandedGradient(private vararg val stops: Pair<Float, Color>) {
     /** Fills the rectangle at [topLeft] of [size], or the whole drawing area by default. */
     fun draw(scope: DrawScope, topLeft: Offset = Offset.Zero, size: Size = scope.size) {
         for (i in 0 until stops.lastIndex) {
@@ -41,13 +41,15 @@ class BandedGradient(private vararg val stops: Pair<Float, Color>) {
     }
 }
 
-fun Modifier.background(gradient: BandedGradient): Modifier = drawBehind { gradient.draw(this) }
+internal fun Modifier.background(gradient: BandedGradient): Modifier = drawBehind {
+    gradient.draw(this)
+}
 
 /**
  * Paints a bar's background: its banded gradient if it has one, otherwise its brush, and then its
  * comic sky and panel if it has them.
  */
-fun Modifier.barBackground(style: BarStyle): Modifier {
+internal fun Modifier.barBackground(style: BarStyle): Modifier {
     val base = if (style.bands != null) background(style.bands) else background(style.background)
     val sky = style.sky ?: return base
     return base.skyBar(sky)

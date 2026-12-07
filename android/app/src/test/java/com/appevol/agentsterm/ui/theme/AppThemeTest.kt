@@ -26,6 +26,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.terminal.TerminalThemePalette
@@ -204,9 +206,9 @@ class AppThemeTest {
         var sheet = Color.Unspecified
         composeRule.setContent {
             AgentsTermTheme(theme = AppThemeId.NIGHT_GLASS) {
-                glass = isGlassPanels
+                glass = AppTheme.chrome.panesShowBackdrop
                 palette = terminalThemePalette()
-                menu = MaterialTheme.colorScheme.surfaceContainerHigh.solid()
+                menu = AppTheme.surfaces.floatingContainer
                 sheet = MaterialTheme.colorScheme.surfaceContainerLow.solid()
             }
         }
@@ -457,6 +459,61 @@ class AppThemeTest {
         composeRule.runOnIdle {
             assertEquals(1, saved)
             assertEquals(2, dismissed)
+        }
+    }
+
+    @Test
+    fun semanticThemeGettersStayConsistentAndOpaqueAcrossAllThemes() {
+        var theme by mutableStateOf(AppThemeId.MIDNIGHT)
+        var floatingAlpha = 0f
+        var titleBarContent = Color.Unspecified
+        var expectedTitleBarContent = Color.Unspecified
+        var lightStatusIcons = false
+        var expectedLightStatusIcons = false
+        var isDark = false
+        var expectedIsDark = false
+        var terminalPalette: TerminalThemePalette? = null
+        var expectedTerminalPalette: TerminalThemePalette? = null
+        var cappedCorner = 0.dp
+        var maxCorner = 0.dp
+        var markdownBodySize = TextUnit.Unspecified
+        var fontStyle = FontStyle.BRAND
+        composeRule.setContent {
+            AgentsTermTheme(theme = theme) {
+                floatingAlpha = AppTheme.surfaces.floatingContainer.alpha
+                titleBarContent = AppTheme.titleBar.content
+                expectedTitleBarContent = AppTheme.chrome.titleBar.content
+                lightStatusIcons = AppTheme.lightStatusBarIcons
+                expectedLightStatusIcons = AppTheme.chrome.lightStatusBarIcons
+                isDark = AppTheme.isDark
+                expectedIsDark = AppTheme.spec.isDark
+                terminalPalette = AppTheme.terminalPalette
+                expectedTerminalPalette = AppTheme.spec.terminalPalette
+                cappedCorner = themedCornerRadius(24.dp)
+                maxCorner = AppTheme.chrome.maxCorner
+                markdownBodySize = AppTheme.markdownFonts.bodySize
+                fontStyle = AppTheme.spec.fonts
+            }
+        }
+
+        for (candidate in AppThemeId.entries) {
+            theme = candidate
+            composeRule.waitForIdle()
+            assertEquals("$candidate floatingContainer must be opaque", 1f, floatingAlpha)
+            assertEquals("$candidate titleBar", expectedTitleBarContent, titleBarContent)
+            assertEquals(
+                "$candidate lightStatusBarIcons",
+                expectedLightStatusIcons,
+                lightStatusIcons,
+            )
+            assertEquals("$candidate isDark", expectedIsDark, isDark)
+            assertEquals("$candidate terminalPalette", expectedTerminalPalette, terminalPalette)
+            assertTrue("$candidate themedCornerRadius", cappedCorner <= maxCorner)
+            assertEquals(
+                "$candidate markdownFonts bodySize",
+                fontStyle == FontStyle.MONO,
+                markdownBodySize != TextUnit.Unspecified,
+            )
         }
     }
 }

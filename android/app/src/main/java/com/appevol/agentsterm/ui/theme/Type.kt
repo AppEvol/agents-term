@@ -1,6 +1,7 @@
 package com.appevol.agentsterm.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -9,7 +10,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.appevol.agentsterm.R
 
-val DisplayFontFamily =
+private val DisplayFontFamily =
     FontFamily(
         Font(R.font.space_grotesk, FontWeight.Normal),
         Font(R.font.space_grotesk, FontWeight.Medium),
@@ -17,7 +18,7 @@ val DisplayFontFamily =
         Font(R.font.space_grotesk, FontWeight.Bold),
     )
 
-val BodyFontFamily =
+private val BodyFontFamily =
     FontFamily(
         Font(R.font.plus_jakarta_sans, FontWeight.Normal),
         Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -33,7 +34,7 @@ val MonoFontFamily =
     )
 
 /** [MonoFontFamily] for whole screens of text: the heavier weights use the real bold file. */
-val MonoTextFontFamily =
+internal val MonoTextFontFamily =
     FontFamily(
         Font(R.font.jetbrains_mono, FontWeight.Normal),
         Font(R.font.jetbrains_mono, FontWeight.Medium),
@@ -42,7 +43,7 @@ val MonoTextFontFamily =
     )
 
 /** Comic Neue: hand-lettered, like the captions of a comic. */
-val ComicFontFamily =
+internal val ComicFontFamily =
     FontFamily(
         Font(R.font.comic_neue, FontWeight.Normal),
         Font(R.font.comic_neue, FontWeight.Medium),
@@ -50,7 +51,8 @@ val ComicFontFamily =
         Font(R.font.comic_neue_bold, FontWeight.Bold),
     )
 
-val AgentsTermTypography = appTypography(display = DisplayFontFamily, body = BodyFontFamily)
+internal val AgentsTermTypography =
+    appTypography(display = DisplayFontFamily, body = BodyFontFamily)
 
 private fun style(
     family: FontFamily,
@@ -68,7 +70,7 @@ private fun style(
     )
 
 /** The app's type scale, set in the given families. */
-fun appTypography(display: FontFamily, body: FontFamily) =
+internal fun appTypography(display: FontFamily, body: FontFamily) =
     Typography(
         displayLarge = style(display, FontWeight.Bold, 36.sp, 42.sp, (-0.5).sp),
         headlineMedium = style(display, FontWeight.Bold, 26.sp, 32.sp, (-0.25).sp),
@@ -83,3 +85,54 @@ fun appTypography(display: FontFamily, body: FontFamily) =
         labelMedium = style(body, FontWeight.Medium, 12.sp, 16.sp),
         labelSmall = style(body, FontWeight.Medium, 11.sp, 14.sp, 0.25.sp),
     )
+
+/** Markdown body and heading font pairing with real bold weights for the current theme. */
+@Immutable
+data class MarkdownFontTokens(
+    val body: FontFamily,
+    val heading: FontFamily,
+    /**
+     * Explicit body font size when the font family needs scaling (e.g. monospaced 14.sp), or
+     * [TextUnit.Unspecified].
+     */
+    val bodySize: TextUnit = TextUnit.Unspecified,
+)
+
+private val MarkdownBrandBodyFont =
+    FontFamily(
+        Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+        Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    )
+
+private val MarkdownBrandHeadingFont =
+    FontFamily(
+        Font(R.font.space_grotesk, FontWeight.Normal),
+        Font(R.font.space_grotesk_semibold, FontWeight.SemiBold),
+    )
+
+private val MarkdownMonoTextFont =
+    FontFamily(
+        Font(R.font.jetbrains_mono, FontWeight.Normal),
+        Font(R.font.jetbrains_mono_bold, FontWeight.SemiBold),
+    )
+
+private val BrandMarkdownFonts =
+    MarkdownFontTokens(body = MarkdownBrandBodyFont, heading = MarkdownBrandHeadingFont)
+private val SystemMarkdownFonts =
+    MarkdownFontTokens(body = FontFamily.SansSerif, heading = FontFamily.SansSerif)
+private val MonoMarkdownFonts =
+    MarkdownFontTokens(
+        body = MarkdownMonoTextFont,
+        heading = MarkdownMonoTextFont,
+        bodySize = 14.sp,
+    )
+private val ComicMarkdownFonts =
+    MarkdownFontTokens(body = ComicFontFamily, heading = ComicFontFamily)
+
+internal fun FontStyle.toMarkdownFonts(): MarkdownFontTokens =
+    when (this) {
+        FontStyle.BRAND -> BrandMarkdownFonts
+        FontStyle.SYSTEM -> SystemMarkdownFonts
+        FontStyle.MONO -> MonoMarkdownFonts
+        FontStyle.COMIC -> ComicMarkdownFonts
+    }

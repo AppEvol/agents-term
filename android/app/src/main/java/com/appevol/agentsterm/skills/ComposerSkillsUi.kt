@@ -65,9 +65,6 @@ import com.appevol.agentsterm.ui.chat.ComposerAttachments
 import com.appevol.agentsterm.ui.chat.createCameraCaptureUri
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
-import com.appevol.agentsterm.ui.theme.inkBorder
-import com.appevol.agentsterm.ui.theme.isInkedControls
-import com.appevol.agentsterm.ui.theme.solid
 import com.appevol.agentsterm.ui.theme.themedCorner
 
 /**
@@ -124,15 +121,11 @@ internal fun ComposerPlusButton(
                     .clickable(enabled = enabled) { menuOpen = true }
                     .testTag("composer_plus_button"),
         ) {
-            // The comic look makes it a mustard button outlined in ink.
-            val comic = isInkedControls
+            val composer = AppTheme.composer
             Surface(
                 shape = CircleShape,
-                color =
-                    (if (comic) AppTheme.inks.action
-                        else MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .copy(alpha = if (enabled) 0.9f else 0.45f),
-                border = if (comic) inkBorder(1.5.dp) else null,
+                color = composer.attachButtonFill.copy(alpha = if (enabled) 0.9f else 0.45f),
+                border = composer.actionButtonBorder,
                 modifier = Modifier.size(34.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -154,7 +147,7 @@ internal fun ComposerPlusButton(
             onDismissRequest = { menuOpen = false },
             offset = DpOffset(0.dp, (-8).dp),
             shape = themedCorner(20.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.solid(),
+            containerColor = AppTheme.surfaces.floatingContainer,
             tonalElevation = 6.dp,
             shadowElevation = 8.dp,
             border =

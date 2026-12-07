@@ -1,15 +1,29 @@
 package com.appevol.agentsterm.ui.theme
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.TabStatus
 
 /**
@@ -68,4 +82,42 @@ fun titleBarColors(): TopAppBarColors {
         titleContentColor = content,
         actionIconContentColor = content,
     )
+}
+
+/** Miniature window thumbnail previewing [theme] (title bar, page, card, primary accent). */
+@Composable
+fun ThemePreviewSwatch(theme: AppThemeId, modifier: Modifier = Modifier) {
+    val spec = appThemeSpec(theme, isSystemInDarkTheme())
+    val shape = RoundedCornerShape(4.dp.coerceAtMost(spec.chrome.maxCorner))
+    Column(
+        modifier =
+            modifier
+                .size(width = 52.dp, height = 40.dp)
+                .clip(shape)
+                .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+                .background(spec.colorScheme.background),
+    ) {
+        Box(
+            modifier =
+                Modifier.fillMaxWidth().height(11.dp).background(spec.chrome.titleBar.background),
+        )
+        Row(
+            modifier = Modifier.fillMaxSize().padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier.weight(1f)
+                        .fillMaxSize()
+                        .background(spec.colorScheme.surfaceContainer)
+                        .border(1.dp, spec.colorScheme.outlineVariant),
+            )
+            Box(
+                modifier =
+                    Modifier.size(width = 12.dp, height = 8.dp)
+                        .align(Alignment.Bottom)
+                        .background(spec.chrome.primaryAction.swatch),
+            )
+        }
+    }
 }
