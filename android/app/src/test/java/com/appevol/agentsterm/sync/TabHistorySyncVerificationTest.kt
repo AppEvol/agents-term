@@ -34,7 +34,7 @@ class TabHistorySyncVerificationTest {
 
             // Second delta arrives within the throttle window, staying in PendingDeltaBuffer.
             harness.serverStreamDelta("t1", textDelta = "B", advanceClockMs = 10L)
-            assertEquals("A", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
+            assertEquals("A", harness.repo.snapshotState().messagesByTab["t1"]?.single()?.text)
             assertEquals(
                 "AB",
                 harness.repo.snapshotStateWithPendingDeltas().messagesByTab["t1"]?.single()?.text,
@@ -46,7 +46,7 @@ class TabHistorySyncVerificationTest {
             harness.foregroundResubscribe()
             harness.settleAndCheck()
 
-            assertEquals("AB", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
+            assertEquals("AB", harness.repo.snapshotState().messagesByTab["t1"]?.single()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
                 label = "buffered-delta-background-resubscribe",
@@ -73,7 +73,7 @@ class TabHistorySyncVerificationTest {
             // Deliver the stale in-flight tab_sync for deleted tab t1.
             harness.deliverAllFifo()
 
-            val ui = harness.repo.state.value
+            val ui = harness.repo.snapshotState()
             assertFalse("Deleted tab must not be in syncedTabIds", "t1" in ui.syncedTabIds)
             assertFalse("Deleted tab must not be in messagesByTab", "t1" in ui.messagesByTab)
             assertFalse("Deleted tab must not be in loadingTabIds", "t1" in ui.loadingTabIds)
@@ -104,7 +104,10 @@ class TabHistorySyncVerificationTest {
             harness.selectTab("t1")
             harness.settleAndCheck()
 
-            assertEquals("T1T2T3", harness.repo.state.value.messagesByTab["t1"]?.single()?.thinking)
+            assertEquals(
+                "T1T2T3",
+                harness.repo.snapshotState().messagesByTab["t1"]?.single()?.thinking,
+            )
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
                 label = "thinking-only-delta-switch-resubscribe",
@@ -126,14 +129,14 @@ class TabHistorySyncVerificationTest {
                 harness.serverCreateMessage("t1", status = MessageStatus.COMPLETE, text = "x")
             }
             harness.reconnectSnapshot()
-            assertTrue(harness.repo.state.value.hasMoreBeforeByTab["t1"] == true)
+            assertTrue(harness.repo.snapshotState().hasMoreBeforeByTab["t1"] == true)
 
             harness.startLoadOlder("t1")
             val olderGet = harness.pendingGets().single()
             olderGet.onBeforeReturn = { harness.serverDeleteTab("t1", recordStep = false) }
             harness.completePendingGet(olderGet, action = "http_older_ok")
 
-            val ui = harness.repo.state.value
+            val ui = harness.repo.snapshotState()
             assertFalse("Deleted tab must not be in messagesByTab", "t1" in ui.messagesByTab)
             assertFalse(
                 "Deleted tab must not be in hasMoreBeforeByTab",
@@ -155,18 +158,21 @@ class TabHistorySyncVerificationTest {
         val harness = TabSyncVerificationHarness(this, dispatcher, allTabs = listOf("t1", "t2"))
         try {
             harness.connectInitial(listOf("t1", "t2"))
-            assertEquals("t1", harness.repo.state.value.selectedTabId)
+            assertEquals("t1", harness.repo.snapshotState().selectedTabId)
 
             // Background tab t2 streams while unsubscribed -> zero live frames arrive on client.
             harness.serverCreateMessage("t2", status = MessageStatus.STREAMING)
             harness.serverStreamDelta("t2", textDelta = "bg1", advanceClockMs = 10L)
             harness.serverStreamDelta("t2", thinkingDelta = "th1", advanceClockMs = 10L)
-            assertTrue(harness.repo.state.value.messagesByTab["t2"].isNullOrEmpty())
+            assertTrue(harness.repo.snapshotState().messagesByTab["t2"].isNullOrEmpty())
 
             // Switching to t2 sends tab_subscribe -> atomic tab_sync delivers coalesced state.
             harness.selectTab("t2")
-            assertEquals("bg1", harness.repo.state.value.messagesByTab["t2"]?.single()?.text)
-            assertEquals("th1", harness.repo.state.value.messagesByTab["t2"]?.single()?.thinking)
+            assertEquals("bg1", harness.repo.snapshotState().messagesByTab["t2"]?.single()?.text)
+            assertEquals(
+                "th1",
+                harness.repo.snapshotState().messagesByTab["t2"]?.single()?.thinking,
+            )
 
             // Disconnect, daemon finishes message and appends a new one offline, then reconnect.
             harness.disconnect()
@@ -176,8 +182,8 @@ class TabHistorySyncVerificationTest {
             harness.reconnectSnapshot()
             harness.settleAndCheck()
 
-            assertEquals(2, harness.repo.state.value.messagesByTab["t2"]?.size)
-            assertEquals("bg1+off", harness.repo.state.value.messagesByTab["t2"]?.first()?.text)
+            assertEquals(2, harness.repo.snapshotState().messagesByTab["t2"]?.size)
+            assertEquals("bg1+off", harness.repo.snapshotState().messagesByTab["t2"]?.first()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
                 label = "background-silence-switch-and-reconnect",
@@ -208,12 +214,12 @@ class TabHistorySyncVerificationTest {
             harness.deliverAllFifo()
             harness.settleAndCheck()
 
-            assertEquals("a2", harness.repo.state.value.messagesByTab["t1"]?.single()?.text)
+            assertEquals("a2", harness.repo.snapshotState().messagesByTab["t1"]?.single()?.text)
             assertEquals(
                 MessageStatus.COMPLETE,
-                harness.repo.state.value.messagesByTab["t1"]?.single()?.status,
+                harness.repo.snapshotState().messagesByTab["t1"]?.single()?.status,
             )
-            assertEquals("b1", harness.repo.state.value.messagesByTab["t2"]?.single()?.text)
+            assertEquals("b1", harness.repo.snapshotState().messagesByTab["t2"]?.single()?.text)
             TlcTraceValidator.validateTrace(
                 harness.recorder.toTlaModule(),
                 label = "rapid-aba-tab-switch-fifo",
@@ -237,7 +243,7 @@ class TabHistorySyncVerificationTest {
             harness.reconnectSnapshot()
             harness.settleAndCheck()
 
-            val ui = harness.repo.state.value
+            val ui = harness.repo.snapshotState()
             assertFalse(
                 "Offline-deleted tab must be pruned from messagesByTab",
                 "t2" in ui.messagesByTab,
@@ -372,8 +378,8 @@ class TabHistorySyncVerificationTest {
         rng: Random,
     ) {
         if (harness.connected) {
-            val clientTabIds = harness.repo.state.value.tabs.map { it.id }
-            val selected = harness.repo.state.value.selectedTabId
+            val clientTabIds = harness.repo.snapshotState().tabs.map { it.id }
+            val selected = harness.repo.snapshotState().selectedTabId
             clientTabIds
                 .filter { it != selected }
                 .forEach { other -> add { harness.selectTab(other) } }

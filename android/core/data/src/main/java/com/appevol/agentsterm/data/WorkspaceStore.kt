@@ -1,0 +1,1170 @@
+package com.appevol.agentsterm.data
+
+import com.appevol.agentsterm.trace.AppTrace
+import com.appevol.agentsterm.trace.appTrace
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Per-tab canonical reactive store owning focused [StateFlow] slices for a single open tab.
+ *
+ * Mutations are coordinated by [WorkspaceStore] under its `stateLock`. Every newly created
+ * [TabStore] starts with `TabHistoryUiState(isSynced = false)` so unsynced tabs always trigger
+ * initial `tab_sync` rather than inheriting the static-UI default `isSynced = true`.
+ */
+class TabStore(val tabId: String) {
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private val _pendingOutgoing = MutableStateFlow<List<PendingOutgoingMessage>>(emptyList())
+    private val _artifacts = MutableStateFlow<List<HtmlArtifact>>(emptyList())
+    private val _history = MutableStateFlow(TabHistoryUiState(isSynced = false))
+    private val _statusDetail = MutableStateFlow<String?>(null)
+
+    val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+    val pendingOutgoing: StateFlow<List<PendingOutgoingMessage>> = _pendingOutgoing.asStateFlow()
+    val artifacts: StateFlow<List<HtmlArtifact>> = _artifacts.asStateFlow()
+    val history: StateFlow<TabHistoryUiState> = _history.asStateFlow()
+    val statusDetail: StateFlow<String?> = _statusDetail.asStateFlow()
+
+    /** Latest full wire metadata (including ephemeral `statusDetail`, `updatedAt`, and `seq`). */
+    @Volatile internal var latestTab: TabRecord? = null
+
+    internal fun setMessages(next: List<ChatMessage>): Boolean {
+        if (next === _messages.value) return false
+        _messages.value = next
+        return true
+    }
+
+    internal fun setPendingOutgoing(next: List<PendingOutgoingMessage>): Boolean {
+        if (next === _pendingOutgoing.value) return false
+        _pendingOutgoing.value = next
+        return true
+    }
+
+    internal fun setArtifacts(next: List<HtmlArtifact>): Boolean {
+        if (next === _artifacts.value) return false
+        _artifacts.value = next
+        return true
+    }
+
+    internal fun setHistory(next: TabHistoryUiState): Boolean {
+        if (next == _history.value) return false
+        _history.value = next
+        return true
+    }
+
+    internal fun setStatusDetail(next: String?): Boolean {
+        if (next == _statusDetail.value) return false
+        _statusDetail.value = next
+        return true
+    }
+}
+
+/** Outcome of applying a WebSocket event to [WorkspaceStore]. */
+data class EnvelopeResult(
+    val selectedBefore: String?,
+    val selectedAfter: String?,
+    val unreadVisibleTabId: String?,
+)
+
+/**
+ * Normalized canonical store for Android workspace state.
+ *
+ * Owns workspace-level [chromeState] and per-tab [TabStore] instances keyed by tab ID, plus
+ * synchronous active-tab alias flows updated atomically inside [stateLock]. Hot per-tab streaming
+ * deltas, tool updates, optimistic prompt updates, and progress-only `tab_status` frames mutate
+ * only the targeted [TabStore] (and active alias when active) without touching [chromeState].
+ *
+ * Lock ordering: callers holding `AgentsTermRepository.socketLock` may call methods on this store
+ * (acquiring [stateLock] inside `socketLock`). [WorkspaceStore] never acquires `socketLock`, calls
+ * [PendingDeltaBuffer], or sends WebSocket frames.
+ */
+class WorkspaceStore(initialChrome: WorkspaceChromeState = WorkspaceChromeState()) {
+    internal val stateLock = Any()
+    internal val tabStores = LinkedHashMap<String, TabStore>()
+
+    internal val mutableChromeState = MutableStateFlow(initialChrome)
+    internal val mutableActiveMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    internal val mutableActivePendingOutgoing =
+        MutableStateFlow<List<PendingOutgoingMessage>>(emptyList())
+    internal val mutableActiveArtifacts = MutableStateFlow<List<HtmlArtifact>>(emptyList())
+    internal val mutableActiveHistory = MutableStateFlow(TabHistoryUiState())
+    internal val mutableActiveStatusDetail = MutableStateFlow<String?>(null)
+
+    val chromeState: StateFlow<WorkspaceChromeState> = mutableChromeState.asStateFlow()
+    val activeMessages: StateFlow<List<ChatMessage>> = mutableActiveMessages.asStateFlow()
+    val activePendingOutgoing: StateFlow<List<PendingOutgoingMessage>> =
+        mutableActivePendingOutgoing.asStateFlow()
+    val activeArtifacts: StateFlow<List<HtmlArtifact>> = mutableActiveArtifacts.asStateFlow()
+    val activeHistory: StateFlow<TabHistoryUiState> = mutableActiveHistory.asStateFlow()
+    val activeStatusDetail: StateFlow<String?> = mutableActiveStatusDetail.asStateFlow()
+
+    val tabStoreCount: Int
+        get() = synchronized(stateLock) { tabStores.size }
+
+    init {
+        synchronized(stateLock) {
+            for (tab in initialChrome.tabs) {
+                tabStores[tab.id] =
+                    TabStore(tab.id).apply {
+                        latestTab = tab
+                        setStatusDetail(tab.statusDetail)
+                    }
+            }
+            syncAllActiveAliasesLocked()
+        }
+    }
+
+    fun tabStore(tabId: String): TabStore? = synchronized(stateLock) { tabStores[tabId] }
+
+    fun hasTab(tabId: String): Boolean =
+        synchronized(stateLock) { mutableChromeState.value.tabs.any { it.id == tabId } }
+
+    fun latestTab(tabId: String): TabRecord? =
+        synchronized(stateLock) {
+            tabStores[tabId]?.latestTab
+                ?: mutableChromeState.value.tabs.firstOrNull { it.id == tabId }
+        }
+
+    fun tabMessages(tabId: String): List<ChatMessage> =
+        synchronized(stateLock) { tabStores[tabId]?.messages?.value.orEmpty() }
+
+    fun tabPendingOutgoing(tabId: String): List<PendingOutgoingMessage> =
+        synchronized(stateLock) { tabStores[tabId]?.pendingOutgoing?.value.orEmpty() }
+
+    fun tabArtifacts(tabId: String): List<HtmlArtifact> =
+        synchronized(stateLock) { tabStores[tabId]?.artifacts?.value.orEmpty() }
+
+    fun tabHistory(tabId: String): TabHistoryUiState =
+        synchronized(stateLock) {
+            tabStores[tabId]?.history?.value ?: TabHistoryUiState(isSynced = false)
+        }
+
+    fun updateChrome(
+        transform: (WorkspaceChromeState) -> WorkspaceChromeState,
+    ): WorkspaceChromeState =
+        synchronized(stateLock) {
+            val prev = mutableChromeState.value
+            val next = transform(prev)
+            if (next !== prev) {
+                val prevActiveId = prev.activeTab?.id
+                mutableChromeState.value = next
+                if (next.activeTab?.id != prevActiveId) {
+                    syncAllActiveAliasesLocked()
+                }
+            }
+            next
+        }
+
+    fun updateTabMessages(
+        tabId: String,
+        createIfMissing: Boolean = false,
+        transform: (List<ChatMessage>) -> List<ChatMessage>,
+    ): Boolean =
+        synchronized(stateLock) {
+            val store =
+                if (createIfMissing) getOrCreateTabStoreLocked(tabId)
+                else tabStores[tabId] ?: return false
+            val next = transform(store.messages.value)
+            if (!store.setMessages(next)) return false
+            if (isActiveTabLocked(tabId)) mutableActiveMessages.value = next
+            true
+        }
+
+    fun updateTabPendingOutgoing(
+        tabId: String,
+        createIfMissing: Boolean = false,
+        transform: (List<PendingOutgoingMessage>) -> List<PendingOutgoingMessage>,
+    ): Boolean =
+        synchronized(stateLock) {
+            val store =
+                if (createIfMissing) getOrCreateTabStoreLocked(tabId)
+                else tabStores[tabId] ?: return false
+            val next = transform(store.pendingOutgoing.value)
+            if (!store.setPendingOutgoing(next)) return false
+            if (isActiveTabLocked(tabId)) mutableActivePendingOutgoing.value = next
+            true
+        }
+
+    fun confirmPendingOutgoing(
+        tabId: String,
+        clientMutationId: String,
+        serverMessageId: String? = null,
+    ): Boolean =
+        synchronized(stateLock) {
+            val store = tabStores[tabId] ?: return false
+            val serverQueued =
+                store.latestTab?.queuedMessages
+                    ?: mutableChromeState.value.tabs.firstOrNull { it.id == tabId }?.queuedMessages
+                    ?: emptyList()
+            val next =
+                markPendingOutgoingConfirmedOrRemove(
+                    existing = store.pendingOutgoing.value,
+                    serverMessages = store.messages.value,
+                    serverQueued = serverQueued,
+                    clientMutationId = clientMutationId,
+                    serverMessageId = serverMessageId,
+                )
+            if (!store.setPendingOutgoing(next)) return false
+            if (isActiveTabLocked(tabId)) mutableActivePendingOutgoing.value = next
+            true
+        }
+
+    fun updateTabArtifacts(
+        tabId: String,
+        createIfMissing: Boolean = false,
+        transform: (List<HtmlArtifact>) -> List<HtmlArtifact>,
+    ): Boolean =
+        synchronized(stateLock) {
+            val store =
+                if (createIfMissing) getOrCreateTabStoreLocked(tabId)
+                else tabStores[tabId] ?: return false
+            val next = transform(store.artifacts.value)
+            if (!store.setArtifacts(next)) return false
+            if (isActiveTabLocked(tabId)) mutableActiveArtifacts.value = next
+            true
+        }
+
+    fun updateTabHistory(
+        tabId: String,
+        transform: (TabHistoryUiState) -> TabHistoryUiState,
+    ): Boolean =
+        synchronized(stateLock) {
+            val store = tabStores[tabId] ?: return false
+            val next = transform(store.history.value)
+            if (!store.setHistory(next)) return false
+            if (isActiveTabLocked(tabId)) mutableActiveHistory.value = next
+            true
+        }
+
+    fun updateTabStatusDetail(tabId: String, statusDetail: String?): Boolean =
+        synchronized(stateLock) {
+            val store = tabStores[tabId] ?: return false
+            store.latestTab = store.latestTab?.copy(statusDetail = statusDetail)
+            if (!store.setStatusDetail(statusDetail)) return false
+            if (isActiveTabLocked(tabId)) mutableActiveStatusDetail.value = statusDetail
+            true
+        }
+
+    fun upsertArtifact(tabId: String, rawArtifact: HtmlArtifact) {
+        synchronized(stateLock) { upsertArtifactInStoreLocked(this, tabId, rawArtifact) }
+    }
+
+    fun applyEvent(
+        event: WsServerEvent,
+        preferredTabId: String? = null,
+        clearVisibleUnread: Boolean = false,
+    ): EnvelopeResult =
+        appTrace(AppTrace.WS_REDUCE_EVENT) {
+            synchronized(stateLock) {
+                val selectedBefore = mutableChromeState.value.selectedTabId
+                val unreadVisible =
+                    applyEventToStoreLocked(this, event, preferredTabId, clearVisibleUnread)
+                EnvelopeResult(
+                    selectedBefore = selectedBefore,
+                    selectedAfter = mutableChromeState.value.selectedTabId,
+                    unreadVisibleTabId = unreadVisible,
+                )
+            }
+        }
+
+    fun applyTabCreated(
+        tab: TabRecord,
+        resolvedCwd: String?,
+        markSynced: Boolean = false,
+        hasMoreBefore: Boolean = false,
+    ) {
+        synchronized(stateLock) {
+            val cur = mutableChromeState.value
+            val store = getOrCreateTabStoreLocked(tab.id)
+            store.latestTab = tab
+            store.setStatusDetail(tab.statusDetail)
+            if (markSynced) {
+                store.setHistory(
+                    store.history.value.copy(
+                        isLoading = false,
+                        isSynced = true,
+                        hasMoreBefore = hasMoreBefore,
+                        historyError = null,
+                        olderPageError = null,
+                    ),
+                )
+            }
+            val nextTabs = if (cur.tabs.any { it.id == tab.id }) cur.tabs else cur.tabs + tab
+            mutableChromeState.value =
+                cur.copy(
+                    tabs = nextTabs,
+                    selectedTabId = tab.id,
+                    lastCwd = resolvedCwd ?: cur.lastCwd,
+                )
+            syncAllActiveAliasesLocked()
+        }
+    }
+
+    fun applyTabReplaced(
+        tab: TabRecord,
+        updatedLastCwd: String? = null,
+        clearPendingMutationId: String? = null,
+    ) {
+        synchronized(stateLock) {
+            applyTabReplacedLocked(this, tab, updatedLastCwd, clearPendingMutationId)
+        }
+    }
+
+    fun applyTabDeleted(
+        tabId: String,
+        archived: TabRecord?,
+        prunedTabIds: List<String>,
+    ): String? =
+        synchronized(stateLock) {
+            applyDeletedTabLocked(this, tabId, archived, prunedTabIds, clearVisibleUnread = false)
+            mutableChromeState.value.selectedTabId
+        }
+
+    fun applyTabRevived(resp: ReviveTabResponse) {
+        synchronized(stateLock) { applyTabRevivedLocked(this, resp) }
+    }
+
+    fun applyTabSyncUpToDate(
+        tabId: String,
+        syncedTab: TabRecord,
+        clearVisibleUnread: Boolean = true,
+    ): String? =
+        synchronized(stateLock) {
+            applyTabSyncUpToDateLocked(this, tabId, syncedTab, clearVisibleUnread)
+        }
+
+    fun applyTabMessagesLoaded(
+        tabId: String,
+        res: TabMessagesResponse,
+        clearOlderPageError: Boolean = false,
+        markSynced: Boolean = true,
+        clearVisibleUnread: Boolean = false,
+    ): String? =
+        synchronized(stateLock) {
+            applyTabMessagesLoadedLocked(
+                store = this,
+                tabId = tabId,
+                res = res,
+                clearOlderPageError = clearOlderPageError,
+                markSynced = markSynced,
+                clearVisibleUnread = clearVisibleUnread,
+            )
+        }
+
+    fun applyOlderTabMessagesLoaded(tabId: String, res: TabMessagesResponse) {
+        synchronized(stateLock) { applyOlderTabMessagesLoadedLocked(this, tabId, res) }
+    }
+
+    fun applyConnectingState(
+        config: ConnectionConfig,
+        hostChanged: Boolean,
+        resolvedLastCwd: String?,
+    ) {
+        synchronized(stateLock) {
+            val cur = mutableChromeState.value
+            if (hostChanged) tabStores.clear()
+            mutableChromeState.value =
+                cur.copy(
+                    config = config,
+                    lastCwd = if (cur.config.host == config.host) cur.lastCwd else resolvedLastCwd,
+                    connectionState = ConnectionState.CONNECTING,
+                    connectionError = null,
+                    tabs = if (hostChanged) emptyList() else cur.tabs,
+                    closedTabs = if (hostChanged) emptyList() else cur.closedTabs,
+                    selectedTabId = if (hostChanged) null else cur.selectedTabId,
+                )
+            if (hostChanged) syncAllActiveAliasesLocked()
+        }
+    }
+
+    fun applySocketClosed(
+        stayConnected: Boolean,
+        isAuthFailure: Boolean,
+        isInForeground: Boolean,
+        reason: String?,
+    ) {
+        val nextState =
+            when {
+                !stayConnected -> ConnectionState.DISCONNECTED
+                isAuthFailure -> ConnectionState.AUTH_ERROR
+                !isInForeground -> ConnectionState.DISCONNECTED
+                else -> ConnectionState.ERROR
+            }
+        val nextError =
+            if (nextState == ConnectionState.DISCONNECTED && stayConnected) null
+            else reason ?: "Disconnected from VM"
+        updateChrome { it.copy(connectionState = nextState, connectionError = nextError) }
+    }
+
+    fun resetAllTabHistory(clearCachedSync: Boolean) {
+        synchronized(stateLock) {
+            val activeId = mutableChromeState.value.activeTab?.id
+            for ((tabId, tabStore) in tabStores) {
+                val prev = tabStore.history.value
+                val next =
+                    if (clearCachedSync) TabHistoryUiState(isSynced = false)
+                    else prev.copy(isLoading = false, isLoadingOlder = false)
+                if (tabStore.setHistory(next) && tabId == activeId) {
+                    mutableActiveHistory.value = next
+                }
+            }
+        }
+    }
+
+    fun replaceFromSnapshot(state: WorkspaceState) {
+        synchronized(stateLock) { replaceFromSnapshotLocked(this, state) }
+    }
+
+    /**
+     * Builds an immutable point-in-time [WorkspaceState] snapshot under [stateLock]. Intended for
+     * diagnostics, debug dumps, trace harnesses, and tests — never called on the hot streaming
+     * path.
+     */
+    fun snapshot(): WorkspaceState = synchronized(stateLock) { buildSnapshotLocked(this) }
+
+    internal fun getOrCreateTabStoreLocked(tabId: String): TabStore =
+        tabStores.getOrPut(tabId) { TabStore(tabId) }
+
+    internal fun isActiveTabLocked(tabId: String): Boolean =
+        mutableChromeState.value.activeTab?.id == tabId
+
+    internal fun syncAllActiveAliasesLocked() {
+        val activeTab = mutableChromeState.value.activeTab
+        if (activeTab == null) {
+            if (mutableActiveMessages.value.isNotEmpty()) mutableActiveMessages.value = emptyList()
+            if (mutableActivePendingOutgoing.value.isNotEmpty()) {
+                mutableActivePendingOutgoing.value = emptyList()
+            }
+            if (mutableActiveArtifacts.value.isNotEmpty()) {
+                mutableActiveArtifacts.value = emptyList()
+            }
+            val emptyHistory = TabHistoryUiState()
+            if (mutableActiveHistory.value != emptyHistory) {
+                mutableActiveHistory.value = emptyHistory
+            }
+            if (mutableActiveStatusDetail.value != null) mutableActiveStatusDetail.value = null
+            return
+        }
+        val store = tabStores[activeTab.id]
+        val nextMessages = store?.messages?.value.orEmpty()
+        val nextPending = store?.pendingOutgoing?.value.orEmpty()
+        val nextArtifacts = store?.artifacts?.value.orEmpty()
+        val nextHistory = store?.history?.value ?: TabHistoryUiState(isSynced = false)
+        val nextDetail = store?.statusDetail?.value ?: activeTab.statusDetail
+
+        if (nextMessages !== mutableActiveMessages.value) {
+            mutableActiveMessages.value = nextMessages
+        }
+        if (nextPending !== mutableActivePendingOutgoing.value) {
+            mutableActivePendingOutgoing.value = nextPending
+        }
+        if (nextArtifacts !== mutableActiveArtifacts.value) {
+            mutableActiveArtifacts.value = nextArtifacts
+        }
+        if (nextHistory != mutableActiveHistory.value) mutableActiveHistory.value = nextHistory
+        if (nextDetail != mutableActiveStatusDetail.value) {
+            mutableActiveStatusDetail.value = nextDetail
+        }
+    }
+
+    companion object {
+        fun fromSnapshot(state: WorkspaceState): WorkspaceStore =
+            WorkspaceStore().apply { replaceFromSnapshot(state) }
+    }
+}
+
+private fun activeTabOf(tabs: List<TabRecord>, selectedTabId: String?): TabRecord? =
+    tabs.firstOrNull { it.id == selectedTabId } ?: orderTabsWithPinnedFirst(tabs).firstOrNull()
+
+private fun applyTabReplacedLocked(
+    store: WorkspaceStore,
+    tab: TabRecord,
+    updatedLastCwd: String?,
+    clearPendingMutationId: String?,
+) {
+    val cur = store.mutableChromeState.value
+    val idx = cur.tabs.indexOfFirst { it.id == tab.id }
+    val tabStore = store.tabStores[tab.id]
+    if (tabStore != null) {
+        tabStore.latestTab = tab
+        val detailChanged = tabStore.setStatusDetail(tab.statusDetail)
+        var nextPending =
+            reconcilePendingOutgoingForTab(
+                pending = tabStore.pendingOutgoing.value,
+                serverMessages = tabStore.messages.value,
+                serverQueued = tab.queuedMessages,
+            )
+        if (clearPendingMutationId != null) {
+            nextPending = removePendingOutgoingItem(nextPending, clearPendingMutationId)
+        }
+        val pendingChanged = tabStore.setPendingOutgoing(nextPending)
+        if (store.isActiveTabLocked(tab.id)) {
+            if (detailChanged) store.mutableActiveStatusDetail.value = tab.statusDetail
+            if (pendingChanged) store.mutableActivePendingOutgoing.value = nextPending
+        }
+    }
+    val tabsNeedChromeUpdate = idx >= 0 && !cur.tabs[idx].hasSameChromeAs(tab)
+    val cwdChanged = updatedLastCwd != null && updatedLastCwd != cur.lastCwd
+    if (tabsNeedChromeUpdate || cwdChanged) {
+        val nextTabs =
+            if (tabsNeedChromeUpdate) ArrayList(cur.tabs).apply { set(idx, tab) } else cur.tabs
+        store.mutableChromeState.value =
+            cur.copy(tabs = nextTabs, lastCwd = updatedLastCwd ?: cur.lastCwd)
+    }
+}
+
+private fun applyTabRevivedLocked(store: WorkspaceStore, resp: ReviveTabResponse) {
+    val cur = store.mutableChromeState.value
+    val revived = resp.tab
+    val updatedTabs =
+        if (cur.tabs.any { it.id == revived.id }) {
+            cur.tabs.map { if (it.id == revived.id) revived else it }
+        } else {
+            cur.tabs + revived
+        }
+    val tabStore = store.getOrCreateTabStoreLocked(revived.id)
+    tabStore.latestTab = revived
+    tabStore.setStatusDetail(revived.statusDetail)
+    tabStore.setMessages(resp.messages)
+    tabStore.setArtifacts(collectTabArtifacts(revived.id, resp.messages, resp.artifacts))
+    tabStore.setHistory(TabHistoryUiState(isSynced = true, hasMoreBefore = resp.hasMore))
+    store.mutableChromeState.value =
+        cur.copy(
+            tabs = updatedTabs,
+            closedTabs = cur.closedTabs.filterNot { it.id == revived.id },
+            selectedTabId = revived.id,
+        )
+    store.syncAllActiveAliasesLocked()
+}
+
+private fun applyTabSyncUpToDateLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    syncedTab: TabRecord,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val idx = cur.tabs.indexOfFirst { it.id == tabId }
+    if (idx < 0) return null
+    val tabStore = store.getOrCreateTabStoreLocked(tabId)
+    val isVisibleActive = cur.activeTab?.id == tabId
+    val unreadVisible =
+        if (clearVisibleUnread && isVisibleActive && syncedTab.unread) tabId else null
+    val effectiveTab = if (unreadVisible != null) syncedTab.copy(unread = false) else syncedTab
+
+    tabStore.latestTab = effectiveTab
+    val detailChanged = tabStore.setStatusDetail(effectiveTab.statusDetail)
+    val nextPending =
+        reconcilePendingOutgoingForTab(
+            pending = tabStore.pendingOutgoing.value,
+            serverMessages = tabStore.messages.value,
+            serverQueued = effectiveTab.queuedMessages,
+        )
+    val pendingChanged = tabStore.setPendingOutgoing(nextPending)
+    val historyChanged =
+        tabStore.setHistory(
+            tabStore.history.value.copy(isLoading = false, isSynced = true, historyError = null),
+        )
+    if (!cur.tabs[idx].hasSameChromeAs(effectiveTab)) {
+        store.mutableChromeState.value =
+            cur.copy(tabs = ArrayList(cur.tabs).apply { set(idx, effectiveTab) })
+    }
+    if (store.isActiveTabLocked(tabId)) {
+        if (detailChanged) store.mutableActiveStatusDetail.value = effectiveTab.statusDetail
+        if (pendingChanged) store.mutableActivePendingOutgoing.value = nextPending
+        if (historyChanged) store.mutableActiveHistory.value = tabStore.history.value
+    }
+    return unreadVisible
+}
+
+private fun syncActiveSlicesFromTabStoreLocked(store: WorkspaceStore, tabId: String) {
+    if (!store.isActiveTabLocked(tabId)) return
+    val tabStore = store.tabStores[tabId] ?: return
+    val msgs = tabStore.messages.value
+    if (msgs !== store.mutableActiveMessages.value) store.mutableActiveMessages.value = msgs
+    val pending = tabStore.pendingOutgoing.value
+    if (pending !== store.mutableActivePendingOutgoing.value) {
+        store.mutableActivePendingOutgoing.value = pending
+    }
+    val arts = tabStore.artifacts.value
+    if (arts !== store.mutableActiveArtifacts.value) store.mutableActiveArtifacts.value = arts
+    val hist = tabStore.history.value
+    if (hist != store.mutableActiveHistory.value) store.mutableActiveHistory.value = hist
+    val detail = tabStore.statusDetail.value
+    if (detail != store.mutableActiveStatusDetail.value) {
+        store.mutableActiveStatusDetail.value = detail
+    }
+}
+
+private fun applyTabMessagesLoadedLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    res: TabMessagesResponse,
+    clearOlderPageError: Boolean,
+    markSynced: Boolean,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val idx = cur.tabs.indexOfFirst { it.id == tabId }
+    val tabStore =
+        store.tabStores[tabId]
+            ?: if (idx >= 0) store.getOrCreateTabStoreLocked(tabId) else return null
+    val unreadVisible = tabId.takeIf {
+        clearVisibleUnread && cur.activeTab?.id == tabId && res.tab.unread
+    }
+    val effectiveTab = if (unreadVisible != null) res.tab.copy(unread = false) else res.tab
+
+    val (mergedMessages, nextHasMore) =
+        applySequencedMessages(
+            existing = tabStore.messages.value,
+            res = res,
+            existingHasMoreBefore = tabStore.history.value.hasMoreBefore,
+        )
+    val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
+    val nextPending =
+        reconcilePendingOutgoingForTab(
+            pending = tabStore.pendingOutgoing.value,
+            serverMessages = mergedMessages,
+            serverQueued = effectiveTab.queuedMessages,
+        )
+    tabStore.latestTab = effectiveTab
+    tabStore.setStatusDetail(effectiveTab.statusDetail)
+    tabStore.setMessages(mergedMessages)
+    tabStore.setArtifacts(mergedArtifacts)
+    tabStore.setPendingOutgoing(nextPending)
+    tabStore.setHistory(
+        tabStore.history.value.copy(
+            isLoading = false,
+            isSynced = markSynced || tabStore.history.value.isSynced,
+            hasMoreBefore = nextHasMore,
+            historyError = null,
+            olderPageError =
+                if (clearOlderPageError) null else tabStore.history.value.olderPageError,
+        ),
+    )
+    if (idx >= 0 && !cur.tabs[idx].hasSameChromeAs(effectiveTab)) {
+        store.mutableChromeState.value =
+            cur.copy(tabs = ArrayList(cur.tabs).apply { set(idx, effectiveTab) })
+    }
+    syncActiveSlicesFromTabStoreLocked(store, tabId)
+    return unreadVisible
+}
+
+private fun applyOlderTabMessagesLoadedLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    res: TabMessagesResponse,
+) {
+    val cur = store.mutableChromeState.value
+    val idx = cur.tabs.indexOfFirst { it.id == tabId }
+    val tabStore = store.tabStores[tabId] ?: return
+    val mergedMessages =
+        prependOlderMessages(
+            existing = tabStore.messages.value,
+            older = res.messages,
+            serverArtifacts = res.artifacts,
+        )
+    val mergedArtifacts = collectTabArtifacts(tabId, mergedMessages, res.artifacts)
+    tabStore.latestTab = res.tab
+    val detailChanged = tabStore.setStatusDetail(res.tab.statusDetail)
+    val msgsChanged = tabStore.setMessages(mergedMessages)
+    val artsChanged = tabStore.setArtifacts(mergedArtifacts)
+    val historyChanged =
+        tabStore.setHistory(
+            tabStore.history.value.copy(
+                isLoadingOlder = false,
+                hasMoreBefore = res.hasMore,
+                olderPageError = null,
+            ),
+        )
+    if (idx >= 0 && !cur.tabs[idx].hasSameChromeAs(res.tab)) {
+        store.mutableChromeState.value =
+            cur.copy(tabs = ArrayList(cur.tabs).apply { set(idx, res.tab) })
+    }
+    if (store.isActiveTabLocked(tabId)) {
+        if (detailChanged) store.mutableActiveStatusDetail.value = res.tab.statusDetail
+        if (msgsChanged) store.mutableActiveMessages.value = mergedMessages
+        if (artsChanged) store.mutableActiveArtifacts.value = mergedArtifacts
+        if (historyChanged) store.mutableActiveHistory.value = tabStore.history.value
+    }
+}
+
+private fun replaceFromSnapshotLocked(store: WorkspaceStore, state: WorkspaceState) {
+    store.tabStores.clear()
+    val tabById = state.tabs.associateBy { it.id }
+    val allTabIds = collectAllSnapshotTabIds(state)
+    for (tabId in allTabIds) {
+        val tabStore = TabStore(tabId)
+        val tab = tabById[tabId]
+        tabStore.latestTab = tab
+        tabStore.setStatusDetail(tab?.statusDetail)
+        state.messagesByTab[tabId]?.let { tabStore.setMessages(it) }
+        state.pendingOutgoingByTab[tabId]?.let { tabStore.setPendingOutgoing(it) }
+        state.artifactsByTab[tabId]?.let { tabStore.setArtifacts(it) }
+        tabStore.setHistory(
+            TabHistoryUiState(
+                isLoading = tabId in state.loadingTabIds,
+                isSynced = tabId in state.syncedTabIds,
+                hasMoreBefore = state.hasMoreBeforeByTab[tabId] == true,
+                isLoadingOlder = tabId in state.loadingOlderTabIds,
+                historyError = state.historyErrorByTab[tabId],
+                olderPageError = state.olderPageErrorByTab[tabId],
+            ),
+        )
+        store.tabStores[tabId] = tabStore
+    }
+    store.mutableChromeState.value = state.toChromeState()
+    store.syncAllActiveAliasesLocked()
+}
+
+private fun collectAllSnapshotTabIds(state: WorkspaceState): LinkedHashSet<String> =
+    LinkedHashSet<String>().apply {
+        for (tab in state.tabs) add(tab.id)
+        addAll(state.messagesByTab.keys)
+        addAll(state.pendingOutgoingByTab.keys)
+        addAll(state.artifactsByTab.keys)
+        addAll(state.loadingTabIds)
+        addAll(state.syncedTabIds)
+        addAll(state.loadingOlderTabIds)
+        addAll(state.hasMoreBeforeByTab.keys)
+        addAll(state.historyErrorByTab.keys)
+        addAll(state.olderPageErrorByTab.keys)
+    }
+
+private fun buildSnapshotLocked(store: WorkspaceStore): WorkspaceState {
+    val chrome = store.mutableChromeState.value
+    val mergedTabs = chrome.tabs.map { tab -> store.tabStores[tab.id]?.latestTab ?: tab }
+    val messagesByTab = LinkedHashMap<String, List<ChatMessage>>()
+    val pendingOutgoingByTab = LinkedHashMap<String, List<PendingOutgoingMessage>>()
+    val artifactsByTab = LinkedHashMap<String, List<HtmlArtifact>>()
+    val loadingTabIds = LinkedHashSet<String>()
+    val syncedTabIds = LinkedHashSet<String>()
+    val loadingOlderTabIds = LinkedHashSet<String>()
+    val hasMoreBeforeByTab = LinkedHashMap<String, Boolean>()
+    val historyErrorByTab = LinkedHashMap<String, String>()
+    val olderPageErrorByTab = LinkedHashMap<String, String>()
+
+    for ((tabId, tabStore) in store.tabStores) {
+        tabStore.messages.value.takeIf { it.isNotEmpty() }?.let { messagesByTab[tabId] = it }
+        tabStore.pendingOutgoing.value
+            .takeIf { it.isNotEmpty() }
+            ?.let { pendingOutgoingByTab[tabId] = it }
+        tabStore.artifacts.value.takeIf { it.isNotEmpty() }?.let { artifactsByTab[tabId] = it }
+        val hist = tabStore.history.value
+        if (hist.isLoading) loadingTabIds.add(tabId)
+        if (hist.isSynced) syncedTabIds.add(tabId)
+        if (hist.isLoadingOlder) loadingOlderTabIds.add(tabId)
+        if (hist.hasMoreBefore) hasMoreBeforeByTab[tabId] = true
+        hist.historyError?.let { historyErrorByTab[tabId] = it }
+        hist.olderPageError?.let { olderPageErrorByTab[tabId] = it }
+    }
+
+    return WorkspaceState(
+        config = chrome.config,
+        connectionState = chrome.connectionState,
+        connectionError = chrome.connectionError,
+        serverInfo = chrome.serverInfo,
+        tabs = mergedTabs,
+        closedTabs = chrome.closedTabs,
+        selectedTabId = chrome.selectedTabId,
+        lastCwd = chrome.lastCwd,
+        messagesByTab = messagesByTab,
+        pendingOutgoingByTab = pendingOutgoingByTab,
+        artifactsByTab = artifactsByTab,
+        loadingTabIds = loadingTabIds,
+        syncedTabIds = syncedTabIds,
+        loadingOlderTabIds = loadingOlderTabIds,
+        hasMoreBeforeByTab = hasMoreBeforeByTab,
+        historyErrorByTab = historyErrorByTab,
+        olderPageErrorByTab = olderPageErrorByTab,
+        bannerMessage = chrome.bannerMessage,
+        daemonUpdateStatus = chrome.daemonUpdateStatus,
+        throughput = chrome.throughput,
+    )
+}
+
+private fun applyEventToStoreLocked(
+    store: WorkspaceStore,
+    event: WsServerEvent,
+    preferredTabId: String?,
+    clearVisibleUnread: Boolean,
+): String? =
+    when (event) {
+        is WsServerEvent.Snapshot ->
+            applySnapshotEventLocked(store, event, preferredTabId, clearVisibleUnread)
+        is WsServerEvent.ModelThroughput -> {
+            val cur = store.mutableChromeState.value
+            if (cur.throughput != event.throughput) {
+                store.mutableChromeState.value = cur.copy(throughput = event.throughput)
+            }
+            null
+        }
+        is WsServerEvent.TabCreated -> applyTabCreatedEventLocked(store, event, clearVisibleUnread)
+        is WsServerEvent.TabUpdated -> applyTabUpdatedEventLocked(store, event, clearVisibleUnread)
+        is WsServerEvent.TabStatus -> applyTabStatusEventLocked(store, event, clearVisibleUnread)
+        is WsServerEvent.TabDeleted ->
+            applyDeletedTabLocked(
+                store = store,
+                tabId = event.tabId,
+                archived = event.closedTab?.toTabRecord(),
+                prunedTabIds = event.prunedTabIds,
+                clearVisibleUnread = clearVisibleUnread,
+            )
+        is WsServerEvent.MessageCreated -> {
+            applyMessageCreatedLocked(store, event)
+            null
+        }
+        is WsServerEvent.MessageDelta -> {
+            applyMessageDeltaLocked(store, event)
+            null
+        }
+        is WsServerEvent.ToolUpdate -> {
+            applyToolUpdateLocked(store, event)
+            null
+        }
+        is WsServerEvent.MessageUpdated -> {
+            applyMessageUpdatedLocked(store, event)
+            null
+        }
+        is WsServerEvent.DaemonUpdateStatus -> {
+            val next = if (event.update.state == DaemonUpdatePhase.Idle) null else event.update
+            val cur = store.mutableChromeState.value
+            if (cur.daemonUpdateStatus != next) {
+                store.mutableChromeState.value = cur.copy(daemonUpdateStatus = next)
+            }
+            null
+        }
+        is WsServerEvent.ArtifactCreated -> {
+            applyArtifactEventLocked(store, event.tabId, event.artifact)
+            null
+        }
+        is WsServerEvent.ArtifactUpdated -> {
+            applyArtifactEventLocked(store, event.tabId, event.artifact)
+            null
+        }
+        is WsServerEvent.TabSync,
+        is WsServerEvent.AppStateRequest,
+        is WsServerEvent.Unknown -> null
+    }
+
+private fun applySnapshotEventLocked(
+    store: WorkspaceStore,
+    event: WsServerEvent.Snapshot,
+    preferredTabId: String?,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val incomingTabs = event.tabs
+    val validCurrent = cur.selectedTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+    val validPreferred = preferredTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+    val validServerActive = event.activeTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
+    val nextSelected =
+        validCurrent ?: validPreferred ?: validServerActive ?: incomingTabs.firstOrNull()?.id
+    val nextServer = event.server.takeUnless { it == ServerInfo() } ?: cur.serverInfo
+    val nextUpdateStatus =
+        when {
+            nextServer == null -> null
+            cur.daemonUpdateStatus?.isRestarting == true -> null
+            else -> cur.daemonUpdateStatus
+        }
+
+    val incomingIds = incomingTabs.mapTo(HashSet(incomingTabs.size * 2)) { it.id }
+    store.tabStores.keys.retainAll(incomingIds)
+
+    val visibleActive = activeTabOf(incomingTabs, nextSelected)
+    val unreadVisibleId =
+        if (clearVisibleUnread && visibleActive?.unread == true) visibleActive.id else null
+    val effectiveTabs =
+        if (unreadVisibleId == null) incomingTabs
+        else incomingTabs.map { if (it.id == unreadVisibleId) it.copy(unread = false) else it }
+
+    for (tab in effectiveTabs) {
+        val tabStore = store.getOrCreateTabStoreLocked(tab.id)
+        tabStore.latestTab = tab
+        tabStore.setStatusDetail(tab.statusDetail)
+        tabStore.setPendingOutgoing(
+            reconcilePendingOutgoingForTab(
+                pending = tabStore.pendingOutgoing.value,
+                serverMessages = tabStore.messages.value,
+                serverQueued = tab.queuedMessages,
+            ),
+        )
+    }
+
+    store.mutableChromeState.value =
+        cur.copy(
+            connectionState = ConnectionState.CONNECTED,
+            connectionError = null,
+            serverInfo = nextServer,
+            throughput = event.throughput,
+            tabs = effectiveTabs,
+            closedTabs = event.closedTabs.map { it.toTabRecord() },
+            selectedTabId = nextSelected,
+            daemonUpdateStatus = nextUpdateStatus,
+        )
+    store.syncAllActiveAliasesLocked()
+    return unreadVisibleId
+}
+
+private fun applyTabCreatedEventLocked(
+    store: WorkspaceStore,
+    event: WsServerEvent.TabCreated,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val tab = event.tab
+    val nextSelected = cur.selectedTabId ?: tab.id
+    val rawTabs =
+        if (cur.tabs.any { it.id == tab.id }) cur.tabs.map { if (it.id == tab.id) tab else it }
+        else cur.tabs + tab
+    val visibleActive = activeTabOf(rawTabs, nextSelected)
+    val unreadVisibleId =
+        if (clearVisibleUnread && visibleActive?.unread == true) visibleActive.id else null
+    val effectiveTab = if (unreadVisibleId == tab.id) tab.copy(unread = false) else tab
+    val nextTabs =
+        if (unreadVisibleId == null) rawTabs
+        else rawTabs.map { if (it.id == unreadVisibleId) it.copy(unread = false) else it }
+    val tabStore = store.getOrCreateTabStoreLocked(effectiveTab.id)
+    tabStore.latestTab = effectiveTab
+    tabStore.setStatusDetail(effectiveTab.statusDetail)
+    if (unreadVisibleId != null && unreadVisibleId != effectiveTab.id) {
+        store.tabStores[unreadVisibleId]?.let { it.latestTab = it.latestTab?.copy(unread = false) }
+    }
+    val prevActiveId = cur.activeTab?.id
+    store.mutableChromeState.value =
+        cur.copy(
+            tabs = nextTabs,
+            closedTabs = cur.closedTabs.filterNot { it.id == tab.id },
+            selectedTabId = nextSelected,
+        )
+    if (
+        store.mutableChromeState.value.activeTab?.id != prevActiveId ||
+            store.isActiveTabLocked(tab.id)
+    ) {
+        store.syncAllActiveAliasesLocked()
+    }
+    return unreadVisibleId
+}
+
+private fun updateChromeForTabUpdatedLocked(
+    store: WorkspaceStore,
+    cur: WorkspaceChromeState,
+    idx: Int,
+    effectiveTab: TabRecord,
+    unreadOtherId: String?,
+) {
+    val chromeChanged =
+        idx < 0 || !cur.tabs[idx].hasSameChromeAs(effectiveTab) || unreadOtherId != null
+    if (!chromeChanged) return
+    val updatedTabs =
+        if (idx >= 0) ArrayList(cur.tabs).apply { set(idx, effectiveTab) }
+        else cur.tabs + effectiveTab
+    val finalTabs =
+        if (unreadOtherId != null) {
+            store.tabStores[unreadOtherId]?.let {
+                it.latestTab = it.latestTab?.copy(unread = false)
+            }
+            updatedTabs.map { if (it.id == unreadOtherId) it.copy(unread = false) else it }
+        } else {
+            updatedTabs
+        }
+    store.mutableChromeState.value = cur.copy(tabs = finalTabs)
+}
+
+private fun applyTabUpdatedEventLocked(
+    store: WorkspaceStore,
+    event: WsServerEvent.TabUpdated,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val tab = event.tab
+    val idx = cur.tabs.indexOfFirst { it.id == tab.id }
+    val prevActiveId = cur.activeTab?.id
+    val candidateTabs =
+        if (idx >= 0) ArrayList(cur.tabs).apply { set(idx, tab) } else cur.tabs + tab
+    val visibleActive = activeTabOf(candidateTabs, cur.selectedTabId)
+    val unreadVisibleId = visibleActive?.id?.takeIf { clearVisibleUnread && visibleActive.unread }
+    val effectiveTab = if (unreadVisibleId == tab.id) tab.copy(unread = false) else tab
+
+    val tabStore = store.getOrCreateTabStoreLocked(effectiveTab.id)
+    tabStore.latestTab = effectiveTab
+    tabStore.setStatusDetail(effectiveTab.statusDetail)
+    tabStore.setPendingOutgoing(
+        reconcilePendingOutgoingForTab(
+            pending = tabStore.pendingOutgoing.value,
+            serverMessages = tabStore.messages.value,
+            serverQueued = effectiveTab.queuedMessages,
+        ),
+    )
+
+    val unreadOtherId = unreadVisibleId?.takeIf { it != tab.id }
+    updateChromeForTabUpdatedLocked(store, cur, idx, effectiveTab, unreadOtherId)
+
+    val nextActiveId = store.mutableChromeState.value.activeTab?.id
+    if (nextActiveId != prevActiveId) {
+        store.syncAllActiveAliasesLocked()
+    } else {
+        syncActiveSlicesFromTabStoreLocked(store, effectiveTab.id)
+    }
+    return unreadVisibleId
+}
+
+private fun applyTabStatusEventLocked(
+    store: WorkspaceStore,
+    event: WsServerEvent.TabStatus,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val idx = cur.tabs.indexOfFirst { it.id == event.tabId }
+    if (idx < 0) return null
+    val tabStore = store.getOrCreateTabStoreLocked(event.tabId)
+    val baseTab = tabStore.latestTab ?: cur.tabs[idx]
+    val nextUpdatedAt = if (event.updatedAt > 0L) event.updatedAt else baseTab.updatedAt
+    val updatedTab =
+        baseTab.copy(
+            status = event.status,
+            statusDetail = event.statusDetail,
+            updatedAt = nextUpdatedAt,
+        )
+    tabStore.latestTab = updatedTab
+    if (tabStore.setStatusDetail(event.statusDetail) && store.isActiveTabLocked(event.tabId)) {
+        store.mutableActiveStatusDetail.value = event.statusDetail
+    }
+    if (cur.tabs[idx].status != event.status) {
+        store.mutableChromeState.value =
+            cur.copy(tabs = ArrayList(cur.tabs).apply { set(idx, updatedTab) })
+    }
+    if (!clearVisibleUnread) return null
+    val visible = store.mutableChromeState.value.activeTab ?: return null
+    if (!visible.unread) return null
+    store.tabStores[visible.id]?.let { it.latestTab = it.latestTab?.copy(unread = false) }
+    val latestChrome = store.mutableChromeState.value
+    store.mutableChromeState.value =
+        latestChrome.copy(
+            tabs =
+                latestChrome.tabs.map { if (it.id == visible.id) it.copy(unread = false) else it },
+        )
+    return visible.id
+}
+
+private fun applyDeletedTabLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    archived: TabRecord?,
+    prunedTabIds: List<String>,
+    clearVisibleUnread: Boolean,
+): String? {
+    val cur = store.mutableChromeState.value
+    val prevActiveId = cur.activeTab?.id
+    store.tabStores.remove(tabId)
+    val remaining = cur.tabs.filterNot { it.id == tabId }
+    val nextSelected =
+        if (cur.selectedTabId == tabId) remaining.lastOrNull()?.id else cur.selectedTabId
+    val nextClosed = computeDeletedClosedTabs(cur.closedTabs, tabId, archived, prunedTabIds)
+    val visibleActive = activeTabOf(remaining, nextSelected)
+    val unreadVisibleId =
+        if (clearVisibleUnread && visibleActive?.unread == true) visibleActive.id else null
+    val finalTabs =
+        if (unreadVisibleId == null) {
+            remaining
+        } else {
+            store.tabStores[unreadVisibleId]?.let {
+                it.latestTab = it.latestTab?.copy(unread = false)
+            }
+            remaining.map { if (it.id == unreadVisibleId) it.copy(unread = false) else it }
+        }
+    store.mutableChromeState.value =
+        cur.copy(tabs = finalTabs, closedTabs = nextClosed, selectedTabId = nextSelected)
+    if (store.mutableChromeState.value.activeTab?.id != prevActiveId || remaining.isEmpty()) {
+        store.syncAllActiveAliasesLocked()
+    }
+    return unreadVisibleId
+}
+
+private fun applyMessageCreatedLocked(store: WorkspaceStore, event: WsServerEvent.MessageCreated) {
+    val tabStore = store.getOrCreateTabStoreLocked(event.tabId)
+    val nextMessages = upsertMessage(tabStore.messages.value, event.message)
+    val msgsChanged = tabStore.setMessages(nextMessages)
+    val nextPending =
+        reconcilePendingOutgoingForMessage(tabStore.pendingOutgoing.value, event.message)
+    val pendingChanged = tabStore.setPendingOutgoing(nextPending)
+    if (store.isActiveTabLocked(event.tabId)) {
+        if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (pendingChanged) store.mutableActivePendingOutgoing.value = nextPending
+    }
+}
+
+private fun applyMessageDeltaLocked(store: WorkspaceStore, event: WsServerEvent.MessageDelta) {
+    val tabStore = store.tabStores[event.tabId] ?: return
+    val nextMessages =
+        applyMessageDelta(
+            existing = tabStore.messages.value,
+            messageId = event.messageId,
+            textDelta = event.textDelta,
+            thinkingDelta = event.thinkingDelta,
+        )
+    if (tabStore.setMessages(nextMessages) && store.isActiveTabLocked(event.tabId)) {
+        store.mutableActiveMessages.value = nextMessages
+    }
+}
+
+private fun applyToolUpdateLocked(store: WorkspaceStore, event: WsServerEvent.ToolUpdate) {
+    val tabStore = store.tabStores[event.tabId] ?: return
+    val nextMessages =
+        applyToolUpdate(
+            existing = tabStore.messages.value,
+            messageId = event.messageId,
+            toolCall = event.toolCall,
+        )
+    if (tabStore.setMessages(nextMessages) && store.isActiveTabLocked(event.tabId)) {
+        store.mutableActiveMessages.value = nextMessages
+    }
+}
+
+private fun applyMessageUpdatedLocked(store: WorkspaceStore, event: WsServerEvent.MessageUpdated) {
+    val tabStore = store.getOrCreateTabStoreLocked(event.tabId)
+    val nextMessages = applyMessageUpdated(tabStore.messages.value, event.message)
+    val msgsChanged = tabStore.setMessages(nextMessages)
+    var artsChanged = false
+    var nextArtifacts = tabStore.artifacts.value
+    if (event.message.artifacts.isNotEmpty()) {
+        val normalized =
+            event.message.artifacts.map { art ->
+                if (art.tabId.isBlank()) art.copy(tabId = event.tabId) else art
+            }
+        nextArtifacts = mergeArtifactLists(tabStore.artifacts.value, normalized)
+        artsChanged = tabStore.setArtifacts(nextArtifacts)
+    }
+    if (store.isActiveTabLocked(event.tabId)) {
+        if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+        if (artsChanged) store.mutableActiveArtifacts.value = nextArtifacts
+    }
+}
+
+private fun applyArtifactEventLocked(
+    store: WorkspaceStore,
+    eventTabId: String,
+    artifact: HtmlArtifact,
+) {
+    val tabId =
+        eventTabId.takeIf { it.isNotBlank() } ?: artifact.tabId.takeIf { it.isNotBlank() } ?: return
+    upsertArtifactInStoreLocked(store, tabId, artifact)
+}
+
+private fun upsertArtifactInStoreLocked(
+    store: WorkspaceStore,
+    tabId: String,
+    rawArtifact: HtmlArtifact,
+) {
+    val artifact = if (rawArtifact.tabId.isBlank()) rawArtifact.copy(tabId = tabId) else rawArtifact
+    val tabStore = store.getOrCreateTabStoreLocked(tabId)
+    val nextArtifacts = mergeArtifactLists(tabStore.artifacts.value, listOf(artifact))
+    val artsChanged = tabStore.setArtifacts(nextArtifacts)
+    val nextMessages = upsertArtifactIntoMessages(tabStore.messages.value, artifact)
+    val msgsChanged = tabStore.setMessages(nextMessages)
+    if (store.isActiveTabLocked(tabId)) {
+        if (artsChanged) store.mutableActiveArtifacts.value = nextArtifacts
+        if (msgsChanged) store.mutableActiveMessages.value = nextMessages
+    }
+}

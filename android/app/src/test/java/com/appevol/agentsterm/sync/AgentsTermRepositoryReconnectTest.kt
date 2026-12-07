@@ -224,19 +224,19 @@ class AgentsTermRepositoryReconnectTest {
         // Socket 1 starts connecting
         repo.connect(testConfig)
         assertEquals(1, api.sockets.size)
-        assertEquals(ConnectionState.CONNECTING, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTING, repo.snapshotState().connectionState)
 
         // Overlapping reconnect cancels Socket 1 (firing onClosed("Canceled")) and opens Socket 2
         repo.connect(testConfig)
         assertEquals(2, api.sockets.size)
         assertTrue(api.sockets[0].cancelled)
         assertFalse(api.sockets[1].cancelled)
-        assertEquals(ConnectionState.CONNECTING, repo.state.value.connectionState)
-        assertNull(repo.state.value.connectionError)
+        assertEquals(ConnectionState.CONNECTING, repo.snapshotState().connectionState)
+        assertNull(repo.snapshotState().connectionError)
 
         // Socket 2 connects cleanly
         api.sockets[1].emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         // Advance well past multiple 1.5s reconnect intervals — no storm may occur
         advanceTimeBy(10_000L)
@@ -244,8 +244,8 @@ class AgentsTermRepositoryReconnectTest {
 
         assertEquals(2, api.sockets.size)
         assertFalse(api.sockets[1].cancelled)
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
-        assertNull(repo.state.value.connectionError)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+        assertNull(repo.snapshotState().connectionError)
     }
 
     @Test
@@ -263,14 +263,14 @@ class AgentsTermRepositoryReconnectTest {
         repo.connect(testConfig)
         val socket1 = api.sockets[0]
         socket1.emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         // Replace with Socket 2 while Socket 1's async callbacks arrive afterwards
         repo.connect(testConfig)
         val socket2 = api.sockets[1]
         assertTrue(socket1.cancelled)
         socket2.emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         // Stale callbacks from Socket 1 arrive out-of-order after Socket 2 is already live
         socket1.emitEvent(
@@ -294,9 +294,9 @@ class AgentsTermRepositoryReconnectTest {
 
         assertEquals(2, api.sockets.size)
         assertFalse(socket2.cancelled)
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
-        assertNull(repo.state.value.connectionError)
-        assertTrue(repo.state.value.tabs.isEmpty())
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+        assertNull(repo.snapshotState().connectionError)
+        assertTrue(repo.snapshotState().tabs.isEmpty())
     }
 
     @Test
@@ -336,7 +336,7 @@ class AgentsTermRepositoryReconnectTest {
         runCurrent()
 
         assertEquals(2, api.sockets.size)
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
     }
 
     @Test
@@ -353,11 +353,11 @@ class AgentsTermRepositoryReconnectTest {
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         // Active socket drops -> schedules 1.5s reconnect
         api.sockets[0].emitClosed("Software caused connection abort")
-        assertEquals(ConnectionState.ERROR, repo.state.value.connectionState)
+        assertEquals(ConnectionState.ERROR, repo.snapshotState().connectionState)
 
         advanceTimeBy(1_499L)
         runCurrent()
@@ -379,12 +379,12 @@ class AgentsTermRepositoryReconnectTest {
 
         // Third attempt connects and stays connected
         api.sockets[2].emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         advanceTimeBy(20_000L)
         runCurrent()
         assertEquals(3, api.sockets.size)
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
     }
 
     @Test
@@ -403,11 +403,11 @@ class AgentsTermRepositoryReconnectTest {
         val socket1 = api.sockets[0]
         socket1.emitOpen()
         socket1.emitClosed("connection lost")
-        assertEquals(ConnectionState.ERROR, repo.state.value.connectionState)
+        assertEquals(ConnectionState.ERROR, repo.snapshotState().connectionState)
 
         // User disconnects while reconnect timer is pending
         repo.disconnect()
-        assertEquals(ConnectionState.DISCONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.DISCONNECTED, repo.snapshotState().connectionState)
 
         // Late failure callback from closed socket should not change state or reconnect
         socket1.emitClosed("Socket closed")
@@ -415,7 +415,7 @@ class AgentsTermRepositoryReconnectTest {
         runCurrent()
 
         assertEquals(1, api.sockets.size)
-        assertEquals(ConnectionState.DISCONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.DISCONNECTED, repo.snapshotState().connectionState)
     }
 
     @Test
@@ -534,11 +534,11 @@ class AgentsTermRepositoryReconnectTest {
         val results = List(2) { async { repo.createTab(request) } }.awaitAll()
         assertEquals(1, results.count { it.isSuccess })
         assertEquals(1, api.createTabCalls)
-        assertEquals(10, repo.state.value.tabs.size)
+        assertEquals(10, repo.snapshotState().tabs.size)
 
         socket.emitEvent(WsServerEvent.TabDeleted(tabId = tabs.first().id))
         assertTrue(repo.createTab(request).isSuccess)
-        assertEquals(10, repo.state.value.tabs.size)
+        assertEquals(10, repo.snapshotState().tabs.size)
     }
 
     @Test
@@ -591,27 +591,27 @@ class AgentsTermRepositoryReconnectTest {
                 CreateTabRequest(agent = AgentKind.Agy, cwd = "/home/test/projects/worktree-a"),
             )
         assertTrue(created.isSuccess)
-        assertEquals("/home/test/projects/worktree-a", repo.state.value.lastCwd)
+        assertEquals("/home/test/projects/worktree-a", repo.snapshotState().lastCwd)
         assertEquals("/home/test/projects/worktree-a", settings.loadLastCwd(testConfig.host))
 
         // New repository instance (simulating app restart) restores lastCwd from settings
         val restartedRepo =
             AgentsTermRepository(api = api, settings = settings, ioDispatcher = dispatcher)
-        assertEquals("/home/test/projects/worktree-a", restartedRepo.state.value.lastCwd)
+        assertEquals("/home/test/projects/worktree-a", restartedRepo.snapshotState().lastCwd)
 
         // While worktree-a still exists, loadInitialDirectories keeps it
-        val initialExisting = repo.loadInitialDirectories(repo.state.value.lastCwd).getOrThrow()
+        val initialExisting = repo.loadInitialDirectories(repo.snapshotState().lastCwd).getOrThrow()
         assertEquals("/home/test/projects/worktree-a", initialExisting.path)
-        assertEquals("/home/test/projects/worktree-a", repo.state.value.lastCwd)
+        assertEquals("/home/test/projects/worktree-a", repo.snapshotState().lastCwd)
 
         // Delete worktree-a on the VM -> loadInitialDirectories falls back to home and updates
         // lastCwd
         fsMap.remove("/home/test/projects/worktree-a")
         fsMap["/home/test/projects"] = projectsListing.copy(directories = emptyList())
 
-        val afterDelete = repo.loadInitialDirectories(repo.state.value.lastCwd).getOrThrow()
+        val afterDelete = repo.loadInitialDirectories(repo.snapshotState().lastCwd).getOrThrow()
         assertEquals("/home/test", afterDelete.path)
-        assertEquals("/home/test", repo.state.value.lastCwd)
+        assertEquals("/home/test", repo.snapshotState().lastCwd)
         assertEquals("/home/test", settings.loadLastCwd(testConfig.host))
     }
 
@@ -674,7 +674,7 @@ class AgentsTermRepositoryReconnectTest {
         )
         runCurrent()
         assertEquals(listOf("t1"), api.markReadCalls)
-        assertEquals(0, repo.state.value.attentionCount)
+        assertEquals(0, repo.snapshotState().attentionCount)
 
         socket.emitEvent(
             WsServerEvent.TabUpdated(
@@ -683,7 +683,7 @@ class AgentsTermRepositoryReconnectTest {
         )
         runCurrent()
         assertEquals(listOf("t1"), api.markReadCalls)
-        assertEquals(1, repo.state.value.attentionCount)
+        assertEquals(1, repo.snapshotState().attentionCount)
     }
 
     @Test
@@ -706,7 +706,7 @@ class AgentsTermRepositoryReconnectTest {
         runCurrent()
         assertEquals(listOf("""{"type":"app_hello"}"""), socket.sentTexts)
 
-        val stateBefore = repo.state.value
+        val stateBefore = repo.snapshotState()
         socket.emitEvent(
             WsServerEvent.AppStateRequest(
                 requestId = "r1",
@@ -724,7 +724,7 @@ class AgentsTermRepositoryReconnectTest {
             socket.sentTexts.last(),
         )
         // Requests never touch workspace state.
-        assertEquals(stateBefore, repo.state.value)
+        assertEquals(stateBefore, repo.snapshotState())
 
         repo.sendAppHello()
         assertEquals(3, socket.sentTexts.size)
@@ -788,28 +788,28 @@ class AgentsTermRepositoryReconnectTest {
 
         // Daemon rejects the saved bearer token with HTTP 401
         api.sockets[0].emitClosed("HTTP 401: Unauthorized", httpStatusCode = HTTP_UNAUTHORIZED)
-        assertEquals(ConnectionState.AUTH_ERROR, repo.state.value.connectionState)
-        assertEquals("HTTP 401: Unauthorized", repo.state.value.connectionError)
+        assertEquals(ConnectionState.AUTH_ERROR, repo.snapshotState().connectionState)
+        assertEquals("HTTP 401: Unauthorized", repo.snapshotState().connectionError)
 
         // Must not spin in a backoff reconnect loop
         advanceTimeBy(60_000L)
         runCurrent()
         assertEquals(1, api.sockets.size)
-        assertEquals(ConnectionState.AUTH_ERROR, repo.state.value.connectionState)
+        assertEquals(ConnectionState.AUTH_ERROR, repo.snapshotState().connectionState)
 
         // Returning to foreground must also not retry the rejected token
         repo.ensureConnectedOnForeground()
         runCurrent()
         assertEquals(1, api.sockets.size)
-        assertEquals(ConnectionState.AUTH_ERROR, repo.state.value.connectionState)
+        assertEquals(ConnectionState.AUTH_ERROR, repo.snapshotState().connectionState)
 
         // Re-pairing with a fresh token connects cleanly
         val repairedConfig = testConfig.copy(token = "tok_fresh")
         repo.connect(repairedConfig)
         assertEquals(2, api.sockets.size)
         api.sockets[1].emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
-        assertNull(repo.state.value.connectionError)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
+        assertNull(repo.snapshotState().connectionError)
     }
 
     @Test
@@ -826,18 +826,18 @@ class AgentsTermRepositoryReconnectTest {
 
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         // App moves to background; active socket is kept until Android aborts it
         repo.onBackground()
         assertFalse(api.sockets[0].cancelled)
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
 
         // Android freezes the process and aborts the socket while backgrounded:
         // treat as a clean disconnect (no false ERROR banner) and pause retries.
         api.sockets[0].emitClosed("Software caused connection abort")
-        assertEquals(ConnectionState.DISCONNECTED, repo.state.value.connectionState)
-        assertNull(repo.state.value.connectionError)
+        assertEquals(ConnectionState.DISCONNECTED, repo.snapshotState().connectionState)
+        assertNull(repo.snapshotState().connectionError)
 
         // No doomed background reconnect attempts should fire while backgrounded
         advanceTimeBy(60_000L)
@@ -848,7 +848,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.ensureConnectedOnForeground()
         assertEquals(2, api.sockets.size)
         api.sockets[1].emitOpen()
-        assertEquals(ConnectionState.CONNECTED, repo.state.value.connectionState)
+        assertEquals(ConnectionState.CONNECTED, repo.snapshotState().connectionState)
     }
 
     @Test
@@ -866,7 +866,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.connect(testConfig)
         api.sockets[0].emitOpen()
         api.sockets[0].emitClosed("connection lost")
-        assertEquals(ConnectionState.ERROR, repo.state.value.connectionState)
+        assertEquals(ConnectionState.ERROR, repo.snapshotState().connectionState)
 
         // Move to background before the 1.5s retry timer fires
         advanceTimeBy(500L)
@@ -911,7 +911,7 @@ class AgentsTermRepositoryReconnectTest {
 
         repo.connect(testConfig)
         api.sockets[0].emitClosed("HTTP 403: Forbidden", httpStatusCode = HTTP_FORBIDDEN)
-        assertEquals(ConnectionState.AUTH_ERROR, repo.state.value.connectionState)
+        assertEquals(ConnectionState.AUTH_ERROR, repo.snapshotState().connectionState)
 
         advanceTimeBy(60_000L)
         runCurrent()
@@ -993,7 +993,7 @@ class AgentsTermRepositoryReconnectTest {
         assertTrue("createTab must propagate CancellationException", createCancelled)
         assertNull(
             "Cancellation must not surface as an error banner",
-            repo.state.value.bannerMessage,
+            repo.snapshotState().bannerMessage,
         )
 
         var listCancelled = false
@@ -1069,7 +1069,7 @@ class AgentsTermRepositoryReconnectTest {
             ),
         )
         // Unloaded populated tab sends tab_subscribe(afterSeq=null) and enters loadingTabIds.
-        assertTrue("tab_pop" in repo.state.value.loadingTabIds)
+        assertTrue("tab_pop" in repo.snapshotState().loadingTabIds)
         val sub1 = sock.sentSubscribes().last()
         assertEquals("tab_pop", sub1.tabId)
         assertNull(sub1.afterSeq)
@@ -1084,12 +1084,12 @@ class AgentsTermRepositoryReconnectTest {
                 streamEpoch = "ep_1",
             ),
         )
-        assertFalse("tab_pop" in repo.state.value.loadingTabIds)
+        assertFalse("tab_pop" in repo.snapshotState().loadingTabIds)
 
         // Switching to a known-empty tab sends tab_subscribe(afterSeq=0) and never enters
         // loadingTabIds or issues HTTP GET /messages.
         repo.selectTab("tab_empty")
-        assertFalse("tab_empty" in repo.state.value.loadingTabIds)
+        assertFalse("tab_empty" in repo.snapshotState().loadingTabIds)
         val subEmpty = sock.sentSubscribes().last()
         assertEquals("tab_empty", subEmpty.tabId)
         assertEquals(0L, subEmpty.afterSeq)
@@ -1103,7 +1103,7 @@ class AgentsTermRepositoryReconnectTest {
                 streamEpoch = "ep_1",
             ),
         )
-        assertFalse("tab_empty" in repo.state.value.loadingTabIds)
+        assertFalse("tab_empty" in repo.snapshotState().loadingTabIds)
 
         // Subsequent switches between synced tabs send incremental afterSeq and never flash
         // loading.
@@ -1125,7 +1125,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.selectTab("tab_empty")
         runCurrent()
         assertTrue(httpFetchCounts.isEmpty())
-        assertTrue(repo.state.value.loadingTabIds.isEmpty())
+        assertTrue(repo.snapshotState().loadingTabIds.isEmpty())
     }
 
     @Test
@@ -1176,10 +1176,10 @@ class AgentsTermRepositoryReconnectTest {
         api.sockets[0].emitEvent(WsServerEvent.TabCreated(tab = createdTab))
         assertTrue(
             "Fresh empty tab from tab_created must not enter loadingTabIds",
-            repo.state.value.loadingTabIds.isEmpty(),
+            repo.snapshotState().loadingTabIds.isEmpty(),
         )
         runCurrent()
-        assertTrue(repo.state.value.loadingTabIds.isEmpty())
+        assertTrue(repo.snapshotState().loadingTabIds.isEmpty())
         assertEquals(0, fetchCount)
 
         // Switching back after createTab must not re-fetch or show a loading indicator.
@@ -1188,7 +1188,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.selectTab("tab_new")
         runCurrent()
         assertEquals(0, fetchCount)
-        assertTrue(repo.state.value.loadingTabIds.isEmpty())
+        assertTrue(repo.snapshotState().loadingTabIds.isEmpty())
     }
 
     @Test
@@ -1254,14 +1254,14 @@ class AgentsTermRepositoryReconnectTest {
             ),
         )
         runCurrent()
-        assertEquals(setOf("tab_a"), repo.state.value.loadingTabIds)
+        assertEquals(setOf("tab_a"), repo.snapshotState().loadingTabIds)
         val subA = sock.sentSubscribes().last()
         assertEquals("tab_a", subA.tabId)
 
         // Switching to tab_b clears tab_a's loading indicator and supersedes tab_a's pending sync.
         repo.selectTab("tab_b")
         runCurrent()
-        assertEquals(setOf("tab_b"), repo.state.value.loadingTabIds)
+        assertEquals(setOf("tab_b"), repo.snapshotState().loadingTabIds)
         val subB = sock.sentSubscribes().last()
         assertEquals("tab_b", subB.tabId)
 
@@ -1277,7 +1277,7 @@ class AgentsTermRepositoryReconnectTest {
                 streamEpoch = "ep_1",
             ),
         )
-        assertEquals(setOf("tab_b"), repo.state.value.loadingTabIds)
+        assertEquals(setOf("tab_b"), repo.snapshotState().loadingTabIds)
 
         sock.emitEvent(
             WsServerEvent.TabSync(
@@ -1291,7 +1291,7 @@ class AgentsTermRepositoryReconnectTest {
             ),
         )
         runCurrent()
-        assertTrue(repo.state.value.loadingTabIds.isEmpty())
+        assertTrue(repo.snapshotState().loadingTabIds.isEmpty())
 
         // Reconnect snapshot: cached tab_b re-subscribes silently without spinner,
         // while tab_empty that gained messages while offline DOES show loading when selected.
@@ -1312,7 +1312,7 @@ class AgentsTermRepositoryReconnectTest {
         )
         assertFalse(
             "Cached tab_b must refresh silently on reconnect",
-            "tab_b" in repo.state.value.loadingTabIds,
+            "tab_b" in repo.snapshotState().loadingTabIds,
         )
         val subBReconnect = sock.sentSubscribes().last()
         assertEquals("tab_b", subBReconnect.tabId)
@@ -1332,7 +1332,7 @@ class AgentsTermRepositoryReconnectTest {
         repo.selectTab("tab_empty")
         assertTrue(
             "Previously empty tab that gained messages offline should show loading until synced",
-            "tab_empty" in repo.state.value.loadingTabIds,
+            "tab_empty" in repo.snapshotState().loadingTabIds,
         )
         val subEmpty = sock.sentSubscribes().last()
         assertEquals("tab_empty", subEmpty.tabId)
@@ -1358,7 +1358,7 @@ class AgentsTermRepositoryReconnectTest {
             ),
         )
         runCurrent()
-        assertTrue(repo.state.value.loadingTabIds.isEmpty())
-        assertEquals("Arrived offline", repo.state.value.activeMessages.single().text)
+        assertTrue(repo.snapshotState().loadingTabIds.isEmpty())
+        assertEquals("Arrived offline", repo.snapshotState().activeMessages.single().text)
     }
 }

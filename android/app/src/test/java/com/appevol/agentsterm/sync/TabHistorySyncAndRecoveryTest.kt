@@ -396,8 +396,8 @@ class TabHistorySyncAndRecoveryTest {
         assertTrue("Tail sync uses WS tab_subscribe, not HTTP GET", api.messageCalls.isEmpty())
         assertEquals(1, api.subscribeCalls.size)
         assertNull(api.subscribeCalls[0].afterSeq)
-        val cachedM1 = repo.state.value.activeMessages[0]
-        val cachedM2 = repo.state.value.activeMessages[1]
+        val cachedM1 = repo.snapshotState().activeMessages[0]
+        val cachedM2 = repo.snapshotState().activeMessages[1]
 
         // Reconnect with identical (streamEpoch, seq) -> tab_subscribe(afterSeq=2) -> up_to_date!
         api.sockets[0].emitClosed()
@@ -418,8 +418,8 @@ class TabHistorySyncAndRecoveryTest {
         assertEquals(2, api.subscribeCalls.size)
         assertEquals(2L, api.subscribeCalls[1].afterSeq)
         assertEquals("epoch_1", api.subscribeCalls[1].streamEpoch)
-        assertSame(cachedM1, repo.state.value.activeMessages[0])
-        assertSame(cachedM2, repo.state.value.activeMessages[1])
+        assertSame(cachedM1, repo.snapshotState().activeMessages[0])
+        assertSame(cachedM2, repo.snapshotState().activeMessages[1])
 
         // While disconnected, a new streaming turn starts (m3 at seq=3, m4 at seq=4).
         // Reconnect subscribes with afterSeq=2 and gets coalesced delta only.
@@ -451,16 +451,19 @@ class TabHistorySyncAndRecoveryTest {
         runCurrent()
         assertEquals(3, api.subscribeCalls.size)
         assertEquals(2L, api.subscribeCalls[2].afterSeq)
-        assertEquals(listOf("m1", "m2", "m3", "m4"), repo.state.value.activeMessages.map { it.id })
+        assertEquals(
+            listOf("m1", "m2", "m3", "m4"),
+            repo.snapshotState().activeMessages.map { it.id },
+        )
         assertSame(
             "Immutable prefix m1 must keep object identity",
             cachedM1,
-            repo.state.value.activeMessages[0],
+            repo.snapshotState().activeMessages[0],
         )
         assertSame(
             "Immutable prefix m2 must keep object identity",
             cachedM2,
-            repo.state.value.activeMessages[1],
+            repo.snapshotState().activeMessages[1],
         )
 
         // Reconnect while tail m4 was finalized offline (seq=5) -> subscribes with afterSeq=4 only.
@@ -491,8 +494,8 @@ class TabHistorySyncAndRecoveryTest {
         runCurrent()
         assertEquals(4, api.subscribeCalls.size)
         assertEquals(4L, api.subscribeCalls[3].afterSeq)
-        assertEquals("Part 1 + done", repo.state.value.activeMessages[3].text)
-        assertSame(cachedM1, repo.state.value.activeMessages[0])
+        assertEquals("Part 1 + done", repo.snapshotState().activeMessages[3].text)
+        assertSame(cachedM1, repo.snapshotState().activeMessages[0])
 
         // Daemon restart changes streamEpoch -> client clears appliedSeq and does full reset sync.
         api.streamEpoch = "epoch_2"
@@ -541,7 +544,7 @@ class TabHistorySyncAndRecoveryTest {
             ),
         )
         runCurrent()
-        val cachedM1 = repo.state.value.activeMessages[0]
+        val cachedM1 = repo.snapshotState().activeMessages[0]
 
         repo.onBackground()
         assertEquals(1, api.unsubscribeCalls.size)
@@ -555,8 +558,8 @@ class TabHistorySyncAndRecoveryTest {
         runCurrent()
         assertEquals(2, api.subscribeCalls.size)
         assertEquals(2L, api.subscribeCalls[1].afterSeq)
-        assertEquals(listOf("m1", "m2", "m3"), repo.state.value.activeMessages.map { it.id })
-        assertSame(cachedM1, repo.state.value.activeMessages[0])
+        assertEquals(listOf("m1", "m2", "m3"), repo.snapshotState().activeMessages.map { it.id })
+        assertSame(cachedM1, repo.snapshotState().activeMessages[0])
     }
 
     @Test
@@ -611,13 +614,13 @@ class TabHistorySyncAndRecoveryTest {
                 message = msg("m3", tabId = "tab_1", text = "A2", createdAt = 3L),
             ),
         )
-        assertTrue(repo.state.value.activeMessages.isEmpty())
-        assertTrue("tab_1" in repo.state.value.loadingTabIds)
+        assertTrue(repo.snapshotState().activeMessages.isEmpty())
+        assertTrue("tab_1" in repo.snapshotState().loadingTabIds)
 
         // Matching syncId=3 applies cleanly and subsequent live seq=3 applies in order.
         sock.emitEvent(freshSync3)
-        assertEquals(listOf("m1", "m3"), repo.state.value.activeMessages.map { it.id })
-        assertFalse("tab_1" in repo.state.value.loadingTabIds)
+        assertEquals(listOf("m1", "m3"), repo.snapshotState().activeMessages.map { it.id })
+        assertFalse("tab_1" in repo.snapshotState().loadingTabIds)
 
         val seq3 =
             api.appendMessage("tab_1", msg("m4", tabId = "tab_1", text = "A3", createdAt = 4L))
@@ -628,7 +631,7 @@ class TabHistorySyncAndRecoveryTest {
                 message = msg("m4", tabId = "tab_1", text = "A3", createdAt = 4L),
             ),
         )
-        assertEquals(listOf("m1", "m3", "m4"), repo.state.value.activeMessages.map { it.id })
+        assertEquals(listOf("m1", "m3", "m4"), repo.snapshotState().activeMessages.map { it.id })
     }
 
     @Test
@@ -655,18 +658,18 @@ class TabHistorySyncAndRecoveryTest {
         )
         runCurrent()
 
-        assertEquals(20, repo.state.value.activeMessages.size)
-        assertEquals("m6", repo.state.value.activeMessages.first().id)
-        assertEquals("m25", repo.state.value.activeMessages.last().id)
-        assertTrue(repo.state.value.activeTabHistoryState.hasMoreBefore)
-        val cachedM6 = repo.state.value.activeMessages.first()
+        assertEquals(20, repo.snapshotState().activeMessages.size)
+        assertEquals("m6", repo.snapshotState().activeMessages.first().id)
+        assertEquals("m25", repo.snapshotState().activeMessages.last().id)
+        assertTrue(repo.snapshotState().activeTabHistoryState.hasMoreBefore)
+        val cachedM6 = repo.snapshotState().activeMessages.first()
 
         // First older-page attempt fails -> surfaces olderPageError, keeps existing messages.
         api.failNextMessageGets = 1
         repo.loadOlderMessages("tab_1")
         runCurrent()
-        assertEquals(20, repo.state.value.activeMessages.size)
-        assertTrue(repo.state.value.activeTabHistoryState.olderPageError != null)
+        assertEquals(20, repo.snapshotState().activeMessages.size)
+        assertTrue(repo.snapshotState().activeTabHistoryState.olderPageError != null)
 
         // Retry succeeds -> prepends m1..m5 cleanly over HTTP and clears hasMoreBefore.
         repo.loadOlderMessages("tab_1")
@@ -675,10 +678,10 @@ class TabHistorySyncAndRecoveryTest {
             MessageFetchCall("tab_1", afterSeq = null, before = "m6", limit = 20),
             api.messageCalls.last(),
         )
-        assertEquals((1..25).map { "m$it" }, repo.state.value.activeMessages.map { it.id })
-        assertSame(cachedM6, repo.state.value.activeMessages[5])
-        assertFalse(repo.state.value.activeTabHistoryState.hasMoreBefore)
-        assertNull(repo.state.value.activeTabHistoryState.olderPageError)
+        assertEquals((1..25).map { "m$it" }, repo.snapshotState().activeMessages.map { it.id })
+        assertSame(cachedM6, repo.snapshotState().activeMessages[5])
+        assertFalse(repo.snapshotState().activeTabHistoryState.hasMoreBefore)
+        assertNull(repo.snapshotState().activeTabHistoryState.olderPageError)
     }
 
     @Test
@@ -703,7 +706,7 @@ class TabHistorySyncAndRecoveryTest {
             ),
         )
         runCurrent()
-        assertEquals(listOf("m1"), repo.state.value.activeMessages.map { it.id })
+        assertEquals(listOf("m1"), repo.snapshotState().activeMessages.map { it.id })
 
         // Server produces m2 (seq=2) without delivering its WS frame, then m3 (seq=3) IS delivered.
         val m2 = msg("m2", role = MessageRole.ASSISTANT, text = "Missed frame", createdAt = 2L)
@@ -719,8 +722,8 @@ class TabHistorySyncAndRecoveryTest {
         // Gap triggered tab_subscribe(afterSeq=1) and converged cleanly to [m1, m2, m3].
         assertEquals(2, api.subscribeCalls.size)
         assertEquals(1L, api.subscribeCalls[1].afterSeq)
-        assertEquals(listOf("m1", "m2", "m3"), repo.state.value.activeMessages.map { it.id })
-        assertTrue(repo.state.value.activeTabHistoryState.isSynced)
+        assertEquals(listOf("m1", "m2", "m3"), repo.snapshotState().activeMessages.map { it.id })
+        assertTrue(repo.snapshotState().activeTabHistoryState.isSynced)
     }
 
     @Test

@@ -101,7 +101,7 @@ class TabSummaryUiTest {
         AgentsTermTheme {
             WorkspaceScaffold(
                 state = state.toChromeState(),
-                activeMessages = state.activeMessages,
+                tabContent = TabContentSource.static(messages = state.activeMessages),
                 isExpanded = false,
                 snackbarHostState = remember { SnackbarHostState() },
                 uiState =

@@ -129,7 +129,7 @@ internal class TlaTraceRecorder(private val allTabs: List<String>) {
         repo: AgentsTermRepository,
     ) {
         val step = records.size
-        val uiState = repo.state.value
+        val uiState = repo.snapshotState()
         val effState = repo.snapshotStateWithPendingDeltas()
         val clientTabs = uiState.tabs.map { it.id }.toSet()
         val selected = uiState.selectedTabId ?: "NONE"
@@ -639,9 +639,9 @@ internal class TabSyncVerificationHarness(
             }
         }
         drainAll()
-        val tabIds = repo.state.value.tabs.map { it.id }
+        val tabIds = repo.snapshotState().tabs.map { it.id }
         for (tabId in tabIds) {
-            if (repo.state.value.selectedTabId != tabId) {
+            if (repo.snapshotState().selectedTabId != tabId) {
                 repo.selectTab(tabId)
                 testScope.runCurrent()
                 drainAll()

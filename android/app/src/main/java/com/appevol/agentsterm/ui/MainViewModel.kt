@@ -104,8 +104,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     private val sshClient = SshBootstrapClient(settings, debugRecorder)
 
-    val state: StateFlow<WorkspaceState> = repo.state
-
     /**
      * Workspace chrome state (tabs, connection, banners, finished flags) without `messagesByTab`,
      * so streaming text deltas do not recompose the top bar, quick tab strip, or drawer.
@@ -190,7 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val usageController = AgentUsageController(repo = repo, scope = viewModelScope)
     val newTabController = NewTabController(repo = repo, scope = viewModelScope)
-    val historyController = TabHistoryController(repo = repo, scope = viewModelScope)
+    val historyController = TabHistoryController(repo = repo)
     val daemonUpdateController =
         DaemonUpdateController(api, repo, sshClient, debugRecorder, viewModelScope)
     val appUpdateController =
@@ -214,7 +212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Images of sent messages, for the transcript, and images attached to unsent messages. */
     val attachmentImages =
         AttachmentImageStore(application.cacheDir) { tabId, attachmentId ->
-            runCatching { api.downloadAttachment(state.value.config, tabId, attachmentId) }
+            runCatching { api.downloadAttachment(chromeState.value.config, tabId, attachmentId) }
         }
 
     /** Cached HTML artifact payloads and Secret Gist publishing for in-app preview & sharing. */
@@ -222,7 +220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         HtmlArtifactController(
             cacheDir = application.cacheDir,
             api = api,
-            readConfig = { state.value.config },
+            readConfig = { chromeState.value.config },
             onArtifactUpdated = { tabId, artifact -> repo.applyArtifactUpdate(tabId, artifact) },
             debugRecorder = debugRecorder,
         )
@@ -231,7 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tabId,
             bytes,
             mimeType ->
-            runCatching { api.uploadAttachment(state.value.config, tabId, bytes, mimeType) }
+            runCatching { api.uploadAttachment(chromeState.value.config, tabId, bytes, mimeType) }
         }
     val skills =
         SkillController(
@@ -283,7 +281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     renderer =
                         AndroidArtifactPreviewRenderer(
                             activity = { ForegroundActivityTracker.current() },
-                            daemonHost = { repo.state.value.config.host },
+                            daemonHost = { repo.chromeState.value.config.host },
                         ),
                     encodeBase64 = { Base64.encodeToString(it, Base64.NO_WRAP) },
                 ),
@@ -377,7 +375,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openDaemonUpdate() = daemonUpdateController.startUpdateForCurrentDaemon()
 
     fun closeConnectionSettingsIfConfigured() {
-        if (state.value.config.isValid) {
+        if (chromeState.value.config.isValid) {
             sshBootstrapController.resetIfIdle()
             _route.update { it.closeConnect() }
         }
@@ -580,7 +578,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun maybeTriggerAutoUpload(reason: String) {
         val cfg = _debugSettings.value
         if (!cfg.enabled || !cfg.autoUploadOnError) return
-        if (state.value.connectionState != ConnectionState.CONNECTED) return
+        if (chromeState.value.connectionState != ConnectionState.CONNECTED) return
         val now = System.currentTimeMillis()
         val prev = lastAutoUploadMs.get()
         if (now - prev < AUTO_UPLOAD_COOLDOWN_MS) return
@@ -712,7 +710,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun closeFinishedTabs(
         onClosed: ((List<com.appevol.agentsterm.data.TabRecord>) -> Unit)? = null,
     ) {
-        val finishedIds = state.value.closableFinishedTabIds.toList()
+        val finishedIds = chromeState.value.closableFinishedTabIds.toList()
         if (finishedIds.isEmpty()) return
         viewModelScope.launch {
             val archived = mutableListOf<com.appevol.agentsterm.data.TabRecord>()
@@ -732,7 +730,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendMessage(text: String, overridePermissionMode: PermissionMode? = null) {
-        val currentState = state.value
+        val currentState = chromeState.value
         val tabId = currentState.activeTab?.id ?: return
         val readyAttachments = attachments.takeReady(tabId)
         if (text.isBlank() && readyAttachments.isEmpty()) return
@@ -749,17 +747,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendShellStdin(data: String? = null, eof: Boolean = false) {
-        val tab = state.value.activeTab ?: return
+        val tab = chromeState.value.activeTab ?: return
         if (!tab.agent.isShell) return
         viewModelScope.launch { repo.sendStdin(tab.id, data = data, eof = eof) }
     }
 
     /** Sends the active tab's last prompt again, optionally with a different permission mode. */
     fun retryLastUserPrompt(overridePermissionMode: PermissionMode? = null) {
-        val currentState = state.value
+        val currentState = chromeState.value
         val activeTab = currentState.activeTab ?: return
         val lastUser =
-            currentState.activeMessages.lastOrNull { it.role == MessageRole.USER } ?: return
+            repo.activeMessages.value.lastOrNull { it.role == MessageRole.USER } ?: return
         val retrySkills = skills.resolveAvailablePayloads(lastUser.skills, currentState.serverInfo)
         viewModelScope.launch {
             repo.sendMessage(
@@ -773,7 +771,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun interruptActiveTab(processQueue: Boolean = false, text: String? = null) {
-        val currentState = state.value
+        val currentState = chromeState.value
         val tabId = currentState.activeTab?.id ?: return
         val readyAttachments = if (processQueue) attachments.takeReady(tabId) else emptyList()
         val hasMessage = processQueue && (!text.isNullOrBlank() || readyAttachments.isNotEmpty())
@@ -792,17 +790,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun retryPendingOutgoing(clientMutationId: String) {
-        val tabId = state.value.activeTab?.id ?: return
+        val tabId = chromeState.value.activeTab?.id ?: return
         viewModelScope.launch { repo.outgoingPrompts.retry(tabId, clientMutationId) }
     }
 
     fun dismissPendingOutgoing(clientMutationId: String) {
-        val tabId = state.value.activeTab?.id ?: return
+        val tabId = chromeState.value.activeTab?.id ?: return
         repo.outgoingPrompts.dismiss(tabId, clientMutationId)
     }
 
     fun removeQueuedMessage(queuedId: String) {
-        val tabId = state.value.activeTab?.id ?: return
+        val tabId = chromeState.value.activeTab?.id ?: return
         viewModelScope.launch {
             repo.removeQueuedMessage(tabId, queuedId)
         }

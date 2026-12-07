@@ -243,8 +243,8 @@ class StreamingPerfTest {
         val emissions = mutableListOf<String>()
         val collectJob =
             launch(dispatcher) {
-                repo.state.collect { ws ->
-                    ws.activeMessages.singleOrNull()?.text?.let { emissions.add(it) }
+                repo.activeMessages.collect { msgs ->
+                    msgs.singleOrNull()?.text?.let { emissions.add(it) }
                 }
             }
         runCurrent()
@@ -259,7 +259,7 @@ class StreamingPerfTest {
             ),
         )
         runCurrent()
-        assertEquals("chunk0 ", repo.state.value.activeMessages.single().text)
+        assertEquals("chunk0 ", repo.activeMessages.value.single().text)
 
         // Rapid burst within the 60ms window is coalesced into StringBuilder without emitting
         // state.
@@ -274,14 +274,14 @@ class StreamingPerfTest {
             )
         }
         runCurrent()
-        assertEquals("chunk0 ", repo.state.value.activeMessages.single().text)
+        assertEquals("chunk0 ", repo.activeMessages.value.single().text)
 
         // Once the 60ms throttle window elapses, all 9 buffered deltas flush in one state emission.
         nowMs += 60L
         advanceTimeBy(60L)
         runCurrent()
         val expected = (0..9).joinToString("") { "chunk$it " }
-        assertEquals(expected, repo.state.value.activeMessages.single().text)
+        assertEquals(expected, repo.activeMessages.value.single().text)
         assertEquals(listOf("chunk0 ", expected), emissions)
 
         collectJob.cancel()
@@ -370,7 +370,7 @@ class StreamingPerfTest {
         advanceTimeBy(60L)
         runCurrent()
 
-        val msg = repo.state.value.activeMessages.single()
+        val msg = repo.activeMessages.value.single()
         assertEquals("Before tool.\n\nAfter tool.", msg.text)
         assertEquals(
             listOf(
@@ -434,15 +434,22 @@ class StreamingPerfTest {
         )
         runCurrent()
 
-        var stateEmissions = 0
-        val collectJob =
+        var chromeEmissions = 0
+        var activeMessageEmissions = 0
+        var bgTabMessageEmissions = 0
+        val chromeJob = launch(dispatcher) { repo.chromeState.collect { chromeEmissions++ } }
+        val activeJob =
+            launch(dispatcher) { repo.activeMessages.collect { activeMessageEmissions++ } }
+        val bgTabJob =
             launch(dispatcher) {
-                repo.state.collect { stateEmissions++ }
+                repo.tabStore("t2")!!.messages.collect { bgTabMessageEmissions++ }
             }
         runCurrent()
-        stateEmissions = 0
+        chromeEmissions = 0
+        activeMessageEmissions = 0
+        bgTabMessageEmissions = 0
 
-        // Unsubscribed background tab frames are ignored with zero WorkspaceState emissions.
+        // Unsubscribed background tab frames are ignored with zero chrome or per-tab emissions.
         repeat(25) { i ->
             socket.emitEvent(
                 WsServerEvent.MessageDelta(
@@ -454,13 +461,18 @@ class StreamingPerfTest {
         }
         advanceTimeBy(500L)
         runCurrent()
-        assertEquals(0, stateEmissions)
+        assertEquals(0, chromeEmissions)
+        assertEquals(0, activeMessageEmissions)
+        assertEquals(0, bgTabMessageEmissions)
 
         // Switching to t2 subscribes and delivers its coalesced state via atomic tab_sync.
         repo.selectTab("t2")
-        assertEquals(expectedText, repo.state.value.activeMessages.single().text)
+        assertEquals(expectedText, repo.activeMessages.value.single().text)
+        assertEquals(expectedText, repo.tabStore("t2")!!.messages.value.single().text)
 
-        collectJob.cancel()
+        chromeJob.cancel()
+        activeJob.cancel()
+        bgTabJob.cancel()
     }
 
     @Test
@@ -684,7 +696,7 @@ class StreamingPerfTest {
         socket.emitEvent(WsServerEvent.TabUpdated(tab = t2.copy(status = TabStatus.DONE)))
         runCurrent()
         assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
-        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.snapshotState().finishedTabIds, repo.chromeState.value.finishedTabIds)
 
         // 3. Server tab_status transition back to IDLE clears t1 from finishedTabIds.
         socket.emitEvent(
@@ -692,7 +704,7 @@ class StreamingPerfTest {
         )
         runCurrent()
         assertEquals(setOf("t2"), repo.chromeState.value.finishedTabIds)
-        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.snapshotState().finishedTabIds, repo.chromeState.value.finishedTabIds)
 
         // 4. tab_updated to WORKING and then back to DONE restores finished.
         socket.emitEvent(WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.WORKING)))
@@ -701,13 +713,13 @@ class StreamingPerfTest {
         socket.emitEvent(WsServerEvent.TabUpdated(tab = t1.copy(status = TabStatus.DONE)))
         runCurrent()
         assertEquals(setOf("t1", "t2"), repo.chromeState.value.finishedTabIds)
-        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.snapshotState().finishedTabIds, repo.chromeState.value.finishedTabIds)
 
         // 5. tab_deleted removes t2 while preserving t1.
         socket.emitEvent(WsServerEvent.TabDeleted(tabId = "t2"))
         runCurrent()
         assertEquals(setOf("t1"), repo.chromeState.value.finishedTabIds)
-        assertEquals(repo.state.value.finishedTabIds, repo.chromeState.value.finishedTabIds)
+        assertEquals(repo.snapshotState().finishedTabIds, repo.chromeState.value.finishedTabIds)
     }
 
     @Test
@@ -866,7 +878,7 @@ class StreamingPerfTest {
                 cwd = "/tmp",
                 status = TabStatus.WORKING,
             )
-        repo.replaceStateForBenchmark(
+        repo.benchmark.replaceState(
             WorkspaceState(
                 tabs = listOf(tab),
                 selectedTabId = "t1",
@@ -891,7 +903,7 @@ class StreamingPerfTest {
         runCurrent()
         chromeEmissions = 0
 
-        repo.applyBenchmarkDeltaBuffered(
+        repo.benchmark.applyDeltaBuffered(
             WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
@@ -902,7 +914,7 @@ class StreamingPerfTest {
         assertEquals("first ", repo.activeMessages.value.single().text)
 
         nowMs += 10L
-        repo.applyBenchmarkDeltaBuffered(
+        repo.benchmark.applyDeltaBuffered(
             WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
@@ -913,7 +925,7 @@ class StreamingPerfTest {
         // Buffered within 60ms window until flushNow or timer.
         assertEquals("first ", repo.activeMessages.value.single().text)
 
-        repo.applyBenchmarkDeltaBuffered(
+        repo.benchmark.applyDeltaBuffered(
             WsServerEvent.MessageDelta(
                 tabId = "t1",
                 messageId = "m1",
@@ -997,7 +1009,11 @@ class StreamingPerfTest {
         assertEquals(emptyList<String?>(), observedActiveDetails)
         assertEquals(
             "Background step 24",
-            repo.state.value.tabs.first { it.id == "t2" }.statusDetail,
+            repo.tabStore("t2")!!.statusDetail.value,
+        )
+        assertEquals(
+            "Background step 24",
+            repo.snapshotState().tabs.first { it.id == "t2" }.statusDetail,
         )
 
         // Active tab progress-only tab_status frames emit ONLY activeStatusDetail, never

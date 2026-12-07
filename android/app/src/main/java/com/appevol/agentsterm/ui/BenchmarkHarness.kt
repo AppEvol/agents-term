@@ -15,12 +15,12 @@ internal fun MainViewModel.loadOfflineBenchmarkState(state: WorkspaceState) {
         "Offline benchmark harness is only enabled in the benchmark buildType."
     }
     repo.disconnect()
-    repo.replaceStateForBenchmark(state)
+    repo.benchmark.replaceState(state)
     mutableRoute.value = AppRoute.Workspace
 }
 
 /**
- * Reduces a single synthetic WebSocket event through `reduceWorkspaceEvent` strictly for the
+ * Applies a single synthetic WebSocket event directly to `WorkspaceStore` strictly for the
  * `benchmark` buildType harness so macrobenchmarks can drive offline streaming updates without any
  * network connection.
  */
@@ -28,7 +28,7 @@ internal fun MainViewModel.applyOfflineBenchmarkEvent(event: WsServerEvent) {
     check(BuildConfig.BENCHMARK_HARNESS_ENABLED) {
         "Offline benchmark harness is only enabled in the benchmark buildType."
     }
-    repo.applyBenchmarkEvent(event)
+    repo.benchmark.applyEvent(event)
 }
 
 /**
@@ -43,7 +43,7 @@ internal fun MainViewModel.applyOfflineBenchmarkDeltaBuffered(
     check(BuildConfig.BENCHMARK_HARNESS_ENABLED) {
         "Offline benchmark harness is only enabled in the benchmark buildType."
     }
-    repo.applyBenchmarkDeltaBuffered(event, flushNow = flushNow)
+    repo.benchmark.applyDeltaBuffered(event, flushNow = flushNow)
 }
 
 /**

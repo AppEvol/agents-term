@@ -131,6 +131,73 @@ class PendingDeltaBuffer(
         }
     }
 
+    fun prepareStoreForEvent(store: WorkspaceStore, event: WsServerEvent) {
+        when (event) {
+            is WsServerEvent.Snapshot -> clear()
+            is WsServerEvent.TabDeleted -> clear(tabId = event.tabId)
+            is WsServerEvent.ToolUpdate -> applyToStore(store, tabId = event.tabId, consume = true)
+            is WsServerEvent.MessageUpdated ->
+                applyToStore(store, tabId = event.tabId, consume = true)
+            is WsServerEvent.MessageCreated ->
+                applyToStore(store, tabId = event.tabId, consume = true)
+            is WsServerEvent.TabUpdated ->
+                if (event.tab.status != TabStatus.WORKING) {
+                    applyToStore(store, tabId = event.tab.id, consume = true)
+                }
+            is WsServerEvent.TabStatus ->
+                if (event.status != TabStatus.WORKING) {
+                    applyToStore(store, tabId = event.tabId, consume = true)
+                }
+            is WsServerEvent.TabCreated,
+            is WsServerEvent.TabSync,
+            is WsServerEvent.MessageDelta,
+            is WsServerEvent.ArtifactCreated,
+            is WsServerEvent.ArtifactUpdated,
+            is WsServerEvent.ModelThroughput,
+            is WsServerEvent.DaemonUpdateStatus,
+            is WsServerEvent.AppStateRequest,
+            is WsServerEvent.Unknown -> Unit
+        }
+    }
+
+    /**
+     * Applies buffered deltas directly into [store]'s per-tab [TabStore] flows without copying any
+     * workspace-wide map. Returns `true` when at least one tab's messages changed.
+     */
+    fun applyToStore(
+        store: WorkspaceStore,
+        tabId: String? = null,
+        consume: Boolean = true,
+    ): Boolean {
+        if (entries.isEmpty()) return false
+        val matched = collectMatching(tabId, consume)
+        if (matched.isEmpty()) return false
+        if (matched.size == 1) {
+            val (key, entry) = matched[0]
+            val changed =
+                store.updateTabMessages(key.tabId) { existing ->
+                    applySingleDeltaToMessages(existing, key.messageId, entry) ?: existing
+                }
+            if (changed && consume && entry.maxSeq > 0L) {
+                onTabFlushed?.invoke(key.tabId, entry.maxSeq)
+            }
+            return changed
+        }
+        val byTab = matched.groupBy({ it.first.tabId }, { it.first.messageId to it.second })
+        var anyChanged = false
+        for ((targetTabId, msgDeltas) in byTab) {
+            val changed =
+                store.updateTabMessages(targetTabId) { existing ->
+                    applyTabDeltas(existing, msgDeltas) ?: existing
+                }
+            if (changed) {
+                anyChanged = true
+                if (consume) notifyTabFlushed(targetTabId, msgDeltas)
+            }
+        }
+        return anyChanged
+    }
+
     fun prepareStateForEvent(current: WorkspaceState, event: WsServerEvent): WorkspaceState =
         when (event) {
             is WsServerEvent.Snapshot -> {

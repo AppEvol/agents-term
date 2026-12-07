@@ -14,7 +14,7 @@ enum class OutgoingTarget {
 /**
  * Local optimistic record for an in-flight or failed prompt send / interrupt-with-prompt.
  *
- * Kept strictly outside [WorkspaceState.messagesByTab] so server-authoritative sequenced history
+ * Kept strictly outside [TabStore.messages] so server-authoritative sequenced history
  * (`TabMessageSyncTracker`, `?before=` pagination, `PendingDeltaBuffer`) stays unpolluted.
  */
 data class PendingOutgoingMessage(
@@ -114,24 +114,11 @@ fun reconcilePendingOutgoingForTab(
     return if (changed) remaining else pending
 }
 
-fun reconcilePendingOutgoingMap(
-    pendingByTab: Map<String, List<PendingOutgoingMessage>>,
-    tabId: String,
-    serverMessages: List<ChatMessage>,
-    serverQueued: List<QueuedMessage>,
-): Map<String, List<PendingOutgoingMessage>> {
-    val existing = pendingByTab[tabId] ?: return pendingByTab
-    val next = reconcilePendingOutgoingForTab(existing, serverMessages, serverQueued)
-    if (next === existing) return pendingByTab
-    return if (next.isEmpty()) pendingByTab - tabId else pendingByTab + (tabId to next)
-}
-
-fun reconcilePendingOutgoingOnMessage(
-    pendingByTab: Map<String, List<PendingOutgoingMessage>>,
-    tabId: String,
+fun reconcilePendingOutgoingForMessage(
+    existing: List<PendingOutgoingMessage>,
     message: ChatMessage,
-): Map<String, List<PendingOutgoingMessage>> {
-    val existing = pendingByTab[tabId] ?: return pendingByTab
+): List<PendingOutgoingMessage> {
+    if (existing.isEmpty()) return existing
     val mutId = message.clientMutationId?.takeIf { it.isNotBlank() }
     val mergedMutIds = message.mergedClientMutationIds
     val msgId = message.id
@@ -140,92 +127,51 @@ fun reconcilePendingOutgoingOnMessage(
             (mergedMutIds.isNotEmpty() && pending.clientMutationId in mergedMutIds) ||
             pending.serverMessageId == msgId
     }
-    if (!hasMatch) return pendingByTab
-    val remaining = existing.filterNot { pending ->
+    if (!hasMatch) return existing
+    return existing.filterNot { pending ->
         (mutId != null && pending.clientMutationId == mutId) ||
             (mergedMutIds.isNotEmpty() && pending.clientMutationId in mergedMutIds) ||
             pending.serverMessageId == msgId
     }
-    return if (remaining.isEmpty()) pendingByTab - tabId else pendingByTab + (tabId to remaining)
 }
 
-fun reconcilePendingOutgoingOnSnapshot(
-    pendingByTab: Map<String, List<PendingOutgoingMessage>>,
-    incomingTabs: List<TabRecord>,
-    messagesByTab: Map<String, List<ChatMessage>>,
-): Map<String, List<PendingOutgoingMessage>> {
-    if (pendingByTab.isEmpty()) return pendingByTab
-    val incomingById = incomingTabs.associateBy { it.id }
-    var changed = false
-    val result = LinkedHashMap<String, List<PendingOutgoingMessage>>(pendingByTab.size)
-    for ((tabId, list) in pendingByTab) {
-        val tab = incomingById[tabId]
-        if (tab == null) {
-            changed = true
-            continue
-        }
-        val next =
-            reconcilePendingOutgoingForTab(
-                pending = list,
-                serverMessages = messagesByTab[tabId].orEmpty(),
-                serverQueued = tab.queuedMessages,
-            )
-        if (next !== list) changed = true
-        if (next.isNotEmpty()) {
-            result[tabId] = next
-        }
-    }
-    return if (changed) result else pendingByTab
-}
-
-fun upsertPendingOutgoing(
-    state: WorkspaceState,
+fun upsertPendingOutgoingItem(
+    existing: List<PendingOutgoingMessage>,
     item: PendingOutgoingMessage,
-): WorkspaceState {
-    val existing = state.pendingOutgoingByTab[item.tabId].orEmpty()
+): List<PendingOutgoingMessage> {
     val idx = existing.indexOfFirst { it.clientMutationId == item.clientMutationId }
-    val nextList =
-        if (idx >= 0) {
-            ArrayList(existing).apply { set(idx, item) }
-        } else {
-            existing + item
-        }
-    return state.copy(pendingOutgoingByTab = state.pendingOutgoingByTab + (item.tabId to nextList))
+    return if (idx >= 0) {
+        ArrayList(existing).apply { set(idx, item) }
+    } else {
+        existing + item
+    }
 }
 
-fun removePendingOutgoing(
-    state: WorkspaceState,
-    tabId: String,
+fun removePendingOutgoingItem(
+    existing: List<PendingOutgoingMessage>,
     clientMutationId: String,
-): WorkspaceState {
-    val existing = state.pendingOutgoingByTab[tabId] ?: return state
-    if (existing.none { it.clientMutationId == clientMutationId }) return state
-    val nextList = existing.filterNot { it.clientMutationId == clientMutationId }
-    val nextMap =
-        if (nextList.isEmpty()) state.pendingOutgoingByTab - tabId
-        else state.pendingOutgoingByTab + (tabId to nextList)
-    return state.copy(pendingOutgoingByTab = nextMap)
+): List<PendingOutgoingMessage> {
+    if (existing.none { it.clientMutationId == clientMutationId }) return existing
+    return existing.filterNot { it.clientMutationId == clientMutationId }
 }
 
-fun markPendingOutgoingConfirmedOrReconcile(
-    state: WorkspaceState,
-    tabId: String,
+fun markPendingOutgoingConfirmedOrRemove(
+    existing: List<PendingOutgoingMessage>,
+    serverMessages: List<ChatMessage>,
+    serverQueued: List<QueuedMessage>,
     clientMutationId: String,
     serverMessageId: String? = null,
-): WorkspaceState {
-    val existing = state.pendingOutgoingByTab[tabId] ?: return state
+): List<PendingOutgoingMessage> {
     val idx = existing.indexOfFirst { it.clientMutationId == clientMutationId }
-    if (idx < 0) return state
-    val serverMsgs = state.messagesByTab[tabId].orEmpty()
-    val serverQueued = state.tabs.firstOrNull { it.id == tabId }?.queuedMessages.orEmpty()
+    if (idx < 0) return existing
     val alreadyInServer =
-        serverMsgs.any {
+        serverMessages.any {
             it.clientMutationId == clientMutationId ||
                 clientMutationId in it.mergedClientMutationIds ||
                 (serverMessageId != null && it.id == serverMessageId)
         } || serverQueued.any { it.clientMutationId == clientMutationId }
     if (alreadyInServer) {
-        return removePendingOutgoing(state, tabId, clientMutationId)
+        return removePendingOutgoingItem(existing, clientMutationId)
     }
     val updated =
         existing[idx].copy(
@@ -233,28 +179,24 @@ fun markPendingOutgoingConfirmedOrReconcile(
             serverMessageId = serverMessageId ?: existing[idx].serverMessageId,
             errorMessage = null,
         )
-    val nextList = ArrayList(existing).apply { set(idx, updated) }
-    return state.copy(pendingOutgoingByTab = state.pendingOutgoingByTab + (tabId to nextList))
+    return ArrayList(existing).apply { set(idx, updated) }
 }
 
-fun markPendingOutgoingFailed(
-    state: WorkspaceState,
-    tabId: String,
+fun markPendingOutgoingItemFailed(
+    existing: List<PendingOutgoingMessage>,
     clientMutationId: String,
     errorMessage: String,
     isRetryable: Boolean,
-): WorkspaceState {
-    val existing = state.pendingOutgoingByTab[tabId] ?: return state
+): List<PendingOutgoingMessage> {
     val idx = existing.indexOfFirst { it.clientMutationId == clientMutationId }
-    if (idx < 0) return state
+    if (idx < 0) return existing
     val cur = existing[idx]
-    if (cur.deliveryState == OutgoingDeliveryState.CONFIRMED_AWAITING_SYNC) return state
+    if (cur.deliveryState == OutgoingDeliveryState.CONFIRMED_AWAITING_SYNC) return existing
     val updated =
         cur.copy(
             deliveryState = OutgoingDeliveryState.FAILED,
             errorMessage = errorMessage,
             isRetryable = isRetryable,
         )
-    val nextList = ArrayList(existing).apply { set(idx, updated) }
-    return state.copy(pendingOutgoingByTab = state.pendingOutgoingByTab + (tabId to nextList))
+    return ArrayList(existing).apply { set(idx, updated) }
 }

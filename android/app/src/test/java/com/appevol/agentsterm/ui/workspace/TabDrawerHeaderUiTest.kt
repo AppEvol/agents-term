@@ -51,10 +51,10 @@ class TabDrawerHeaderUiTest {
                     title = "Tab $it",
                     agent = AgentKind.Claude,
                     cwd = "/home",
+                    status = if (it == 1) TabStatus.IDLE else TabStatus.DONE,
                 )
             }
-        val state =
-            WorkspaceChromeState(tabs = tabs, finishedTabIds = tabs.drop(1).map { it.id }.toSet())
+        val state = WorkspaceChromeState(tabs = tabs)
         var theme by mutableStateOf(AppThemeId.entries.first())
         composeRule.setContent {
             // A larger system font size leaves the row short of room in every theme.
@@ -87,13 +87,13 @@ class TabDrawerHeaderUiTest {
 
     @Test
     fun pinnedTabsAppearFirstWithDividerAndHideCloseFinishedWhenOnlyPinnedAreDone() {
-        val unpinnedDone =
+        val unpinnedIdle =
             TabRecord(
                 id = "tab_u1",
                 title = "Unpinned",
                 agent = AgentKind.Claude,
                 cwd = "/home",
-                status = TabStatus.DONE,
+                status = TabStatus.IDLE,
             )
         val pinnedDone =
             TabRecord(
@@ -104,13 +104,7 @@ class TabDrawerHeaderUiTest {
                 status = TabStatus.DONE,
                 pinned = true,
             )
-        var state by
-            mutableStateOf(
-                WorkspaceChromeState(
-                    tabs = listOf(unpinnedDone, pinnedDone),
-                    finishedTabIds = setOf("tab_p1"),
-                ),
-            )
+        var state by mutableStateOf(WorkspaceChromeState(tabs = listOf(unpinnedIdle, pinnedDone)))
         val toggledPins = mutableListOf<Pair<String, Boolean>>()
         val deletedIds = mutableListOf<String>()
 
@@ -157,7 +151,8 @@ class TabDrawerHeaderUiTest {
 
         // Once an unpinned tab is also finished, Close finished button appears.
         composeRule.runOnIdle {
-            state = state.copy(finishedTabIds = setOf("tab_p1", "tab_u1"))
+            state =
+                state.copy(tabs = listOf(unpinnedIdle.copy(status = TabStatus.DONE), pinnedDone))
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("drawer_close_finished_button").assertIsDisplayed()

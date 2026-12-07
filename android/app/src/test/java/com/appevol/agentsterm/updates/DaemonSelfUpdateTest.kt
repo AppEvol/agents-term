@@ -374,12 +374,12 @@ class DaemonSelfUpdateTest {
             controller.startUpdate(compat)
             advanceUntilIdle()
             assertEquals(WhenBusy.DEFER, fakeApi.startedRequests.last().whenBusy)
-            assertTrue(repo.state.value.daemonUpdateStatus?.isPendingRestart == true)
+            assertTrue(repo.chromeState.value.daemonUpdateStatus?.isPendingRestart == true)
 
             controller.cancelPendingUpdate()
             advanceUntilIdle()
             assertEquals(1, fakeApi.cancelCalls)
-            assertNull(repo.state.value.daemonUpdateStatus)
+            assertNull(repo.chromeState.value.daemonUpdateStatus)
 
             controller.restartNow(
                 DaemonUpdateStatus(

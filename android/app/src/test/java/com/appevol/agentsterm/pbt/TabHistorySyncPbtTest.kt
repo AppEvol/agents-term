@@ -18,13 +18,14 @@ import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
+import com.appevol.agentsterm.data.applySequencedMessages
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.hasSameChromeAs
+import com.appevol.agentsterm.data.prependOlderMessages
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.sync.AgentsTermApiClient
 import com.appevol.agentsterm.sync.AgentsTermRepository
 import com.appevol.agentsterm.sync.MESSAGES_PAGE_SIZE
-import com.appevol.agentsterm.sync.applySequencedMessages
-import com.appevol.agentsterm.sync.prependOlderMessages
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -783,8 +784,8 @@ class TabHistorySyncPbtTest {
         api.releaseAllHeld()
         advance(0L)
         repeat(4) { advance(5_000L) }
-        val activeId = repo.state.value.activeTab?.id
-        if (activeId != null && activeId in repo.state.value.historyErrorByTab) {
+        val activeId = repo.snapshotState().activeTab?.id
+        if (activeId != null && activeId in repo.snapshotState().historyErrorByTab) {
             repo.retryTabHistory(activeId)
             advance(0L)
         }
@@ -923,7 +924,7 @@ class TabHistorySyncPbtTest {
         api: OracleApiClient,
         repo: AgentsTermRepository,
     ) {
-        val state = repo.state.value
+        val state = repo.snapshotState()
         val openIds = state.tabs.mapTo(HashSet()) { it.id }
 
         // 1. No resurrected/leaked deleted tab IDs in sync metadata maps/sets.
@@ -970,11 +971,29 @@ class TabHistorySyncPbtTest {
             }
         }
 
-        // 3. Derived flows stay in lockstep with canonical WorkspaceState.
+        // 3. Normalized store flows stay in lockstep with point-in-time snapshot.
+        val expectedChrome = state.toChromeState()
+        val actualChrome = repo.chromeState.value
         assertEquals(
-            "$stepLabel: chromeState diverged from state",
-            state.toChromeState(),
-            repo.chromeState.value,
+            "$stepLabel: tabStoreCount diverged from open tabs",
+            openIds.size,
+            repo.tabStoreCount,
+        )
+        assertEquals(
+            "$stepLabel: chromeState tabs count diverged",
+            expectedChrome.tabs.size,
+            actualChrome.tabs.size,
+        )
+        for (i in expectedChrome.tabs.indices) {
+            assertTrue(
+                "$stepLabel: chromeState tab[$i] diverged from snapshot",
+                expectedChrome.tabs[i].hasSameChromeAs(actualChrome.tabs[i]),
+            )
+        }
+        assertEquals(
+            "$stepLabel: chromeState non-tab fields diverged from snapshot",
+            expectedChrome.copy(tabs = actualChrome.tabs),
+            actualChrome,
         )
         assertEquals(
             "$stepLabel: activeMessages diverged from state",
@@ -982,9 +1001,24 @@ class TabHistorySyncPbtTest {
             repo.activeMessages.value,
         )
         assertEquals(
+            "$stepLabel: activePendingOutgoing diverged from state",
+            state.activePendingOutgoing,
+            repo.activePendingOutgoing.value,
+        )
+        assertEquals(
             "$stepLabel: activeArtifacts diverged from state",
             state.activeArtifacts,
             repo.activeArtifacts.value,
+        )
+        assertEquals(
+            "$stepLabel: activeTabHistory diverged from state",
+            state.activeTabHistoryState,
+            repo.activeTabHistory.value,
+        )
+        assertEquals(
+            "$stepLabel: activeStatusDetail diverged from state",
+            state.activeTab?.statusDetail,
+            repo.activeStatusDetail.value,
         )
     }
 
@@ -994,7 +1028,7 @@ class TabHistorySyncPbtTest {
         virtualNowMs: Long,
         advance: (Long) -> Unit,
     ) {
-        val state = repo.state.value
+        val state = repo.snapshotState()
         assertTrue(
             "Stuck loadingTabIds after quiescence: ${state.loadingTabIds}",
             state.loadingTabIds.isEmpty(),
@@ -1025,7 +1059,7 @@ class TabHistorySyncPbtTest {
             advance(100L)
         }
 
-        val syncedState = repo.state.value
+        val syncedState = repo.snapshotState()
         val historyUi = syncedState.activeTabHistoryState
         assertTrue("Active tab $tabId should be synced (t=$virtualNowMs)", historyUi.isSynced)
         assertFalse("Active tab $tabId should not be loading", historyUi.isLoading)
@@ -1033,12 +1067,12 @@ class TabHistorySyncPbtTest {
 
         // Load all remaining older pages and assert 100% reconstruction + reference identity.
         var safety = 0
-        while (repo.state.value.activeTabHistoryState.hasMoreBefore && safety++ < 20) {
-            val beforeMsgs = repo.state.value.activeMessages
+        while (repo.snapshotState().activeTabHistoryState.hasMoreBefore && safety++ < 20) {
+            val beforeMsgs = repo.snapshotState().activeMessages
             val firstBefore = beforeMsgs.firstOrNull()
             repo.loadOlderMessages(tabId)
             advance(100L)
-            val afterMsgs = repo.state.value.activeMessages
+            val afterMsgs = repo.snapshotState().activeMessages
             if (firstBefore != null) {
                 val idx = afterMsgs.indexOfFirst { it.id == firstBefore.id }
                 assertTrue("Existing message disappeared after prepend", idx >= 0)
@@ -1050,7 +1084,7 @@ class TabHistorySyncPbtTest {
             }
         }
 
-        val fullLocal = repo.state.value.activeMessages
+        val fullLocal = repo.snapshotState().activeMessages
         val fullServer = api.messagesByTab[tabId].orEmpty()
         assertEquals(
             "Full history IDs mismatch for $tabId",
@@ -1087,7 +1121,7 @@ class TabHistorySyncPbtTest {
                 api.messageCalls.size,
             )
             if (firstRef != null) {
-                assertSame(firstRef, repo.state.value.activeMessages.first())
+                assertSame(firstRef, repo.snapshotState().activeMessages.first())
             }
         }
     }

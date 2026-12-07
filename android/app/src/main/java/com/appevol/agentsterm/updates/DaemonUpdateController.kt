@@ -129,12 +129,12 @@ class DaemonUpdateController(
     }
 
     fun startUpdateForCurrentDaemon(whenBusy: WhenBusy = WhenBusy.DEFER) {
-        val compat = evaluateDaemonCompatibility(repo.state.value.serverInfo)
+        val compat = evaluateDaemonCompatibility(repo.chromeState.value.serverInfo)
         startUpdate(compat, whenBusy = whenBusy)
     }
 
     fun forceRestartForCurrentDaemon() {
-        val ws = repo.state.value
+        val ws = repo.chromeState.value
         val compat = evaluateDaemonCompatibility(ws.serverInfo)
         restartNow(ws.daemonUpdateStatus, compat)
     }
@@ -156,7 +156,7 @@ class DaemonUpdateController(
         whenBusy: WhenBusy = WhenBusy.DEFER,
     ) {
         if (_uiState.value.isSubmitting) return
-        val cfg = repo.state.value.config
+        val cfg = repo.chromeState.value.config
         if (!cfg.isValid) {
             _uiState.update { it.copy(localError = "Not connected to a VM daemon") }
             return
@@ -214,7 +214,7 @@ class DaemonUpdateController(
 
     fun cancelPendingUpdate() {
         if (_uiState.value.isSubmitting) return
-        val cfg = repo.state.value.config
+        val cfg = repo.chromeState.value.config
         if (!cfg.isValid) return
         scope.launch {
             _uiState.update { it.copy(isSubmitting = true, localError = null) }
@@ -242,7 +242,7 @@ class DaemonUpdateController(
 
     fun rollbackDaemon(whenBusy: WhenBusy = WhenBusy.FORCE) {
         if (_uiState.value.isSubmitting) return
-        val cfg = repo.state.value.config
+        val cfg = repo.chromeState.value.config
         if (!cfg.isValid) return
         scope.launch {
             _uiState.update { it.copy(isSubmitting = true, localError = null) }
@@ -274,7 +274,7 @@ class DaemonUpdateController(
 
     fun dismissError() {
         _uiState.update { it.copy(localError = null) }
-        if (repo.state.value.daemonUpdateStatus?.isDismissibleTerminal == true) {
+        if (repo.chromeState.value.daemonUpdateStatus?.isDismissibleTerminal == true) {
             repo.updateDaemonUpdateStatus(null)
         }
     }
@@ -313,7 +313,7 @@ class DaemonUpdateController(
     }
 
     private suspend fun finishSshRollback(result: SshBootstrapResult) {
-        val existingToken = repo.state.value.config.token
+        val existingToken = repo.chromeState.value.config.token
         val targetConfig =
             if (result.connectionConfig.token.isBlank() && existingToken.isNotBlank()) {
                 result.connectionConfig.copy(token = existingToken)
@@ -397,7 +397,7 @@ class DaemonUpdateController(
         reconnectWatchdogJob?.cancel()
         reconnectWatchdogJob = scope.launch {
             delay(reconnectGraceTimeoutMs)
-            val ws = repo.state.value
+            val ws = repo.chromeState.value
             val stillDown =
                 ws.connectionState != ConnectionState.CONNECTED ||
                     ws.daemonUpdateStatus?.isRestarting == true

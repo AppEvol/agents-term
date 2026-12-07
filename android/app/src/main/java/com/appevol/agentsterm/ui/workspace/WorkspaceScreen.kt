@@ -1,0 +1,681 @@
+package com.appevol.agentsterm.ui.workspace
+
+import android.content.Context
+import android.content.res.Resources
+import android.view.View
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.appevol.agentsterm.R
+import com.appevol.agentsterm.connect.SshProfile
+import com.appevol.agentsterm.data.DEFAULT_MAX_SKILLS_PER_MESSAGE
+import com.appevol.agentsterm.data.ModelSlashCommand
+import com.appevol.agentsterm.data.PermissionMode
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.WorkspaceChromeState
+import com.appevol.agentsterm.data.attachmentLimitsForTab
+import com.appevol.agentsterm.data.formatModelChipLabel
+import com.appevol.agentsterm.data.isShell
+import com.appevol.agentsterm.data.parseModelSlashCommand
+import com.appevol.agentsterm.data.resolveAgentModelCatalog
+import com.appevol.agentsterm.data.resolveDefaultSystemPrompt
+import com.appevol.agentsterm.data.resolveModelIdFromQuery
+import com.appevol.agentsterm.data.resolveTabTaskSummary
+import com.appevol.agentsterm.debug.DebugSharingSettings
+import com.appevol.agentsterm.debug.captureWindowScreenshotBase64
+import com.appevol.agentsterm.skills.ComposerSkills
+import com.appevol.agentsterm.skills.SkillRegistry
+import com.appevol.agentsterm.skills.skillsEnabledForTab
+import com.appevol.agentsterm.terminal.TerminalThemePalette
+import com.appevol.agentsterm.ui.MainViewModel
+import com.appevol.agentsterm.ui.WorkspaceModal
+import com.appevol.agentsterm.ui.chat.ComposerAttachments
+import com.appevol.agentsterm.ui.settings.findActivityOrNull
+import com.appevol.agentsterm.updates.AppUpdateUiState
+import com.appevol.agentsterm.updates.DaemonUpdateActions
+import com.appevol.agentsterm.updates.DaemonUpdateUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+private class WorkspaceTransientUiState(
+    val activeModal: MutableState<WorkspaceModal?>,
+    val showOverflowMenu: MutableState<Boolean>,
+    val openingAppSettings: MutableState<Boolean>,
+    val taskSummaryTabId: MutableState<String?>,
+    val taskSummaryAllowEmpty: MutableState<Boolean>,
+)
+
+private class WorkspaceHostEnv(
+    val scope: CoroutineScope,
+    val snackbarHostState: SnackbarHostState,
+    val drawerState: DrawerState,
+    val context: Context,
+    val resources: Resources,
+    val focusManager: FocusManager,
+    val keyboardController: SoftwareKeyboardController?,
+    val view: View,
+) {
+    fun dismissKeyboard() = dismissSoftKeyboard(focusManager, keyboardController, view)
+}
+
+@Composable
+internal fun WorkspaceScreen(
+    viewModel: MainViewModel,
+    state: WorkspaceChromeState,
+    debugSettings: DebugSharingSettings,
+    ptyPalette: TerminalThemePalette,
+    appUpdateState: AppUpdateUiState,
+    sshProfile: SshProfile,
+    daemonUpdateUiState: DaemonUpdateUiState,
+    daemonUpdateActions: DaemonUpdateActions,
+    activeDraft: TextFieldState?,
+) {
+    val composerAttachments = rememberComposerAttachments(viewModel, state)
+    val composerSkills = rememberComposerSkills(viewModel, state)
+    val tabContent =
+        remember(viewModel) {
+            TabContentSource(
+                messages = viewModel.activeMessages,
+                pendingOutgoing = viewModel.activePendingOutgoing,
+                artifacts = viewModel.activeArtifacts,
+                statusDetail = viewModel.activeStatusDetail,
+                history = viewModel.historyController.activeTabHistoryState,
+                toolCallDetails = viewModel.historyController.toolCallDetails,
+            )
+        }
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val transientUi = rememberWorkspaceTransientUiState()
+
+    val activeTabDefaultSystemPrompt =
+        remember(
+            state.serverInfo?.defaultSystemPrompt,
+            state.serverInfo?.defaultSystemPromptFullAccess,
+            state.activeTab?.permissionMode,
+        ) {
+            resolveDefaultSystemPrompt(
+                state.serverInfo,
+                permissionMode = state.activeTab?.permissionMode ?: PermissionMode.FULL_ACCESS,
+            )
+        }
+
+    LaunchedEffect(state.bannerMessage) {
+        val msg = state.bannerMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearBanner()
+        }
+    }
+
+    val openModelPickerForActiveTab =
+        remember(viewModel, transientUi) {
+            {
+                val currentState = viewModel.chromeState.value
+                val current = currentState.activeTab
+                if (current != null && !current.agent.isShell) {
+                    transientUi.activeModal.value = WorkspaceModal.ModelPicker
+                    val serverAgent =
+                        currentState.serverInfo?.agents?.firstOrNull { it.type == current.agent }
+                    if (serverAgent == null || serverAgent.models.isEmpty()) {
+                        viewModel.refreshModelsForAgent(current.agent, forceRefresh = false)
+                    }
+                }
+            }
+        }
+
+    val workspaceActions =
+        rememberWorkspaceActions(
+            viewModel = viewModel,
+            scope = scope,
+            snackbarHostState = snackbarHostState,
+            drawerState = drawerState,
+            transientUi = transientUi,
+            openModelPickerForActiveTab = openModelPickerForActiveTab,
+        )
+
+    val workspaceChatActions =
+        rememberWorkspaceChatActions(
+            viewModel = viewModel,
+            scope = scope,
+            snackbarHostState = snackbarHostState,
+            activeModalState = transientUi.activeModal,
+            openModelPickerForActiveTab = openModelPickerForActiveTab,
+        )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isExpanded = maxWidth >= 840.dp
+        val showTaskSummary =
+            state.activeTab != null && transientUi.taskSummaryTabId.value == state.activeTab?.id
+        val scaffoldUiState =
+            WorkspaceChromeUiState(
+                debugSharingEnabled = debugSettings.enabled,
+                showOverflowMenu = transientUi.showOverflowMenu.value,
+                showTaskSummary = showTaskSummary,
+                showTaskSummaryWhenEmpty = transientUi.taskSummaryAllowEmpty.value,
+                defaultSystemPrompt = activeTabDefaultSystemPrompt,
+                appUpdateState = appUpdateState,
+                sshProfile = sshProfile,
+                daemonUpdateUiState = daemonUpdateUiState,
+                ptyPalette = ptyPalette,
+            )
+
+        WorkspaceNavigationShell(
+            isExpanded = isExpanded,
+            drawerState = drawerState,
+            state = state,
+            debugSharingEnabled = debugSettings.enabled,
+            actions = workspaceActions,
+        ) {
+            WorkspaceScaffold(
+                state = state,
+                isExpanded = isExpanded,
+                snackbarHostState = snackbarHostState,
+                uiState = scaffoldUiState,
+                actions = workspaceActions,
+                chatActions = workspaceChatActions,
+                daemonUpdateActions = daemonUpdateActions,
+                tabContent = tabContent,
+                composerAttachments = composerAttachments,
+                composerSkills = composerSkills,
+                activeDraft = activeDraft,
+            )
+        }
+    }
+
+    WorkspaceModalHost(
+        activeModal = transientUi.activeModal.value,
+        state = state,
+        viewModel = viewModel,
+        debugSettings = debugSettings,
+        appUpdateState = appUpdateState,
+        snackbarHostState = snackbarHostState,
+        onDismiss = { transientUi.activeModal.value = null },
+    )
+}
+
+@Composable
+private fun rememberWorkspaceTransientUiState(): WorkspaceTransientUiState {
+    val activeModal = remember { mutableStateOf<WorkspaceModal?>(null) }
+    val showOverflowMenu = remember { mutableStateOf(false) }
+    val openingAppSettings = remember { mutableStateOf(false) }
+    val taskSummaryTabId = remember { mutableStateOf<String?>(null) }
+    val taskSummaryAllowEmpty = remember { mutableStateOf(false) }
+    return remember {
+        WorkspaceTransientUiState(
+            activeModal = activeModal,
+            showOverflowMenu = showOverflowMenu,
+            openingAppSettings = openingAppSettings,
+            taskSummaryTabId = taskSummaryTabId,
+            taskSummaryAllowEmpty = taskSummaryAllowEmpty,
+        )
+    }
+}
+
+@Composable
+private fun rememberComposerAttachments(
+    viewModel: MainViewModel,
+    state: WorkspaceChromeState,
+): ComposerAttachments? {
+    val pendingAttachments by viewModel.attachments.pendingByTab.collectAsStateWithLifecycle()
+    val activeTabId = state.activeTab?.id
+    val activeTabAgent = state.activeTab?.agent
+    // Null hides Camera/Photos on shell tabs.
+    return remember(
+        activeTabId,
+        activeTabAgent,
+        state.serverInfo?.attachments,
+        pendingAttachments,
+    ) {
+        val tab = state.activeTab
+        attachmentLimitsForTab(state.serverInfo, tab)?.let { limits ->
+            ComposerAttachments(
+                limits = limits,
+                pending = pendingAttachments[tab?.id].orEmpty(),
+                onAttach = { uris ->
+                    tab?.let { viewModel.attachments.attach(it.id, uris, limits) }
+                },
+                onRemove = { localId -> tab?.let { viewModel.attachments.remove(it.id, localId) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberComposerSkills(
+    viewModel: MainViewModel,
+    state: WorkspaceChromeState,
+): ComposerSkills? {
+    val activeSkillIdsByTab by viewModel.skills.activeIdsByTab.collectAsStateWithLifecycle()
+    val activeTabId = state.activeTab?.id
+    val activeTabAgent = state.activeTab?.agent
+    // Null hides Skills on shell tabs.
+    return remember(activeTabId, activeTabAgent, state.serverInfo, activeSkillIdsByTab) {
+        val tab = state.activeTab
+        if (skillsEnabledForTab(tab)) {
+            val tabId = requireNotNull(tab).id
+            val maxSkills =
+                state.serverInfo?.skills?.maxPerMessage ?: DEFAULT_MAX_SKILLS_PER_MESSAGE
+            val active =
+                SkillRegistry.resolveAll(activeSkillIdsByTab[tabId].orEmpty()).filter {
+                    it.isAvailable(state.serverInfo)
+                }
+            ComposerSkills(
+                allSkills = SkillRegistry.all,
+                active = active,
+                serverInfo = state.serverInfo,
+                onToggle = { skillId ->
+                    viewModel.skills.toggle(tabId, skillId, maxPerMessage = maxSkills)
+                },
+                onRemove = { skillId -> viewModel.skills.remove(tabId, skillId) },
+            )
+        } else {
+            null
+        }
+    }
+}
+
+@Composable
+private fun rememberWorkspaceActions(
+    viewModel: MainViewModel,
+    scope: CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    drawerState: DrawerState,
+    transientUi: WorkspaceTransientUiState,
+    openModelPickerForActiveTab: () -> Unit,
+): WorkspaceActions {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    val env =
+        remember(
+            scope,
+            snackbarHostState,
+            drawerState,
+            context,
+            resources,
+            focusManager,
+            keyboardController,
+            view,
+        ) {
+            WorkspaceHostEnv(
+                scope = scope,
+                snackbarHostState = snackbarHostState,
+                drawerState = drawerState,
+                context = context,
+                resources = resources,
+                focusManager = focusManager,
+                keyboardController = keyboardController,
+                view = view,
+            )
+        }
+    return remember(viewModel, env, transientUi, openModelPickerForActiveTab) {
+        buildWorkspaceActions(viewModel, env, transientUi, openModelPickerForActiveTab)
+    }
+}
+
+private fun isTaskSummaryVisibleFor(
+    viewModel: MainViewModel,
+    transientUi: WorkspaceTransientUiState,
+    tabId: String,
+): Boolean {
+    if (transientUi.taskSummaryTabId.value != tabId) return false
+    val tab = viewModel.chromeState.value.tabs.firstOrNull { it.id == tabId } ?: return false
+    return resolveTabTaskSummary(tab) != null || transientUi.taskSummaryAllowEmpty.value
+}
+
+private fun buildWorkspaceActions(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+    openModelPickerForActiveTab: () -> Unit,
+): WorkspaceActions {
+    fun openRecentlyClosedSheet() {
+        transientUi.activeModal.value = WorkspaceModal.RecentlyClosed
+        viewModel.refreshClosedTabs()
+    }
+
+    return WorkspaceActions(
+        onToggleOverflow = { open ->
+            transientUi.showOverflowMenu.value = open
+            if (open) viewModel.appUpdateController.checkIfDue()
+        },
+        onOpenAppUpdate = { transientUi.activeModal.value = WorkspaceModal.AppUpdate },
+        onOpenDrawer = {
+            env.dismissKeyboard()
+            env.scope.launch { env.drawerState.open() }
+        },
+        onNewTab = {
+            viewModel.newTabController.clearError()
+            transientUi.activeModal.value = WorkspaceModal.NewTab
+        },
+        onQuickDebugDump = {
+            env.scope.launch {
+                val screenshotBase64 =
+                    if (viewModel.debugSettings.value.includeScreenshot) {
+                        captureWindowScreenshotBase64(env.context.findActivityOrNull())
+                    } else {
+                        null
+                    }
+                transientUi.activeModal.value =
+                    WorkspaceModal.QuickDebugDump(screenshotBase64 = screenshotBase64)
+            }
+        },
+        onSelectTab = { tabId -> handleSelectTab(viewModel, env, transientUi, tabId) },
+        onToggleTaskSummary = { handleToggleTaskSummary(viewModel, env, transientUi) },
+        onDismissTaskSummary = {
+            transientUi.taskSummaryTabId.value = null
+            transientUi.taskSummaryAllowEmpty.value = false
+        },
+        onRenameTab = { transientUi.activeModal.value = WorkspaceModal.RenameTab },
+        onChangePermission = { transientUi.activeModal.value = WorkspaceModal.PermissionMode },
+        onChangeSystemPrompt = { transientUi.activeModal.value = WorkspaceModal.SystemPrompt },
+        onChangeModel = openModelPickerForActiveTab,
+        onTogglePinTab = { tab, pin -> handleTogglePinTab(viewModel, env, tab, pin) },
+        onToggleTaskDone = { tab, markDone -> handleToggleTaskDone(viewModel, env, tab, markDone) },
+        onDeleteTab = { tabId -> handleDeleteTab(viewModel, env, tabId) },
+        onCloseFinishedTabs = {
+            handleCloseFinishedTabs(viewModel, env, ::openRecentlyClosedSheet)
+        },
+        onOpenRecentlyClosed = ::openRecentlyClosedSheet,
+        onOpenSettings = { viewModel.openConnectionSettings() },
+        onUpdateDaemon = { viewModel.openDaemonUpdate() },
+        onOpenAppSettings = { handleOpenAppSettings(viewModel, env, transientUi) },
+        onReconnect = { viewModel.reconnectNow() },
+        onShowMessage = { msg -> env.scope.launch { env.snackbarHostState.showSnackbar(msg) } },
+    )
+}
+
+private fun handleSelectTab(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+    tabId: String,
+) {
+    val currentId = viewModel.chromeState.value.activeTab?.id
+    if (tabId == currentId) {
+        if (isTaskSummaryVisibleFor(viewModel, transientUi, tabId)) {
+            transientUi.taskSummaryTabId.value = null
+            transientUi.taskSummaryAllowEmpty.value = false
+        } else {
+            env.dismissKeyboard()
+            transientUi.taskSummaryTabId.value = tabId
+            transientUi.taskSummaryAllowEmpty.value = true
+        }
+    } else {
+        env.dismissKeyboard()
+        viewModel.selectTab(tabId)
+        transientUi.taskSummaryTabId.value = tabId
+        transientUi.taskSummaryAllowEmpty.value = false
+    }
+}
+
+private fun handleToggleTaskSummary(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+) {
+    val currentId = viewModel.chromeState.value.activeTab?.id ?: return
+    if (isTaskSummaryVisibleFor(viewModel, transientUi, currentId)) {
+        transientUi.taskSummaryTabId.value = null
+        transientUi.taskSummaryAllowEmpty.value = false
+    } else {
+        env.dismissKeyboard()
+        transientUi.taskSummaryTabId.value = currentId
+        transientUi.taskSummaryAllowEmpty.value = true
+    }
+}
+
+private fun handleTogglePinTab(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    tab: TabRecord,
+    pin: Boolean,
+) {
+    viewModel.updateTabPinned(tab.id, pin) { updated ->
+        env.scope.launch {
+            env.snackbarHostState.currentSnackbarData?.dismiss()
+            env.snackbarHostState.showSnackbar(
+                env.resources.getString(
+                    if (pin) R.string.snackbar_tab_pinned else R.string.snackbar_tab_unpinned,
+                    updated.title,
+                ),
+            )
+        }
+    }
+}
+
+private fun handleToggleTaskDone(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    tab: TabRecord,
+    markDone: Boolean,
+) {
+    val nextStatus = if (markDone) TabStatus.DONE else TabStatus.IDLE
+    viewModel.updateTabStatus(tab.id, nextStatus) {
+        env.scope.launch {
+            env.snackbarHostState.showSnackbar(
+                if (markDone) "Tab marked as done" else "Tab marked as active",
+            )
+        }
+    }
+}
+
+private fun handleDeleteTab(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    tabId: String,
+) {
+    viewModel.deleteTab(tabId) { archived ->
+        if (archived != null) {
+            env.scope.launch {
+                env.snackbarHostState.currentSnackbarData?.dismiss()
+                val result =
+                    env.snackbarHostState.showSnackbar(
+                        message =
+                            env.resources.getString(R.string.snackbar_tab_closed, archived.title),
+                        actionLabel = env.resources.getString(R.string.action_undo),
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short,
+                    )
+                if (result == SnackbarResult.ActionPerformed) {
+                    viewModel.reviveClosedTab(archived.id)
+                }
+            }
+        }
+    }
+}
+
+private fun handleCloseFinishedTabs(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    openRecentlyClosedSheet: () -> Unit,
+) {
+    viewModel.closeFinishedTabs { archived ->
+        env.scope.launch {
+            env.snackbarHostState.currentSnackbarData?.dismiss()
+            if (archived.size == 1) {
+                val only = archived.first()
+                val result =
+                    env.snackbarHostState.showSnackbar(
+                        message = env.resources.getString(R.string.snackbar_tab_closed, only.title),
+                        actionLabel = env.resources.getString(R.string.action_undo),
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short,
+                    )
+                if (result == SnackbarResult.ActionPerformed) {
+                    viewModel.reviveClosedTab(only.id)
+                }
+            } else {
+                val result =
+                    env.snackbarHostState.showSnackbar(
+                        message =
+                            env.resources.getQuantityString(
+                                R.plurals.snackbar_tabs_closed_count,
+                                archived.size,
+                                archived.size,
+                            ),
+                        actionLabel = env.resources.getString(R.string.action_recently_closed_tabs),
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short,
+                    )
+                if (result == SnackbarResult.ActionPerformed) {
+                    openRecentlyClosedSheet()
+                }
+            }
+        }
+    }
+}
+
+private fun handleOpenAppSettings(
+    viewModel: MainViewModel,
+    env: WorkspaceHostEnv,
+    transientUi: WorkspaceTransientUiState,
+) {
+    val cfg = viewModel.debugSettings.value
+    if (cfg.enabled && cfg.includeScreenshot) {
+        if (!transientUi.openingAppSettings.value) {
+            transientUi.openingAppSettings.value = true
+            env.scope.launch {
+                try {
+                    val shot = captureWindowScreenshotBase64(env.context.findActivityOrNull())
+                    viewModel.openAppSettings(cachedWorkspaceScreenshotBase64 = shot)
+                } finally {
+                    transientUi.openingAppSettings.value = false
+                }
+            }
+        }
+    } else {
+        viewModel.openAppSettings()
+    }
+}
+
+@Composable
+private fun rememberWorkspaceChatActions(
+    viewModel: MainViewModel,
+    scope: CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    activeModalState: MutableState<WorkspaceModal?>,
+    openModelPickerForActiveTab: () -> Unit,
+): WorkspaceChatActions =
+    remember(viewModel, scope, snackbarHostState, activeModalState, openModelPickerForActiveTab) {
+        WorkspaceChatActions(
+            onSendMessage = { rawText ->
+                handleChatSendMessage(
+                    viewModel = viewModel,
+                    scope = scope,
+                    snackbarHostState = snackbarHostState,
+                    openModelPickerForActiveTab = openModelPickerForActiveTab,
+                    rawText = rawText,
+                )
+            },
+            onSendStdin = { data, eof -> viewModel.sendShellStdin(data = data, eof = eof) },
+            onInterrupt = { viewModel.interruptActiveTab() },
+            onForceInterrupt = { draftText ->
+                viewModel.interruptActiveTab(processQueue = true, text = draftText)
+            },
+            onRemoveQueuedMessage = { queuedId -> viewModel.removeQueuedMessage(queuedId) },
+            onRetryPendingOutgoing = { mutId -> viewModel.retryPendingOutgoing(mutId) },
+            onDismissPendingOutgoing = { mutId -> viewModel.dismissPendingOutgoing(mutId) },
+            onRetryFullAccess = {
+                viewModel.retryLastUserPrompt(overridePermissionMode = PermissionMode.FULL_ACCESS)
+            },
+            onSignIn = {
+                viewModel.chromeState.value.activeTab?.let {
+                    viewModel.newTabController.openSignInTab(it.id)
+                }
+            },
+            onRetryLastPrompt = { viewModel.retryLastUserPrompt() },
+            onOpenArtifact = { artifact ->
+                activeModalState.value = WorkspaceModal.ArtifactViewer(artifact)
+            },
+            onShareArtifact = { artifact ->
+                activeModalState.value = WorkspaceModal.ArtifactShare(artifact)
+            },
+            onRetryHistory = { viewModel.historyController.retryActiveTab() },
+            onLoadOlderMessages = { viewModel.historyController.loadOlderForActiveTab() },
+            onLoadToolDetails = { messageId, toolCallId, expectedStatus, force ->
+                viewModel.historyController.loadToolDetailsForActiveTab(
+                    messageId = messageId,
+                    toolCallId = toolCallId,
+                    expectedStatus = expectedStatus,
+                    force = force,
+                )
+            },
+            ptySessionProvider = { tabId, palette ->
+                viewModel.ptySessions.getOrCreate(
+                    tabId,
+                    viewModel.chromeState.value.config,
+                    palette,
+                )
+            },
+        )
+    }
+
+private fun handleChatSendMessage(
+    viewModel: MainViewModel,
+    scope: CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    openModelPickerForActiveTab: () -> Unit,
+    rawText: String,
+) {
+    val currentState = viewModel.chromeState.value
+    val current = currentState.activeTab
+    val modelCmd =
+        if (current != null && !current.agent.isShell) parseModelSlashCommand(rawText) else null
+    when (modelCmd) {
+        is ModelSlashCommand.OpenPicker -> openModelPickerForActiveTab()
+
+        is ModelSlashCommand.ResetToDefault -> {
+            if (current != null) {
+                viewModel.updateTabModel(current.id, null) {
+                    scope.launch { snackbarHostState.showSnackbar("Model reset to default") }
+                }
+            }
+        }
+
+        is ModelSlashCommand.SetModel -> {
+            if (current != null) {
+                val (models, _) =
+                    resolveAgentModelCatalog(
+                        current.agent,
+                        currentState.serverInfo?.agents.orEmpty(),
+                    )
+                val resolvedId = resolveModelIdFromQuery(modelCmd.modelQuery, models)
+                val label = formatModelChipLabel(resolvedId, models)
+                viewModel.updateTabModel(current.id, resolvedId) {
+                    scope.launch { snackbarHostState.showSnackbar("Model switched to $label") }
+                }
+            }
+        }
+
+        null -> viewModel.sendMessage(rawText)
+    }
+}
