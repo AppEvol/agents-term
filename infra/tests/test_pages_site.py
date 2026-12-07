@@ -21,7 +21,7 @@ class StagePagesSiteTest(unittest.TestCase):
         viewer_dir: Path,
         out_dir: Path,
         *,
-        benchmark_dir: Optional[Path] = None,
+        microbenchmark_dir: Optional[Path] = None,
         macrobenchmark_dir: Optional[Path] = None,
         test_roi_dir: Optional[Path] = None,
         argv: Sequence[str] = (),
@@ -31,7 +31,7 @@ class StagePagesSiteTest(unittest.TestCase):
             "ALLURE_REPORT_DIR": str(allure_dir),
             "VIEWER_DIR": str(viewer_dir),
             "PAGES_OUT_DIR": str(out_dir),
-            "BENCHMARK_RESULTS_DIR": str(benchmark_dir) if benchmark_dir is not None else "",
+            "MICROBENCHMARK_RESULTS_DIR": str(microbenchmark_dir) if microbenchmark_dir is not None else "",
             "MACROBENCHMARK_RESULTS_DIR": str(macrobenchmark_dir) if macrobenchmark_dir is not None else "",
             "TEST_ROI_RESULTS_DIR": str(test_roi_dir) if test_roi_dir is not None else "",
         }
@@ -137,7 +137,7 @@ class StagePagesSiteTest(unittest.TestCase):
             root = Path(tmp)
             allure_dir = root / "allure-report"
             viewer_dir = root / "viewer"
-            bench_dir = root / "benchmark-results"
+            bench_dir = root / "microbenchmark-results"
             macro_dir = root / "macrobenchmark-results"
             out_dir = root / "pages-site"
 
@@ -160,7 +160,7 @@ class StagePagesSiteTest(unittest.TestCase):
                 allure_dir,
                 viewer_dir,
                 out_dir,
-                benchmark_dir=bench_dir,
+                microbenchmark_dir=bench_dir,
                 macrobenchmark_dir=macro_dir,
             )
             self.assertEqual(code, 0, msg=stderr)
@@ -232,7 +232,7 @@ class StagePagesSiteTest(unittest.TestCase):
                     str(allure_dir),
                     "--viewer-dir",
                     str(viewer_dir),
-                    "--benchmark-results-dir",
+                    "--microbenchmark-results-dir",
                     str(bench_dir),
                     "--pages-out-dir",
                     str(out_dir),

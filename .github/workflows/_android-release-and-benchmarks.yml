@@ -1,4 +1,4 @@
-name: Android Emulator Suites
+name: Android Release & Benchmarks
 
 on:
   workflow_call:
@@ -29,7 +29,7 @@ jobs:
           cache-ghostty-vt: 'true'
 
   android-microbenchmark:
-    name: Android Microbenchmarks
+    name: Microbenchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -48,7 +48,7 @@ jobs:
           benchmark-kind: micro
 
   android-macrobenchmark:
-    name: Android Macrobenchmarks
+    name: Macrobenchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

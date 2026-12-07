@@ -177,7 +177,7 @@ class StageDaemonTracesTest(unittest.TestCase):
                 sys.executable,
                 "-m",
                 "infra",
-                "stage-daemon-traces",
+                "stage-perfetto-traces",
                 "--artifacts-dir",
                 str(self.artifacts),
                 "--output-dir",

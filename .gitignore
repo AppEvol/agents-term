@@ -28,7 +28,7 @@ debug-dumps/
 allure-results/
 allure-report/
 .allure-history/
-benchmark-results/
+microbenchmark-results/
 macrobenchmark-results/
 emulator-diagnostics/
 app-traces/

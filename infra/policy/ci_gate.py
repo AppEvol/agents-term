@@ -9,14 +9,14 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 
 REQUIRED_JOBS: Tuple[Tuple[str, str], ...] = (
     ("STATIC_CHECKS", "static-checks"),
-    ("CHECKS", "checks"),
-    ("DAEMON_CHANGE_CHECK", "daemon-change-check"),
+    ("VERIFICATION_AND_TOOLING", "verification-and-tooling"),
+    ("CHANGE_CHECK", "change-check"),
 )
 
 ANDROID_JOBS: Tuple[Tuple[str, str], ...] = (
-    ("BUILD_AND_UNIT_TEST", "build-and-unit-test"),
-    ("E2E_TESTS", "e2e-tests"),
-    ("ANDROID_EMULATOR", "android-emulator"),
+    ("ANDROID_BUILD_AND_UNIT", "android-build-and-unit"),
+    ("ANDROID_E2E", "android-e2e"),
+    ("ANDROID_RELEASE_AND_BENCHMARKS", "android-release-and-benchmarks"),
 )
 
 DAEMON_WORKFLOW_RUN_FLAGS: Tuple[str, ...] = (
@@ -54,12 +54,12 @@ def evaluate_ci_gate(env: Mapping[str, str]) -> List[str]:
 
     # Rust daemon build/tests may only be skipped when RUN_RUST_DAEMON_BUILD is not true.
     rust_daemon_required = env.get("RUN_RUST_DAEMON_BUILD", "") == "true"
-    check("rust-daemon-build-and-test", "RUST_DAEMON", allow_skipped=not rust_daemon_required)
+    check("rust-daemon-build-and-test", "RUST_DAEMON_BUILD", allow_skipped=not rust_daemon_required)
 
-    # The secondary daemon workflow (fuzz, installer, Docker VM E2E) may only be skipped when
+    # The secondary daemon workflow (fuzz, installer, Linux VM E2E) may only be skipped when
     # none of its three run flags is true.
     daemon_workflow_required = any(env.get(flag, "") == "true" for flag in DAEMON_WORKFLOW_RUN_FLAGS)
-    check("daemon", "DAEMON", allow_skipped=not daemon_workflow_required)
+    check("rust-daemon-suites", "RUST_DAEMON_SUITES", allow_skipped=not daemon_workflow_required)
 
     check("allure-report", "ALLURE_REPORT", allow_skipped=False)
 

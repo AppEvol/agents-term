@@ -333,7 +333,7 @@ COMMANDS: Dict[str, Tuple[str, CommandHandler]] = {
         "Stage unified GitHub Pages site bundle (Allure, benchmarks, ROI, viewer)",
         stage_pages_site_main,
     ),
-    "stage-daemon-traces": ("Stage daemon and Android Perfetto traces for GitHub Pages", daemon_traces_main),
+    "stage-perfetto-traces": ("Stage daemon and Android Perfetto traces for GitHub Pages", daemon_traces_main),
     "test-roi": ("Sync CI test outcomes and build Test ROI ledger and HTML dashboard", _run_test_roi_cmd),
     "ci-timing": ("Report where a GitHub Actions CI run spent its time", ci_timing_main),
 }

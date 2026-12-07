@@ -23,13 +23,13 @@ EXPECTED_HASH = "a" * 40
 
 ALL_GREEN_GATE_ENV: Dict[str, str] = {
     "STATIC_CHECKS": "success",
-    "CHECKS": "success",
-    "DAEMON_CHANGE_CHECK": "success",
-    "RUST_DAEMON": "success",
-    "DAEMON": "success",
-    "BUILD_AND_UNIT_TEST": "success",
-    "E2E_TESTS": "success",
-    "ANDROID_EMULATOR": "success",
+    "VERIFICATION_AND_TOOLING": "success",
+    "CHANGE_CHECK": "success",
+    "RUST_DAEMON_BUILD": "success",
+    "RUST_DAEMON_SUITES": "success",
+    "ANDROID_BUILD_AND_UNIT": "success",
+    "ANDROID_E2E": "success",
+    "ANDROID_RELEASE_AND_BENCHMARKS": "success",
     "ALLURE_REPORT": "success",
     "RUN_ANDROID_BUILD": "true",
     "RUN_RUST_DAEMON_BUILD": "true",
@@ -68,8 +68,8 @@ class CiGateTest(unittest.TestCase):
 
     def test_daemon_skipped_passes_when_all_daemon_flags_false(self) -> None:
         rc, stderr = self._run_gate(
-            RUST_DAEMON="skipped",
-            DAEMON="skipped",
+            RUST_DAEMON_BUILD="skipped",
+            RUST_DAEMON_SUITES="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
             RUN_DAEMON_VM_E2E="false",
@@ -78,7 +78,7 @@ class CiGateTest(unittest.TestCase):
         self.assertEqual(rc, 0, msg=stderr)
 
     def test_rust_daemon_skipped_rejected_when_build_flag_true(self) -> None:
-        rc, stderr = self._run_gate(RUST_DAEMON="skipped", RUN_RUST_DAEMON_BUILD="true")
+        rc, stderr = self._run_gate(RUST_DAEMON_BUILD="skipped", RUN_RUST_DAEMON_BUILD="true")
         self.assertEqual(rc, 1)
         self.assertIn("FAIL: rust-daemon-build-and-test = skipped (expected success)", stderr)
 
@@ -90,18 +90,18 @@ class CiGateTest(unittest.TestCase):
         }
         for flag in ci_gate.DAEMON_WORKFLOW_RUN_FLAGS:
             with self.subTest(flag=flag):
-                rc, stderr = self._run_gate(DAEMON="skipped", **{**all_false, flag: "true"})
+                rc, stderr = self._run_gate(RUST_DAEMON_SUITES="skipped", **{**all_false, flag: "true"})
                 self.assertEqual(rc, 1)
-                self.assertIn("FAIL: daemon = skipped (expected success)", stderr)
+                self.assertIn("FAIL: rust-daemon-suites = skipped (expected success)", stderr)
 
     def test_docs_only_allows_skipped_android_and_daemon_jobs(self) -> None:
         rc, stderr = self._run_gate(
             RUN_ANDROID_BUILD="false",
-            BUILD_AND_UNIT_TEST="skipped",
-            E2E_TESTS="skipped",
-            ANDROID_EMULATOR="skipped",
-            RUST_DAEMON="skipped",
-            DAEMON="skipped",
+            ANDROID_BUILD_AND_UNIT="skipped",
+            ANDROID_E2E="skipped",
+            ANDROID_RELEASE_AND_BENCHMARKS="skipped",
+            RUST_DAEMON_BUILD="skipped",
+            RUST_DAEMON_SUITES="skipped",
             RUN_RUST_DAEMON_BUILD="false",
             RUN_RUST_DAEMON_FUZZ="false",
             RUN_DAEMON_VM_E2E="false",
@@ -128,8 +128,8 @@ class CiGateTest(unittest.TestCase):
     def test_required_jobs_must_succeed(self) -> None:
         for var, job in (
             ("STATIC_CHECKS", "static-checks"),
-            ("CHECKS", "checks"),
-            ("DAEMON_CHANGE_CHECK", "daemon-change-check"),
+            ("VERIFICATION_AND_TOOLING", "verification-and-tooling"),
+            ("CHANGE_CHECK", "change-check"),
             ("ALLURE_REPORT", "allure-report"),
         ):
             for bad_state in ("failure", "skipped", "cancelled", ""):
@@ -142,14 +142,14 @@ class CiGateTest(unittest.TestCase):
         for bad_state in ("failure", "cancelled", ""):
             with self.subTest(bad_state=bad_state):
                 rc, stderr = self._run_gate(
-                    DAEMON=bad_state,
+                    RUST_DAEMON_SUITES=bad_state,
                     RUN_RUST_DAEMON_BUILD="false",
                     RUN_RUST_DAEMON_FUZZ="false",
                     RUN_DAEMON_VM_E2E="false",
                     RUN_INSTALLER_TESTS="false",
                 )
                 self.assertEqual(rc, 1)
-                self.assertIn(f"FAIL: daemon = {bad_state} (expected success or skipped)", stderr)
+                self.assertIn(f"FAIL: rust-daemon-suites = {bad_state} (expected success or skipped)", stderr)
 
 
 class ChangeCheckTest(unittest.TestCase):

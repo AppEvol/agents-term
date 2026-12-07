@@ -72,7 +72,7 @@ def run_ci_report(env: Optional[Mapping[str, str]] = None, *, repo_root: Path = 
     gh_ref_name = cfg.get("GITHUB_REF_NAME") or ""
     gh_sha = cfg.get("GITHUB_SHA") or ""
     gh_event = cfg.get("GITHUB_EVENT_NAME") or ""
-    gh_workflow = cfg.get("GITHUB_WORKFLOW") or "Android CI"
+    gh_workflow = cfg.get("GITHUB_WORKFLOW") or "AgentsTerm CI"
     gh_run_number = cfg.get("GITHUB_RUN_NUMBER") or "0"
     step_summary = Path(cfg["GITHUB_STEP_SUMMARY"]) if cfg.get("GITHUB_STEP_SUMMARY") else None
     github_output = Path(cfg["GITHUB_OUTPUT"]) if cfg.get("GITHUB_OUTPUT") else None
