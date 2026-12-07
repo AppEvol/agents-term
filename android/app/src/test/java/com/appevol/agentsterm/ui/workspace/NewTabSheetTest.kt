@@ -22,11 +22,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.FsDirectoryEntry
 import com.appevol.agentsterm.data.FsListResponse
-import com.appevol.agentsterm.data.SHELL_MODE_COMMAND
-import com.appevol.agentsterm.data.SHELL_MODE_PTY
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
 import org.junit.Assert.assertEquals
@@ -46,15 +46,37 @@ class NewTabSheetTest {
 
     private val defaultAgents =
         listOf(
-            AvailableAgentInfo("agy", "Antigravity", "Antigravity CLI", "agy", true),
-            AvailableAgentInfo("claude", "Claude Code", "Claude CLI", "claude", true),
-            AvailableAgentInfo("codex", "Codex", "Codex CLI", "codex", true),
             AvailableAgentInfo(
-                "shell",
-                "Shell",
-                "Persistent bash (keeps directory, env vars, and stdin)",
-                "bash",
-                true,
+                type = AgentKind.Agy,
+                name = "Antigravity",
+                label = "Antigravity",
+                description = "Antigravity CLI",
+                binary = "agy",
+                available = true,
+            ),
+            AvailableAgentInfo(
+                type = AgentKind.Claude,
+                name = "Claude Code",
+                label = "Claude",
+                description = "Claude CLI",
+                binary = "claude",
+                available = true,
+            ),
+            AvailableAgentInfo(
+                type = AgentKind.Codex,
+                name = "Codex",
+                label = "Codex",
+                description = "Codex CLI",
+                binary = "codex",
+                available = true,
+            ),
+            AvailableAgentInfo(
+                type = AgentKind.Shell,
+                name = "Shell",
+                label = "Shell",
+                description = "Persistent bash (keeps directory, env vars, and stdin)",
+                binary = "bash",
+                available = true,
             ),
         )
 
@@ -94,7 +116,7 @@ class NewTabSheetTest {
         composeRule.setContent {
             AgentsTermTheme {
                 NewTabSheetContent(
-                    agents = emptyList(),
+                    agents = defaultAgents,
                     defaultCwd = "/home/ned",
                     canCreateTab = true,
                     onLoadDirectories = {
@@ -281,9 +303,37 @@ class NewTabSheetTest {
     }
 
     @Test
+    fun emptyAgentsListDisablesCreateButtonWithoutHardcodedFallback() {
+        composeRule.setContent {
+            AgentsTermTheme {
+                NewTabSheetContent(
+                    agents = emptyList(),
+                    defaultCwd = "/home/ned",
+                    canCreateTab = true,
+                    onLoadDirectories = {
+                        Result.success(FsListResponse(exists = true, path = "/home/ned"))
+                    },
+                    onCreate = { _, _, _, _, _, _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("agent_option_agy").fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("agent_option_shell").fetchSemanticsNodes().size,
+        )
+        composeRule.onNodeWithTag("create_tab_button").assertIsDisplayed().assertIsNotEnabled()
+    }
+
+    @Test
     fun shellModeDefaultsToPtyFirstAndAllowsCommandMode() {
-        var createdAgent: String? = null
-        var createdShellMode: String? = null
+        var createdAgent: AgentKind? = null
+        var createdShellMode: ShellMode? = null
         composeRule.setContent {
             AgentsTermTheme {
                 NewTabSheetContent(
@@ -329,10 +379,10 @@ class NewTabSheetTest {
         // Default selection is Interactive terminal (PTY).
         composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
-        assertEquals("shell", createdAgent)
-        assertEquals(SHELL_MODE_PTY, createdShellMode)
+        assertEquals(AgentKind.Shell, createdAgent)
+        assertEquals(ShellMode.PTY, createdShellMode)
 
-        // Switching to Command mode updates description and passes shellMode="command".
+        // Switching to Command mode updates description and passes shellMode=COMMAND.
         composeRule.onNodeWithTag("new_tab_shell_mode_command").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule
@@ -340,8 +390,8 @@ class NewTabSheetTest {
             .assertTextContains("Stdin mode", substring = true)
         composeRule.onNodeWithTag("create_tab_button").performClick()
         composeRule.waitForIdle()
-        assertEquals("shell", createdAgent)
-        assertEquals(SHELL_MODE_COMMAND, createdShellMode)
+        assertEquals(AgentKind.Shell, createdAgent)
+        assertEquals(ShellMode.COMMAND, createdShellMode)
     }
 
     @Test
@@ -404,7 +454,7 @@ class NewTabSheetTest {
         var canCreateTab by mutableStateOf(false)
         var isCreating by mutableStateOf(false)
         var createCount = 0
-        var createdAgent: String? = null
+        var createdAgent: AgentKind? = null
         var createdCwd: String? = null
         var createdTitle: String? = null
 
@@ -454,7 +504,7 @@ class NewTabSheetTest {
         composeRule.onNodeWithTag("new_tab_name_input").performImeAction()
         composeRule.waitForIdle()
         assertEquals(1, createCount)
-        assertEquals("agy", createdAgent)
+        assertEquals(AgentKind.Agy, createdAgent)
         assertEquals("/home/ned/repo", createdCwd)
         assertEquals("Quick Tab", createdTitle)
     }

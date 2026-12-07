@@ -2,6 +2,7 @@ package com.appevol.agentsterm.sync
 
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.debug.DebugRecorder
 import kotlinx.coroutines.CancellationException
@@ -26,7 +27,7 @@ sealed interface ToolCallDetailState {
     data class Loaded(
         val inputJson: String?,
         val output: String?,
-        val status: String,
+        val status: ToolCallStatus,
     ) : ToolCallDetailState
 
     data class Error(val message: String) : ToolCallDetailState
@@ -54,7 +55,7 @@ internal class ToolCallDetailsCache(
         tabId: String,
         messageId: String,
         toolCallId: String,
-        expectedStatus: String? = null,
+        expectedStatus: ToolCallStatus? = null,
         force: Boolean = false,
     ) {
         val cfg = configProvider()

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::harnesses::turn::validate_session_id;
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, TabPatch, TabRecord, ToolCallItem, WsServerEvent,
+    AgentSessionRef, ChatMessage, TabPatch, TabRecord, ToolCallItem, ToolCallStatus, WsServerEvent,
 };
 use crate::store::{apply_message_delta, apply_tool_call_upsert, TabStatusUpdate};
 use crate::sys::log::{log_info, log_warn};
@@ -346,7 +346,7 @@ impl AgentRunner {
                 input_summary: summary,
                 input_json: input_obj.filter(|v| !v.is_null()).map(json_pretty),
                 output: None,
-                status: "running".to_string(),
+                status: ToolCallStatus::Running,
                 duration_ms: None,
                 has_details: false,
             },

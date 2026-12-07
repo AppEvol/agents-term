@@ -9,7 +9,7 @@ use crate::harnesses::turn::{
     validate_model_name, validate_session_id, TurnOutcome, TurnParser, TurnRequest, TurnSink,
 };
 use crate::harnesses::{Harness, OutputStream};
-use crate::protocol::{ChatMessage, TabRecord};
+use crate::protocol::{ChatMessage, PermissionMode, TabRecord};
 use crate::pty::open_pidfd;
 use crate::pty::shell::signal_process_group;
 use crate::store::validate_working_dir;
@@ -296,7 +296,7 @@ impl AgentRunner {
         msg_arc: Arc<Mutex<ChatMessage>>,
         prompt: String,
         cwd: String,
-        permission_mode: String,
+        permission_mode: PermissionMode,
     ) {
         let tab_id = tab.id.clone();
         if let Some(model) = tab.model.as_deref().filter(|s| !s.is_empty()) {

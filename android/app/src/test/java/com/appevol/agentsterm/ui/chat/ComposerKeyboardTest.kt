@@ -13,7 +13,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 import org.junit.Assert.assertEquals
@@ -36,18 +38,18 @@ class ComposerKeyboardTest {
         TabRecord(
             id = "tab_agent",
             title = "Claude · repo",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     private val shellTab =
         TabRecord(
             id = "tab_shell",
             title = "Shell · repo",
-            agent = "shell",
+            agent = AgentKind.Shell,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Test

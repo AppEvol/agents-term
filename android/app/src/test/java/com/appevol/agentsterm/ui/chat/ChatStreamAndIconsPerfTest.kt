@@ -8,8 +8,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.MarkdownText
@@ -39,9 +43,9 @@ class ChatStreamAndIconsPerfTest {
         TabRecord(
             id = "tab_perf",
             title = "Claude · agents-term",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Test
@@ -78,25 +82,25 @@ class ChatStreamAndIconsPerfTest {
             ChatMessage(
                 id = "m1",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Stable intro.\n\n- Stable item 1\n- Stable item 2",
                 model = "claude-sonnet",
                 usage = UsageStats(inputTokens = 100L, outputTokens = 200L),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val streamingBase =
             ChatMessage(
                 id = "m2",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Frozen first paragraph.\n\nLive tail line\n",
                 model = "claude-sonnet",
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
 
         val items1 =
             buildChatFeedItems(
-                tab = testTab.copy(status = "working", updatedAt = 1L),
+                tab = testTab.copy(status = TabStatus.WORKING, updatedAt = 1L),
                 messages = listOf(completedMsg, streamingBase),
                 tabArtifacts = emptyList(),
                 throughput = mapOf("claude-sonnet" to "42 tok/s"),
@@ -104,7 +108,7 @@ class ChatStreamAndIconsPerfTest {
             )
         val items2 =
             buildChatFeedItems(
-                tab = testTab.copy(status = "working", updatedAt = 2L),
+                tab = testTab.copy(status = TabStatus.WORKING, updatedAt = 2L),
                 messages =
                     listOf(
                         completedMsg,
@@ -158,12 +162,12 @@ class ChatStreamAndIconsPerfTest {
             ChatMessage(
                 id = "m1",
                 tabId = testTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Earlier stable reply.",
                 model = "claude-opus",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
-        var tab by mutableStateOf(testTab.copy(status = "working", updatedAt = 1L))
+        var tab by mutableStateOf(testTab.copy(status = TabStatus.WORKING, updatedAt = 1L))
         var streamingText by mutableStateOf("Streaming chunk one")
         var throughput by mutableStateOf(mapOf("claude-sonnet" to "45 tok/s"))
 
@@ -177,10 +181,10 @@ class ChatStreamAndIconsPerfTest {
                             ChatMessage(
                                 id = "m2",
                                 tabId = testTab.id,
-                                role = "assistant",
+                                role = MessageRole.ASSISTANT,
                                 text = streamingText,
                                 model = "claude-sonnet",
-                                status = "streaming",
+                                status = MessageStatus.STREAMING,
                             ),
                         ),
                     isLoading = false,

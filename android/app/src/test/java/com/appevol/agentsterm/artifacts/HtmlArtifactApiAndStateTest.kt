@@ -1,14 +1,16 @@
 package com.appevol.agentsterm.artifacts
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.data.supportsGistPublish
@@ -191,12 +193,12 @@ class HtmlArtifactApiAndStateTest {
 
     @Test
     fun wsReducerUpsertsArtifactsIntoTabAndLinkedMessageAndCleansUpOnTabDelete() {
-        val tab = TabRecord(id = "tab_1", title = "Claude", agent = "claude", cwd = "/home")
+        val tab = TabRecord(id = "tab_1", title = "Claude", agent = AgentKind.Claude, cwd = "/home")
         val msg =
             ChatMessage(
                 id = "msg_1",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Built your chart.",
             )
         val initial =
@@ -218,7 +220,7 @@ class HtmlArtifactApiAndStateTest {
         val afterCreate =
             reduceWorkspaceEvent(
                 initial,
-                WsServerEnvelope(type = "artifact_created", tabId = "tab_1", artifact = art1),
+                WsServerEvent.ArtifactCreated(tabId = "tab_1", artifact = art1),
             )
         assertEquals(listOf(art1), afterCreate.activeArtifacts)
         assertEquals(listOf(art1), afterCreate.activeMessages.single().artifacts)
@@ -232,8 +234,7 @@ class HtmlArtifactApiAndStateTest {
         val afterUpdate =
             reduceWorkspaceEvent(
                 afterCreate,
-                WsServerEnvelope(
-                    type = "artifact_updated",
+                WsServerEvent.ArtifactUpdated(
                     tabId = "tab_1",
                     artifact = art1Published,
                 ),
@@ -249,7 +250,7 @@ class HtmlArtifactApiAndStateTest {
             ChatMessage(
                 id = "msg_2",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Fixed.",
                 artifacts = listOf(art1Published),
             )
@@ -261,8 +262,7 @@ class HtmlArtifactApiAndStateTest {
         val afterReplace =
             reduceWorkspaceEvent(
                 withFixReply,
-                WsServerEnvelope(
-                    type = "artifact_updated",
+                WsServerEvent.ArtifactUpdated(
                     tabId = "tab_1",
                     artifact = art1Replaced,
                 ),
@@ -277,7 +277,7 @@ class HtmlArtifactApiAndStateTest {
         val afterDelete =
             reduceWorkspaceEvent(
                 afterUpdate,
-                WsServerEnvelope(type = "tab_deleted", tabId = "tab_1"),
+                WsServerEvent.TabDeleted(tabId = "tab_1"),
             )
         assertTrue(afterDelete.artifactsByTab.isEmpty())
     }

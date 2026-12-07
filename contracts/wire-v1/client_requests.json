@@ -122,5 +122,44 @@
   "tabUnsubscribe": {
     "type": "tab_unsubscribe",
     "tabId": "tab_abc123"
+  },
+  "appHello": {
+    "type": "app_hello",
+    "reporter": {
+      "enabled": true,
+      "appVersion": "0.3.1",
+      "device": "Pixel 9",
+      "commands": [
+        "state",
+        "logs"
+      ],
+      "controlEnabled": true,
+      "controlCommands": [
+        "tap",
+        "type"
+      ],
+      "recordingEnabled": false
+    }
+  },
+  "appStateResponse": {
+    "type": "app_state_response",
+    "requestId": "req_1234abcd",
+    "ok": true,
+    "result": {
+      "ready": true
+    }
+  },
+  "appStateResponseError": {
+    "type": "app_state_response",
+    "requestId": "req_1234abcd",
+    "ok": false,
+    "error": "Control disabled",
+    "code": "control_disabled"
+  },
+  "wsSendStdin": {
+    "type": "send_stdin",
+    "tabId": "tab_abc123",
+    "data": "yes\n",
+    "eof": false
   }
 }

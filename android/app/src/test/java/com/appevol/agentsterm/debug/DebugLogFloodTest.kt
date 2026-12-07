@@ -1,8 +1,13 @@
 package com.appevol.agentsterm.debug
 
+import com.appevol.agentsterm.data.AgentKind
+import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.ToolCallStatus
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.sync.WsFrameLogAggregator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,23 +26,21 @@ class DebugLogFloodTest {
             clockMs = { nowMs },
         )
 
-    private fun tab(id: String, status: String, detail: String = "") =
-        WsServerEnvelope(
-            type = "tab_updated",
+    private fun tab(id: String, status: TabStatus, detail: String = "") =
+        WsServerEvent.TabUpdated(
             tab =
                 TabRecord(
                     id = id,
                     title = id,
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/w",
                     status = status,
                     statusDetail = detail,
                 ),
         )
 
-    private fun tool(tabId: String, status: String) =
-        WsServerEnvelope(
-            type = "tool_update",
+    private fun tool(tabId: String, status: ToolCallStatus) =
+        WsServerEvent.ToolUpdate(
             tabId = tabId,
             messageId = "m1",
             toolCall = ToolCallItem(id = "c1", name = "edit_file", status = status),
@@ -48,28 +51,31 @@ class DebugLogFloodTest {
         val recorder = DebugRecorder()
         val agg = aggregator(recorder)
 
-        agg.onFrame(tab("t1", "working"), "{}") // first status seen for t1
-        repeat(20) { agg.onFrame(tab("t1", "working", "step $it"), "{}") }
-        repeat(10) { agg.onFrame(tool("t1", "running"), "{}") }
-        repeat(10) { agg.onFrame(tool("t1", "done"), "{}") }
-        agg.onFrame(tool("t1", "error"), "{}")
-        agg.onFrame(WsServerEnvelope(type = "model_throughput"), "{}")
+        agg.onFrame(tab("t1", TabStatus.WORKING), "{}") // first status seen for t1
+        repeat(20) { agg.onFrame(tab("t1", TabStatus.WORKING, "step $it"), "{}") }
+        repeat(10) { agg.onFrame(tool("t1", ToolCallStatus.RUNNING), "{}") }
+        repeat(10) { agg.onFrame(tool("t1", ToolCallStatus.DONE), "{}") }
+        agg.onFrame(tool("t1", ToolCallStatus.ERROR), "{}")
+        agg.onFrame(WsServerEvent.ModelThroughput(throughput = emptyList()), "{}")
         agg.onFrame(
-            WsServerEnvelope(type = "app_state_request", requestId = "r1", command = "state"),
+            WsServerEvent.AppStateRequest(requestId = "r1", command = "state"),
             "{}",
         )
         agg.onFrame(
-            WsServerEnvelope(type = "message_created", tabId = "t1", messageId = "m2"),
+            WsServerEvent.MessageCreated(
+                tabId = "t1",
+                message = ChatMessage(id = "m2", tabId = "t1", role = MessageRole.ASSISTANT),
+            ),
             "{}",
         )
-        agg.onFrame(tab("t1", "done"), "{}") // status change
+        agg.onFrame(tab("t1", TabStatus.DONE), "{}") // status change
 
         val individual = recorder.snapshot().map { it.detail }
         assertEquals(
             listOf(
                 "type=tab_updated tabStatus=working",
                 "type=tool_update tab=t1 msg=m1 tool=edit_file:error",
-                "type=message_created tab=t1 msg=m2",
+                "type=message_created tab=t1 msg=m2 msgStatus=complete",
                 "type=tab_updated tabStatus=done",
             ),
             individual,
@@ -94,30 +100,27 @@ class DebugLogFloodTest {
         val agg = aggregator(recorder)
 
         agg.onFrame(
-            WsServerEnvelope(
-                type = "tab_status",
+            WsServerEvent.TabStatus(
                 tabId = "t1",
-                status = "working",
+                status = TabStatus.WORKING,
                 statusDetail = "Starting agy…",
             ),
             "{}",
         )
         repeat(15) { i ->
             agg.onFrame(
-                WsServerEnvelope(
-                    type = "tab_status",
+                WsServerEvent.TabStatus(
                     tabId = "t1",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     statusDetail = "Running tool #$i",
                 ),
                 "{}",
             )
         }
         agg.onFrame(
-            WsServerEnvelope(
-                type = "tab_status",
+            WsServerEvent.TabStatus(
                 tabId = "t1",
-                status = "done",
+                status = TabStatus.DONE,
                 statusDetail = "Task finished",
             ),
             "{}",
@@ -144,11 +147,11 @@ class DebugLogFloodTest {
         val recorder = DebugRecorder()
         val agg = aggregator(recorder)
         recorder.setPendingFlush(agg::flush)
-        agg.onFrame(tab("t1", "working"), "{}")
+        agg.onFrame(tab("t1", TabStatus.WORKING), "{}")
 
         repeat(25) {
             nowMs += 1_000L
-            agg.onFrame(tab("t1", "working", "step $it"), "{}")
+            agg.onFrame(tab("t1", TabStatus.WORKING, "step $it"), "{}")
         }
         // 25 s of progress frames: two full 10 s windows, the rest still pending.
         assertEquals(
@@ -168,7 +171,12 @@ class DebugLogFloodTest {
         val recorder = DebugRecorder()
         val agg = aggregator(recorder)
         val raw = """{"type":"tab_created","token":"abc_secret_1","pad":"${"x".repeat(5_000)}"}"""
-        agg.onFrame(WsServerEnvelope(type = "tab_created"), raw)
+        agg.onFrame(
+            WsServerEvent.TabCreated(
+                tab = TabRecord(id = "t1", title = "t1", agent = AgentKind.Claude, cwd = "/w"),
+            ),
+            raw,
+        )
 
         val payload = recorder.snapshot().single().payload!!
         assertTrue(payload, payload.endsWith("…[truncated ${raw.length} chars]"))
@@ -253,10 +261,24 @@ class DebugLogFloodTest {
         repeat(600) { second ->
             nowMs += 1_000L
             val tabId = "t${second % 3}"
-            agg.onFrame(tab(tabId, "working", "step $second"), "{}")
-            agg.onFrame(tool(tabId, if (second % 2 == 0) "running" else "done"), "{}")
+            agg.onFrame(tab(tabId, TabStatus.WORKING, "step $second"), "{}")
+            agg.onFrame(
+                tool(tabId, if (second % 2 == 0) ToolCallStatus.RUNNING else ToolCallStatus.DONE),
+                "{}",
+            )
             if (second % 60 == 0)
-                agg.onFrame(WsServerEnvelope(type = "message_created", tabId = tabId), "{}")
+                agg.onFrame(
+                    WsServerEvent.MessageCreated(
+                        tabId = tabId,
+                        message =
+                            ChatMessage(
+                                id = "m_$second",
+                                tabId = tabId,
+                                role = MessageRole.ASSISTANT,
+                            ),
+                    ),
+                    "{}",
+                )
         }
         // 1,210 frames become 3 first-status events, 10 messages, and one summary per 10 s.
         assertTrue("count=${recorder.count}", recorder.count <= 80)

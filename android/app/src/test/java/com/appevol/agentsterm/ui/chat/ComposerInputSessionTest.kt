@@ -15,10 +15,12 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.workspace.WorkspaceActions
@@ -41,27 +43,27 @@ class ComposerInputSessionTest {
         TabRecord(
             id = "tab_a",
             title = "Claude · repo",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     private val tabB =
         TabRecord(
             id = "tab_b",
             title = "Antigravity · repo",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     private val tabC =
         TabRecord(
             id = "tab_c",
             title = "Claude · repo",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Composable

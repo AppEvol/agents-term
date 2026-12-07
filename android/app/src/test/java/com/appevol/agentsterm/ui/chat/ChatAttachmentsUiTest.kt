@@ -27,11 +27,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.attachments.AttachmentImageStore
 import com.appevol.agentsterm.attachments.PendingAttachment
 import com.appevol.agentsterm.attachments.PendingAttachmentState
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +55,12 @@ class ChatAttachmentsUiTest {
     @get:Rule val composeRule = createComposeRule()
 
     private val idleTab =
-        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+        TabRecord(
+            id = "tab_1",
+            title = "Claude · app",
+            agent = AgentKind.Claude,
+            cwd = "/home/ned/app",
+        )
     private val limits = AttachmentLimits()
 
     private val sent = mutableListOf<String>()
@@ -203,7 +211,7 @@ class ChatAttachmentsUiTest {
 
     @Test
     fun holdingSendWhileTheAgentWorksSendsAnImageOnlyMessageNow() {
-        setChat(tab = idleTab.copy(status = "working")) {
+        setChat(tab = idleTab.copy(status = TabStatus.WORKING)) {
             composerAttachments(listOf(pending("a", PendingAttachmentState.Ready)))
         }
 
@@ -279,7 +287,7 @@ class ChatAttachmentsUiTest {
                 ChatMessage(
                     id = "m1",
                     tabId = "tab_1",
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "What is wrong in these?",
                     attachments =
                         listOf(MessageAttachment(id = "att_1"), MessageAttachment(id = "att_2")),
@@ -287,13 +295,13 @@ class ChatAttachmentsUiTest {
                 ChatMessage(
                     id = "m2",
                     tabId = "tab_1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "The button overlaps the title.",
                 ),
                 ChatMessage(
                     id = "m3",
                     tabId = "tab_1",
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "",
                     attachments = listOf(MessageAttachment(id = "att_3")),
                 ),
@@ -344,7 +352,7 @@ class ChatAttachmentsUiTest {
                 ChatMessage(
                     id = "m1",
                     tabId = "tab_1",
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Background decode",
                     attachments = listOf(MessageAttachment(id = "att_bg")),
                 ),
@@ -379,7 +387,7 @@ class ChatAttachmentsUiTest {
                 ),
                 QueuedMessage(id = "q_3", text = "Plain follow-up"),
             )
-        setChat(tab = idleTab.copy(status = "working", queuedMessages = queued)) {
+        setChat(tab = idleTab.copy(status = TabStatus.WORKING, queuedMessages = queued)) {
             composerAttachments()
         }
 

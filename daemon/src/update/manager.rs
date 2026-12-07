@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::protocol::{DaemonUpdateStatus, WsServerEvent};
+use crate::protocol::{DaemonUpdatePhase, DaemonUpdateStatus, WhenBusy, WsServerEvent};
 use crate::runner::AgentRunner;
 use crate::sys::config::{prev_daemon_path, staged_daemon_path, update_pending_path};
 use crate::sys::failpoint;
@@ -18,11 +18,11 @@ use super::staging::{
     spawn_rollback_watchdog, swap_staged_into_installed, write_pending_update,
 };
 use super::verify::{validate_build_hash, validate_version_tag};
-use super::{ApiError, PendingUpdate, RestartPlan, UpdatePhase, WhenBusy, RESTART_FLUSH_DELAY};
+use super::{ApiError, PendingUpdate, RestartPlan, RESTART_FLUSH_DELAY};
 
 struct UpdateStateInner {
     generation: u64,
-    phase: UpdatePhase,
+    phase: DaemonUpdatePhase,
     target_version: Option<String>,
     target_build_hash: Option<String>,
     when_busy: Option<WhenBusy>,
@@ -37,7 +37,7 @@ impl UpdateStateInner {
     fn new() -> Self {
         Self {
             generation: 0,
-            phase: UpdatePhase::Idle,
+            phase: DaemonUpdatePhase::Idle,
             target_version: None,
             target_build_hash: None,
             when_busy: None,
@@ -63,7 +63,7 @@ pub struct UpdateManager {
 
 #[derive(Clone)]
 struct UpdateStateSnapshot {
-    phase: UpdatePhase,
+    phase: DaemonUpdatePhase,
     target_version: Option<String>,
     target_build_hash: Option<String>,
     when_busy: Option<WhenBusy>,
@@ -155,7 +155,7 @@ impl UpdateManager {
 
     fn snapshot_locked(inner: &UpdateStateInner) -> UpdateStateSnapshot {
         UpdateStateSnapshot {
-            phase: inner.phase,
+            phase: inner.phase.clone(),
             target_version: inner.target_version.clone(),
             target_build_hash: inner.target_build_hash.clone(),
             when_busy: inner.when_busy,
@@ -171,13 +171,13 @@ impl UpdateManager {
         let (rollback_available, previous_build_hash) = rollback_status_snapshot();
         let last_error = read_last_error();
         DaemonUpdateStatus {
-            state: snap.phase.as_str().to_string(),
+            state: snap.phase,
             target_version: snap.target_version,
             target_build_hash: snap.target_build_hash,
             current_build_hash: current_running_hash(),
             active_tab_ids: active_tabs,
             active_turns_count,
-            when_busy: snap.when_busy.map(|w| w.as_str().to_string()),
+            when_busy: snap.when_busy,
             detail: snap.detail,
             error: snap.error,
             rollback_available,
@@ -196,13 +196,13 @@ impl UpdateManager {
                 let active_tabs = self.runner.active_tab_ids();
                 let active_turns_count = active_tabs.len();
                 DaemonUpdateStatus {
-                    state: fallback_snap.phase.as_str().to_string(),
+                    state: fallback_snap.phase,
                     target_version: fallback_snap.target_version,
                     target_build_hash: fallback_snap.target_build_hash,
                     current_build_hash: current_running_hash(),
                     active_tab_ids: active_tabs,
                     active_turns_count,
-                    when_busy: fallback_snap.when_busy.map(|w| w.as_str().to_string()),
+                    when_busy: fallback_snap.when_busy,
                     detail: fallback_snap.detail,
                     error: fallback_snap.error,
                     rollback_available: false,
@@ -279,7 +279,7 @@ impl UpdateManager {
         log_error(&format!("Self-update restart aborted: {message}"));
         let snap = {
             let mut inner = lock_or_recover(&self.inner);
-            inner.phase = UpdatePhase::Error;
+            inner.phase = DaemonUpdatePhase::Error;
             inner.detail = None;
             inner.error = Some(message);
             inner.updated_at = now_ms();
@@ -293,7 +293,7 @@ impl UpdateManager {
     pub fn on_runner_idle(self: &Arc<Self>) {
         let pending = {
             let inner = lock_or_recover(&self.inner);
-            inner.phase == UpdatePhase::PendingRestart
+            inner.phase == DaemonUpdatePhase::PendingRestart
         };
         if !pending || !self.runner.active_tab_ids().is_empty() {
             return;
@@ -332,7 +332,7 @@ impl UpdateManager {
 
         let candidate = {
             let inner = lock_or_recover(&self.inner);
-            if inner.phase != UpdatePhase::PendingRestart {
+            if inner.phase != DaemonUpdatePhase::PendingRestart {
                 IdleCandidate::None
             } else if inner.pending_is_rollback {
                 IdleCandidate::Rollback {
@@ -359,20 +359,20 @@ impl UpdateManager {
                     return;
                 }
                 let mut inner = lock_or_recover(&self.inner);
-                if inner.phase != UpdatePhase::PendingRestart
+                if inner.phase != DaemonUpdatePhase::PendingRestart
                     || inner.generation != generation
                     || !inner.pending_is_rollback
                 {
                     IdleAction::None
                 } else if !prev_ready {
-                    inner.phase = UpdatePhase::Error;
+                    inner.phase = DaemonUpdatePhase::Error;
                     inner.pending_is_rollback = false;
                     inner.detail = None;
                     inner.error = Some("Previous daemon backup is missing".to_string());
                     inner.updated_at = now_ms();
                     IdleAction::BroadcastError(Self::snapshot_locked(&inner))
                 } else {
-                    inner.phase = UpdatePhase::Restarting;
+                    inner.phase = DaemonUpdatePhase::Restarting;
                     inner.pending_is_rollback = false;
                     inner.detail = Some("Reverting to previous daemon...".to_string());
                     inner.error = None;
@@ -390,19 +390,19 @@ impl UpdateManager {
                     return;
                 }
                 let mut inner = lock_or_recover(&self.inner);
-                if inner.phase != UpdatePhase::PendingRestart
+                if inner.phase != DaemonUpdatePhase::PendingRestart
                     || inner.generation != generation
                     || inner.pending_is_rollback
                 {
                     IdleAction::None
                 } else if !staged_ready {
-                    inner.phase = UpdatePhase::Error;
+                    inner.phase = DaemonUpdatePhase::Error;
                     inner.detail = None;
                     inner.error = Some("Staged daemon binary is missing".to_string());
                     inner.updated_at = now_ms();
                     IdleAction::BroadcastError(Self::snapshot_locked(&inner))
                 } else {
-                    inner.phase = UpdatePhase::Restarting;
+                    inner.phase = DaemonUpdatePhase::Restarting;
                     inner.detail = Some("Restarting daemon to apply update...".to_string());
                     inner.error = None;
                     inner.updated_at = now_ms();
@@ -442,7 +442,7 @@ impl UpdateManager {
         self: &Arc<Self>,
         raw_version: Option<&str>,
         raw_expected_hash: Option<&str>,
-        raw_when_busy: Option<&str>,
+        when_busy: Option<WhenBusy>,
         force: bool,
     ) -> Result<(u16, DaemonUpdateStatus), ApiError> {
         if !is_self_update_supported() {
@@ -468,15 +468,14 @@ impl UpdateManager {
             None => None,
         };
 
-        let when_busy = WhenBusy::parse(raw_when_busy)
-            .map_err(|e| ApiError::new(400, "invalid_when_busy", e))?;
+        let when_busy = when_busy.unwrap_or(WhenBusy::Defer);
 
         // Check in-flight state and look for an already-staged pending update to force-apply.
         let (in_flight_snap, staged_candidate) = {
             let inner = lock_or_recover(&self.inner);
             if inner.phase.is_in_flight() {
                 (Some(Self::snapshot_locked(&inner)), None)
-            } else if inner.phase == UpdatePhase::PendingRestart
+            } else if inner.phase == DaemonUpdatePhase::PendingRestart
                 && !inner.pending_is_rollback
                 && when_busy == WhenBusy::Force
             {
@@ -524,11 +523,11 @@ impl UpdateManager {
             if exists {
                 let committed = {
                     let mut inner = lock_or_recover(&self.inner);
-                    if inner.phase == UpdatePhase::PendingRestart
+                    if inner.phase == DaemonUpdatePhase::PendingRestart
                         && !inner.pending_is_rollback
                         && inner.generation == expected_gen
                     {
-                        inner.phase = UpdatePhase::Restarting;
+                        inner.phase = DaemonUpdatePhase::Restarting;
                         inner.when_busy = Some(WhenBusy::Force);
                         inner.detail =
                             Some("Restarting daemon to apply staged update...".to_string());
@@ -576,7 +575,7 @@ impl UpdateManager {
                         let mut inner = lock_or_recover(&self.inner);
                         let old_staged = inner.staged_path.take();
                         inner.generation += 1;
-                        inner.phase = UpdatePhase::UpToDate;
+                        inner.phase = DaemonUpdatePhase::UpToDate;
                         inner.target_version = Some(version);
                         inner.target_build_hash = Some(exp.clone());
                         inner.when_busy = Some(when_busy);
@@ -609,7 +608,7 @@ impl UpdateManager {
                 let old_staged = inner.staged_path.take();
                 inner.generation += 1;
                 let gen = inner.generation;
-                inner.phase = UpdatePhase::Checking;
+                inner.phase = DaemonUpdatePhase::Checking;
                 inner.target_version = Some(version.clone());
                 inner.target_build_hash = expected_hash.clone();
                 inner.when_busy = Some(when_busy);
@@ -662,54 +661,50 @@ impl UpdateManager {
         force: bool,
     ) {
         let mgr_phase = Arc::clone(self);
-        let staged =
-            match download_and_stage(&version, expected_hash.as_deref(), move |phase_str| {
-                let (phase, detail) = match phase_str {
-                    "checking" => (UpdatePhase::Checking, "Checking release checksum..."),
-                    "downloading" => (UpdatePhase::Downloading, "Downloading daemon binary..."),
-                    "verifying" => (
-                        UpdatePhase::Verifying,
-                        "Verifying SHA-256 and binary health...",
-                    ),
-                    _ => return,
-                };
+        let staged = match download_and_stage(&version, expected_hash.as_deref(), move |phase| {
+            let detail = match phase {
+                DaemonUpdatePhase::Checking => "Checking release checksum...",
+                DaemonUpdatePhase::Downloading => "Downloading daemon binary...",
+                DaemonUpdatePhase::Verifying => "Verifying SHA-256 and binary health...",
+                _ => return,
+            };
+            let maybe_snap = {
+                let mut inner = lock_or_recover(&mgr_phase.inner);
+                if inner.generation != job_gen || inner.phase == phase {
+                    None
+                } else {
+                    inner.phase = phase;
+                    inner.detail = Some(detail.to_string());
+                    inner.updated_at = now_ms();
+                    Some(Self::snapshot_locked(&inner))
+                }
+            };
+            if let Some(snap) = maybe_snap {
+                let st = mgr_phase.build_status_blocking(snap);
+                mgr_phase.broadcast_status(st);
+            }
+        }) {
+            Ok(s) => s,
+            Err(err) => {
                 let maybe_snap = {
-                    let mut inner = lock_or_recover(&mgr_phase.inner);
-                    if inner.generation != job_gen || inner.phase == phase {
+                    let mut inner = lock_or_recover(&self.inner);
+                    if inner.generation != job_gen {
                         None
                     } else {
-                        inner.phase = phase;
-                        inner.detail = Some(detail.to_string());
+                        inner.phase = DaemonUpdatePhase::Error;
+                        inner.detail = None;
+                        inner.error = Some(err);
                         inner.updated_at = now_ms();
                         Some(Self::snapshot_locked(&inner))
                     }
                 };
                 if let Some(snap) = maybe_snap {
-                    let st = mgr_phase.build_status_blocking(snap);
-                    mgr_phase.broadcast_status(st);
+                    let st = self.build_status_blocking(snap);
+                    self.broadcast_status(st);
                 }
-            }) {
-                Ok(s) => s,
-                Err(err) => {
-                    let maybe_snap = {
-                        let mut inner = lock_or_recover(&self.inner);
-                        if inner.generation != job_gen {
-                            None
-                        } else {
-                            inner.phase = UpdatePhase::Error;
-                            inner.detail = None;
-                            inner.error = Some(err);
-                            inner.updated_at = now_ms();
-                            Some(Self::snapshot_locked(&inner))
-                        }
-                    };
-                    if let Some(snap) = maybe_snap {
-                        let st = self.build_status_blocking(snap);
-                        self.broadcast_status(st);
-                    }
-                    return;
-                }
-            };
+                return;
+            }
+        };
 
         // Check if cancelled while downloading.
         let cancelled = {
@@ -733,7 +728,7 @@ impl UpdateManager {
                 if inner.generation != job_gen {
                     None
                 } else {
-                    inner.phase = UpdatePhase::UpToDate;
+                    inner.phase = DaemonUpdatePhase::UpToDate;
                     inner.target_build_hash = Some(staged.build_hash);
                     inner.staged_path = None;
                     inner.detail = Some("Daemon is already up to date".to_string());
@@ -765,7 +760,7 @@ impl UpdateManager {
             } else {
                 inner.target_build_hash = Some(staged.build_hash.clone());
                 if active_tabs.is_empty() || when_busy == WhenBusy::Force {
-                    inner.phase = UpdatePhase::Restarting;
+                    inner.phase = DaemonUpdatePhase::Restarting;
                     inner.staged_path = Some(staged.staged_path.clone());
                     inner.pending_is_rollback = false;
                     inner.detail = Some("Restarting daemon to apply update...".to_string());
@@ -774,7 +769,7 @@ impl UpdateManager {
                     let snap = Self::snapshot_locked(&inner);
                     NextAction::RestartNow(staged.staged_path, staged.build_hash, snap)
                 } else if when_busy == WhenBusy::Reject {
-                    inner.phase = UpdatePhase::Error;
+                    inner.phase = DaemonUpdatePhase::Error;
                     inner.staged_path = None;
                     inner.pending_is_rollback = false;
                     inner.detail = None;
@@ -786,7 +781,7 @@ impl UpdateManager {
                     let snap = Self::snapshot_locked(&inner);
                     NextAction::BroadcastAfterRemove(staged.staged_path, snap)
                 } else {
-                    inner.phase = UpdatePhase::PendingRestart;
+                    inner.phase = DaemonUpdatePhase::PendingRestart;
                     inner.staged_path = Some(staged.staged_path);
                     inner.pending_is_rollback = false;
                     inner.detail = Some(format!(
@@ -830,7 +825,7 @@ impl UpdateManager {
     pub async fn cancel_update(self: &Arc<Self>) -> Result<DaemonUpdateStatus, ApiError> {
         let (old_staged, snap) = {
             let mut inner = lock_or_recover(&self.inner);
-            if inner.phase == UpdatePhase::Restarting {
+            if inner.phase == DaemonUpdatePhase::Restarting {
                 return Err(ApiError::new(
                     409,
                     "restart_in_progress",
@@ -839,7 +834,7 @@ impl UpdateManager {
             }
             inner.generation += 1;
             let old_staged = inner.staged_path.take();
-            inner.phase = UpdatePhase::Idle;
+            inner.phase = DaemonUpdatePhase::Idle;
             inner.target_version = None;
             inner.target_build_hash = None;
             inner.when_busy = None;
@@ -864,14 +859,9 @@ impl UpdateManager {
     /// Handles `POST /api/daemon/rollback`.
     pub async fn start_rollback(
         self: &Arc<Self>,
-        raw_when_busy: Option<&str>,
+        when_busy: Option<WhenBusy>,
     ) -> Result<DaemonUpdateStatus, ApiError> {
-        let when_busy = match raw_when_busy.map(str::trim).filter(|s| !s.is_empty()) {
-            None => WhenBusy::Force,
-            Some(v) => {
-                WhenBusy::parse(Some(v)).map_err(|e| ApiError::new(400, "invalid_when_busy", e))?
-            }
-        };
+        let when_busy = when_busy.unwrap_or(WhenBusy::Force);
 
         let (rollback_available, prev_hash) = tokio::task::spawn_blocking(rollback_status_snapshot)
             .await
@@ -917,7 +907,7 @@ impl UpdateManager {
                 inner.updated_at = now_ms();
 
                 if when_busy == WhenBusy::Defer && !active_now.is_empty() {
-                    inner.phase = UpdatePhase::PendingRestart;
+                    inner.phase = DaemonUpdatePhase::PendingRestart;
                     inner.pending_is_rollback = true;
                     inner.detail = Some(format!(
                         "Rollback queued; waiting for {} active turn(s) to finish",
@@ -925,7 +915,7 @@ impl UpdateManager {
                     ));
                     Ok((old_staged, Self::snapshot_locked(&inner), true))
                 } else {
-                    inner.phase = UpdatePhase::Restarting;
+                    inner.phase = DaemonUpdatePhase::Restarting;
                     inner.pending_is_rollback = false;
                     inner.detail = Some("Reverting to previous daemon...".to_string());
                     Ok((old_staged, Self::snapshot_locked(&inner), false))

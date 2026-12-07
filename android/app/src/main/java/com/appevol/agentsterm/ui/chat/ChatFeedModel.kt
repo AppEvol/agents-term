@@ -1,13 +1,14 @@
 package com.appevol.agentsterm.ui.chat
 
 import androidx.compose.runtime.Immutable
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.OutgoingDeliveryState
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.ToolCallItem
-import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCache
 import com.appevol.agentsterm.ui.markdown.MdBlock
 import com.appevol.agentsterm.ui.markdown.MdListItem
@@ -41,7 +42,7 @@ internal sealed interface ChatFeedItem {
         override val key: String,
         override val addMessageGap: Boolean,
         val isStreaming: Boolean,
-        val agent: String,
+        val agent: AgentKind,
         val agentLabel: String,
         val rate: String?,
     ) : ChatFeedItem {
@@ -170,7 +171,7 @@ internal sealed interface ChatFeedItem {
     @Immutable
     data class BlockedPermissions(
         override val key: String,
-        val agent: String,
+        val agent: AgentKind,
         val deniedActions: List<DeniedAction>,
         val deniedUnderFullAccess: Boolean,
         val canRetryWithFullAccess: Boolean,
@@ -291,10 +292,11 @@ internal class ChatFeedItemCache(
     fun getAssistantItems(
         message: ChatMessage,
         tab: TabRecord,
+        agentLabel: String,
         addMessageGap: Boolean,
         rate: String?,
         canAct: Boolean,
-        effectivePermissionMode: String?,
+        effectivePermissionMode: PermissionMode?,
         parseVersion: Long,
     ): List<ChatFeedItem>? {
         val cached = settledEntries[message.id] as? CachedMessageFeed.Assistant ?: return null
@@ -302,6 +304,7 @@ internal class ChatFeedItemCache(
             cached.matches(
                 message = message,
                 tab = tab,
+                agentLabel = agentLabel,
                 addMessageGap = addMessageGap,
                 rate = rate,
                 canAct = canAct,
@@ -314,10 +317,11 @@ internal class ChatFeedItemCache(
     fun putAssistantItems(
         message: ChatMessage,
         tab: TabRecord,
+        agentLabel: String,
         addMessageGap: Boolean,
         rate: String?,
         canAct: Boolean,
-        effectivePermissionMode: String?,
+        effectivePermissionMode: PermissionMode?,
         parseVersion: Long,
         items: List<ChatFeedItem>,
     ) {
@@ -327,6 +331,7 @@ internal class ChatFeedItemCache(
             CachedMessageFeed.Assistant(
                 message = message,
                 tab = tab,
+                agentLabel = agentLabel,
                 addMessageGap = addMessageGap,
                 rate = rate,
                 canAct = canAct,
@@ -389,29 +394,31 @@ internal class ChatFeedItemCache(
         class Assistant(
             private val message: ChatMessage,
             tab: TabRecord,
+            private val agentLabel: String,
             private val addMessageGap: Boolean,
             private val rate: String?,
             private val canAct: Boolean,
-            private val effectivePermissionMode: String?,
+            private val effectivePermissionMode: PermissionMode?,
             private val parseVersion: Long,
             override val items: List<ChatFeedItem>,
         ) : CachedMessageFeed {
-            private val agent: String = tab.agent
-            private val agentLabel: String = tab.agentLabel
+            private val agent: AgentKind = tab.agent
             private var lastMessageRef: ChatMessage = message
 
             fun matches(
                 message: ChatMessage,
                 tab: TabRecord,
+                agentLabel: String,
                 addMessageGap: Boolean,
                 rate: String?,
                 canAct: Boolean,
-                effectivePermissionMode: String?,
+                effectivePermissionMode: PermissionMode?,
                 parseVersion: Long,
             ): Boolean {
                 if (
                     !matchesContext(
                         tab,
+                        agentLabel,
                         addMessageGap,
                         rate,
                         canAct,
@@ -431,10 +438,11 @@ internal class ChatFeedItemCache(
 
             private fun matchesContext(
                 tab: TabRecord,
+                agentLabel: String,
                 addMessageGap: Boolean,
                 rate: String?,
                 canAct: Boolean,
-                effectivePermissionMode: String?,
+                effectivePermissionMode: PermissionMode?,
                 parseVersion: Long,
             ): Boolean =
                 this.parseVersion == parseVersion &&
@@ -443,7 +451,7 @@ internal class ChatFeedItemCache(
                     this.rate == rate &&
                     this.effectivePermissionMode == effectivePermissionMode &&
                     this.agent == tab.agent &&
-                    this.agentLabel == tab.agentLabel
+                    this.agentLabel == agentLabel
         }
     }
 
@@ -465,11 +473,12 @@ internal class StreamingMessageFeed {
         messageId: String,
         addMessageGap: Boolean,
         tab: TabRecord,
+        agentLabel: String,
         rate: String?,
     ): ChatFeedItem.AssistantHeader {
         val prev = cachedHeader
         if (prev != null && prev.addMessageGap == addMessageGap && prev.rate == rate) {
-            if (prev.agent == tab.agent && prev.agentLabel == tab.agentLabel) {
+            if (prev.agent == tab.agent && prev.agentLabel == agentLabel) {
                 return prev
             }
         }
@@ -478,7 +487,7 @@ internal class StreamingMessageFeed {
                 addMessageGap = addMessageGap,
                 isStreaming = true,
                 agent = tab.agent,
-                agentLabel = tab.agentLabel,
+                agentLabel = agentLabel,
                 rate = rate,
             )
             .also { cachedHeader = it }

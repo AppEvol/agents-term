@@ -3,7 +3,7 @@ package com.appevol.agentsterm.ui
 import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.terminal.TerminalThemePalette
 
 /**
@@ -24,7 +24,7 @@ internal fun MainViewModel.loadOfflineBenchmarkState(state: WorkspaceState) {
  * `benchmark` buildType harness so macrobenchmarks can drive offline streaming updates without any
  * network connection.
  */
-internal fun MainViewModel.applyOfflineBenchmarkEvent(event: WsServerEnvelope) {
+internal fun MainViewModel.applyOfflineBenchmarkEvent(event: WsServerEvent) {
     check(BuildConfig.BENCHMARK_HARNESS_ENABLED) {
         "Offline benchmark harness is only enabled in the benchmark buildType."
     }
@@ -37,7 +37,7 @@ internal fun MainViewModel.applyOfflineBenchmarkEvent(event: WsServerEnvelope) {
  * macrobenchmarks exercise the real buffered delta path.
  */
 internal fun MainViewModel.applyOfflineBenchmarkDeltaBuffered(
-    event: WsServerEnvelope,
+    event: WsServerEvent,
     flushNow: Boolean = false,
 ) {
     check(BuildConfig.BENCHMARK_HARNESS_ENABLED) {

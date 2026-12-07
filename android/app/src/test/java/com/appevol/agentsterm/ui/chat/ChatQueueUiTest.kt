@@ -17,12 +17,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,9 +46,9 @@ class ChatQueueUiTest {
         TabRecord(
             id = "tab_1",
             title = "Antigravity · app",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
-            status = "working",
+            status = TabStatus.WORKING,
             statusDetail = "Antigravity is thinking…",
         )
 
@@ -194,9 +198,9 @@ class ChatQueueUiTest {
                 id = "msg_stream",
                 model = "model-a",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "",
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
 
         composeRule.setContent {
@@ -228,7 +232,7 @@ class ChatQueueUiTest {
     fun optimisticSendingAndFailedUserBubblesSupportRetryAndDismiss() {
         val retried = mutableListOf<String>()
         val dismissed = mutableListOf<String>()
-        val idleTab = workingTab.copy(status = "idle", statusDetail = null)
+        val idleTab = workingTab.copy(status = TabStatus.IDLE, statusDetail = null)
         val pendingSending =
             PendingOutgoingMessage(
                 clientMutationId = "mut-sending",

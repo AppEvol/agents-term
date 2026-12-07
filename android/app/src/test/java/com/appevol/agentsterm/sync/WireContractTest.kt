@@ -1,12 +1,16 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.AppHelloReporter
 import com.appevol.agentsterm.data.ArtifactsResponse
+import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.CreateTabRequest
 import com.appevol.agentsterm.data.DaemonRollbackRequest
+import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateRequest
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
@@ -15,41 +19,56 @@ import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.ErrorResponse
 import com.appevol.agentsterm.data.FsListResponse
 import com.appevol.agentsterm.data.InterruptTabRequest
+import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.PtyClientCommand
-import com.appevol.agentsterm.data.PtyServerControlMessage
+import com.appevol.agentsterm.data.PtyServerControl
 import com.appevol.agentsterm.data.PublishArtifactGistRequest
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.QueueActionResponse
+import com.appevol.agentsterm.data.RawJson
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageRequest
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.SingleArtifactResponse
 import com.appevol.agentsterm.data.SingleTabResponse
 import com.appevol.agentsterm.data.TabMessagesResponse
+import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.TabsResponse
 import com.appevol.agentsterm.data.ToolCallResponse
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.UploadAttachmentResponse
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
-import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
+import com.appevol.agentsterm.data.WhenBusy
+import com.appevol.agentsterm.data.WorkspaceState
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
+import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.decodeAgentsTermJson
+import com.appevol.agentsterm.data.decodePtyServerControl
+import com.appevol.agentsterm.data.decodeWsServerEvent
 import com.appevol.agentsterm.data.effectiveActiveTurnCount
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import com.appevol.agentsterm.data.isPendingRestart
 import com.appevol.agentsterm.data.isPtyShell
+import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.data.supportsGistPublish
 import com.appevol.agentsterm.data.supportsSelfUpdate
+import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Types
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -101,28 +120,33 @@ class WireContractTest {
         assertEquals(2, info.protocolVersion)
         assertEquals("rust", info.runtime)
         assertEquals(2, info.agents.size)
+        assertEquals(AgentKind.Claude, info.agents[0].type)
+        assertEquals("Claude", info.agents[0].label)
+        assertEquals(AgentKind.Shell, info.agents[1].type)
+        assertEquals("Shell", info.agents[1].label)
         assertTrue(info.supportsSelfUpdate)
-        assertEquals(5, info.skills?.maxPerMessage)
-        assertEquals(16_384, info.skills?.maxInstructionBytes)
+        assertEquals(5, info.skills.maxPerMessage)
+        assertEquals(16_384, info.skills.maxInstructionBytes)
         assertTrue(info.supportsGistPublish)
-        assertEquals(8 * 1024 * 1024L, info.attachments?.maxBytes)
+        assertEquals(8 * 1024 * 1024L, info.attachments.maxBytes)
 
         val update =
             decodeAgentsTermJson<DaemonUpdateStatus>(readFixture("daemon_update_status.json"))
-        assertEquals("pending_restart", update.state)
+        assertEquals(DaemonUpdatePhase.PendingRestart, update.state)
+        assertEquals(WhenBusy.DEFER, update.whenBusy)
         assertEquals(listOf("tab_abc123"), update.activeTabIds)
         assertEquals(1, update.effectiveActiveTurnCount)
         assertTrue(update.isPendingRestart)
 
         val models =
             decodeAgentsTermJson<AgentModelsResponse>(readFixture("agent_models_response.json"))
-        assertEquals("claude", models.agent)
+        assertEquals(AgentKind.Claude, models.agent)
         assertEquals("sonnet", models.defaultModel)
         assertEquals(1, models.models.size)
 
         val usage =
             decodeAgentsTermJson<AgentUsageResponse>(readFixture("agent_usage_response.json"))
-        assertEquals("claude", usage.agent)
+        assertEquals(AgentKind.Claude, usage.agent)
         assertEquals("Max", usage.plan)
         assertEquals(76.5, usage.items.single().remainingPercent, 0.001)
     }
@@ -175,7 +199,7 @@ class WireContractTest {
         assertEquals("HTML Artifacts", userMsg.skills.single().name)
 
         val assistantMsg = transcript.messages[1]
-        assertEquals("tool", assistantMsg.segments[1].type)
+        assertEquals(MessageSegmentType.TOOL, assistantMsg.segments[1].type)
         assertEquals("tool_1", assistantMsg.segments[1].toolCallId)
         val summaryTool = assistantMsg.toolCalls.single()
         assertEquals("Bash", summaryTool.name)
@@ -289,85 +313,124 @@ class WireContractTest {
     }
 
     @Test
-    fun decodesAllWsServerEventsAndPtyControlFixtures() {
+    fun decodesAllWsServerEventsAndPtyControlFixturesAsSealedSubtypes() {
         val wsEvents = readObjectFixture("ws_events.json")
-        val expectedTypes =
+        val expectedSubtypes: Map<String, Class<out WsServerEvent>> =
             mapOf(
-                "snapshot" to "snapshot",
-                "tab_created" to "tab_created",
-                "tab_updated" to "tab_updated",
-                "tab_status" to "tab_status",
-                "tab_deleted" to "tab_deleted",
-                "tab_sync" to "tab_sync",
-                "message_created" to "message_created",
-                "message_delta" to "message_delta",
-                "tool_update" to "tool_update",
-                "message_updated" to "message_updated",
-                "artifact_created" to "artifact_created",
-                "artifact_updated" to "artifact_updated",
-                "model_throughput" to "model_throughput",
-                "daemon_update_status" to "daemon_update_status",
-                "app_state_request" to "app_state_request",
+                "snapshot" to WsServerEvent.Snapshot::class.java,
+                "tab_created" to WsServerEvent.TabCreated::class.java,
+                "tab_updated" to WsServerEvent.TabUpdated::class.java,
+                "tab_status" to WsServerEvent.TabStatus::class.java,
+                "tab_deleted" to WsServerEvent.TabDeleted::class.java,
+                "tab_sync" to WsServerEvent.TabSync::class.java,
+                "message_created" to WsServerEvent.MessageCreated::class.java,
+                "message_delta" to WsServerEvent.MessageDelta::class.java,
+                "tool_update" to WsServerEvent.ToolUpdate::class.java,
+                "message_updated" to WsServerEvent.MessageUpdated::class.java,
+                "artifact_created" to WsServerEvent.ArtifactCreated::class.java,
+                "artifact_updated" to WsServerEvent.ArtifactUpdated::class.java,
+                "model_throughput" to WsServerEvent.ModelThroughput::class.java,
+                "daemon_update_status" to WsServerEvent.DaemonUpdateStatus::class.java,
+                "app_state_request" to WsServerEvent.AppStateRequest::class.java,
             )
-        assertEquals(expectedTypes.keys, wsEvents.keys)
+        assertEquals(expectedSubtypes.keys, wsEvents.keys)
 
-        for ((name, expectedType) in expectedTypes) {
-            val env = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents[name]))
-            assertEquals("event '$name' type mismatch", expectedType, env.type)
+        val decoded = expectedSubtypes.mapValues { (name, expectedClass) ->
+            val event = decodeWsServerEvent(encodeMapValue(wsEvents[name]))
+            assertEquals(
+                "event '$name' decoded to unexpected subtype",
+                expectedClass,
+                event::class.java,
+            )
+            event
         }
 
-        val snapshot = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["snapshot"]))
-        assertEquals("0.3.0", snapshot.server?.version)
+        val snapshot = decoded["snapshot"] as WsServerEvent.Snapshot
+        assertEquals("0.3.0", snapshot.server.version)
         assertEquals("epoch_0123456789ab", snapshot.streamEpoch)
-        assertEquals(84.5, snapshot.throughput?.single()?.tokensPerSecond ?: 0.0, 0.001)
+        assertEquals(84.5, snapshot.throughput.single().tokensPerSecond, 0.001)
 
-        val tabSync = decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["tab_sync"]))
+        val tabCreated = decoded["tab_created"] as WsServerEvent.TabCreated
+        assertEquals("tab_abc123", tabCreated.tab.id)
+
+        val tabUpdated = decoded["tab_updated"] as WsServerEvent.TabUpdated
+        assertEquals("tab_abc123", tabUpdated.tab.id)
+
+        val tabDeleted = decoded["tab_deleted"] as WsServerEvent.TabDeleted
+        assertEquals("tab_closed1", tabDeleted.tabId)
+        assertEquals("tab_closed1", tabDeleted.closedTab?.id)
+
+        val tabSync = decoded["tab_sync"] as WsServerEvent.TabSync
         assertEquals("tab_abc123", tabSync.tabId)
-        assertEquals("delta", tabSync.mode)
+        assertEquals(TabSyncMode.DELTA, tabSync.mode)
         assertEquals(7L, tabSync.syncId)
         assertEquals(5L, tabSync.seq)
         assertEquals("epoch_0123456789ab", tabSync.streamEpoch)
         assertEquals("msg_u1", tabSync.prevMessageId)
-        assertEquals(true, tabSync.hasMore)
+        assertTrue(tabSync.hasMore)
         assertEquals(2, tabSync.totalCount)
-        assertEquals(1, tabSync.messages?.size)
-        assertEquals(1, tabSync.artifacts?.size)
+        assertEquals(1, tabSync.messages.size)
+        assertEquals(1, tabSync.artifacts.size)
 
-        val delta =
-            decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["message_delta"]))
+        val messageCreated = decoded["message_created"] as WsServerEvent.MessageCreated
+        assertEquals("msg_u1", messageCreated.message.id)
+
+        val delta = decoded["message_delta"] as WsServerEvent.MessageDelta
         assertEquals("All checks ", delta.textDelta)
         assertEquals("Checking...", delta.thinkingDelta)
 
-        val tabStatus =
-            decodeAgentsTermJson<WsServerEnvelope>(encodeMapValue(wsEvents["tab_status"]))
+        val toolUpdate = decoded["tool_update"] as WsServerEvent.ToolUpdate
+        assertEquals("tool_1", toolUpdate.toolCall.id)
+
+        val messageUpdated = decoded["message_updated"] as WsServerEvent.MessageUpdated
+        assertEquals("msg_a1", messageUpdated.message.id)
+
+        val artifactCreated = decoded["artifact_created"] as WsServerEvent.ArtifactCreated
+        assertEquals("art_0123456789abcdef", artifactCreated.artifact.id)
+
+        val artifactUpdated = decoded["artifact_updated"] as WsServerEvent.ArtifactUpdated
+        assertEquals("art_0123456789abcdef", artifactUpdated.artifact.id)
+
+        val throughput = decoded["model_throughput"] as WsServerEvent.ModelThroughput
+        assertEquals(AgentKind.Claude, throughput.throughput.single().agent)
+
+        val updateStatus = decoded["daemon_update_status"] as WsServerEvent.DaemonUpdateStatus
+        assertEquals(DaemonUpdatePhase.PendingRestart, updateStatus.update.state)
+
+        val appStateReq = decoded["app_state_request"] as WsServerEvent.AppStateRequest
+        assertEquals("req_1234abcd", appStateReq.requestId)
+        assertEquals("state", appStateReq.command)
+
+        val tabStatus = decoded["tab_status"] as WsServerEvent.TabStatus
         assertEquals("tab_abc123", tabStatus.tabId)
-        assertEquals("working", tabStatus.status)
+        assertEquals(TabStatus.WORKING, tabStatus.status)
         assertEquals("Running Bash: cargo test", tabStatus.statusDetail)
         assertEquals(1_700_000_010_500L, tabStatus.updatedAt)
 
         val ptyEvents = readObjectFixture("pty_server_control.json")
-        val ready =
-            decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["ready"]))
-        assertEquals("ready", ready.type)
+        assertEquals(setOf("ready", "replay_end", "exit", "error"), ptyEvents.keys)
+
+        val ready = decodePtyServerControl(encodeMapValue(ptyEvents["ready"]))
+        assertTrue(ready is PtyServerControl.Ready)
+        ready as PtyServerControl.Ready
         assertEquals("pty_sess_1", ready.sessionId)
         assertEquals(120, ready.cols)
         assertEquals(512L, ready.nextSeq)
-        assertEquals(true, ready.running)
+        assertTrue(ready.running)
 
-        val replayEnd =
-            decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["replay_end"]))
-        assertEquals("replay_end", replayEnd.type)
-        assertEquals(512L, replayEnd.seq)
+        val replayEnd = decodePtyServerControl(encodeMapValue(ptyEvents["replay_end"]))
+        assertTrue(replayEnd is PtyServerControl.ReplayEnd)
+        assertEquals(512L, (replayEnd as PtyServerControl.ReplayEnd).seq)
 
-        val exit = decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["exit"]))
-        assertEquals("exit", exit.type)
+        val exit = decodePtyServerControl(encodeMapValue(ptyEvents["exit"]))
+        assertTrue(exit is PtyServerControl.Exit)
+        exit as PtyServerControl.Exit
         assertEquals(0, exit.exitCode)
         assertNull(exit.signal)
 
-        val ptyErr =
-            decodeAgentsTermJson<PtyServerControlMessage>(encodeMapValue(ptyEvents["error"]))
-        assertEquals("error", ptyErr.type)
-        assertEquals("Tab not found", ptyErr.error)
+        val ptyErr = decodePtyServerControl(encodeMapValue(ptyEvents["error"]))
+        assertTrue(ptyErr is PtyServerControl.Error)
+        assertEquals("Tab not found", (ptyErr as PtyServerControl.Error).error)
     }
 
     private fun tabAndMessageClientRequests(): Map<String, String> {
@@ -377,10 +440,10 @@ class WireContractTest {
             "createTab" to
                 encodeAgentsTermJson(
                     CreateTabRequest(
-                        agent = "claude",
+                        agent = AgentKind.Claude,
                         title = "Refactor API",
                         cwd = "/home/dev/repo",
-                        permissionMode = "full-access",
+                        permissionMode = PermissionMode.FULL_ACCESS,
                         model = "sonnet",
                         systemPrompt = "Be concise",
                         shellMode = null,
@@ -389,10 +452,10 @@ class WireContractTest {
             "createPtyTab" to
                 encodeAgentsTermJson(
                     CreateTabRequest(
-                        agent = "shell",
+                        agent = AgentKind.Shell,
                         cwd = "/home/dev/repo",
-                        permissionMode = "full-access",
-                        shellMode = "pty",
+                        permissionMode = PermissionMode.FULL_ACCESS,
+                        shellMode = ShellMode.PTY,
                     ),
                 ),
             "updateTab" to
@@ -400,10 +463,10 @@ class WireContractTest {
                     UpdateTabRequest(
                         title = "Renamed Tab",
                         cwd = "/home/dev/repo2",
-                        permissionMode = "plan",
+                        permissionMode = PermissionMode.PLAN,
                         model = "opus",
                         systemPrompt = "Updated prompt",
-                        status = "done",
+                        status = TabStatus.DONE,
                         pinned = true,
                     ),
                 ),
@@ -413,7 +476,7 @@ class WireContractTest {
                 encodeAgentsTermJson(
                     SendMessageRequest(
                         text = "Check this screenshot",
-                        overridePermissionMode = "plan",
+                        overridePermissionMode = PermissionMode.PLAN,
                         attachments = listOf("att_0123456789abcdef"),
                         clientMutationId = "550e8400-e29b-41d4-a716-446655440000",
                     ),
@@ -424,7 +487,7 @@ class WireContractTest {
                     InterruptTabRequest(
                         processQueue = true,
                         text = "Stop and run tests",
-                        overridePermissionMode = "full-access",
+                        overridePermissionMode = PermissionMode.FULL_ACCESS,
                         attachments = listOf("att_0123456789abcdef"),
                         clientMutationId = "550e8400-e29b-41d4-a716-446655440001",
                     ),
@@ -432,17 +495,18 @@ class WireContractTest {
         )
     }
 
-    private fun daemonDumpAndPtyClientRequests(): Map<String, String> =
+    private fun daemonDumpAndWsClientRequests(): Map<String, String> =
         mapOf(
             "daemonUpdate" to
                 encodeAgentsTermJson(
                     DaemonUpdateRequest(
                         version = "v0.3.42",
                         expectedHash = "0123456789abcdef0123456789abcdef01234567",
-                        whenBusy = "defer",
+                        whenBusy = WhenBusy.DEFER,
                     ),
                 ),
-            "daemonRollback" to encodeAgentsTermJson(DaemonRollbackRequest(whenBusy = "force")),
+            "daemonRollback" to
+                encodeAgentsTermJson(DaemonRollbackRequest(whenBusy = WhenBusy.FORCE)),
             "publishArtifactGist" to encodeAgentsTermJson(PublishArtifactGistRequest(force = true)),
             "debugDumpUpload" to
                 encodeAgentsTermJson(
@@ -460,13 +524,13 @@ class WireContractTest {
                         screenshotPngBase64 = "iVBORw0KGgo=",
                     ),
                 ),
-            "ptyResize" to
-                encodeAgentsTermJson(PtyClientCommand(type = "resize", cols = 120, rows = 40)),
-            "ptyRestart" to
-                encodeAgentsTermJson(PtyClientCommand(type = "restart", cols = 100, rows = 30)),
+            // Encode concrete sealed subtypes directly (without widening) to verify
+            // encodeAgentsTermJson always emits the polymorphic "type" discriminator.
+            "ptyResize" to encodeAgentsTermJson(PtyClientCommand.Resize(cols = 120, rows = 40)),
+            "ptyRestart" to encodeAgentsTermJson(PtyClientCommand.Restart(cols = 100, rows = 30)),
             "tabSubscribe" to
                 encodeAgentsTermJson(
-                    WsTabSubscribeMessage(
+                    WsClientMessage.TabSubscribe(
                         tabId = "tab_abc123",
                         syncId = 7L,
                         streamEpoch = "epoch_0123456789ab",
@@ -474,7 +538,48 @@ class WireContractTest {
                         limit = 20,
                     ),
                 ),
-            "tabUnsubscribe" to encodeAgentsTermJson(WsTabUnsubscribeMessage(tabId = "tab_abc123")),
+            "tabUnsubscribe" to
+                encodeAgentsTermJson(WsClientMessage.TabUnsubscribe(tabId = "tab_abc123")),
+            "appHello" to
+                encodeAgentsTermJson(
+                    WsClientMessage.AppHello(
+                        reporter =
+                            AppHelloReporter(
+                                enabled = true,
+                                appVersion = "0.3.1",
+                                device = "Pixel 9",
+                                commands = listOf("state", "logs"),
+                                controlEnabled = true,
+                                controlCommands = listOf("tap", "type"),
+                                recordingEnabled = false,
+                            ),
+                    ),
+                ),
+            "appStateResponse" to
+                encodeAgentsTermJson(
+                    WsClientMessage.AppStateResponse(
+                        requestId = "req_1234abcd",
+                        ok = true,
+                        result = RawJson("""{"ready":true}"""),
+                    ),
+                ),
+            "appStateResponseError" to
+                encodeAgentsTermJson(
+                    WsClientMessage.AppStateResponse(
+                        requestId = "req_1234abcd",
+                        ok = false,
+                        error = "Control disabled",
+                        code = "control_disabled",
+                    ),
+                ),
+            "wsSendStdin" to
+                encodeAgentsTermJson(
+                    WsClientMessage.SendStdin(
+                        tabId = "tab_abc123",
+                        data = "yes\n",
+                        eof = false,
+                    ),
+                ),
         )
 
     private fun skillsClientRequests(): Map<String, String> {
@@ -490,7 +595,7 @@ class WireContractTest {
                 encodeAgentsTermJson(
                     SendMessageRequest(
                         text = "Build a metrics dashboard",
-                        overridePermissionMode = "plan",
+                        overridePermissionMode = PermissionMode.PLAN,
                         skills = listOf(sampleSkill),
                     ),
                 ),
@@ -499,7 +604,7 @@ class WireContractTest {
                     InterruptTabRequest(
                         processQueue = false,
                         text = "Switch to an interactive chart",
-                        overridePermissionMode = "full-access",
+                        overridePermissionMode = PermissionMode.FULL_ACCESS,
                         skills = listOf(sampleSkill),
                     ),
                 ),
@@ -510,12 +615,146 @@ class WireContractTest {
     fun encodesClientRequestsMatchingRustFixtures() {
         val expected = readObjectFixture("client_requests.json")
         val encoded =
-            tabAndMessageClientRequests() +
-                skillsClientRequests() +
-                daemonDumpAndPtyClientRequests()
+            tabAndMessageClientRequests() + skillsClientRequests() + daemonDumpAndWsClientRequests()
         assertEquals(expected.keys, encoded.keys)
         for ((key, rawJson) in encoded) {
             assertEquals("client request '$key' drifted", expected[key], parseJsonObject(rawJson))
         }
+    }
+
+    @Test
+    fun openEnumsSerializeAsPlainStringsDirectlyAndInsideMaps() {
+        val gemini = AgentKind.fromWireValue("gemini")
+        val futurePhase = DaemonUpdatePhase.fromWireValue("future_phase")
+
+        assertEquals("\"claude\"", encodeAgentsTermJson(AgentKind.Claude))
+        assertEquals("\"gemini\"", encodeAgentsTermJson(gemini))
+        assertEquals("\"idle\"", encodeAgentsTermJson(DaemonUpdatePhase.Idle))
+        assertEquals("\"future_phase\"", encodeAgentsTermJson(futurePhase))
+
+        val mapJson =
+            encodeAgentsTermJson<Map<String, Any?>>(
+                mapOf(
+                    "knownAgent" to AgentKind.Claude,
+                    "otherAgent" to gemini,
+                    "knownPhase" to DaemonUpdatePhase.Idle,
+                    "unknownPhase" to futurePhase,
+                ),
+            )
+        val parsed = parseJsonObject(mapJson)
+        assertEquals("claude", parsed["knownAgent"])
+        assertEquals("gemini", parsed["otherAgent"])
+        assertEquals("idle", parsed["knownPhase"])
+        assertEquals("future_phase", parsed["unknownPhase"])
+    }
+
+    @Test
+    fun openEnumsPreserveCanonicalSingletonsAndLabelResolution() {
+        assertSame(AgentKind.Shell, AgentKind.fromWireValue("shell"))
+        assertSame(AgentKind.Claude, AgentKind.fromWireValue("claude"))
+        assertSame(DaemonUpdatePhase.Idle, DaemonUpdatePhase.fromWireValue("idle"))
+        assertSame(
+            DaemonUpdatePhase.PendingRestart,
+            DaemonUpdatePhase.fromWireValue("pending_restart"),
+        )
+
+        val gemini = AgentKind.fromWireValue("gemini")
+        assertTrue(gemini is AgentKind.Other)
+        assertEquals("gemini", gemini.wireValue)
+
+        val tab = TabRecord(id = "t1", title = "Gemini", agent = gemini, cwd = "/tmp")
+        val agents =
+            listOf(
+                AvailableAgentInfo(
+                    type = gemini,
+                    name = "Gemini CLI",
+                    label = "Gemini",
+                    available = true,
+                ),
+            )
+        assertEquals("Gemini", tab.agentLabel(agents))
+        assertEquals("gemini", tab.agentLabel(emptyList()))
+    }
+
+    @Test
+    fun wsServerEventHandlesUnknownVariantsInAnyKeyOrderAndRejectsMalformedFrames() {
+        val unknownFirst =
+            decodeWsServerEvent(
+                """{"type":"future_event","count":3,"nested":{"k":[1,{"a":true}]}}""",
+            )
+        assertEquals(WsServerEvent.Unknown("future_event"), unknownFirst)
+
+        val unknownMiddle =
+            decodeWsServerEvent(
+                """{"nested":{"x":[1,2]},"type":"future_middle","flag":false}""",
+            )
+        assertEquals(WsServerEvent.Unknown("future_middle"), unknownMiddle)
+
+        val unknownLast =
+            decodeWsServerEvent(
+                """{"items":[{"a":1},{"b":[true,null]}],"type":"future_last"}""",
+            )
+        assertEquals(WsServerEvent.Unknown("future_last"), unknownLast)
+
+        val state = WorkspaceState(selectedTabId = "tab-1")
+        assertSame(state, reduceWorkspaceEvent(state, unknownFirst))
+
+        val malformedFrames =
+            listOf(
+                "{}",
+                """{"type":null}""",
+                """{"type":123}""",
+                """{"type":true}""",
+                """{"type":["snapshot"]}""",
+                "[]",
+                "\"snapshot\"",
+                "42",
+            )
+        for (raw in malformedFrames) {
+            try {
+                decodeWsServerEvent(raw)
+                fail("Expected JsonDataException for malformed WS frame: $raw")
+            } catch (_: JsonDataException) {
+                // Expected.
+            }
+        }
+    }
+
+    @Test
+    fun ptyServerControlHandlesUnknownVariantsAndRejectsMalformedFrames() {
+        val unknown =
+            decodePtyServerControl(
+                """{"payload":{"metrics":[1,2,3]},"type":"future_pty_notice","seq":9}""",
+            )
+        assertEquals(PtyServerControl.Unknown("future_pty_notice"), unknown)
+
+        val malformedFrames =
+            listOf(
+                "{}",
+                """{"type":null}""",
+                """{"type":123}""",
+                "[]",
+                "\"ready\"",
+            )
+        for (raw in malformedFrames) {
+            try {
+                decodePtyServerControl(raw)
+                fail("Expected JsonDataException for malformed PTY frame: $raw")
+            } catch (_: JsonDataException) {
+                // Expected.
+            }
+        }
+    }
+
+    @Test
+    fun daemonUpdateStatusDecodesUnknownStateAndUnknownWhenBusyGracefully() {
+        val status =
+            decodeAgentsTermJson<DaemonUpdateStatus>(
+                """{"state":"rolling_canary","whenBusy":"unknown_policy","detail":"New phase"}""",
+            )
+        assertEquals(DaemonUpdatePhase.fromWireValue("rolling_canary"), status.state)
+        assertTrue(status.state is DaemonUpdatePhase.Unknown)
+        assertNull(status.whenBusy)
+        assertEquals("New phase", status.detail)
     }
 }

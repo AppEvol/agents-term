@@ -48,15 +48,19 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingOutgoingMessage
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.hasServerHistory
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.ComposerSkills
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
@@ -111,7 +115,7 @@ internal class ChatIconPainters(
 internal val LocalChatIconPainters = staticCompositionLocalOf<ChatIconPainters?> { null }
 
 @Composable
-internal fun rememberChatIconPainters(agent: String): ChatIconPainters {
+internal fun rememberChatIconPainters(agent: AgentKind): ChatIconPainters {
     val agentVector = agentIcon(agent)
     val agentPainter = key(agentVector) { rememberVectorPainter(agentVector) }
     val psychology = rememberVectorPainter(AppIcons.Psychology)
@@ -180,7 +184,7 @@ data class ChatWorkspaceActions(
         ((
             messageId: String,
             toolCallId: String,
-            expectedStatus: String?,
+            expectedStatus: ToolCallStatus?,
             force: Boolean,
         ) -> Unit)? =
         null,
@@ -193,6 +197,7 @@ fun ChatWorkspace(
     isLoading: Boolean,
     isConnected: Boolean,
     modifier: Modifier = Modifier,
+    agentLabel: String = tab.agentLabel(emptyList()),
     actions: ChatWorkspaceActions = ChatWorkspaceActions(),
     pendingOutgoing: List<PendingOutgoingMessage> = emptyList(),
     artifacts: List<HtmlArtifact> = emptyList(),
@@ -268,7 +273,7 @@ fun ChatWorkspace(
             pendingFeedMessages,
             artifacts,
             tab.agent,
-            tab.agentLabel,
+            agentLabel,
             tab.status,
             if (activeStatusDetailFlow == null) tab.statusDetail else null,
             tab.permissionMode,
@@ -282,13 +287,14 @@ fun ChatWorkspace(
                 throughput = throughput,
                 markdownCache = markdownCache,
                 pendingOutgoing = pendingFeedMessages,
+                agentLabel = agentLabel,
             )
         }
     SideEffect {
         markdownCache.flushPending(messages)
     }
-    val isWorking = tab.status == "working"
-    val showShellStdinControls = tab.agent == "shell" && isWorking && actions.onSendStdin != null
+    val isWorking = tab.status == TabStatus.WORKING
+    val showShellStdinControls = tab.agent.isShell && isWorking && actions.onSendStdin != null
     var shellComposerMode by remember(tab.id) { mutableStateOf(ShellComposerMode.QUEUE) }
     LaunchedEffect(tab.id, isWorking) {
         if (!isWorking) {
@@ -462,6 +468,7 @@ fun ChatWorkspace(
             } else if (hasEmptyFeedContent) {
                 EmptyChatState(
                     tab = tab,
+                    agentLabel = agentLabel,
                     onPickPrompt = { prompt ->
                         if (isConnected && !isWorking) {
                             actions.onSendMessage(prompt)
@@ -482,15 +489,15 @@ fun ChatWorkspace(
             when {
                 isShellStdinActive -> stringResource(R.string.shell_stdin_placeholder)
 
-                isWorking && tab.agent == "shell" ->
+                isWorking && tab.agent.isShell ->
                     stringResource(R.string.composer_queue_shell_placeholder)
 
                 isWorking -> stringResource(R.string.composer_queue_agent_placeholder)
 
-                tab.agent == "shell" ->
+                tab.agent.isShell ->
                     stringResource(R.string.composer_shell_placeholder, tab.folderName)
 
-                else -> stringResource(R.string.composer_agent_placeholder, tab.agentLabel)
+                else -> stringResource(R.string.composer_agent_placeholder, agentLabel)
             }
         val baseComposerState =
             ChatComposerState(

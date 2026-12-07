@@ -5,7 +5,7 @@ import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
 import com.appevol.agentsterm.BuildConfig
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,7 +43,9 @@ class BenchmarkHarnessGuardTest {
 
         var eventThrew = false
         try {
-            viewModel.applyOfflineBenchmarkEvent(WsServerEnvelope(type = "message_delta"))
+            viewModel.applyOfflineBenchmarkEvent(
+                WsServerEvent.MessageDelta(tabId = "t1", messageId = "m1"),
+            )
         } catch (_: IllegalStateException) {
             eventThrew = true
         }
@@ -51,7 +53,9 @@ class BenchmarkHarnessGuardTest {
 
         var bufferedDeltaThrew = false
         try {
-            viewModel.applyOfflineBenchmarkDeltaBuffered(WsServerEnvelope(type = "message_delta"))
+            viewModel.applyOfflineBenchmarkDeltaBuffered(
+                WsServerEvent.MessageDelta(tabId = "t1", messageId = "m1"),
+            )
         } catch (_: IllegalStateException) {
             bufferedDeltaThrew = true
         }

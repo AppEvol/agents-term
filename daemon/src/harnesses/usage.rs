@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::harnesses;
-use crate::protocol::{AgentUsageItem, AgentUsageResponse};
+use crate::protocol::{AgentKind, AgentUsageItem, AgentUsageResponse};
 use crate::sys::config::{home_dir, next_atomic_seq, resolve_system_binary};
 use crate::sys::util::now_ms;
 
@@ -439,7 +439,7 @@ pub(crate) fn ok_response(
     items: Vec<AgentUsageItem>,
 ) -> AgentUsageResponse {
     AgentUsageResponse {
-        agent: agent.to_string(),
+        agent: AgentKind::from(agent),
         fetched_at: now_ms(),
         plan,
         items,
@@ -449,7 +449,7 @@ pub(crate) fn ok_response(
 
 pub(crate) fn error_response(agent: &str, message: &str) -> AgentUsageResponse {
     AgentUsageResponse {
-        agent: agent.to_string(),
+        agent: AgentKind::from(agent),
         fetched_at: now_ms(),
         plan: None,
         items: Vec::new(),

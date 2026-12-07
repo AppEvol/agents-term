@@ -14,8 +14,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
@@ -38,32 +42,37 @@ class ShellTranscriptTest {
         TabRecord(
             id = "tab_shell",
             title = "Shell · repo",
-            agent = "shell",
+            agent = AgentKind.Shell,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Test
     fun quietSuccessCommandShowsExitZeroWithoutEmptyCodeBlockOrPlaceholder() {
         val messages =
             listOf(
-                ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "true"),
+                ChatMessage(id = "u1", tabId = "tab_shell", role = MessageRole.USER, text = "true"),
                 ChatMessage(
                     id = "a1",
                     tabId = "tab_shell",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     exitCode = 0,
                     usage = UsageStats(durationMs = 18L),
                 ),
-                ChatMessage(id = "u2", tabId = "tab_shell", role = "user", text = "export FOO=bar"),
+                ChatMessage(
+                    id = "u2",
+                    tabId = "tab_shell",
+                    role = MessageRole.USER,
+                    text = "export FOO=bar",
+                ),
                 ChatMessage(
                     id = "a2",
                     tabId = "tab_shell",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     exitCode = 0,
                     usage = null,
                 ),
@@ -109,13 +118,18 @@ class ShellTranscriptTest {
     fun quietFailureCommandShowsExitOneWithoutDuplicateErrorBanner() {
         val messages =
             listOf(
-                ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "false"),
+                ChatMessage(
+                    id = "u1",
+                    tabId = "tab_shell",
+                    role = MessageRole.USER,
+                    text = "false",
+                ),
                 ChatMessage(
                     id = "a_false",
                     tabId = "tab_shell",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "error",
+                    status = MessageStatus.ERROR,
                     error = "Exited with code 1",
                     exitCode = 1,
                 ),
@@ -152,23 +166,28 @@ class ShellTranscriptTest {
     fun realErrorWithoutExitCodeAndDetailedErrorStillRenderErrorBanner() {
         val messages =
             listOf(
-                ChatMessage(id = "u1", tabId = "tab_shell", role = "user", text = "pwd"),
+                ChatMessage(id = "u1", tabId = "tab_shell", role = MessageRole.USER, text = "pwd"),
                 ChatMessage(
                     id = "a_cwd_err",
                     tabId = "tab_shell",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "error",
+                    status = MessageStatus.ERROR,
                     error = "Working directory does not exist: /bad",
                     exitCode = null,
                 ),
-                ChatMessage(id = "u2", tabId = "tab_shell", role = "user", text = "oom-cmd"),
+                ChatMessage(
+                    id = "u2",
+                    tabId = "tab_shell",
+                    role = MessageRole.USER,
+                    text = "oom-cmd",
+                ),
                 ChatMessage(
                     id = "a_detail_err",
                     tabId = "tab_shell",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "",
-                    status = "error",
+                    status = MessageStatus.ERROR,
                     error = "Process terminated by SIGKILL",
                     exitCode = 137,
                 ),
@@ -199,7 +218,7 @@ class ShellTranscriptTest {
         val queuedMessages = mutableListOf<String>()
         val stdinCalls = mutableListOf<Pair<String?, Boolean>>()
         val runningTab =
-            idleShellTab.copy(status = "working", statusDetail = "Running shell command…")
+            idleShellTab.copy(status = TabStatus.WORKING, statusDetail = "Running shell command…")
 
         composeRule.setContent {
             AgentsTermTheme {
@@ -260,7 +279,10 @@ class ShellTranscriptTest {
     fun runningShellComposerResetsToQueueOnCompletionAndTabSwitch() {
         var activeTab by
             mutableStateOf(
-                idleShellTab.copy(status = "working", statusDetail = "Running shell command…"),
+                idleShellTab.copy(
+                    status = TabStatus.WORKING,
+                    statusDetail = "Running shell command…",
+                ),
             )
 
         composeRule.setContent {
@@ -282,11 +304,11 @@ class ShellTranscriptTest {
         composeRule.onNodeWithTag("shell_composer_mode_stdin").assertIsSelected()
 
         // Completing the command hides controls and resets mode back to Queue on next command
-        activeTab = activeTab.copy(status = "idle", statusDetail = null)
+        activeTab = activeTab.copy(status = TabStatus.IDLE, statusDetail = null)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("shell_composer_mode_queue").assertDoesNotExist()
 
-        activeTab = activeTab.copy(status = "working", statusDetail = "Running next…")
+        activeTab = activeTab.copy(status = TabStatus.WORKING, statusDetail = "Running next…")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("shell_composer_mode_queue").assertIsSelected()
         composeRule.onNodeWithTag("shell_stdin_eof_button").assertDoesNotExist()
@@ -306,9 +328,9 @@ class ShellTranscriptTest {
             TabRecord(
                 id = "tab_claude",
                 title = "Claude · repo",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ned/projects/agents-term",
-                status = "working",
+                status = TabStatus.WORKING,
             )
 
         composeRule.setContent {

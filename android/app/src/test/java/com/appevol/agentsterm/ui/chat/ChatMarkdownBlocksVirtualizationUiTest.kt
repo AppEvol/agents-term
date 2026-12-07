@@ -24,8 +24,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.ui.markdown.ChatMarkdownCacheStore
 import com.appevol.agentsterm.ui.markdown.LocalChatMarkdownCacheStore
@@ -129,9 +133,9 @@ class ChatMarkdownBlocksVirtualizationUiTest {
         TabRecord(
             id = "tab_virt",
             title = "Antigravity · agents-term",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Test
@@ -146,15 +150,15 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "u1",
                     tabId = testTab.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Explain every step",
                 ),
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = longReply,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -212,15 +216,15 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "u1",
                     tabId = testTab.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Generate large doc",
                 ),
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = largeReply,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -265,9 +269,9 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Run `gradle :app:testDebugUnitTest` now",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -314,13 +318,18 @@ class ChatMarkdownBlocksVirtualizationUiTest {
             }
         val messages =
             listOf(
-                ChatMessage(id = "u1", tabId = testTab.id, role = "user", text = "List all items"),
+                ChatMessage(
+                    id = "u1",
+                    tabId = testTab.id,
+                    role = MessageRole.USER,
+                    text = "List all items",
+                ),
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = longBulletList,
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
 
@@ -372,15 +381,15 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "u1",
                     tabId = testTab.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "USER_PROMPT_EXCLUDED",
                 ),
                 ChatMessage(
                     id = "a1",
                     tabId = testTab.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "First `alpha_code` paragraph\n\n- Second `beta_code` item",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                     usage = UsageStats(inputTokens = 123L, outputTokens = 456L),
                 ),
             )
@@ -398,6 +407,7 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                         messages = messages,
                         isLoading = false,
                         isConnected = true,
+                        agentLabel = "Antigravity",
                     )
                 }
             }
@@ -455,9 +465,9 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "ma1",
                     tabId = tabA.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Tab A `alpha_token`",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
         val msgsB =
@@ -465,9 +475,9 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "mb1",
                     tabId = tabB.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Tab B `beta_token`",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
         var activeTab by mutableStateOf(tabA)
@@ -525,11 +535,11 @@ class ChatMarkdownBlocksVirtualizationUiTest {
                 ChatMessage(
                     id = "ma1",
                     tabId = tabA.id,
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text =
                         "Inspect `InlineTextCache.kt` and [docs](https://example.com/perf) " +
                             "with `CodeChip` preserved across PTY switches.",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 ),
             )
         var showPty by mutableStateOf(false)

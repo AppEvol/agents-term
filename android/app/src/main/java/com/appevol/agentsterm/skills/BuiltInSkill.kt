@@ -7,6 +7,7 @@ import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.isShell
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +66,7 @@ interface BuiltInSkill {
 }
 
 /** Skills are available on agent tabs (not shell tabs). */
-fun skillsEnabledForTab(tab: TabRecord?): Boolean = tab != null && tab.agent != "shell"
+fun skillsEnabledForTab(tab: TabRecord?): Boolean = tab != null && !tab.agent.isShell
 
 /**
  * Holds pending next-message-only skill selections per tab. Switching tabs preserves each tab's

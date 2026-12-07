@@ -10,7 +10,67 @@
 
 package com.appevol.agentsterm.data
 
+import com.squareup.moshi.Json
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
+import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonReader
+import com.squareup.moshi.JsonWriter
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.adapters.PolymorphicJsonAdapterFactory
+
+/**
+ * Identifier of a coding-agent harness or the built-in shell. Tolerates unrecognized harness
+ * identifiers so new VM harnesses work across versions.
+ */
+sealed interface AgentKind {
+    val wireValue: String
+
+    data object Agy : AgentKind {
+        override val wireValue: String = "agy"
+    }
+
+    data object Claude : AgentKind {
+        override val wireValue: String = "claude"
+    }
+
+    data object Codex : AgentKind {
+        override val wireValue: String = "codex"
+    }
+
+    data object Shell : AgentKind {
+        override val wireValue: String = "shell"
+    }
+
+    class Other internal constructor(override val wireValue: String) : AgentKind {
+        init {
+            require(wireValue !in KNOWN_WIRE_VALUES) {
+                "Use AgentKind.fromWireValue for known values: $wireValue"
+            }
+        }
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Other && wireValue == other.wireValue)
+
+        override fun hashCode(): Int = wireValue.hashCode()
+
+        override fun toString(): String = "Other(wireValue=$wireValue)"
+    }
+
+    companion object {
+        private val KNOWN_WIRE_VALUES: Set<String> = setOf("agy", "claude", "codex", "shell")
+
+        fun fromWireValue(raw: String): AgentKind =
+            when (raw) {
+                "agy" -> Agy
+                "claude" -> Claude
+                "codex" -> Codex
+                "shell" -> Shell
+                else -> Other(raw)
+            }
+    }
+}
 
 @JsonClass(generateAdapter = true)
 data class AgentModelOption(
@@ -22,7 +82,7 @@ data class AgentModelOption(
 
 @JsonClass(generateAdapter = true)
 data class AgentModelsResponse(
-    val agent: String,
+    val agent: AgentKind,
     val defaultModel: String? = null,
     val models: List<AgentModelOption> = emptyList(),
 )
@@ -48,11 +108,22 @@ data class AgentUsageItem(
 
 @JsonClass(generateAdapter = true)
 data class AgentUsageResponse(
-    val agent: String,
+    val agent: AgentKind,
     val fetchedAt: Long = 0L,
     val plan: String? = null,
     val items: List<AgentUsageItem> = emptyList(),
     val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppHelloReporter(
+    val enabled: Boolean = false,
+    val appVersion: String? = null,
+    val device: String? = null,
+    val commands: List<String> = emptyList(),
+    val controlEnabled: Boolean = false,
+    val controlCommands: List<String> = emptyList(),
+    val recordingEnabled: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -77,8 +148,10 @@ data class AttachmentLimits(
 
 @JsonClass(generateAdapter = true)
 data class AvailableAgentInfo(
-    val type: String,
+    val type: AgentKind,
     val name: String,
+    /** Short display label used on tab badges (falls back to `name` on older daemons). */
+    val label: String = "",
     val description: String = "",
     val binary: String = "",
     val available: Boolean = true,
@@ -91,14 +164,14 @@ data class AvailableAgentInfo(
 data class ChatMessage(
     val id: String,
     val tabId: String = "",
-    val role: String = "",
+    val role: MessageRole = MessageRole.ASSISTANT,
     val text: String = "",
     val thinking: String? = null,
     val toolCalls: List<ToolCallItem> = emptyList(),
     val segments: List<MessageSegment> = emptyList(),
     val deniedActions: List<DeniedAction> = emptyList(),
-    val permissionMode: String? = null,
-    val status: String = "complete",
+    val permissionMode: PermissionMode? = null,
+    val status: MessageStatus = MessageStatus.COMPLETE,
     val error: String? = null,
     val usage: UsageStats? = null,
     val createdAt: Long = 0L,
@@ -125,10 +198,10 @@ data class ChatMessage(
 data class ClosedTabSummary(
     val id: String,
     val title: String,
-    val agent: String,
+    val agent: AgentKind,
     val cwd: String,
     val model: String? = null,
-    val shellMode: String? = null,
+    val shellMode: ShellMode? = null,
     val lastMessagePreview: String? = null,
     val taskSummary: String? = null,
     val closedAt: Long? = null,
@@ -141,18 +214,18 @@ data class ClosedTabsResponse(
 
 @JsonClass(generateAdapter = true)
 data class CreateTabRequest(
-    val agent: String? = null,
+    val agent: AgentKind? = null,
     val title: String? = null,
     val cwd: String? = null,
-    val permissionMode: String? = null,
+    val permissionMode: PermissionMode? = null,
     val model: String? = null,
     val systemPrompt: String? = null,
-    val shellMode: String? = null,
+    val shellMode: ShellMode? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class DaemonRollbackRequest(
-    val whenBusy: String? = null,
+    val whenBusy: WhenBusy? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -163,11 +236,93 @@ data class DaemonSelfUpdateInfo(
     val lastError: String? = null,
 )
 
+/**
+ * Lifecycle phase of a daemon self-update. Tolerates unrecognized phase strings across daemon
+ * versions.
+ */
+sealed interface DaemonUpdatePhase {
+    val wireValue: String
+
+    data object Idle : DaemonUpdatePhase {
+        override val wireValue: String = "idle"
+    }
+
+    data object Checking : DaemonUpdatePhase {
+        override val wireValue: String = "checking"
+    }
+
+    data object Downloading : DaemonUpdatePhase {
+        override val wireValue: String = "downloading"
+    }
+
+    data object Verifying : DaemonUpdatePhase {
+        override val wireValue: String = "verifying"
+    }
+
+    data object PendingRestart : DaemonUpdatePhase {
+        override val wireValue: String = "pending_restart"
+    }
+
+    data object Restarting : DaemonUpdatePhase {
+        override val wireValue: String = "restarting"
+    }
+
+    data object UpToDate : DaemonUpdatePhase {
+        override val wireValue: String = "up_to_date"
+    }
+
+    data object Error : DaemonUpdatePhase {
+        override val wireValue: String = "error"
+    }
+
+    class Unknown internal constructor(override val wireValue: String) : DaemonUpdatePhase {
+        init {
+            require(wireValue !in KNOWN_WIRE_VALUES) {
+                "Use DaemonUpdatePhase.fromWireValue for known values: $wireValue"
+            }
+        }
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Unknown && wireValue == other.wireValue)
+
+        override fun hashCode(): Int = wireValue.hashCode()
+
+        override fun toString(): String = "Unknown(wireValue=$wireValue)"
+    }
+
+    companion object {
+        private val KNOWN_WIRE_VALUES: Set<String> =
+            setOf(
+                "idle",
+                "checking",
+                "downloading",
+                "verifying",
+                "pending_restart",
+                "restarting",
+                "up_to_date",
+                "error",
+            )
+
+        fun fromWireValue(raw: String): DaemonUpdatePhase =
+            when (raw) {
+                "idle" -> Idle
+                "checking" -> Checking
+                "downloading" -> Downloading
+                "verifying" -> Verifying
+                "pending_restart" -> PendingRestart
+                "restarting" -> Restarting
+                "up_to_date" -> UpToDate
+                "error" -> Error
+                else -> Unknown(raw)
+            }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class DaemonUpdateRequest(
     val version: String? = null,
     val expectedHash: String? = null,
-    val whenBusy: String? = null,
+    val whenBusy: WhenBusy? = null,
     val force: Boolean? = null,
 )
 
@@ -177,13 +332,13 @@ data class DaemonUpdateRequest(
  */
 @JsonClass(generateAdapter = true)
 data class DaemonUpdateStatus(
-    val state: String = "idle",
+    val state: DaemonUpdatePhase = DaemonUpdatePhase.Idle,
     val targetVersion: String? = null,
     val targetBuildHash: String? = null,
     val currentBuildHash: String = "",
     val activeTabIds: List<String> = emptyList(),
     val activeTurnsCount: Int = 0,
-    val whenBusy: String? = null,
+    val whenBusy: WhenBusy? = null,
     val detail: String? = null,
     val error: String? = null,
     val rollbackAvailable: Boolean = false,
@@ -270,7 +425,7 @@ data class HtmlArtifact(
 data class InterruptTabRequest(
     val processQueue: Boolean? = null,
     val text: String? = null,
-    val overridePermissionMode: String? = null,
+    val overridePermissionMode: PermissionMode? = null,
     val attachments: List<String>? = null,
     val skills: List<MessageSkillInput>? = null,
     val clientMutationId: String? = null,
@@ -285,12 +440,36 @@ data class MessageAttachment(
     val path: String? = null,
 )
 
+/** Author role of a chat message. */
+@JsonClass(generateAdapter = false)
+enum class MessageRole(val wireValue: String) {
+    @Json(name = "user") USER("user"),
+    @Json(name = "assistant") ASSISTANT("assistant");
+
+    companion object {
+        fun fromWireValue(raw: String): MessageRole? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class MessageSegment(
-    val type: String,
+    val type: MessageSegmentType,
     val text: String? = null,
     val toolCallId: String? = null,
 )
+
+/** Kind of segment inside an ordered `ChatMessage.segments` list. */
+@JsonClass(generateAdapter = false)
+enum class MessageSegmentType(val wireValue: String) {
+    @Json(name = "text") TEXT("text"),
+    @Json(name = "tool") TOOL("tool");
+
+    companion object {
+        fun fromWireValue(raw: String): MessageSegmentType? = entries.firstOrNull {
+            it.wireValue == raw
+        }
+    }
+}
 
 @JsonClass(generateAdapter = true)
 data class MessageSkill(
@@ -305,13 +484,41 @@ data class MessageSkillInput(
     val instructions: String,
 )
 
+/** Completion state of a chat message. */
+@JsonClass(generateAdapter = false)
+enum class MessageStatus(val wireValue: String) {
+    @Json(name = "streaming") STREAMING("streaming"),
+    @Json(name = "complete") COMPLETE("complete"),
+    @Json(name = "error") ERROR("error"),
+    @Json(name = "interrupted") INTERRUPTED("interrupted");
+
+    companion object {
+        fun fromWireValue(raw: String): MessageStatus? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class ModelThroughput(
-    val agent: String,
+    val agent: AgentKind,
     val model: String,
     val tokensPerSecond: Double,
     val expiresAt: Long,
 )
+
+/** Tool-execution permission policy for an agent tab or single turn override. */
+@JsonClass(generateAdapter = false)
+enum class PermissionMode(val wireValue: String) {
+    @Json(name = "full-access") FULL_ACCESS("full-access"),
+    @Json(name = "accept-edits") ACCEPT_EDITS("accept-edits"),
+    @Json(name = "plan") PLAN("plan"),
+    @Json(name = "default") DEFAULT("default");
+
+    companion object {
+        fun fromWireValue(raw: String): PermissionMode? = entries.firstOrNull {
+            it.wireValue == raw
+        }
+    }
+}
 
 @JsonClass(generateAdapter = true)
 data class PtyCapabilities(
@@ -321,37 +528,54 @@ data class PtyCapabilities(
     val bufferBytes: Int = 0,
 )
 
-/**
- * Every variant in one class: `type` is one of `resize`, `restart`, and the properties the variant
- * does not have are null.
- */
-@JsonClass(generateAdapter = true)
-data class PtyClientCommand(
-    val type: String,
-    val cols: Int? = null,
-    val rows: Int? = null,
-)
+sealed interface PtyClientCommand {
+    @JsonClass(generateAdapter = true)
+    data class Resize(
+        val cols: Int,
+        val rows: Int,
+    ) : PtyClientCommand
 
-/**
- * Every variant in one class: `type` is one of `ready`, `replay_end`, `exit`, `error`, and the
- * properties the variant does not have are null.
- */
-@JsonClass(generateAdapter = true)
-data class PtyServerControlMessage(
-    val type: String,
-    val sessionId: String? = null,
-    val cols: Int? = null,
-    val rows: Int? = null,
-    val baseSeq: Long? = null,
-    val nextSeq: Long? = null,
-    val replayFrom: Long? = null,
-    val truncated: Boolean? = null,
-    val running: Boolean? = null,
-    val exitCode: Int? = null,
-    val signal: Int? = null,
-    val seq: Long? = null,
-    val error: String? = null,
-)
+    @JsonClass(generateAdapter = true)
+    data class Restart(
+        val cols: Int? = null,
+        val rows: Int? = null,
+    ) : PtyClientCommand
+}
+
+sealed interface PtyServerControl {
+    @JsonClass(generateAdapter = true)
+    data class Ready(
+        val baseSeq: Long,
+        val cols: Int,
+        val nextSeq: Long,
+        val replayFrom: Long,
+        val rows: Int,
+        val running: Boolean,
+        val sessionId: String,
+        val truncated: Boolean,
+        val exitCode: Int? = null,
+        val signal: Int? = null,
+    ) : PtyServerControl
+
+    @JsonClass(generateAdapter = true)
+    data class ReplayEnd(
+        val seq: Long,
+    ) : PtyServerControl
+
+    @JsonClass(generateAdapter = true)
+    data class Exit(
+        val exitCode: Int? = null,
+        val signal: Int? = null,
+    ) : PtyServerControl
+
+    @JsonClass(generateAdapter = true)
+    data class Error(
+        val error: String,
+    ) : PtyServerControl
+
+    /** Forward-compatible fallback for unrecognized `type` values sent by the daemon. */
+    data class Unknown(val type: String) : PtyServerControl
+}
 
 @JsonClass(generateAdapter = true)
 data class PublishArtifactGistRequest(
@@ -376,7 +600,7 @@ data class QueueActionResponse(
 data class QueuedMessage(
     val id: String,
     val text: String,
-    val overridePermissionMode: String? = null,
+    val overridePermissionMode: PermissionMode? = null,
     val createdAt: Long = 0L,
     val attachments: List<MessageAttachment> = emptyList(),
     val skills: List<MessageSkill> = emptyList(),
@@ -397,7 +621,7 @@ data class ReviveTabResponse(
 @JsonClass(generateAdapter = true)
 data class SendMessageRequest(
     val text: String? = null,
-    val overridePermissionMode: String? = null,
+    val overridePermissionMode: PermissionMode? = null,
     val attachments: List<String>? = null,
     val skills: List<MessageSkillInput>? = null,
     val clientMutationId: String? = null,
@@ -446,6 +670,17 @@ data class ServerInfo(
     val selfUpdate: DaemonSelfUpdateInfo = DaemonSelfUpdateInfo(),
 )
 
+/** Execution mode of a shell tab (`command` request/response or interactive `pty`). */
+@JsonClass(generateAdapter = false)
+enum class ShellMode(val wireValue: String) {
+    @Json(name = "command") COMMAND("command"),
+    @Json(name = "pty") PTY("pty");
+
+    companion object {
+        fun fromWireValue(raw: String): ShellMode? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class SingleArtifactResponse(
     val artifact: HtmlArtifact,
@@ -486,13 +721,13 @@ data class TabMessagesResponse(
 data class TabRecord(
     val id: String,
     val title: String = "",
-    val agent: String = "",
+    val agent: AgentKind = AgentKind.fromWireValue(""),
     val cwd: String = "",
-    val permissionMode: String = "full-access",
+    val permissionMode: PermissionMode = PermissionMode.FULL_ACCESS,
     val model: String? = null,
     val systemPrompt: String? = null,
-    val shellMode: String? = null,
-    val status: String = "idle",
+    val shellMode: ShellMode? = null,
+    val status: TabStatus = TabStatus.IDLE,
     val statusDetail: String? = null,
     val sessionRef: AgentSessionRef? = null,
     val unread: Boolean = false,
@@ -514,6 +749,32 @@ data class TabRecord(
     val seq: Long = 0L,
 )
 
+/** Lifecycle status of an agent or shell tab. */
+@JsonClass(generateAdapter = false)
+enum class TabStatus(val wireValue: String) {
+    @Json(name = "idle") IDLE("idle"),
+    @Json(name = "working") WORKING("working"),
+    @Json(name = "blocked") BLOCKED("blocked"),
+    @Json(name = "done") DONE("done"),
+    @Json(name = "error") ERROR("error");
+
+    companion object {
+        fun fromWireValue(raw: String): TabStatus? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
+/** Synchronization strategy reported by `WsServerEvent::TabSync`. */
+@JsonClass(generateAdapter = false)
+enum class TabSyncMode(val wireValue: String) {
+    @Json(name = "up_to_date") UP_TO_DATE("up_to_date"),
+    @Json(name = "delta") DELTA("delta"),
+    @Json(name = "reset") RESET("reset");
+
+    companion object {
+        fun fromWireValue(raw: String): TabSyncMode? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class TabsResponse(
     val tabs: List<TabRecord>,
@@ -528,7 +789,7 @@ data class ToolCallItem(
     val inputSummary: String = "",
     val inputJson: String? = null,
     val output: String? = null,
-    val status: String = "running",
+    val status: ToolCallStatus = ToolCallStatus.RUNNING,
     val durationMs: Long? = null,
     /**
      * True when the daemon stores non-empty `input_json` or `output` that can be loaded on expand.
@@ -541,14 +802,29 @@ data class ToolCallResponse(
     val toolCall: ToolCallItem,
 )
 
+/** Execution state of a tool invocation inside an assistant message. */
+@JsonClass(generateAdapter = false)
+enum class ToolCallStatus(val wireValue: String) {
+    @Json(name = "running") RUNNING("running"),
+    @Json(name = "done") DONE("done"),
+    @Json(name = "error") ERROR("error"),
+    @Json(name = "denied") DENIED("denied");
+
+    companion object {
+        fun fromWireValue(raw: String): ToolCallStatus? = entries.firstOrNull {
+            it.wireValue == raw
+        }
+    }
+}
+
 @JsonClass(generateAdapter = true)
 data class UpdateTabRequest(
     val title: String? = null,
     val cwd: String? = null,
-    val permissionMode: String? = null,
+    val permissionMode: PermissionMode? = null,
     val model: String? = null,
     val systemPrompt: String? = null,
-    val status: String? = null,
+    val status: TabStatus? = null,
     val pinned: Boolean? = null,
 )
 
@@ -576,46 +852,351 @@ data class UsageStats(
     val durationMs: Long? = null,
 )
 
+/** Policy for daemon self-update or rollback when agent turns are currently running. */
+@JsonClass(generateAdapter = false)
+enum class WhenBusy(val wireValue: String) {
+    @Json(name = "defer") DEFER("defer"),
+    @Json(name = "reject") REJECT("reject"),
+    @Json(name = "force") FORCE("force");
+
+    companion object {
+        fun fromWireValue(raw: String): WhenBusy? = entries.firstOrNull { it.wireValue == raw }
+    }
+}
+
+sealed interface WsClientMessage {
+    @JsonClass(generateAdapter = true)
+    data class AppHello(
+        val reporter: AppHelloReporter? = null,
+    ) : WsClientMessage
+
+    @JsonClass(generateAdapter = true)
+    data class AppStateResponse(
+        val requestId: String,
+        val code: String? = null,
+        val error: String? = null,
+        val ok: Boolean = false,
+        val result: Any? = null,
+    ) : WsClientMessage
+
+    @JsonClass(generateAdapter = true)
+    data class SendStdin(
+        val tabId: String,
+        val data: String? = null,
+        val eof: Boolean = false,
+    ) : WsClientMessage
+
+    /**
+     * Atomically subscribes this socket to `tab_id`'s live tail (replacing any prior tab
+     * subscription) and requests an in-order `tab_sync` response on the same WS FIFO queue.
+     */
+    @JsonClass(generateAdapter = true)
+    data class TabSubscribe(
+        val tabId: String,
+        val afterSeq: Long? = null,
+        val limit: Int? = null,
+        val streamEpoch: String? = null,
+        val syncId: Long = 0L,
+    ) : WsClientMessage
+
+    /** Clears this socket's active-tab live-tail subscription (for example on app background). */
+    @JsonClass(generateAdapter = true)
+    data class TabUnsubscribe(
+        val tabId: String? = null,
+    ) : WsClientMessage
+}
+
+sealed interface WsServerEvent {
+    @JsonClass(generateAdapter = true)
+    data class Snapshot(
+        val activeTabId: String? = null,
+        val closedTabs: List<ClosedTabSummary> = emptyList(),
+        val server: ServerInfo = ServerInfo(),
+        val streamEpoch: String = "",
+        val tabs: List<TabRecord> = emptyList(),
+        val throughput: List<com.appevol.agentsterm.data.ModelThroughput> = emptyList(),
+        val ts: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class TabCreated(
+        val tab: TabRecord,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class TabUpdated(
+        val tab: TabRecord,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class TabStatus(
+        val status: com.appevol.agentsterm.data.TabStatus,
+        val tabId: String,
+        val statusDetail: String? = null,
+        val updatedAt: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class TabDeleted(
+        val tabId: String,
+        val closedTab: ClosedTabSummary? = null,
+        val prunedTabIds: List<String> = emptyList(),
+    ) : WsServerEvent
+
+    /**
+     * Atomic response to `WsClientMessage::TabSubscribe`, enqueued on the client's WS FIFO strictly
+     * before any subsequent live frames for `tab_id`.
+     */
+    @JsonClass(generateAdapter = true)
+    data class TabSync(
+        val mode: TabSyncMode,
+        val tab: TabRecord,
+        val tabId: String,
+        val artifacts: List<HtmlArtifact> = emptyList(),
+        val hasMore: Boolean = false,
+        val messages: List<ChatMessage> = emptyList(),
+        val prevMessageId: String? = null,
+        val seq: Long = 0L,
+        val streamEpoch: String = "",
+        val syncId: Long = 0L,
+        val totalCount: Int = 0,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class MessageCreated(
+        val message: ChatMessage,
+        val tabId: String,
+        val seq: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class MessageDelta(
+        val messageId: String,
+        val tabId: String,
+        val seq: Long = 0L,
+        val textDelta: String? = null,
+        val thinkingDelta: String? = null,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class ToolUpdate(
+        val messageId: String,
+        val tabId: String,
+        val toolCall: ToolCallItem,
+        val seq: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class MessageUpdated(
+        val message: ChatMessage,
+        val tabId: String,
+        val seq: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class ArtifactCreated(
+        val artifact: HtmlArtifact,
+        val tabId: String,
+        val seq: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class ArtifactUpdated(
+        val artifact: HtmlArtifact,
+        val tabId: String,
+        val seq: Long = 0L,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class ModelThroughput(
+        val throughput: List<com.appevol.agentsterm.data.ModelThroughput>,
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class DaemonUpdateStatus(
+        val ts: Long = 0L,
+        val update: com.appevol.agentsterm.data.DaemonUpdateStatus =
+            com.appevol.agentsterm.data.DaemonUpdateStatus(),
+    ) : WsServerEvent
+
+    @JsonClass(generateAdapter = true)
+    data class AppStateRequest(
+        val command: String,
+        val requestId: String,
+        val args: Any? = null,
+    ) : WsServerEvent
+
+    /** Forward-compatible fallback for unrecognized `type` values sent by the daemon. */
+    data class Unknown(val type: String) : WsServerEvent
+}
+
+/** Pre-encoded JSON text embedded verbatim when serialized by Moshi. */
+data class RawJson(val json: String) {
+    init {
+        require(json.isNotBlank()) { "RawJson payload must not be blank" }
+    }
+}
+
 /**
- * Every variant in one class: `type` is one of `snapshot`, `tab_created`, `tab_updated`,
- * `tab_status`, `tab_deleted`, `tab_sync`, `message_created`, `message_delta`, `tool_update`,
- * `message_updated`, `artifact_created`, `artifact_updated`, `model_throughput`,
- * `daemon_update_status`, `app_state_request`, and the properties the variant does not have are
- * null.
+ * Registers all Moshi adapters required by the generated wire models: polymorphic factories for
+ * sealed wire envelopes, reflection-free subtype-aware factories for open wire types and lenient
+ * cross-version enums, and [RawJson] passthrough serialization.
  */
-@JsonClass(generateAdapter = true)
-data class WsServerEnvelope(
-    val type: String,
-    val server: ServerInfo? = null,
-    val tabs: List<TabRecord>? = null,
-    val closedTabs: List<ClosedTabSummary>? = null,
-    val throughput: List<ModelThroughput>? = null,
-    val ts: Long? = null,
-    val activeTabId: String? = null,
-    val streamEpoch: String? = null,
-    val tab: TabRecord? = null,
-    val tabId: String? = null,
-    val status: String? = null,
-    val updatedAt: Long? = null,
-    val statusDetail: String? = null,
-    val prunedTabIds: List<String>? = null,
-    val closedTab: ClosedTabSummary? = null,
-    val mode: String? = null,
-    val artifacts: List<HtmlArtifact>? = null,
-    val hasMore: Boolean? = null,
-    val messages: List<ChatMessage>? = null,
-    val prevMessageId: String? = null,
-    val seq: Long? = null,
-    val syncId: Long? = null,
-    val totalCount: Int? = null,
-    val message: ChatMessage? = null,
-    val messageId: String? = null,
-    val textDelta: String? = null,
-    val thinkingDelta: String? = null,
-    val toolCall: ToolCallItem? = null,
-    val artifact: HtmlArtifact? = null,
-    val update: DaemonUpdateStatus? = null,
-    val requestId: String? = null,
-    val command: String? = null,
-    val args: Any? = null,
-)
+fun Moshi.Builder.addWireModelAdapters(): Moshi.Builder =
+    add(ptyClientCommandAdapterFactory())
+        .add(ptyServerControlAdapterFactory())
+        .add(wsClientMessageAdapterFactory())
+        .add(wsServerEventAdapterFactory())
+        .add(
+            stringWireAdapterFactory(
+                AgentKind::class.java,
+                AgentKind::fromWireValue,
+                AgentKind::wireValue,
+            ),
+        )
+        .add(
+            stringWireAdapterFactory(
+                DaemonUpdatePhase::class.java,
+                DaemonUpdatePhase::fromWireValue,
+                DaemonUpdatePhase::wireValue,
+            ),
+        )
+        .add(
+            stringWireAdapterFactory(
+                WhenBusy::class.java,
+                WhenBusy::fromWireValue,
+                WhenBusy::wireValue,
+            ),
+        )
+        .add(RawJson::class.java, RawJsonJsonAdapter)
+
+/**
+ * Returns the base wire envelope class when [value] is a sealed wire envelope subtype, or `null`
+ * otherwise. Pass this to [Moshi.adapter] when encoding so Moshi writes the `"type"` discriminator
+ * even when the caller's static type is a concrete variant.
+ */
+fun wireEnvelopeClassFor(value: Any?): Class<*>? =
+    when (value) {
+        is PtyClientCommand -> PtyClientCommand::class.java
+        is PtyServerControl -> PtyServerControl::class.java
+        is WsClientMessage -> WsClientMessage::class.java
+        is WsServerEvent -> WsServerEvent::class.java
+        else -> null
+    }
+
+private fun ptyClientCommandAdapterFactory(): PolymorphicJsonAdapterFactory<PtyClientCommand> =
+    PolymorphicJsonAdapterFactory.of(PtyClientCommand::class.java, "type")
+        .withSubtype(PtyClientCommand.Resize::class.java, "resize")
+        .withSubtype(PtyClientCommand.Restart::class.java, "restart")
+
+private fun ptyServerControlAdapterFactory(): PolymorphicJsonAdapterFactory<PtyServerControl> =
+    PolymorphicJsonAdapterFactory.of(PtyServerControl::class.java, "type")
+        .withSubtype(PtyServerControl.Ready::class.java, "ready")
+        .withSubtype(PtyServerControl.ReplayEnd::class.java, "replay_end")
+        .withSubtype(PtyServerControl.Exit::class.java, "exit")
+        .withSubtype(PtyServerControl.Error::class.java, "error")
+        .withFallbackJsonAdapter(unknownEnvelopeAdapter(PtyServerControl::Unknown))
+
+private fun wsClientMessageAdapterFactory(): PolymorphicJsonAdapterFactory<WsClientMessage> =
+    PolymorphicJsonAdapterFactory.of(WsClientMessage::class.java, "type")
+        .withSubtype(WsClientMessage.AppHello::class.java, "app_hello")
+        .withSubtype(WsClientMessage.AppStateResponse::class.java, "app_state_response")
+        .withSubtype(WsClientMessage.SendStdin::class.java, "send_stdin")
+        .withSubtype(WsClientMessage.TabSubscribe::class.java, "tab_subscribe")
+        .withSubtype(WsClientMessage.TabUnsubscribe::class.java, "tab_unsubscribe")
+
+private fun wsServerEventAdapterFactory(): PolymorphicJsonAdapterFactory<WsServerEvent> =
+    PolymorphicJsonAdapterFactory.of(WsServerEvent::class.java, "type")
+        .withSubtype(WsServerEvent.Snapshot::class.java, "snapshot")
+        .withSubtype(WsServerEvent.TabCreated::class.java, "tab_created")
+        .withSubtype(WsServerEvent.TabUpdated::class.java, "tab_updated")
+        .withSubtype(WsServerEvent.TabStatus::class.java, "tab_status")
+        .withSubtype(WsServerEvent.TabDeleted::class.java, "tab_deleted")
+        .withSubtype(WsServerEvent.TabSync::class.java, "tab_sync")
+        .withSubtype(WsServerEvent.MessageCreated::class.java, "message_created")
+        .withSubtype(WsServerEvent.MessageDelta::class.java, "message_delta")
+        .withSubtype(WsServerEvent.ToolUpdate::class.java, "tool_update")
+        .withSubtype(WsServerEvent.MessageUpdated::class.java, "message_updated")
+        .withSubtype(WsServerEvent.ArtifactCreated::class.java, "artifact_created")
+        .withSubtype(WsServerEvent.ArtifactUpdated::class.java, "artifact_updated")
+        .withSubtype(WsServerEvent.ModelThroughput::class.java, "model_throughput")
+        .withSubtype(WsServerEvent.DaemonUpdateStatus::class.java, "daemon_update_status")
+        .withSubtype(WsServerEvent.AppStateRequest::class.java, "app_state_request")
+        .withFallbackJsonAdapter(unknownEnvelopeAdapter(WsServerEvent::Unknown))
+
+private fun <T> stringWireAdapterFactory(
+    baseType: Class<T>,
+    fromWire: (String) -> T?,
+    toWire: (T) -> String,
+): JsonAdapter.Factory {
+    val adapter = stringWireAdapter(fromWire, toWire)
+    return JsonAdapter.Factory { type, annotations, _ ->
+        if (annotations.isEmpty() && baseType.isAssignableFrom(Types.getRawType(type))) {
+            adapter
+        } else {
+            null
+        }
+    }
+}
+
+private fun <T> stringWireAdapter(
+    fromWire: (String) -> T?,
+    toWire: (T) -> String,
+): JsonAdapter<T> =
+    object : JsonAdapter<T>() {
+        override fun fromJson(reader: JsonReader): T? {
+            if (reader.peek() == JsonReader.Token.NULL) {
+                return reader.nextNull()
+            }
+            return fromWire(reader.nextString())
+        }
+
+        override fun toJson(writer: JsonWriter, value: T?) {
+            if (value == null) {
+                writer.nullValue()
+            } else {
+                writer.value(toWire(value))
+            }
+        }
+    }
+
+private fun unknownEnvelopeAdapter(create: (String) -> Any): JsonAdapter<Any> =
+    object : JsonAdapter<Any>() {
+        override fun fromJson(reader: JsonReader): Any {
+            var unknownType: String? = null
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() == "type" && reader.peek() == JsonReader.Token.STRING) {
+                    unknownType = reader.nextString()
+                } else {
+                    reader.skipValue()
+                }
+            }
+            reader.endObject()
+            val resolvedType =
+                unknownType
+                    ?: throw JsonDataException("Expected string 'type' for unknown envelope")
+            return create(resolvedType)
+        }
+
+        override fun toJson(writer: JsonWriter, value: Any?) {
+            throw UnsupportedOperationException("Cannot serialize unknown envelope value: $value")
+        }
+    }
+
+private object RawJsonJsonAdapter : JsonAdapter<RawJson>() {
+    override fun fromJson(reader: JsonReader): RawJson? {
+        if (reader.peek() == JsonReader.Token.NULL) {
+            return reader.nextNull()
+        }
+        return RawJson(reader.nextSource().use { it.readUtf8() })
+    }
+
+    override fun toJson(writer: JsonWriter, value: RawJson?) {
+        if (value == null) {
+            writer.nullValue()
+        } else {
+            writer.valueSink().use { it.writeUtf8(value.json) }
+        }
+    }
+}

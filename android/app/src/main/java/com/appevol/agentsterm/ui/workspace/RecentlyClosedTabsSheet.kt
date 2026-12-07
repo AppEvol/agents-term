@@ -43,11 +43,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
+import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
 import com.appevol.agentsterm.data.formatRelativeClosedTime
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.ui.icons.AppIcons
 import com.appevol.agentsterm.ui.theme.AppTheme
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
@@ -65,6 +67,7 @@ fun RecentlyClosedTabsSheet(
     onRefresh: () -> Unit,
     onRevive: (String) -> Unit,
     onDismiss: () -> Unit,
+    availableAgents: List<AvailableAgentInfo> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -80,6 +83,7 @@ fun RecentlyClosedTabsSheet(
             revivingTabId = revivingTabId,
             onRefresh = onRefresh,
             onRevive = onRevive,
+            availableAgents = availableAgents,
         )
     }
 }
@@ -93,18 +97,19 @@ internal fun RecentlyClosedTabsContent(
     onRefresh: () -> Unit,
     onRevive: (String) -> Unit,
     nowMs: Long = System.currentTimeMillis(),
+    availableAgents: List<AvailableAgentInfo> = emptyList(),
 ) {
     var filterQuery by remember { mutableStateOf("") }
 
     val filteredTabs =
-        remember(closedTabs, filterQuery) {
+        remember(closedTabs, filterQuery, availableAgents) {
             val q = filterQuery.trim()
             if (q.isEmpty()) {
                 closedTabs
             } else {
                 closedTabs.filter { tab ->
                     tab.title.contains(q, ignoreCase = true) ||
-                        tab.agentLabel.contains(q, ignoreCase = true) ||
+                        tab.agentLabel(availableAgents).contains(q, ignoreCase = true) ||
                         tab.folderName.contains(q, ignoreCase = true) ||
                         tab.taskSummary?.contains(q, ignoreCase = true) == true ||
                         tab.lastMessagePreview?.contains(q, ignoreCase = true) == true
@@ -240,6 +245,7 @@ internal fun RecentlyClosedTabsContent(
                         val actionEnabled = canReviveTab && revivingTabId == null
                         ClosedTabCard(
                             tab = tab,
+                            agentLabel = tab.agentLabel(availableAgents),
                             closedAgoLabel =
                                 stringResource(
                                     R.string.recently_closed_time_ago,
@@ -259,6 +265,7 @@ internal fun RecentlyClosedTabsContent(
 @Composable
 private fun ClosedTabCard(
     tab: TabRecord,
+    agentLabel: String,
     closedAgoLabel: String,
     isReviving: Boolean,
     enabled: Boolean,
@@ -291,7 +298,7 @@ private fun ClosedTabCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${tab.agentLabel} · ${tab.folderName} · $closedAgoLabel",
+                    text = "$agentLabel · ${tab.folderName} · $closedAgoLabel",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -299,7 +306,7 @@ private fun ClosedTabCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val tabModel = tab.model
-                if (tab.agent != "shell" && !tabModel.isNullOrBlank()) {
+                if (!tab.agent.isShell && !tabModel.isNullOrBlank()) {
                     Text(
                         text = tabModel,
                         style = MaterialTheme.typography.labelSmall,

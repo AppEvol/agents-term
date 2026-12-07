@@ -22,14 +22,19 @@
 }
 
 # ==============================================================================
-# Moshi (KSP codegen)
+# Moshi (KSP codegen + moshi-adapters)
 # ==============================================================================
 # KSP (`moshi-kotlin-codegen`) emits per-model keep rules into
 # `META-INF/proguard/moshi-*.pro` (merged by AGP via
 # `merge*GeneratedProguardFiles`) covering `@JsonClass` model names, generated
 # `*JsonAdapter(Moshi)` constructors, and synthetic default-argument
-# constructors (`kotlin.jvm.internal.DefaultConstructorMarker`).
-# `moshi.pro` is merged automatically from the `moshi` JAR.
+# constructors (`kotlin.jvm.internal.DefaultConstructorMarker`), including every
+# sealed wire envelope subtype (`WsServerEvent.*`, `WsClientMessage.*`,
+# `PtyServerControl.*`, `PtyClientCommand.*`).
+# `moshi.pro` is merged automatically from the `moshi` JAR and keeps `@JsonClass`
+# enum fields (with their `@Json(name = ...)` runtime annotations) and `values()`.
+# `moshi-adapters` (`PolymorphicJsonAdapterFactory`) uses explicit `Class<T>`
+# references without reflection and delegates to the KSP-generated adapters.
 
 # ==============================================================================
 # JSch (com.github.mwiede:jsch) — SSH VM bootstrap client

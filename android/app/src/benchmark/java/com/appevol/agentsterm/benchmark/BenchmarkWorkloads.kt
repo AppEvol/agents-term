@@ -1,17 +1,24 @@
 package com.appevol.agentsterm.benchmark
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AvailableAgentInfo
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UsageStats
 import com.appevol.agentsterm.data.WORK_DONE_TOKEN
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 
 /**
  * Deterministic sequence of synthetic WebSocket envelopes replayed on the repository's 60 ms delta
@@ -21,11 +28,11 @@ internal data class StreamingReplyPlan(
     val tabId: String,
     val messageId: String,
     val deltaIntervalMs: Long,
-    val tabWorkingEvent: WsServerEnvelope,
-    val messageCreatedEvent: WsServerEnvelope,
-    val deltaEvents: List<WsServerEnvelope>,
-    val messageUpdatedEvent: WsServerEnvelope,
-    val tabIdleEvent: WsServerEnvelope,
+    val tabWorkingEvent: WsServerEvent,
+    val messageCreatedEvent: WsServerEvent,
+    val deltaEvents: List<WsServerEvent>,
+    val messageUpdatedEvent: WsServerEvent,
+    val tabIdleEvent: WsServerEvent,
 )
 
 /**
@@ -91,10 +98,10 @@ internal object BenchmarkWorkloads {
         TabRecord(
             id = TAB_SCROLL_AUDIT_ID,
             title = "Scroll Audit",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/workspace/agents-term",
             model = "gemini-4-neon-high",
-            status = "idle",
+            status = TabStatus.IDLE,
             createdAt = BASE_TIMESTAMP_MS,
             updatedAt = BASE_TIMESTAMP_MS + 60_000L,
         )
@@ -103,10 +110,10 @@ internal object BenchmarkWorkloads {
         TabRecord(
             id = TAB_PTY_SHELL_ID,
             title = "PTY",
-            agent = "shell",
-            shellMode = "pty",
+            agent = AgentKind.Shell,
+            shellMode = ShellMode.PTY,
             cwd = "/workspace/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
             createdAt = BASE_TIMESTAMP_MS + 3_000L,
             updatedAt = BASE_TIMESTAMP_MS + 45_000L,
         )
@@ -118,20 +125,20 @@ internal object BenchmarkWorkloads {
                 TabRecord(
                     id = TAB_DAEMON_REFACTOR_ID,
                     title = "Daemon",
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/workspace/agents-term/daemon-rs",
                     model = "opus",
-                    status = "idle",
+                    status = TabStatus.IDLE,
                     createdAt = BASE_TIMESTAMP_MS + 1_000L,
                     updatedAt = BASE_TIMESTAMP_MS + 55_000L,
                 ),
                 TabRecord(
                     id = TAB_CI_PIPELINE_ID,
                     title = "CI",
-                    agent = "codex",
+                    agent = AgentKind.Codex,
                     cwd = "/workspace/agents-term/infra",
                     model = "gpt-6.2-sol",
-                    status = "idle",
+                    status = TabStatus.IDLE,
                     createdAt = BASE_TIMESTAMP_MS + 2_000L,
                     updatedAt = BASE_TIMESTAMP_MS + 50_000L,
                 ),
@@ -151,13 +158,29 @@ internal object BenchmarkWorkloads {
                     agents =
                         listOf(
                             AvailableAgentInfo(
-                                type = "agy",
+                                type = AgentKind.Agy,
                                 name = "Antigravity",
+                                label = "Antigravity",
                                 available = true,
                             ),
-                            AvailableAgentInfo(type = "claude", name = "Claude", available = true),
-                            AvailableAgentInfo(type = "codex", name = "Codex", available = true),
-                            AvailableAgentInfo(type = "shell", name = "Shell", available = true),
+                            AvailableAgentInfo(
+                                type = AgentKind.Claude,
+                                name = "Claude",
+                                label = "Claude",
+                                available = true,
+                            ),
+                            AvailableAgentInfo(
+                                type = AgentKind.Codex,
+                                name = "Codex",
+                                label = "Codex",
+                                available = true,
+                            ),
+                            AvailableAgentInfo(
+                                type = AgentKind.Shell,
+                                name = "Shell",
+                                label = "Shell",
+                                available = true,
+                            ),
                         ),
                 ),
             tabs = tabs,
@@ -246,7 +269,7 @@ internal object BenchmarkWorkloads {
             ChatMessage(
                 id = "$TAB_SCROLL_AUDIT_ID-u-stream",
                 tabId = TAB_SCROLL_AUDIT_ID,
-                role = "user",
+                role = MessageRole.USER,
                 text =
                     "Stream a live frame-timing audit covering `buildChatFeedItems`, `ChatMarkdownCache`, " +
                         "`StreamingMarkdownState`, and a reference Kotlin streaming patch.",
@@ -280,8 +303,8 @@ internal object BenchmarkWorkloads {
             initialMessage.copy(
                 text = fullText,
                 thinking = thinkingChunks.joinToString(""),
-                segments = listOf(MessageSegment(type = "text", text = fullText)),
-                status = "complete",
+                segments = listOf(MessageSegment(type = MessageSegmentType.TEXT, text = fullText)),
+                status = MessageStatus.COMPLETE,
                 usage =
                     UsageStats(
                         inputTokens = 18_420L,
@@ -297,27 +320,25 @@ internal object BenchmarkWorkloads {
             tabWorkingEvent =
                 tabStatusEvent(
                     baseTab,
-                    status = "working",
+                    status = TabStatus.WORKING,
                     detail = "Streaming frame audit…",
                     atMs = STREAM_TIMESTAMP_MS,
                 ),
             messageCreatedEvent =
-                WsServerEnvelope(
-                    type = "message_created",
+                WsServerEvent.MessageCreated(
                     tabId = TAB_SCROLL_AUDIT_ID,
                     message = initialMessage,
                 ),
             deltaEvents = deltaEvents,
             messageUpdatedEvent =
-                WsServerEnvelope(
-                    type = "message_updated",
+                WsServerEvent.MessageUpdated(
                     tabId = TAB_SCROLL_AUDIT_ID,
                     message = completedMessage,
                 ),
             tabIdleEvent =
                 tabStatusEvent(
                     baseTab,
-                    status = "idle",
+                    status = TabStatus.IDLE,
                     detail = null,
                     atMs = STREAM_TIMESTAMP_MS + durationMs,
                 ),
@@ -361,9 +382,9 @@ internal object BenchmarkWorkloads {
         ChatMessage(
             id = STREAMING_MESSAGE_ID,
             tabId = TAB_SCROLL_AUDIT_ID,
-            role = "assistant",
+            role = MessageRole.ASSISTANT,
             text = "",
-            status = "streaming",
+            status = MessageStatus.STREAMING,
             model = "gemini-4-neon-high",
             createdAt = STREAM_TIMESTAMP_MS,
             updatedAt = STREAM_TIMESTAMP_MS,
@@ -371,23 +392,21 @@ internal object BenchmarkWorkloads {
 
     private fun tabStatusEvent(
         baseTab: TabRecord,
-        status: String,
+        status: TabStatus,
         detail: String?,
         atMs: Long,
-    ): WsServerEnvelope =
-        WsServerEnvelope(
-            type = "tab_updated",
+    ): WsServerEvent =
+        WsServerEvent.TabUpdated(
             tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
         )
 
     private fun buildStreamingDeltaEvents(
         thinkingChunks: List<String>,
         textChunks: List<String>,
-    ): List<WsServerEnvelope> = buildList {
+    ): List<WsServerEvent> = buildList {
         for (chunk in thinkingChunks) {
             add(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = TAB_SCROLL_AUDIT_ID,
                     messageId = STREAMING_MESSAGE_ID,
                     thinkingDelta = chunk,
@@ -396,8 +415,7 @@ internal object BenchmarkWorkloads {
         }
         for (chunk in textChunks) {
             add(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = TAB_SCROLL_AUDIT_ID,
                     messageId = STREAMING_MESSAGE_ID,
                     textDelta = chunk,
@@ -491,7 +509,7 @@ internal object BenchmarkWorkloads {
                 ChatMessage(
                     id = "$tabId-u-$round",
                     tabId = tabId,
-                    role = "user",
+                    role = MessageRole.USER,
                     text =
                         "Audit round #$round: inspect `ChatScreen.kt`, `MarkdownInline.kt`, `CodeChip.kt`, " +
                             "`MarkdownTable.kt`, and `ChatToolCalls.kt` for frame drops during fast flings.",
@@ -512,7 +530,7 @@ internal object BenchmarkWorkloads {
                 ChatMessage(
                     id = "$tabId-u-$round",
                     tabId = tabId,
-                    role = "user",
+                    role = MessageRole.USER,
                     text =
                         "Review Rust daemon module batch #$round across `daemon-rs/src/ws.rs`, " +
                             "`daemon-rs/src/pty.rs`, and `daemon-rs/src/state.rs`.",
@@ -533,7 +551,7 @@ internal object BenchmarkWorkloads {
                 ChatMessage(
                     id = "$tabId-u-$round",
                     tabId = tabId,
-                    role = "user",
+                    role = MessageRole.USER,
                     text =
                         "Summarize CI workflow shard #$round in `.github/workflows/ci.yml`, " +
                             "`infra/ci/benchmarks.py`, and `scripts/ci/stage_pages_site.sh`.",
@@ -565,14 +583,16 @@ internal object BenchmarkWorkloads {
             appendLine(buildKotlinCodeBlock(index, lines = codeLines))
         }
         val segments = buildList {
-            add(MessageSegment(type = "text", text = introText))
-            toolCalls.forEach { add(MessageSegment(type = "tool", toolCallId = it.id)) }
-            add(MessageSegment(type = "text", text = bodyText))
+            add(MessageSegment(type = MessageSegmentType.TEXT, text = introText))
+            toolCalls.forEach {
+                add(MessageSegment(type = MessageSegmentType.TOOL, toolCallId = it.id))
+            }
+            add(MessageSegment(type = MessageSegmentType.TEXT, text = bodyText))
         }
         return ChatMessage(
             id = "$tabId-a-$index",
             tabId = tabId,
-            role = "assistant",
+            role = MessageRole.ASSISTANT,
             text = "$introText\n\n$bodyText",
             thinking =
                 "Tracing frame timeline for round $index: inspecting LazyColumn item measure counts, " +
@@ -621,14 +641,16 @@ internal object BenchmarkWorkloads {
             appendLine("```")
         }
         val segments = buildList {
-            add(MessageSegment(type = "text", text = introText))
-            toolCalls.forEach { add(MessageSegment(type = "tool", toolCallId = it.id)) }
-            add(MessageSegment(type = "text", text = bodyText))
+            add(MessageSegment(type = MessageSegmentType.TEXT, text = introText))
+            toolCalls.forEach {
+                add(MessageSegment(type = MessageSegmentType.TOOL, toolCallId = it.id))
+            }
+            add(MessageSegment(type = MessageSegmentType.TEXT, text = bodyText))
         }
         return ChatMessage(
             id = "$tabId-a-$index",
             tabId = tabId,
-            role = "assistant",
+            role = MessageRole.ASSISTANT,
             text = "$introText\n\n$bodyText",
             toolCalls = toolCalls,
             segments = segments,
@@ -668,14 +690,16 @@ internal object BenchmarkWorkloads {
             appendLine("```")
         }
         val segments = buildList {
-            add(MessageSegment(type = "text", text = introText))
-            toolCalls.forEach { add(MessageSegment(type = "tool", toolCallId = it.id)) }
-            add(MessageSegment(type = "text", text = bodyText))
+            add(MessageSegment(type = MessageSegmentType.TEXT, text = introText))
+            toolCalls.forEach {
+                add(MessageSegment(type = MessageSegmentType.TOOL, toolCallId = it.id))
+            }
+            add(MessageSegment(type = MessageSegmentType.TEXT, text = bodyText))
         }
         return ChatMessage(
             id = "$tabId-a-$index",
             tabId = tabId,
-            role = "assistant",
+            role = MessageRole.ASSISTANT,
             text = "$introText\n\n$bodyText",
             toolCalls = toolCalls,
             segments = segments,
@@ -767,7 +791,7 @@ internal object BenchmarkWorkloads {
                 inputSummary = filePath,
                 inputJson = inputJson,
                 output = "Completed $toolName #$idx cleanly in ${42 + idx * 17} ms",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 42L + idx * 17L,
             )
         }
@@ -787,7 +811,7 @@ private object HeavyStreamingWorkload {
     private data class IdleTabSpec(
         val id: String,
         val title: String,
-        val agent: String,
+        val agent: AgentKind,
         val model: String,
         val cwd: String,
         val topic: String,
@@ -799,7 +823,7 @@ private object HeavyStreamingWorkload {
             IdleTabSpec(
                 id = "bench-tab-4",
                 title = "Markdown",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 model = "gemini-4-neon-high",
                 cwd = "/workspace/agents-term/core-markdown",
                 topic = "incremental parser cache and inline code chip path reuse",
@@ -808,7 +832,7 @@ private object HeavyStreamingWorkload {
             IdleTabSpec(
                 id = "bench-tab-5",
                 title = "Benchmarks",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 model = "opus",
                 cwd = "/workspace/agents-term/macrobenchmark",
                 topic = "Perfetto frame-timing slices and Recomposer recomposition metrics",
@@ -817,7 +841,7 @@ private object HeavyStreamingWorkload {
             IdleTabSpec(
                 id = "bench-tab-6",
                 title = "Auth",
-                agent = "codex",
+                agent = AgentKind.Codex,
                 model = "gpt-6.2-sol",
                 cwd = "/workspace/agents-term/app",
                 topic = "WebSocket reconnect backoff, token headers, and SSH bootstrap flow",
@@ -826,7 +850,7 @@ private object HeavyStreamingWorkload {
             IdleTabSpec(
                 id = "bench-tab-7",
                 title = "Terminal",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 model = "gemini-4-neon-high",
                 cwd = "/workspace/agents-term/app/src/main/java/com/appevol/agentsterm/terminal",
                 topic = "Ghostty VT dirty-row invalidation and PtySessionManager lifecycle",
@@ -835,7 +859,7 @@ private object HeavyStreamingWorkload {
             IdleTabSpec(
                 id = "bench-tab-8",
                 title = "Release",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 model = "opus",
                 cwd = "/workspace/agents-term/infra",
                 topic = "APK and daemon release tag pinning, baseline profiles, and CI gates",
@@ -853,7 +877,7 @@ private object HeavyStreamingWorkload {
                 agent = spec.agent,
                 cwd = spec.cwd,
                 model = spec.model,
-                status = "idle",
+                status = TabStatus.IDLE,
                 createdAt = BASE_TIMESTAMP_MS + (idx + 4) * 1_000L,
                 updatedAt = BASE_TIMESTAMP_MS + 40_000L - idx * 2_000L,
             )
@@ -902,27 +926,25 @@ private object HeavyStreamingWorkload {
             tabWorkingEvent =
                 tabStatusEvent(
                     baseTab = baseTab,
-                    status = "working",
+                    status = TabStatus.WORKING,
                     detail = "Streaming heavy workspace audit…",
                     atMs = STREAM_TIMESTAMP_MS,
                 ),
             messageCreatedEvent =
-                WsServerEnvelope(
-                    type = "message_created",
+                WsServerEvent.MessageCreated(
                     tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
                     message = initialMessage,
                 ),
             deltaEvents = deltaEvents,
             messageUpdatedEvent =
-                WsServerEnvelope(
-                    type = "message_updated",
+                WsServerEvent.MessageUpdated(
                     tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
                     message = completedMessage,
                 ),
             tabIdleEvent =
                 tabStatusEvent(
                     baseTab = baseTab,
-                    status = "idle",
+                    status = TabStatus.IDLE,
                     detail = null,
                     atMs = STREAM_TIMESTAMP_MS + durationMs,
                 ),
@@ -943,11 +965,13 @@ private object HeavyStreamingWorkload {
             toolCalls = toolCalls,
             segments =
                 buildList {
-                    add(MessageSegment(type = "text", text = preToolText))
-                    toolCalls.forEach { add(MessageSegment(type = "tool", toolCallId = it.id)) }
-                    add(MessageSegment(type = "text", text = postToolText))
+                    add(MessageSegment(type = MessageSegmentType.TEXT, text = preToolText))
+                    toolCalls.forEach {
+                        add(MessageSegment(type = MessageSegmentType.TOOL, toolCallId = it.id))
+                    }
+                    add(MessageSegment(type = MessageSegmentType.TEXT, text = postToolText))
                 },
-            status = "complete",
+            status = MessageStatus.COMPLETE,
             usage =
                 UsageStats(
                     inputTokens = 28_640L,
@@ -959,26 +983,26 @@ private object HeavyStreamingWorkload {
 
     private fun tabStatusEvent(
         baseTab: TabRecord,
-        status: String,
+        status: TabStatus,
         detail: String?,
         atMs: Long,
-    ): WsServerEnvelope =
-        WsServerEnvelope(
-            type = "tab_updated",
+    ): WsServerEvent =
+        WsServerEvent.TabUpdated(
             tab = baseTab.copy(status = status, statusDetail = detail, updatedAt = atMs),
         )
 
     private fun appendWorkDoneToLastAssistant(messages: List<ChatMessage>): List<ChatMessage> {
-        val lastIdx = messages.indexOfLast { it.role == "assistant" }
+        val lastIdx = messages.indexOfLast { it.role == MessageRole.ASSISTANT }
         if (lastIdx < 0) return messages
         val last = messages[lastIdx]
         val suffix = "\n\nAll audit checks verified and archived.\n\n$WORK_DONE_TOKEN"
         val updatedSegments =
-            if (last.segments.lastOrNull()?.type == "text") {
+            if (last.segments.lastOrNull()?.type == MessageSegmentType.TEXT) {
                 val tail = last.segments.last()
                 last.segments.dropLast(1) + tail.copy(text = tail.text.orEmpty() + suffix)
             } else {
-                last.segments + MessageSegment(type = "text", text = suffix.trimStart())
+                last.segments +
+                    MessageSegment(type = MessageSegmentType.TEXT, text = suffix.trimStart())
             }
         val updated = last.copy(text = last.text + suffix, segments = updatedSegments)
         return messages.mapIndexed { idx, msg -> if (idx == lastIdx) updated else msg }
@@ -994,7 +1018,7 @@ private object HeavyStreamingWorkload {
                     ChatMessage(
                         id = "${spec.id}-u-$round",
                         tabId = spec.id,
-                        role = "user",
+                        role = MessageRole.USER,
                         text =
                             "Pass #$round on ${spec.title}: verify ${spec.topic} across " +
                                 "`${spec.cwd}` and capture regressions in `StreamingPerfTest.kt`.",
@@ -1029,7 +1053,7 @@ private object HeavyStreamingWorkload {
                 inputSummary = "${spec.cwd}/Pass$round.kt",
                 inputJson = """{"Path":"${spec.cwd}/Pass$round.kt","StartLine":1,"EndLine":180}""",
                 output = "Verified pass $round for ${spec.title} with zero frame drops.",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 64L + round * 19L,
             )
         val intro =
@@ -1061,14 +1085,14 @@ private object HeavyStreamingWorkload {
         return ChatMessage(
             id = "${spec.id}-a-$round",
             tabId = spec.id,
-            role = "assistant",
+            role = MessageRole.ASSISTANT,
             text = "$intro\n\n$body",
             toolCalls = listOf(tc),
             segments =
                 listOf(
-                    MessageSegment(type = "text", text = intro),
-                    MessageSegment(type = "tool", toolCallId = tc.id),
-                    MessageSegment(type = "text", text = body),
+                    MessageSegment(type = MessageSegmentType.TEXT, text = intro),
+                    MessageSegment(type = MessageSegmentType.TOOL, toolCallId = tc.id),
+                    MessageSegment(type = MessageSegmentType.TEXT, text = body),
                 ),
             model = spec.model,
             usage =
@@ -1083,7 +1107,7 @@ private object HeavyStreamingWorkload {
     }
 
     private data class ToolPhaseScript(
-        val events: List<WsServerEnvelope>,
+        val events: List<WsServerEvent>,
         val thinkingChunks: List<String>,
         val completedToolCalls: List<ToolCallItem>,
     )
@@ -1092,9 +1116,9 @@ private object HeavyStreamingWorkload {
         ChatMessage(
             id = BenchmarkWorkloads.STREAMING_HEAVY_MESSAGE_ID,
             tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID,
-            role = "assistant",
+            role = MessageRole.ASSISTANT,
             text = "",
-            status = "streaming",
+            status = MessageStatus.STREAMING,
             model = "gemini-4-neon-high",
             createdAt = STREAM_TIMESTAMP_MS,
             updatedAt = STREAM_TIMESTAMP_MS,
@@ -1157,14 +1181,14 @@ private object HeavyStreamingWorkload {
                 inputSummary = "app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt",
                 inputJson =
                     """{"Path":"app/src/main/java/com/appevol/agentsterm/ui/chat/ChatScreen.kt","StartLine":1,"EndLine":260}""",
-                status = "running",
+                status = ToolCallStatus.RUNNING,
             )
         val tc1Done =
             tc1Running.copy(
                 output =
                     "Read 260 lines from ChatScreen.kt: verified LazyColumn keys, " +
                         "ChatAutoScrollState pin behavior, and ToolRun feed reuse.",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 310L,
             )
         val tc2Running =
@@ -1175,14 +1199,14 @@ private object HeavyStreamingWorkload {
                 inputJson =
                     """{"CommandLine":"gradle :app:testDebugUnitTest --tests '*StreamingPerfTest*'"}""",
                 output = "Executing StreamingPerfTest across 9-tab workspace fixture…",
-                status = "running",
+                status = ToolCallStatus.RUNNING,
             )
         val tc2Done =
             tc2Running.copy(
                 output =
                     "StreamingPerfTest PASSED (0 chrome emissions across 120 deltas; " +
                         "multi-segment append verified; SandclockIndicator stayed active for 11 ticks).",
-                status = "done",
+                status = ToolCallStatus.DONE,
                 durationMs = 420L,
             )
         return HeavyToolFixtures(tc1Running, tc1Done, tc2Running, tc2Done)
@@ -1203,8 +1227,7 @@ private object HeavyStreamingWorkload {
             // Ticks 2..5: thinking deltas while tc1 remains "running"
             runningThinking.forEach { chunk ->
                 add(
-                    WsServerEnvelope(
-                        type = "message_delta",
+                    WsServerEvent.MessageDelta(
                         tabId = tabId,
                         messageId = messageId,
                         thinkingDelta = chunk,
@@ -1245,9 +1268,8 @@ private object HeavyStreamingWorkload {
         tabId: String,
         messageId: String,
         toolCall: ToolCallItem,
-    ): WsServerEnvelope =
-        WsServerEnvelope(
-            type = "tool_update",
+    ): WsServerEvent =
+        WsServerEvent.ToolUpdate(
             tabId = tabId,
             messageId = messageId,
             toolCall = toolCall,
@@ -1256,15 +1278,14 @@ private object HeavyStreamingWorkload {
     private fun buildHeavyStreamEvents(
         initialThinking: List<String>,
         preToolChunks: List<String>,
-        toolPhaseEvents: List<WsServerEnvelope>,
+        toolPhaseEvents: List<WsServerEvent>,
         postToolChunks: List<String>,
-    ): List<WsServerEnvelope> = buildList {
+    ): List<WsServerEvent> = buildList {
         val tabId = BenchmarkWorkloads.TAB_SCROLL_AUDIT_ID
         val messageId = BenchmarkWorkloads.STREAMING_HEAVY_MESSAGE_ID
         initialThinking.forEach { chunk ->
             add(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tabId,
                     messageId = messageId,
                     thinkingDelta = chunk,
@@ -1273,8 +1294,7 @@ private object HeavyStreamingWorkload {
         }
         preToolChunks.forEach { chunk ->
             add(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tabId,
                     messageId = messageId,
                     textDelta = chunk,
@@ -1284,8 +1304,7 @@ private object HeavyStreamingWorkload {
         addAll(toolPhaseEvents)
         postToolChunks.forEach { chunk ->
             add(
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tabId,
                     messageId = messageId,
                     textDelta = chunk,
@@ -1445,7 +1464,10 @@ private object StatusChurnStreamingWorkload {
         val updatedTabs =
             heavyBase.tabs.map { tab ->
                 if (tab.id in workingBgIds) {
-                    tab.copy(status = "working", statusDetail = "Running background checks…")
+                    tab.copy(
+                        status = TabStatus.WORKING,
+                        statusDetail = "Running background checks…",
+                    )
                 } else {
                     tab
                 }
@@ -1460,9 +1482,9 @@ private object StatusChurnStreamingWorkload {
             ChatMessage(
                 id = messageId,
                 tabId = tabId,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "",
-                status = "streaming",
+                status = MessageStatus.STREAMING,
                 model = "gemini-4-neon-high",
                 createdAt = STREAM_TIMESTAMP_MS,
                 updatedAt = STREAM_TIMESTAMP_MS,
@@ -1473,8 +1495,8 @@ private object StatusChurnStreamingWorkload {
         val completedMessage =
             initialMessage.copy(
                 text = fullText,
-                segments = listOf(MessageSegment(type = "text", text = fullText)),
-                status = "complete",
+                segments = listOf(MessageSegment(type = MessageSegmentType.TEXT, text = fullText)),
+                status = MessageStatus.COMPLETE,
                 usage =
                     UsageStats(
                         inputTokens = 14_200L,
@@ -1488,34 +1510,30 @@ private object StatusChurnStreamingWorkload {
             messageId = messageId,
             deltaIntervalMs = BenchmarkWorkloads.STREAMING_DELTA_INTERVAL_MS,
             tabWorkingEvent =
-                WsServerEnvelope(
-                    type = "tab_updated",
+                WsServerEvent.TabUpdated(
                     tab =
                         baseTab.copy(
-                            status = "working",
+                            status = TabStatus.WORKING,
                             statusDetail = "Starting multi-tab status churn audit…",
                             updatedAt = STREAM_TIMESTAMP_MS,
                         ),
                 ),
             messageCreatedEvent =
-                WsServerEnvelope(
-                    type = "message_created",
+                WsServerEvent.MessageCreated(
                     tabId = tabId,
                     message = initialMessage,
                 ),
             deltaEvents = events,
             messageUpdatedEvent =
-                WsServerEnvelope(
-                    type = "message_updated",
+                WsServerEvent.MessageUpdated(
                     tabId = tabId,
                     message = completedMessage,
                 ),
             tabIdleEvent =
-                WsServerEnvelope(
-                    type = "tab_updated",
+                WsServerEvent.TabUpdated(
                     tab =
                         baseTab.copy(
-                            status = "idle",
+                            status = TabStatus.IDLE,
                             statusDetail = null,
                             updatedAt = STREAM_TIMESTAMP_MS + durationMs,
                         ),
@@ -1526,7 +1544,7 @@ private object StatusChurnStreamingWorkload {
     private fun buildStatusChurnEvents(
         tabId: String,
         messageId: String,
-    ): Pair<List<WsServerEnvelope>, String> {
+    ): Pair<List<WsServerEvent>, String> {
         val bgTabA = BenchmarkWorkloads.TAB_DAEMON_REFACTOR_ID
         val bgTabB = BenchmarkWorkloads.TAB_CI_PIPELINE_ID
         val text = StringBuilder()
@@ -1550,8 +1568,7 @@ private object StatusChurnStreamingWorkload {
                     }
                 text.append(chunk)
                 add(
-                    WsServerEnvelope(
-                        type = "message_delta",
+                    WsServerEvent.MessageDelta(
                         tabId = tabId,
                         messageId = messageId,
                         textDelta = chunk,
@@ -1576,11 +1593,10 @@ private object StatusChurnStreamingWorkload {
         return events to text.toString()
     }
 
-    private fun statusEvent(tabId: String, detail: String, atMs: Long): WsServerEnvelope =
-        WsServerEnvelope(
-            type = "tab_status",
+    private fun statusEvent(tabId: String, detail: String, atMs: Long): WsServerEvent =
+        WsServerEvent.TabStatus(
             tabId = tabId,
-            status = "working",
+            status = TabStatus.WORKING,
             statusDetail = detail,
             updatedAt = atMs,
         )

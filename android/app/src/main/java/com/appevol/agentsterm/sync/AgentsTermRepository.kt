@@ -1,11 +1,13 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelsResponse
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.CreateTabRequest
+import com.appevol.agentsterm.data.DaemonUpdatePhase
 import com.appevol.agentsterm.data.DaemonUpdateStatus
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
@@ -20,18 +22,22 @@ import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.OutgoingTarget
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.PendingOutgoingMessage
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.UpdateTabRequest
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeletedTab
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.hasSameChromeAs
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.markPendingOutgoingConfirmedOrReconcile
 import com.appevol.agentsterm.data.markPendingOutgoingFailed
 import com.appevol.agentsterm.data.mergeArtifactLists
@@ -210,7 +216,7 @@ private fun applyRevivedTab(
 
 private fun applyRefreshedAgentModels(
     state: WorkspaceState,
-    agent: String,
+    agent: AgentKind,
     resp: AgentModelsResponse,
 ): WorkspaceState {
     val info = state.serverInfo ?: return state
@@ -264,12 +270,12 @@ private data class EnvelopeTransition(
 private fun applyWorkspaceEnvelope(
     current: WorkspaceState,
     pendingDeltas: PendingDeltaBuffer,
-    envelope: WsServerEnvelope,
+    event: WsServerEvent,
     preferredTabId: String?,
 ): EnvelopeTransition =
     appTrace(AppTrace.WS_APPLY_ENVELOPE) {
-        val prepped = pendingDeltas.prepareStateForEvent(current, envelope)
-        val reduced = reduceWorkspaceEvent(prepped, envelope, preferredTabId = preferredTabId)
+        val prepped = pendingDeltas.prepareStateForEvent(current, event)
+        val reduced = reduceWorkspaceEvent(prepped, event, preferredTabId = preferredTabId)
         val visibleId = reduced.activeTab?.takeIf { it.unread }?.id
         val next =
             if (visibleId == null) {
@@ -450,7 +456,7 @@ private fun hasSameIdleTabMessages(prev: WorkspaceState, next: WorkspaceState): 
     if (prev.messagesByTab === next.messagesByTab) return true
     for (tab in next.tabs) {
         val isIdleAgent =
-            tab.agent != "shell" && tab.status == "idle" && tab.id !in next.reopenedTabIds
+            !tab.agent.isShell && tab.status == TabStatus.IDLE && tab.id !in next.reopenedTabIds
         if (isIdleAgent && prev.messagesByTab[tab.id] !== next.messagesByTab[tab.id]) {
             return false
         }
@@ -557,24 +563,24 @@ private class WorkspaceStateStore(initial: WorkspaceState) {
 
 private fun applyBenchmarkDeltaBufferedLocked(
     pendingDeltas: PendingDeltaBuffer,
-    event: WsServerEnvelope,
+    event: WsServerEvent,
     flushNow: Boolean,
     readState: () -> WorkspaceState,
     updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
     onScheduledFlush: () -> Unit,
 ) {
-    if (event.type != "message_delta") {
+    if (event !is WsServerEvent.MessageDelta) {
         updateState { current ->
             val prepped = pendingDeltas.prepareStateForEvent(current, event)
             reduceWorkspaceEvent(prepped, event)
         }
         return
     }
-    val tabId = event.tabId ?: return
+    val tabId = event.tabId
     if (flushNow) {
         pendingDeltas.cancelScheduledFlush()
         pendingDeltas.recordDelta(
-            envelope = event,
+            event = event,
             activeTabId = null,
             flushNow = {},
             onScheduledFlush = {},
@@ -585,7 +591,7 @@ private fun applyBenchmarkDeltaBufferedLocked(
         pendingDeltas.markActiveFlushed()
     } else {
         pendingDeltas.recordDelta(
-            envelope = event,
+            event = event,
             activeTabId = readState().activeTab?.id,
             flushNow = { id ->
                 appTrace(AppTrace.WS_FLUSH_DELTAS) {
@@ -614,18 +620,17 @@ private fun flushPendingDeltasForActiveTabLocked(
 
 private fun dispatchAppStateRequest(
     scope: CoroutineScope,
-    envelope: WsServerEnvelope,
+    event: WsServerEvent.AppStateRequest,
     handler: AppStateRequestHandler,
     debugRecorder: DebugRecorder?,
     resolveSocket: () -> WebSocket?,
 ) {
-    val requestId = envelope.requestId ?: return
     scope.launch {
         val response =
             handler.handleRequest(
-                requestId = requestId,
-                command = envelope.command.orEmpty(),
-                args = (envelope.args as? Map<*, *>).orEmpty().mapKeys { it.key.toString() },
+                requestId = event.requestId,
+                command = event.command,
+                args = (event.args as? Map<*, *>).orEmpty().mapKeys { it.key.toString() },
             )
         val sent = resolveSocket()?.send(response) ?: false
         if (!sent) {
@@ -633,7 +638,7 @@ private fun dispatchAppStateRequest(
                 category = "app_state",
                 event = "app_state_response_dropped",
                 detail =
-                    "Could not send response for '${envelope.command}' (socket closed or replaced)",
+                    "Could not send response for '${event.command}' (socket closed or replaced)",
             )
         }
     }
@@ -696,7 +701,7 @@ private fun isHostChanged(prevConfig: ConnectionConfig, nextConfig: ConnectionCo
         (prevConfig.host != nextConfig.host || prevConfig.port != nextConfig.port)
 
 private fun applyEnvelopeAndDispatchEffects(
-    envelope: WsServerEnvelope,
+    event: WsServerEvent,
     lastSavedTabId: String?,
     pendingDeltas: PendingDeltaBuffer,
     tabMessageSync: TabMessageSyncTracker,
@@ -708,34 +713,34 @@ private fun applyEnvelopeAndDispatchEffects(
 ): String? {
     var transition: EnvelopeTransition? = null
     withSocketLockIfCurrent {
-        if (envelope.isLiveTailEvent) {
-            when (tabMessageSync.classifyLiveTailEventLocked(envelope)) {
+        if (event.isLiveTailEvent) {
+            when (tabMessageSync.classifyLiveTailEventLocked(event)) {
                 LiveTailDecision.DROP -> return@withSocketLockIfCurrent
                 LiveTailDecision.RESUBSCRIBE -> {
-                    envelope.liveTailTabId()?.let(tabMessageSync::recoverFromGapLocked)
+                    event.liveTailTabId()?.let(tabMessageSync::recoverFromGapLocked)
                     return@withSocketLockIfCurrent
                 }
                 LiveTailDecision.APPLY -> Unit
             }
         }
-        if (envelope.type == "snapshot") {
+        if (event is WsServerEvent.Snapshot) {
             onSnapshotLocked()
         }
         stateStore.update { current ->
-            applyWorkspaceEnvelope(current, pendingDeltas, envelope, lastSavedTabId)
+            applyWorkspaceEnvelope(current, pendingDeltas, event, lastSavedTabId)
                 .also { transition = it }
                 .nextState
         }
-        if (envelope.isLiveTailEvent) {
-            envelope.liveTailTabId()?.let { tabId ->
-                tabMessageSync.onLiveTailEventAppliedLocked(tabId, envelope.seq)
+        if (event.isLiveTailEvent) {
+            event.liveTailTabId()?.let { tabId ->
+                tabMessageSync.onLiveTailEventAppliedLocked(tabId, event.liveTailSeq())
             }
         }
-        tabMessageSync.onWorkspaceEnvelopeAppliedLocked(envelope)
+        tabMessageSync.onWorkspaceEnvelopeAppliedLocked(event)
     }
     val applied = transition ?: return null
     tabMessageSync.dispatchWorkspaceEnvelopeEffects(
-        envelope = envelope,
+        event = event,
         selectedBefore = applied.selectedBefore,
         selectedAfter = applied.selectedAfter,
         onSnapshot = onSnapshot,
@@ -747,32 +752,29 @@ private fun applyEnvelopeAndDispatchEffects(
 }
 
 private fun handleLiveMessageDeltaLocked(
-    envelope: WsServerEnvelope,
+    event: WsServerEvent.MessageDelta,
     tabMessageSync: TabMessageSyncTracker,
     pendingDeltas: PendingDeltaBuffer,
     readState: () -> WorkspaceState,
     updateState: ((WorkspaceState) -> WorkspaceState) -> WorkspaceState,
     onScheduledFlush: () -> Unit,
 ) {
-    when (tabMessageSync.classifyLiveTailEventLocked(envelope)) {
+    when (tabMessageSync.classifyLiveTailEventLocked(event)) {
         LiveTailDecision.DROP -> return
         LiveTailDecision.RESUBSCRIBE -> {
-            envelope.liveTailTabId()?.let(tabMessageSync::recoverFromGapLocked)
+            event.liveTailTabId()?.let(tabMessageSync::recoverFromGapLocked)
             return
         }
         LiveTailDecision.APPLY -> Unit
     }
-    val tabId = envelope.tabId
-    val msgId = envelope.messageId
-    if (tabId != null && msgId != null) {
-        val existing = readState().messagesByTab[tabId]
-        val hasMessage =
-            existing != null &&
-                (existing.lastOrNull()?.id == msgId || existing.any { it.id == msgId })
-        if (!hasMessage) return
-    }
+    val existing = readState().messagesByTab[event.tabId]
+    val hasMessage =
+        existing != null &&
+            (existing.lastOrNull()?.id == event.messageId ||
+                existing.any { it.id == event.messageId })
+    if (!hasMessage) return
     pendingDeltas.recordDelta(
-        envelope = envelope,
+        event = event,
         activeTabId = readState().activeTab?.id,
         flushNow = { id ->
             appTrace(AppTrace.WS_FLUSH_DELTAS) {
@@ -978,7 +980,7 @@ class AgentsTermRepository(
         }
     }
 
-    internal fun applyBenchmarkEvent(event: WsServerEnvelope) {
+    internal fun applyBenchmarkEvent(event: WsServerEvent) {
         synchronized(socketLock) {
             updateState { cur ->
                 reduceWorkspaceEvent(pendingDeltas.prepareStateForEvent(cur, event), event)
@@ -986,7 +988,7 @@ class AgentsTermRepository(
         }
     }
 
-    internal fun applyBenchmarkDeltaBuffered(event: WsServerEnvelope, flushNow: Boolean = false) =
+    internal fun applyBenchmarkDeltaBuffered(event: WsServerEvent, flushNow: Boolean = false) =
         synchronized(socketLock) {
             applyBenchmarkDeltaBufferedLocked(
                 pendingDeltas,
@@ -1019,11 +1021,11 @@ class AgentsTermRepository(
         }
     }
 
-    private fun handleMessageDelta(envelope: WsServerEnvelope, generation: Long) {
+    private fun handleMessageDelta(event: WsServerEvent.MessageDelta, generation: Long) {
         synchronized(socketLock) {
             if (generation != socketGeneration || !shouldStayConnected) return
             handleLiveMessageDeltaLocked(
-                envelope = envelope,
+                event = event,
                 tabMessageSync = tabMessageSync,
                 pendingDeltas = pendingDeltas,
                 readState = { _state.value },
@@ -1035,13 +1037,13 @@ class AgentsTermRepository(
 
     private fun handleTabSync(
         config: ConnectionConfig,
-        envelope: WsServerEnvelope,
+        event: WsServerEvent.TabSync,
         generation: Long,
     ) {
         val unreadVisibleTabId =
             synchronized(socketLock) {
                 if (generation != socketGeneration || !shouldStayConnected) return
-                tabMessageSync.onTabSyncLocked(envelope)
+                tabMessageSync.onTabSyncLocked(event)
             }
         unreadVisibleTabId?.let { markTabRead(config, it) }
     }
@@ -1171,15 +1173,15 @@ class AgentsTermRepository(
         config: ConnectionConfig,
         generation: Long,
         lastSavedTabId: String?,
-        envelope: WsServerEnvelope,
+        event: WsServerEvent,
     ) {
-        when (envelope.type) {
-            APP_STATE_REQUEST_TYPE -> handleAppStateRequest(envelope, generation)
-            "tab_sync" -> handleTabSync(config, envelope, generation)
-            "message_delta" -> handleMessageDelta(envelope, generation)
+        when (event) {
+            is WsServerEvent.AppStateRequest -> handleAppStateRequest(event, generation)
+            is WsServerEvent.TabSync -> handleTabSync(config, event, generation)
+            is WsServerEvent.MessageDelta -> handleMessageDelta(event, generation)
             else ->
                 applyEnvelopeAndDispatchEffects(
-                        envelope = envelope,
+                        event = event,
                         lastSavedTabId = lastSavedTabId,
                         pendingDeltas = pendingDeltas,
                         tabMessageSync = tabMessageSync,
@@ -1275,9 +1277,9 @@ class AgentsTermRepository(
         socket.send(handler.helloJson())
     }
 
-    private fun handleAppStateRequest(envelope: WsServerEnvelope, generation: Long) {
+    private fun handleAppStateRequest(event: WsServerEvent.AppStateRequest, generation: Long) {
         val handler = appStateHandler ?: return
-        dispatchAppStateRequest(scope, envelope, handler, debugRecorder) {
+        dispatchAppStateRequest(scope, event, handler, debugRecorder) {
             synchronized(socketLock) { if (generation == socketGeneration) webSocket else null }
         }
     }
@@ -1328,7 +1330,7 @@ class AgentsTermRepository(
         tabId: String,
         messageId: String,
         toolCallId: String,
-        expectedStatus: String? = null,
+        expectedStatus: ToolCallStatus? = null,
         force: Boolean = false,
     ) = toolCallDetailsCache.load(tabId, messageId, toolCallId, expectedStatus, force)
 
@@ -1407,18 +1409,23 @@ class AgentsTermRepository(
         return updateTab(tabId, UpdateTabRequest(systemPrompt = normalized))
     }
 
-    suspend fun updateTabStatus(tabId: String, status: String): Result<TabRecord> {
-        debugRecorder?.record("ui", "update_tab_status", "Updating tab=$tabId status=$status")
+    suspend fun updateTabStatus(tabId: String, status: TabStatus): Result<TabRecord> {
+        debugRecorder?.record(
+            "ui",
+            "update_tab_status",
+            "Updating tab=$tabId status=${status.wireValue}",
+        )
         updateState { cur ->
             val nextReopened =
-                if (status == "idle") cur.reopenedTabIds + tabId else cur.reopenedTabIds - tabId
+                if (status == TabStatus.IDLE) cur.reopenedTabIds + tabId
+                else cur.reopenedTabIds - tabId
             cur.copy(reopenedTabIds = nextReopened)
         }
         return updateTab(tabId, UpdateTabRequest(status = status))
     }
 
     suspend fun refreshAgentModels(
-        agent: String,
+        agent: AgentKind,
         forceRefresh: Boolean = false,
     ): Result<AgentModelsResponse> {
         val cfg = _state.value.config
@@ -1431,7 +1438,7 @@ class AgentsTermRepository(
         }
     }
 
-    suspend fun fetchAgentUsage(agent: String): Result<AgentUsageResponse> {
+    suspend fun fetchAgentUsage(agent: AgentKind): Result<AgentUsageResponse> {
         val cfg = _state.value.config
         if (!cfg.isValid)
             return Result.failure(IllegalStateException("Not connected to a VM daemon"))
@@ -1491,7 +1498,7 @@ class AgentsTermRepository(
     suspend fun sendMessage(
         tabId: String,
         text: String,
-        overridePermissionMode: String? = null,
+        overridePermissionMode: PermissionMode? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
         attachments: List<MessageAttachment> = emptyList(),
@@ -1530,7 +1537,7 @@ class AgentsTermRepository(
         tabId: String,
         processQueue: Boolean = false,
         text: String? = null,
-        overridePermissionMode: String? = null,
+        overridePermissionMode: PermissionMode? = null,
         attachmentIds: List<String> = emptyList(),
         skills: List<MessageSkillInput> = emptyList(),
         attachments: List<MessageAttachment> = emptyList(),
@@ -1591,7 +1598,9 @@ class AgentsTermRepository(
 
     fun updateDaemonUpdateStatus(status: DaemonUpdateStatus?) {
         updateState {
-            it.copy(daemonUpdateStatus = status?.takeUnless { s -> s.state == "idle" })
+            it.copy(
+                daemonUpdateStatus = status?.takeUnless { s -> s.state == DaemonUpdatePhase.Idle },
+            )
         }
     }
 
@@ -1603,10 +1612,6 @@ class AgentsTermRepository(
         debugRecorder?.record("error", "banner_message", msg)
         updateState { it.copy(bannerMessage = msg) }
         onOperationalError?.invoke(msg)
-    }
-
-    companion object {
-        const val APP_STATE_REQUEST_TYPE = "app_state_request"
     }
 }
 
@@ -1623,7 +1628,7 @@ internal constructor(
     suspend fun sendMessage(
         tabId: String,
         text: String,
-        overridePermissionMode: String?,
+        overridePermissionMode: PermissionMode?,
         attachmentIds: List<String>,
         skills: List<MessageSkillInput>,
         attachments: List<MessageAttachment>,
@@ -1635,7 +1640,9 @@ internal constructor(
         val existingPending = findPending(currentState, tabId, mutationId)
         val target =
             existingPending?.target
-                ?: if (currentState.tabs.firstOrNull { it.id == tabId }?.status == "working") {
+                ?: if (
+                    currentState.tabs.firstOrNull { it.id == tabId }?.status == TabStatus.WORKING
+                ) {
                     OutgoingTarget.QUEUE
                 } else {
                     OutgoingTarget.MESSAGE
@@ -1657,7 +1664,7 @@ internal constructor(
         debugRecorder?.record(
             "ui",
             "send_message",
-            "Sending message to tab=$tabId len=${text.length} mut=$mutationId overrideMode=${overridePermissionMode ?: "none"} skills=${skills.size}",
+            "Sending message to tab=$tabId len=${text.length} mut=$mutationId overrideMode=${overridePermissionMode?.wireValue ?: "none"} skills=${skills.size}",
             payload = sendMessageDebugPayload(currentState, tabId, text),
         )
         return runCatchingCancellable {
@@ -1683,7 +1690,7 @@ internal constructor(
         tabId: String,
         processQueue: Boolean,
         text: String?,
-        overridePermissionMode: String?,
+        overridePermissionMode: PermissionMode?,
         attachmentIds: List<String>,
         skills: List<MessageSkillInput>,
         attachments: List<MessageAttachment>,
@@ -1780,7 +1787,7 @@ internal constructor(
         tabId: String,
         mutationId: String,
         trimmedText: String,
-        overridePermissionMode: String?,
+        overridePermissionMode: PermissionMode?,
         resolvedAttachments: List<MessageAttachment>,
         skills: List<MessageSkillInput>,
         processQueue: Boolean,
@@ -1892,5 +1899,5 @@ private fun sendMessageDebugPayload(
     text: String,
 ): String? {
     val tab = state.tabs.firstOrNull { it.id == tabId }
-    return if (tab == null || tab.agent == "shell") null else text.take(500)
+    return if (tab == null || tab.agent.isShell) null else text.take(500)
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::content::attachments::{
     remove_attachment_files_async, resolve_attachments_async, stage_attachment,
 };
+use crate::protocol::PermissionMode;
 use crate::pty::shell::PersistentShell;
 use crate::pty::{PtyManager, PtyServerEvent, PtySession};
 use crate::runner::{AgentRunner, BroadcastFn};
@@ -104,7 +105,7 @@ impl BenchCounterState {
                     "claude",
                     Some(&format!("Closed Tab {i} — Benchmark Workspace")),
                     Some(cwd),
-                    Some("full-access"),
+                    Some(PermissionMode::FullAccess),
                     Some("claude-sonnet-4-5"),
                     Some("Keep answers concise and well structured."),
                     None,
@@ -119,7 +120,7 @@ impl BenchCounterState {
                     "claude",
                     Some(&format!("Open Tab {i} — Active Benchmark Session")),
                     Some(cwd),
-                    Some("full-access"),
+                    Some(PermissionMode::FullAccess),
                     Some("claude-sonnet-4-5"),
                     Some("Keep answers concise and well structured."),
                     None,

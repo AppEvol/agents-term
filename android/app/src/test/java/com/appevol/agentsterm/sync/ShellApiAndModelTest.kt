@@ -1,8 +1,12 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.SendStdinRequest
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
@@ -120,7 +124,7 @@ class ShellApiAndModelTest {
                 .setResponseCode(400)
                 .setBody("""{"error":"Working directory does not exist: /bad/path"}"""),
         )
-        val createRes = repo.createTab(CreateTabRequest(agent = "shell", cwd = "/bad/path"))
+        val createRes = repo.createTab(CreateTabRequest(agent = AgentKind.Shell, cwd = "/bad/path"))
         assertTrue(createRes.isFailure)
         assertEquals(
             "Working directory does not exist: /bad/path",
@@ -156,9 +160,9 @@ class ShellApiAndModelTest {
                 .setBody("""{"error":"Working directory does not exist: /missing"}"""),
         )
         controller.createTab(
-            agent = "shell",
+            agent = AgentKind.Shell,
             cwd = "/missing",
-            permissionMode = "full-access",
+            permissionMode = PermissionMode.FULL_ACCESS,
             title = null,
             onCreated = { createdCount++ },
         )
@@ -183,9 +187,9 @@ class ShellApiAndModelTest {
         )
         val created = CompletableDeferred<Unit>()
         controller.createTab(
-            agent = "shell",
+            agent = AgentKind.Shell,
             cwd = "/home/ned",
-            permissionMode = "full-access",
+            permissionMode = PermissionMode.FULL_ACCESS,
             title = null,
             onCreated = {
                 createdCount++
@@ -207,8 +211,8 @@ class ShellApiAndModelTest {
                 ChatMessage(
                     id = "m1",
                     tabId = "t1",
-                    role = "assistant",
-                    status = "error",
+                    role = MessageRole.ASSISTANT,
+                    status = MessageStatus.ERROR,
                     error = "Exited with code 1",
                     exitCode = 1,
                 ),
@@ -219,8 +223,8 @@ class ShellApiAndModelTest {
                 ChatMessage(
                     id = "m2",
                     tabId = "t1",
-                    role = "assistant",
-                    status = "error",
+                    role = MessageRole.ASSISTANT,
+                    status = MessageStatus.ERROR,
                     error = "  Exited with code 127  ",
                     exitCode = 127,
                 ),
@@ -231,8 +235,8 @@ class ShellApiAndModelTest {
                 ChatMessage(
                     id = "m3",
                     tabId = "t1",
-                    role = "assistant",
-                    status = "error",
+                    role = MessageRole.ASSISTANT,
+                    status = MessageStatus.ERROR,
                     error = "Working directory does not exist: /bad",
                     exitCode = null,
                 ),
@@ -243,8 +247,8 @@ class ShellApiAndModelTest {
                 ChatMessage(
                     id = "m4",
                     tabId = "t1",
-                    role = "assistant",
-                    status = "error",
+                    role = MessageRole.ASSISTANT,
+                    status = MessageStatus.ERROR,
                     error = "Killed by signal 9",
                     exitCode = 137,
                 ),

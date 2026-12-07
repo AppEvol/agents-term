@@ -17,6 +17,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.ToolCallStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -81,10 +83,10 @@ internal class ChatAutoScrollState(
     private var trackedLastTextLength = 0
     private var trackedLastThinkingLength = 0
     private var trackedLastToolCount = 0
-    private var trackedLastToolStatus: String? = null
+    private var trackedLastToolStatus: ToolCallStatus? = null
     private var trackedLastSegmentCount = 0
     private var trackedLastSegmentTextLength = 0
-    private var trackedLastStatus: String? = null
+    private var trackedLastStatus: MessageStatus? = null
     private var trackedLastExitCode: Int? = null
     private var trackedHasError = false
     private var trackedDeniedActionCount = 0
@@ -123,7 +125,7 @@ internal class ChatAutoScrollState(
         if (hasMessages != nextHasMessages) {
             hasMessages = nextHasMessages
         }
-        val nextIsStreaming = lastMessage?.status == "streaming"
+        val nextIsStreaming = lastMessage?.status == MessageStatus.STREAMING
         if (isStreaming != nextIsStreaming) {
             isStreaming = nextIsStreaming
         }
@@ -293,7 +295,7 @@ internal fun rememberChatAutoScrollState(
                 scope = scope,
                 initialFeedItemCount = feedItemCount,
                 initialHasMessages = messages.isNotEmpty(),
-                initialIsStreaming = messages.lastOrNull()?.status == "streaming",
+                initialIsStreaming = messages.lastOrNull()?.status == MessageStatus.STREAMING,
             )
         }
 

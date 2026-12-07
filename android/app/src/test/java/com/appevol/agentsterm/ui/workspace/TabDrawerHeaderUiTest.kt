@@ -15,7 +15,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import com.appevol.agentsterm.ui.theme.AppThemeId
@@ -44,7 +46,12 @@ class TabDrawerHeaderUiTest {
     fun finishedBadgeAndCloseFinishedButtonStayOnOneLineInEveryTheme() {
         val tabs =
             (1..12).map {
-                TabRecord(id = "tab_$it", title = "Tab $it", agent = "claude", cwd = "/home")
+                TabRecord(
+                    id = "tab_$it",
+                    title = "Tab $it",
+                    agent = AgentKind.Claude,
+                    cwd = "/home",
+                )
             }
         val state =
             WorkspaceChromeState(tabs = tabs, finishedTabIds = tabs.drop(1).map { it.id }.toSet())
@@ -84,17 +91,17 @@ class TabDrawerHeaderUiTest {
             TabRecord(
                 id = "tab_u1",
                 title = "Unpinned",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home",
-                status = "done",
+                status = TabStatus.DONE,
             )
         val pinnedDone =
             TabRecord(
                 id = "tab_p1",
                 title = "Pinned",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home",
-                status = "done",
+                status = TabStatus.DONE,
                 pinned = true,
             )
         var state by

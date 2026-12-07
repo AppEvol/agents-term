@@ -8,17 +8,19 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ClosedTabsResponse
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.MAX_OPEN_TABS
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.ReviveTabResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.formatRelativeClosedTime
 import com.appevol.agentsterm.data.reduceWorkspaceEvent
 import com.appevol.agentsterm.data.toClosedTabSummary
@@ -75,12 +77,12 @@ class RecentlyClosedTabsTest {
         val closedTabs = mutableListOf<TabRecord>()
         val messagesByTab = mutableMapOf<String, List<ChatMessage>>()
         var reviveCalls = 0
-        var lastOnEvent: ((WsServerEnvelope) -> Unit)? = null
+        var lastOnEvent: ((WsServerEvent) -> Unit)? = null
 
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket {
             lastOnEvent = onEvent
@@ -141,7 +143,7 @@ class RecentlyClosedTabsTest {
         TabRecord(
             id = "tab_closed_a",
             title = "Claude · backend",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/backend",
             model = "sonnet",
             taskSummary = "Investigate database deadlock",
@@ -152,7 +154,7 @@ class RecentlyClosedTabsTest {
         TabRecord(
             id = "tab_closed_b",
             title = "Antigravity · agents-term",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
             taskSummary = "Add recently closed tab revival",
             closedAt = 1_700_000_000_000L - 3 * 3_600_000L,
@@ -175,15 +177,14 @@ class RecentlyClosedTabsTest {
             TabRecord(
                 id = "tab_open",
                 title = "Shell · home",
-                agent = "shell",
+                agent = AgentKind.Shell,
                 cwd = "/home/ned",
             )
         val expired = sampleClosedB.copy(id = "expired", closedAt = 1L)
         var state =
             reduceWorkspaceEvent(
                 WorkspaceState(),
-                WsServerEnvelope(
-                    type = "snapshot",
+                WsServerEvent.Snapshot(
                     tabs = listOf(openTab),
                     closedTabs =
                         listOf(sampleClosedA, sampleClosedB, expired).map {
@@ -196,8 +197,7 @@ class RecentlyClosedTabsTest {
 
         val archivedOpen = openTab.copy(closedAt = 1_700_000_000_000L)
         val deleted =
-            WsServerEnvelope(
-                type = "tab_deleted",
+            WsServerEvent.TabDeleted(
                 tabId = openTab.id,
                 closedTab = archivedOpen.toClosedTabSummary(),
                 prunedTabIds = listOf(sampleClosedB.id),
@@ -211,8 +211,7 @@ class RecentlyClosedTabsTest {
         state =
             reduceWorkspaceEvent(
                 state,
-                WsServerEnvelope(
-                    type = "tab_created",
+                WsServerEvent.TabCreated(
                     tab = revivedA,
                 ),
             )
@@ -230,14 +229,24 @@ class RecentlyClosedTabsTest {
             TabRecord(
                 id = "tab_1",
                 title = "Claude · app",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ned/app",
                 taskSummary = "Refactor parser",
             )
         val history =
             listOf(
-                ChatMessage(id = "m1", tabId = tab.id, role = "user", text = "Refactor parser"),
-                ChatMessage(id = "m2", tabId = tab.id, role = "assistant", text = "Done!"),
+                ChatMessage(
+                    id = "m1",
+                    tabId = tab.id,
+                    role = MessageRole.USER,
+                    text = "Refactor parser",
+                ),
+                ChatMessage(
+                    id = "m2",
+                    tabId = tab.id,
+                    role = MessageRole.ASSISTANT,
+                    text = "Done!",
+                ),
             )
         api.openTabs.add(tab)
         api.messagesByTab[tab.id] = history
@@ -258,7 +267,12 @@ class RecentlyClosedTabsTest {
         val limitApi = FakeClosedTabsApi()
         val tenOpen =
             (1..MAX_OPEN_TABS).map { i ->
-                TabRecord(id = "open_$i", title = "Open $i", agent = "shell", cwd = "/home/ned")
+                TabRecord(
+                    id = "open_$i",
+                    title = "Open $i",
+                    agent = AgentKind.Shell,
+                    cwd = "/home/ned",
+                )
             }
         limitApi.openTabs.addAll(tenOpen)
         limitApi.closedTabs.add(sampleClosedA)
@@ -266,8 +280,7 @@ class RecentlyClosedTabsTest {
             AgentsTermRepository(api = limitApi, settings = settings, ioDispatcher = dispatcher)
         limitRepo.connect()
         limitApi.lastOnEvent?.invoke(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs = tenOpen,
                 closedTabs = listOf(sampleClosedA.toClosedTabSummary()),
                 activeTabId = "open_1",
@@ -306,7 +319,7 @@ class RecentlyClosedTabsTest {
                 TabRecord(
                     id = "closed_$i",
                     title = if (i == 4) "Special Fix Tab" else "Closed Tab $i",
-                    agent = "agy",
+                    agent = AgentKind.Agy,
                     cwd = "/home/ned/repo",
                     taskSummary = "Task $i",
                     closedAt = 1_700_000_000_000L - i * 60_000L,

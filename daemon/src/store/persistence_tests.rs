@@ -1,5 +1,6 @@
 use super::*;
 use crate::protocol::ToolCallItem;
+use crate::protocol::ToolCallStatus;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -34,14 +35,14 @@ fn sample_msg(id: &str, text: &str) -> ChatMessage {
     ChatMessage {
         id: id.to_string(),
         tab_id: String::new(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: text.to_string(),
         thinking: None,
         tool_calls: Vec::new(),
         segments: Vec::new(),
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: "complete".to_string(),
+        status: MessageStatus::Complete,
         error: None,
         usage: None,
         created_at: 0,
@@ -252,7 +253,7 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
     let msg = ChatMessage {
         id: "m_stream".to_string(),
         tab_id: tab_id.clone(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: String::new(),
         thinking: Some(String::new()),
         tool_calls: vec![ToolCallItem {
@@ -261,14 +262,14 @@ async fn append_message_delta_mutates_in_place_and_persists_async() {
             input_summary: String::new(),
             input_json: None,
             output: Some("keep-me".to_string()),
-            status: "done".to_string(),
+            status: ToolCallStatus::Done,
             duration_ms: None,
             has_details: false,
         }],
         segments: vec![MessageSegment::tool("tc1")],
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: "streaming".to_string(),
+        status: MessageStatus::Streaming,
         error: None,
         usage: None,
         created_at: 1,
@@ -343,7 +344,7 @@ fn workspace_json_is_not_rewritten_when_only_tab_metadata_or_messages_change() {
             &tab_a,
             TabPatch {
                 title: Some("Renamed".to_string()),
-                status: Some("working".to_string()),
+                status: Some(TabStatus::Working),
                 unread: Some(true),
                 last_message_preview: Some(Some("hi".to_string())),
                 ..Default::default()
@@ -567,7 +568,7 @@ fn get_tool_call_returns_full_details_while_wire_summary_strips_them() {
         input_summary: String::new(),
         input_json: Some(r#"{"command":"cargo test --workspace"}"#.to_string()),
         output: Some("test result: ok. 120 passed".to_string()),
-        status: "done".to_string(),
+        status: ToolCallStatus::Done,
         duration_ms: Some(420),
         has_details: false,
     });
@@ -604,7 +605,7 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
     let tab_a = create_tab(&store);
     let tab_b = create_tab(&store);
     let mut streaming_msg = sample_msg("m_stream", "");
-    streaming_msg.status = "streaming".to_string();
+    streaming_msg.status = MessageStatus::Streaming;
     store.add_message(&tab_a, streaming_msg);
     store.save_now().unwrap();
     written.lock().unwrap().clear();
@@ -628,7 +629,7 @@ fn streaming_deltas_and_tool_upserts_defer_past_structural_debounce_and_flush_on
                 input_summary: "ls".to_string(),
                 input_json: Some(r#"{"command":"ls"}"#.to_string()),
                 output: None,
-                status: "running".to_string(),
+                status: ToolCallStatus::Running,
                 duration_ms: None,
                 has_details: false,
             },
@@ -708,7 +709,7 @@ fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
         input_summary: "Cargo.toml".to_string(),
         input_json: Some(r#"{"path":"Cargo.toml"}"#.to_string()),
         output: None,
-        status: "running".to_string(),
+        status: ToolCallStatus::Running,
         duration_ms: None,
         has_details: false,
     };
@@ -726,7 +727,7 @@ fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
         input_summary: "Cargo.toml".to_string(),
         input_json: Some(r#"{"path":"Cargo.toml"}"#.to_string()),
         output: Some("[package]\nname = \"agentsterm-daemon\"".to_string()),
-        status: "done".to_string(),
+        status: ToolCallStatus::Done,
         duration_ms: Some(15),
         has_details: false,
     };
@@ -738,7 +739,7 @@ fn upsert_tool_call_mutates_in_place_updates_existing_and_reloads_cleanly() {
     assert_eq!(current[0].thinking.as_deref(), Some("initial thought"));
     assert_eq!(current[0].updated_at, 25);
     assert_eq!(current[0].tool_calls.len(), 1);
-    assert_eq!(current[0].tool_calls[0].status, "done");
+    assert_eq!(current[0].tool_calls[0].status, ToolCallStatus::Done);
     assert_eq!(
         current[0].tool_calls[0].output.as_deref(),
         Some("[package]\nname = \"agentsterm-daemon\"")
@@ -778,7 +779,7 @@ fn streaming_mutation_during_in_flight_write_defers_next_checkpoint_instead_of_s
 
     let tab_id = create_tab(&store);
     let mut msg = sample_msg("m1", "seed ");
-    msg.status = "streaming".to_string();
+    msg.status = MessageStatus::Streaming;
     store.add_message(&tab_id, msg);
     store.save_now().unwrap();
     msg_writes.store(0, Ordering::SeqCst);
@@ -820,7 +821,15 @@ async fn open_tab_count_and_validate_working_dir_async_match_contracts() {
         .await
         .expect("create_tab_async with valid dir");
     let t2 = store
-        .create_tab_async("shell", None, Some(&dir_str), None, None, None, Some("pty"))
+        .create_tab_async(
+            "shell",
+            None,
+            Some(&dir_str),
+            None,
+            None,
+            None,
+            Some(ShellMode::Pty),
+        )
         .await
         .expect("create_tab_async pty");
     assert_eq!(store.open_tab_count(), 2);
@@ -900,7 +909,7 @@ fn mutation_dedup_rebuilds_across_restart_and_evicts_bounded_ring() {
     let tab_id = create_tab(&store);
 
     let mut u1 = sample_msg("u1", "hello");
-    u1.role = "user".to_string();
+    u1.role = MessageRole::User;
     u1.client_mutation_id = Some("mut-turn-1".to_string());
     u1.merged_client_mutation_ids = vec!["mut-turn-merged-2".to_string()];
     let a1 = sample_msg("a1", "world");

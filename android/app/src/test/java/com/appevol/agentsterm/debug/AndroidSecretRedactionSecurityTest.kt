@@ -10,6 +10,7 @@ import com.appevol.agentsterm.connect.SshBootstrapClient
 import com.appevol.agentsterm.connect.SshBootstrapConfig
 import com.appevol.agentsterm.connect.SshBootstrapController
 import com.appevol.agentsterm.connect.SshBootstrapResult
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentSessionRef
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
@@ -18,17 +19,22 @@ import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.DeniedAction
 import com.appevol.agentsterm.data.HtmlArtifact
 import com.appevol.agentsterm.data.MessageAttachment
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.QueuedMessage
-import com.appevol.agentsterm.data.SHELL_MODE_COMMAND
 import com.appevol.agentsterm.data.SanitizedWorkspaceSnapshot
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.ServerInfo
+import com.appevol.agentsterm.data.ShellMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.storage.SettingsStore
@@ -117,7 +123,7 @@ class AndroidSecretRedactionSecurityTest {
             config: ConnectionConfig,
             tabId: String,
             text: String,
-            overridePermissionMode: String?,
+            overridePermissionMode: PermissionMode?,
             attachmentIds: List<String>,
             skills: List<MessageSkillInput>,
             clientMutationId: String?,
@@ -129,7 +135,7 @@ class AndroidSecretRedactionSecurityTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
         ): WebSocket = NoOpWebSocket()
     }
@@ -227,10 +233,10 @@ class AndroidSecretRedactionSecurityTest {
             TabRecord(
                 id = "t1",
                 title = "Fix auth https://dev:$urlPass@git.example.com/repo",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ned/repo",
                 systemPrompt = "Use Authorization: Bearer $sysPromptToken and $openaiKey",
-                status = "working",
+                status = TabStatus.WORKING,
                 statusDetail = "token=$summaryToken",
                 sessionRef = AgentSessionRef(kind = "claude", value = "token: $summaryToken"),
                 lastMessagePreview =
@@ -256,13 +262,13 @@ class AndroidSecretRedactionSecurityTest {
             ChatMessage(
                 id = "m1",
                 tabId = "t1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Main reply with $anthropicKey",
                 thinking = "Thinking about $openaiKey",
                 segments =
                     listOf(
                         MessageSegment(
-                            type = "text",
+                            type = MessageSegmentType.TEXT,
                             text = "Streamed copy Bearer $segToken and $anthropicKey",
                         ),
                     ),
@@ -276,7 +282,7 @@ class AndroidSecretRedactionSecurityTest {
                                 """{"cmd":"echo '{\"token\":\"$toolInputToken\"}'","url":"https://u:$urlPass@host"}""",
                             output =
                                 "-----BEGIN OPENSSH PRIVATE KEY-----\n$toolOutputKey\n-----END OPENSSH PRIVATE KEY-----",
-                            status = "done",
+                            status = ToolCallStatus.DONE,
                         ),
                     ),
                 deniedActions =
@@ -536,21 +542,26 @@ class AndroidSecretRedactionSecurityTest {
             TabRecord(
                 id = "t-shell",
                 title = "Shell",
-                agent = "shell",
+                agent = AgentKind.Shell,
                 cwd = "/home/ned",
-                shellMode = SHELL_MODE_COMMAND,
+                shellMode = ShellMode.COMMAND,
             )
         val agentTab =
-            TabRecord(id = "t-claude", title = "Claude", agent = "claude", cwd = "/home/ned")
-        // Seed tabs via snapshot envelope on repository socket.
-        val sockets = mutableListOf<(WsServerEnvelope) -> Unit>()
+            TabRecord(
+                id = "t-claude",
+                title = "Claude",
+                agent = AgentKind.Claude,
+                cwd = "/home/ned",
+            )
+        // Seed tabs via snapshot event on repository socket.
+        val sockets = mutableListOf<(WsServerEvent) -> Unit>()
         val apiWithSocket =
             object : AgentsTermApiClient() {
                 override suspend fun sendMessage(
                     config: ConnectionConfig,
                     tabId: String,
                     text: String,
-                    overridePermissionMode: String?,
+                    overridePermissionMode: PermissionMode?,
                     attachmentIds: List<String>,
                     skills: List<MessageSkillInput>,
                     clientMutationId: String?,
@@ -559,7 +570,7 @@ class AndroidSecretRedactionSecurityTest {
                 override fun openWebSocket(
                     config: ConnectionConfig,
                     onOpen: () -> Unit,
-                    onEvent: (WsServerEnvelope) -> Unit,
+                    onEvent: (WsServerEvent) -> Unit,
                     onClosed: (reason: String?, httpStatusCode: Int?) -> Unit,
                 ): WebSocket {
                     sockets += onEvent
@@ -574,9 +585,7 @@ class AndroidSecretRedactionSecurityTest {
                 ioDispatcher = dispatcher,
             )
         repoWithTabs.connect(cfg)
-        sockets
-            .single()
-            .invoke(WsServerEnvelope(type = "snapshot", tabs = listOf(shellTab, agentTab)))
+        sockets.single().invoke(WsServerEvent.Snapshot(tabs = listOf(shellTab, agentTab)))
 
         repoWithTabs.sendMessage("t-shell", "export MY_DB_PASS=super-sensitive-shell-input")
         repoWithTabs.sendMessage("t-unknown", "never-log-unknown-tab-input")

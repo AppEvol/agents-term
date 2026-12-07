@@ -15,7 +15,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -61,12 +63,12 @@ class VoiceComposerUiTest {
         TabRecord(
             id = "tab_voice_1",
             title = "Antigravity · app",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
-    private val workingTab = idleTab.copy(status = "working", statusDetail = "Thinking…")
+    private val workingTab = idleTab.copy(status = TabStatus.WORKING, statusDetail = "Thinking…")
 
     @Test
     fun emptyIdleComposerShowsMicOnlyAndTypingShowsMicBesideSend() {

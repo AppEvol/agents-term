@@ -496,7 +496,7 @@ class ChangeCheckTest(unittest.TestCase):
                 "false",
                 "false",
             ),
-            ("android/core/data/src/main/java/com/appevol/agentsterm/data/Models.kt", "false", "false", "false"),
+            ("android/core/data/src/main/java/com/appevol/agentsterm/data/WireJson.kt", "false", "false", "false"),
             ("daemon/tests/integration.rs", "true", "false", "false"),
             ("rust-toolchain.toml", "true", "false", "false"),
             ("infra/release/build_daemon.py", "true", "false", "false"),

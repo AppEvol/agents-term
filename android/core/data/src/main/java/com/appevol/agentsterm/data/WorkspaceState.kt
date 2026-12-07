@@ -7,6 +7,18 @@ const val MAX_OPEN_TABS = 10
 const val MAX_CLOSED_TABS = 50
 const val CLOSED_TAB_RETENTION_MS = 24L * 60L * 60L * 1000L
 
+/** What a tab is doing from the user's point of view. Every tab is in exactly one of these. */
+enum class TabActivity {
+    /** The agent is running a turn. */
+    WORKING,
+
+    /** The agent's turn ended and it is waiting for the next message. */
+    WAITING,
+
+    /** The task is done and the tab can be closed. */
+    FINISHED,
+}
+
 data class TabHistoryUiState(
     val isLoading: Boolean = false,
     val isSynced: Boolean = true,
@@ -87,7 +99,7 @@ data class WorkspaceState(
     /** Every tab is in exactly one of the three [TabActivity] states. */
     fun activityOf(tab: TabRecord): TabActivity =
         when {
-            tab.status == "working" -> TabActivity.WORKING
+            tab.status == TabStatus.WORKING -> TabActivity.WORKING
             isTabFinished(tab) -> TabActivity.FINISHED
             else -> TabActivity.WAITING
         }
@@ -171,7 +183,7 @@ data class WorkspaceChromeState(
     /** Every tab is in exactly one of the three [TabActivity] states. */
     fun activityOf(tab: TabRecord): TabActivity =
         when {
-            tab.status == "working" -> TabActivity.WORKING
+            tab.status == TabStatus.WORKING -> TabActivity.WORKING
             isTabFinished(tab) -> TabActivity.FINISHED
             else -> TabActivity.WAITING
         }
@@ -251,51 +263,54 @@ fun computeFinishedTabIdsIncremental(
 /** Pure event reducer for WebSocket server events — unit-testable without Android runtime. */
 fun reduceWorkspaceEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent,
     preferredTabId: String? = null,
 ): WorkspaceState =
     appTrace(AppTrace.WS_REDUCE_EVENT) {
-        when (event.type) {
-            "snapshot" -> reduceSnapshotEvent(state, event, preferredTabId)
-            "model_throughput" -> state.copy(throughput = event.throughput.orEmpty())
-            "tab_created" -> reduceTabCreatedEvent(state, event)
-            "tab_updated" -> reduceTabUpdatedEvent(state, event)
-            "tab_status" -> reduceTabStatusEvent(state, event)
-            "tab_deleted" ->
-                event.tabId?.let { id ->
-                    applyDeletedTab(
-                        state,
-                        id,
-                        event.closedTab?.toTabRecord(),
-                        event.prunedTabIds.orEmpty(),
-                    )
-                } ?: state
-            "message_created" -> reduceMessageCreatedEvent(state, event)
-            "message_delta" -> reduceMessageDeltaEvent(state, event)
-            "tool_update" -> reduceToolUpdateEvent(state, event)
-            "message_updated" -> reduceMessageUpdatedEvent(state, event)
-            "daemon_update_status" -> {
-                val update = event.update ?: return state
-                state.copy(daemonUpdateStatus = if (update.state == "idle") null else update)
-            }
-            "artifact_created",
-            "artifact_updated" -> reduceArtifactEvent(state, event)
-            else -> state
+        when (event) {
+            is WsServerEvent.Snapshot -> reduceSnapshotEvent(state, event, preferredTabId)
+            is WsServerEvent.ModelThroughput -> state.copy(throughput = event.throughput)
+            is WsServerEvent.TabCreated -> reduceTabCreatedEvent(state, event)
+            is WsServerEvent.TabUpdated -> reduceTabUpdatedEvent(state, event)
+            is WsServerEvent.TabStatus -> reduceTabStatusEvent(state, event)
+            is WsServerEvent.TabDeleted ->
+                applyDeletedTab(
+                    state,
+                    event.tabId,
+                    event.closedTab?.toTabRecord(),
+                    event.prunedTabIds,
+                )
+            is WsServerEvent.MessageCreated -> reduceMessageCreatedEvent(state, event)
+            is WsServerEvent.MessageDelta -> reduceMessageDeltaEvent(state, event)
+            is WsServerEvent.ToolUpdate -> reduceToolUpdateEvent(state, event)
+            is WsServerEvent.MessageUpdated -> reduceMessageUpdatedEvent(state, event)
+            is WsServerEvent.DaemonUpdateStatus ->
+                state.copy(
+                    daemonUpdateStatus =
+                        if (event.update.state == DaemonUpdatePhase.Idle) null else event.update,
+                )
+            is WsServerEvent.ArtifactCreated ->
+                reduceArtifactEvent(state, event.tabId, event.artifact)
+            is WsServerEvent.ArtifactUpdated ->
+                reduceArtifactEvent(state, event.tabId, event.artifact)
+            is WsServerEvent.TabSync,
+            is WsServerEvent.AppStateRequest,
+            is WsServerEvent.Unknown -> state
         }
     }
 
 private fun reduceSnapshotEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.Snapshot,
     preferredTabId: String?,
 ): WorkspaceState {
-    val incomingTabs = event.tabs.orEmpty()
+    val incomingTabs = event.tabs
     val validCurrent = state.selectedTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
     val validPreferred = preferredTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
     val validServerActive = event.activeTabId?.takeIf { id -> incomingTabs.any { it.id == id } }
     val nextSelected =
         validCurrent ?: validPreferred ?: validServerActive ?: incomingTabs.firstOrNull()?.id
-    val nextServer = event.server ?: state.serverInfo
+    val nextServer = event.server.takeUnless { it == ServerInfo() } ?: state.serverInfo
     val nextUpdateStatus =
         when {
             nextServer == null -> null
@@ -331,9 +346,9 @@ private fun reduceSnapshotEvent(
         connectionState = ConnectionState.CONNECTED,
         connectionError = null,
         serverInfo = nextServer,
-        throughput = event.throughput.orEmpty(),
+        throughput = event.throughput,
         tabs = incomingTabs,
-        closedTabs = event.closedTabs.orEmpty().map { it.toTabRecord() },
+        closedTabs = event.closedTabs.map { it.toTabRecord() },
         selectedTabId = nextSelected,
         messagesByTab = nextMessages,
         pendingOutgoingByTab = nextPendingOutgoing,
@@ -345,9 +360,9 @@ private fun reduceSnapshotEvent(
 
 private fun reduceTabCreatedEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.TabCreated,
 ): WorkspaceState {
-    val tab = event.tab ?: return state
+    val tab = event.tab
     val updated =
         if (state.tabs.any { it.id == tab.id }) {
             state.tabs.map { if (it.id == tab.id) tab else it }
@@ -364,12 +379,15 @@ private fun reduceTabCreatedEvent(
 
 private fun reduceTabUpdatedEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.TabUpdated,
 ): WorkspaceState {
-    val tab = event.tab ?: return state
+    val tab = event.tab
     val idx = state.tabs.indexOfFirst { it.id == tab.id }
     val nextReopened =
-        if ((tab.status == "working" || tab.status == "done") && tab.id in state.reopenedTabIds) {
+        if (
+            (tab.status == TabStatus.WORKING || tab.status == TabStatus.DONE) &&
+                tab.id in state.reopenedTabIds
+        ) {
             state.reopenedTabIds - tab.id
         } else {
             state.reopenedTabIds
@@ -404,17 +422,20 @@ private fun reduceTabUpdatedEvent(
 
 private fun reduceTabStatusEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.TabStatus,
 ): WorkspaceState {
-    val tabId = event.tabId ?: return state
-    val nextStatus = event.status ?: return state
+    val tabId = event.tabId
+    val nextStatus = event.status
     val idx = state.tabs.indexOfFirst { it.id == tabId }
     if (idx < 0) return state
     val existing = state.tabs[idx]
     val nextDetail = event.statusDetail
-    val nextUpdatedAt = event.updatedAt ?: existing.updatedAt
+    val nextUpdatedAt = if (event.updatedAt > 0L) event.updatedAt else existing.updatedAt
     val nextReopened =
-        if ((nextStatus == "working" || nextStatus == "done") && tabId in state.reopenedTabIds) {
+        if (
+            (nextStatus == TabStatus.WORKING || nextStatus == TabStatus.DONE) &&
+                tabId in state.reopenedTabIds
+        ) {
             state.reopenedTabIds - tabId
         } else {
             state.reopenedTabIds
@@ -438,10 +459,10 @@ private fun reduceTabStatusEvent(
 
 private fun reduceMessageCreatedEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.MessageCreated,
 ): WorkspaceState {
-    val tabId = event.tabId ?: return state
-    val msg = event.message ?: return state
+    val tabId = event.tabId
+    val msg = event.message
     val existing = state.messagesByTab[tabId].orEmpty()
     val updated =
         if (existing.any { it.id == msg.id }) {
@@ -458,10 +479,10 @@ private fun reduceMessageCreatedEvent(
 
 private fun reduceMessageDeltaEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.MessageDelta,
 ): WorkspaceState {
-    val tabId = event.tabId ?: return state
-    val msgId = event.messageId ?: return state
+    val tabId = event.tabId
+    val msgId = event.messageId
     val existing = state.messagesByTab[tabId] ?: return state
     for (idx in existing.lastIndex downTo 0) {
         val msg = existing[idx]
@@ -477,11 +498,11 @@ private fun reduceMessageDeltaEvent(
 
 private fun reduceToolUpdateEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.ToolUpdate,
 ): WorkspaceState {
-    val tabId = event.tabId ?: return state
-    val msgId = event.messageId ?: return state
-    val tc = event.toolCall ?: return state
+    val tabId = event.tabId
+    val msgId = event.messageId
+    val tc = event.toolCall
     val existing = state.messagesByTab[tabId] ?: return state
     for (idx in existing.lastIndex downTo 0) {
         val msg = existing[idx]
@@ -506,10 +527,10 @@ private fun reduceToolUpdateEvent(
 
 private fun reduceMessageUpdatedEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    event: WsServerEvent.MessageUpdated,
 ): WorkspaceState {
-    val tabId = event.tabId ?: return state
-    val msg = event.message ?: return state
+    val tabId = event.tabId
+    val msg = event.message
     val existing = state.messagesByTab[tabId].orEmpty()
     val updated =
         if (existing.any { it.id == msg.id }) {
@@ -547,11 +568,11 @@ private fun reduceMessageUpdatedEvent(
 
 private fun reduceArtifactEvent(
     state: WorkspaceState,
-    event: WsServerEnvelope,
+    eventTabId: String,
+    artifact: HtmlArtifact,
 ): WorkspaceState {
-    val artifact = event.artifact ?: return state
     val tabId =
-        event.tabId?.takeIf { it.isNotBlank() }
+        eventTabId.takeIf { it.isNotBlank() }
             ?: artifact.tabId.takeIf { it.isNotBlank() }
             ?: return state
     return upsertArtifactInWorkspace(state, tabId, artifact)

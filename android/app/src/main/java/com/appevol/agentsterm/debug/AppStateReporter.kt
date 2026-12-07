@@ -2,6 +2,9 @@ package com.appevol.agentsterm.debug
 
 import com.appevol.agentsterm.artifacts.ArtifactPreviewCommands
 import com.appevol.agentsterm.data.AgentsTermMoshi
+import com.appevol.agentsterm.data.AppHelloReporter
+import com.appevol.agentsterm.data.RawJson
+import com.appevol.agentsterm.data.WsClientMessage
 import com.appevol.agentsterm.data.encodeAgentsTermJson
 import kotlinx.coroutines.CancellationException
 
@@ -83,21 +86,18 @@ class AppStateReporter(
             listOfNotNull(ArtifactPreviewCommands.COMMAND.takeIf { artifactPreview != null })
 
     override fun helloJson(): String =
-        toJsonText(
-            mapOf(
-                "type" to "app_hello",
-                "reporter" to
-                    mapOf(
-                        "enabled" to isEnabled(),
-                        "appVersion" to appVersion,
-                        "device" to device,
-                        "commands" to commands,
-                        // Older daemons ignore these fields.
-                        "controlEnabled" to (ui != null && isEnabled() && isControlEnabled()),
-                        "controlCommands" to
+        encodeAgentsTermJson(
+            WsClientMessage.AppHello(
+                reporter =
+                    AppHelloReporter(
+                        enabled = isEnabled(),
+                        appVersion = appVersion,
+                        device = device,
+                        commands = commands,
+                        controlEnabled = ui != null && isEnabled() && isControlEnabled(),
+                        controlCommands =
                             if (ui == null) emptyList() else AppUiController.CONTROL_COMMANDS,
-                        "recordingEnabled" to
-                            (recording != null && isEnabled() && isRecordingEnabled()),
+                        recordingEnabled = recording != null && isEnabled() && isRecordingEnabled(),
                     ),
             ),
         )
@@ -143,26 +143,22 @@ class AppStateReporter(
 
         return outcome.fold(
             onSuccess = { result ->
-                toJsonText(
-                    mapOf(
-                        "type" to "app_state_response",
-                        "requestId" to requestId,
-                        "ok" to true,
-                        "result" to result,
+                encodeAgentsTermJson(
+                    WsClientMessage.AppStateResponse(
+                        requestId = requestId,
+                        ok = true,
+                        result = RawJson(toJsonText(result)),
                     ),
                 )
             },
             onFailure = { err ->
-                toJsonText(
-                    mapOf(
-                        "type" to "app_state_response",
-                        "requestId" to requestId,
-                        "ok" to false,
-                        "error" to sanitizeDebugText(err.message ?: "Unknown error"),
-                    ) +
-                        listOfNotNull(
-                            (err as? AppStateCommandException)?.code?.let { "code" to it },
-                        ),
+                encodeAgentsTermJson(
+                    WsClientMessage.AppStateResponse(
+                        requestId = requestId,
+                        ok = false,
+                        error = sanitizeDebugText(err.message ?: "Unknown error"),
+                        code = (err as? AppStateCommandException)?.code,
+                    ),
                 )
             },
         )
@@ -284,9 +280,6 @@ class AppStateReporter(
         private val UNRECORDED_COMMANDS = setOf("ping", "logs", "ui", "record_read")
     }
 }
-
-/** Pre-encoded JSON that [toJsonText] embeds verbatim. */
-class RawJson(val json: String)
 
 private val jsonStringAdapter = AgentsTermMoshi.adapter(String::class.java)
 

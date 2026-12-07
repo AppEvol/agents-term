@@ -20,15 +20,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ArtifactCapabilities
 import com.appevol.agentsterm.data.AttachmentLimits
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSkill
 import com.appevol.agentsterm.data.MessageSkillInput
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.SkillsCapabilities
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.htmlartifacts.HtmlArtifactsSkill
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
 import com.appevol.agentsterm.ui.chat.ChatWorkspaceActions
@@ -56,11 +60,26 @@ class ComposerSkillsUiTest {
         )
 
     private val agentTab1 =
-        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+        TabRecord(
+            id = "tab_1",
+            title = "Claude · app",
+            agent = AgentKind.Claude,
+            cwd = "/home/ned/app",
+        )
     private val agentTab2 =
-        TabRecord(id = "tab_2", title = "Codex · api", agent = "codex", cwd = "/home/ned/api")
+        TabRecord(
+            id = "tab_2",
+            title = "Codex · api",
+            agent = AgentKind.Codex,
+            cwd = "/home/ned/api",
+        )
     private val shellTab =
-        TabRecord(id = "tab_sh", title = "Shell · app", agent = "shell", cwd = "/home/ned/app")
+        TabRecord(
+            id = "tab_sh",
+            title = "Shell · app",
+            agent = AgentKind.Shell,
+            cwd = "/home/ned/app",
+        )
 
     private fun composerAttachments() =
         ComposerAttachments(
@@ -78,7 +97,7 @@ class ComposerSkillsUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 val activeByTab by controller.activeIdsByTab.collectAsState()
-                val isShell = currentTab.agent == "shell"
+                val isShell = currentTab.agent.isShell
                 val skills =
                     if (isShell) {
                         null
@@ -339,7 +358,7 @@ class ComposerSkillsUiTest {
         assertEquals("Follow-up question" to emptyList<MessageSkillInput>(), sentPayloads[1])
 
         // Interrupt-send while working also attaches and clears the skill
-        currentTab = agentTab1.copy(status = "working")
+        currentTab = agentTab1.copy(status = TabStatus.WORKING)
         controller.toggle(agentTab1.id, HtmlArtifactsSkill.id)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer_input").performTextInput("Urgent dashboard")
@@ -392,14 +411,14 @@ class ComposerSkillsUiTest {
                 ChatMessage(
                     id = "m_skill",
                     tabId = agentTab1.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Build a budget calculator",
                     skills = listOf(MessageSkill(id = "html-artifacts", name = "HTML Artifacts")),
                 ),
                 ChatMessage(
                     id = "m_plain",
                     tabId = agentTab1.id,
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "Explain how this works",
                 ),
             )
@@ -419,7 +438,7 @@ class ComposerSkillsUiTest {
         composeRule.setContent {
             AgentsTermTheme {
                 ChatWorkspace(
-                    tab = agentTab1.copy(status = "working", queuedMessages = queued),
+                    tab = agentTab1.copy(status = TabStatus.WORKING, queuedMessages = queued),
                     messages = messages,
                     isLoading = false,
                     isConnected = true,

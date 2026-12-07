@@ -21,7 +21,7 @@ data class PendingOutgoingMessage(
     val clientMutationId: String,
     val tabId: String,
     val text: String,
-    val overridePermissionMode: String? = null,
+    val overridePermissionMode: PermissionMode? = null,
     val attachments: List<MessageAttachment> = emptyList(),
     val skills: List<MessageSkill> = emptyList(),
     val skillInputs: List<MessageSkillInput> = emptyList(),
@@ -38,14 +38,14 @@ data class PendingOutgoingMessage(
         ChatMessage(
             id = serverMessageId ?: "pending:$clientMutationId",
             tabId = tabId,
-            role = "user",
+            role = MessageRole.USER,
             text = text,
             permissionMode = overridePermissionMode,
             status =
                 when (deliveryState) {
-                    OutgoingDeliveryState.SENDING -> "sending"
-                    OutgoingDeliveryState.CONFIRMED_AWAITING_SYNC -> "complete"
-                    OutgoingDeliveryState.FAILED -> "error"
+                    OutgoingDeliveryState.SENDING,
+                    OutgoingDeliveryState.CONFIRMED_AWAITING_SYNC -> MessageStatus.COMPLETE
+                    OutgoingDeliveryState.FAILED -> MessageStatus.ERROR
                 },
             error = errorMessage,
             createdAt = createdAt,

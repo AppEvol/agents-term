@@ -5,7 +5,9 @@ use proptest::prelude::*;
 use super::*;
 use crate::fuzz_targets::assert_prepare_turn_security_invariants;
 use crate::harnesses;
-use crate::protocol::{AgentSessionRef, ChatMessage};
+use crate::protocol::{
+    AgentKind, AgentSessionRef, ChatMessage, MessageRole, MessageStatus, PermissionMode,
+};
 
 fn pbt_config(cases: u32) -> ProptestConfig {
     ProptestConfig {
@@ -99,23 +101,13 @@ fn arb_session_ref() -> impl Strategy<Value = Option<AgentSessionRef>> {
     ]
 }
 
-fn arb_permission_mode() -> impl Strategy<Value = String> {
-    let known = vec![
-        "full-access",
-        "accept-edits",
-        "plan",
-        "default",
-        "",
-        "FULL-ACCESS",
-        "full_access",
-        "bypass",
-        "danger-full-access",
-        "--dangerously-skip-permissions",
-    ];
-    prop_oneof![
-        5 => prop::sample::select(known).prop_map(str::to_string),
-        1 => arb_adversarial_string(),
-    ]
+fn arb_permission_mode() -> impl Strategy<Value = PermissionMode> {
+    prop::sample::select(vec![
+        PermissionMode::FullAccess,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Plan,
+        PermissionMode::Default,
+    ])
 }
 
 fn arb_attachments_dir() -> impl Strategy<Value = Option<String>> {
@@ -141,8 +133,8 @@ proptest! {
     ) {
         for &harness in harnesses::all() {
             let mut tab = test_tab(model.as_deref(), None);
-            tab.agent = harness.kind().to_string();
-            tab.permission_mode = permission_mode.clone();
+            tab.agent = AgentKind::from(harness.kind());
+            tab.permission_mode = permission_mode;
             tab.session_ref = session_ref.clone();
 
             let req = TurnRequest {
@@ -150,7 +142,7 @@ proptest! {
                 fallback_model: None,
                 prompt: prompt.clone(),
                 cwd: "/work".to_string(),
-                permission_mode: permission_mode.clone(),
+                permission_mode,
                 system_prompt: system_prompt.clone(),
                 system_prompt_dirty,
                 attachments_dir: attachments_dir.clone(),
@@ -160,6 +152,21 @@ proptest! {
             let prepared = harness.prepare_turn(req.clone());
             assert_prepare_turn_security_invariants(harness.kind(), &req, &prepared.args);
         }
+    }
+
+    #[test]
+    fn permission_mode_wire_deserialization_rejects_adversarial_strings(raw in arb_adversarial_string()) {
+        let is_known = matches!(
+            raw.as_str(),
+            "full-access" | "accept-edits" | "plan" | "default"
+        );
+        let parsed = serde_json::from_value::<PermissionMode>(serde_json::Value::String(raw.clone()));
+        prop_assert_eq!(
+            parsed.is_ok(),
+            is_known,
+            "unexpected PermissionMode parse for {:?}",
+            raw
+        );
     }
 
     #[test]
@@ -232,14 +239,14 @@ proptest! {
         let msg = Arc::new(Mutex::new(ChatMessage {
             id: "msg_pbt".to_string(),
             tab_id: "tab_pbt".to_string(),
-            role: "assistant".to_string(),
+            role: MessageRole::Assistant,
             text: String::new(),
             thinking: None,
             tool_calls: Vec::new(),
             segments: Vec::new(),
             denied_actions: Vec::new(),
             permission_mode: None,
-            status: "streaming".to_string(),
+            status: MessageStatus::Streaming,
             error: None,
             usage: None,
             created_at: 1,

@@ -105,8 +105,9 @@ fn sample_server_info() -> ServerInfo {
             .to_string(),
         agents: vec![
             AvailableAgentInfo {
-                agent_type: "claude".to_string(),
-                name: "Claude".to_string(),
+                agent_type: AgentKind::claude(),
+                name: "Claude Code".to_string(),
+                label: "Claude".to_string(),
                 description: "Claude Code CLI".to_string(),
                 binary: "claude".to_string(),
                 available: true,
@@ -115,8 +116,9 @@ fn sample_server_info() -> ServerInfo {
                 models: vec![sample_model_option()],
             },
             AvailableAgentInfo {
-                agent_type: "shell".to_string(),
+                agent_type: AgentKind::shell(),
                 name: "Shell".to_string(),
+                label: "Shell".to_string(),
                 description: "Persistent bash shell".to_string(),
                 binary: "bash".to_string(),
                 available: true,
@@ -185,7 +187,7 @@ fn sample_queued_message() -> QueuedMessage {
     QueuedMessage {
         id: "q_001".to_string(),
         text: "Follow up after tests".to_string(),
-        override_permission_mode: Some("plan".to_string()),
+        override_permission_mode: Some(PermissionMode::Plan),
         created_at: 1_700_000_005_000,
         attachments: vec![sample_attachment()],
         skills: vec![sample_skill()],
@@ -197,13 +199,13 @@ fn sample_open_tab() -> TabRecord {
     TabRecord {
         id: "tab_abc123".to_string(),
         title: "Claude · repo".to_string(),
-        agent: "claude".to_string(),
+        agent: AgentKind::claude(),
         cwd: "/home/dev/repo".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         model: Some("sonnet".to_string()),
         system_prompt: Some("Keep replies concise".to_string()),
         shell_mode: None,
-        status: "idle".to_string(),
+        status: TabStatus::Idle,
         status_detail: None,
         session_ref: Some(AgentSessionRef {
             kind: "claude".to_string(),
@@ -228,13 +230,13 @@ fn sample_pty_tab() -> TabRecord {
     TabRecord {
         id: "tab_pty999".to_string(),
         title: "Terminal · repo".to_string(),
-        agent: "shell".to_string(),
+        agent: AgentKind::shell(),
         cwd: "/home/dev/repo".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         model: None,
         system_prompt: None,
-        shell_mode: Some("pty".to_string()),
-        status: "idle".to_string(),
+        shell_mode: Some(ShellMode::Pty),
+        status: TabStatus::Idle,
         status_detail: None,
         session_ref: None,
         unread: false,
@@ -256,13 +258,13 @@ fn sample_closed_tab() -> ClosedTabSummary {
     ClosedTabSummary::from(&TabRecord {
         id: "tab_closed1".to_string(),
         title: "Codex · old".to_string(),
-        agent: "codex".to_string(),
+        agent: AgentKind::codex(),
         cwd: "/home/dev/old".to_string(),
-        permission_mode: "plan".to_string(),
+        permission_mode: PermissionMode::Plan,
         model: Some("gpt-6.2-sol".to_string()),
         system_prompt: None,
         shell_mode: None,
-        status: "done".to_string(),
+        status: TabStatus::Done,
         status_detail: Some("Task finished".to_string()),
         session_ref: Some(AgentSessionRef {
             kind: "codex".to_string(),
@@ -290,7 +292,7 @@ fn sample_tool_call() -> ToolCallItem {
         input_summary: "cargo test".to_string(),
         input_json: Some(r#"{"command":"cargo test"}"#.to_string()),
         output: Some("test result: ok".to_string()),
-        status: "complete".to_string(),
+        status: ToolCallStatus::Done,
         duration_ms: Some(1420),
         has_details: true,
     }
@@ -318,14 +320,14 @@ fn sample_user_message() -> ChatMessage {
     ChatMessage {
         id: "msg_u1".to_string(),
         tab_id: "tab_abc123".to_string(),
-        role: "user".to_string(),
+        role: MessageRole::User,
         text: "Please check this screenshot".to_string(),
         thinking: None,
         tool_calls: Vec::new(),
         segments: Vec::new(),
         denied_actions: Vec::new(),
-        permission_mode: Some("full-access".to_string()),
-        status: "complete".to_string(),
+        permission_mode: Some(PermissionMode::FullAccess),
+        status: MessageStatus::Complete,
         error: None,
         usage: None,
         created_at: 1_700_000_003_000,
@@ -345,7 +347,7 @@ fn sample_assistant_message() -> ChatMessage {
     ChatMessage {
         id: "msg_a1".to_string(),
         tab_id: "tab_abc123".to_string(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: "Ran the suite. All checks passed.".to_string(),
         thinking: Some("Let me run cargo test first.".to_string()),
         tool_calls: vec![sample_tool_call()],
@@ -359,8 +361,8 @@ fn sample_assistant_message() -> ChatMessage {
             display_name: "Write file".to_string(),
             detail: Some("/etc/hosts".to_string()),
         }],
-        permission_mode: Some("full-access".to_string()),
-        status: "complete".to_string(),
+        permission_mode: Some(PermissionMode::FullAccess),
+        status: MessageStatus::Complete,
         error: None,
         // Deliberately exceed i32::MAX to lock down 64-bit token counters across Rust and Kotlin.
         usage: Some(UsageStats {
@@ -387,7 +389,7 @@ fn sample_assistant_message() -> ChatMessage {
 
 fn sample_throughput() -> ModelThroughput {
     ModelThroughput {
-        agent: "claude".to_string(),
+        agent: AgentKind::claude(),
         model: "sonnet".to_string(),
         tokens_per_second: 84.5,
         expires_at: 1_700_172_800_000,
@@ -396,13 +398,13 @@ fn sample_throughput() -> ModelThroughput {
 
 fn sample_update_status() -> DaemonUpdateStatus {
     DaemonUpdateStatus {
-        state: "pending_restart".to_string(),
+        state: DaemonUpdatePhase::PendingRestart,
         target_version: Some("v0.3.42".to_string()),
         target_build_hash: Some("1111222233334444555566667777888899990000".to_string()),
         current_build_hash: "0123456789abcdef0123456789abcdef01234567".to_string(),
         active_tab_ids: vec!["tab_abc123".to_string()],
         active_turns_count: 1,
-        when_busy: Some("defer".to_string()),
+        when_busy: Some(WhenBusy::Defer),
         detail: Some("Waiting for 1 active turn".to_string()),
         error: None,
         rollback_available: true,
@@ -419,7 +421,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
     verify_or_update_fixture(
         "agent_models_response.json",
         &AgentModelsResponse {
-            agent: "claude".to_string(),
+            agent: AgentKind::claude(),
             default_model: Some("sonnet".to_string()),
             models: vec![sample_model_option()],
         },
@@ -427,7 +429,7 @@ fn server_http_contract_fixtures_match_rust_serialization() {
     verify_or_update_fixture(
         "agent_usage_response.json",
         &AgentUsageResponse {
-            agent: "claude".to_string(),
+            agent: AgentKind::claude(),
             fetched_at: 1_700_000_015_000,
             plan: Some("Max".to_string()),
             items: vec![AgentUsageItem {
@@ -622,7 +624,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "tab_status",
             WsServerEvent::TabStatus {
                 tab_id: "tab_abc123".to_string(),
-                status: "working".to_string(),
+                status: TabStatus::Working,
                 status_detail: Some("Running Bash: cargo test".to_string()),
                 updated_at: 1_700_000_010_500,
             },
@@ -639,7 +641,7 @@ fn ws_and_pty_server_contract_fixtures_match_rust_serialization() {
             "tab_sync",
             WsServerEvent::TabSync {
                 tab_id: "tab_abc123".to_string(),
-                mode: "delta".to_string(),
+                mode: TabSyncMode::Delta,
                 sync_id: 7,
                 tab: sample_open_tab(),
                 messages: vec![sample_assistant_message().to_wire_summary()],
@@ -784,30 +786,30 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
 
     let create_tab: CreateTabRequest =
         serde_json::from_value(root["createTab"].clone()).expect("createTab");
-    assert_eq!(create_tab.agent.as_deref(), Some("claude"));
+    assert_eq!(create_tab.agent, Some(AgentKind::claude()));
     assert_eq!(create_tab.title.as_deref(), Some("Refactor API"));
     assert_eq!(create_tab.cwd.as_deref(), Some("/home/dev/repo"));
-    assert_eq!(create_tab.permission_mode.as_deref(), Some("full-access"));
+    assert_eq!(create_tab.permission_mode, Some(PermissionMode::FullAccess));
     assert_eq!(create_tab.model.as_deref(), Some("sonnet"));
     assert_eq!(create_tab.system_prompt.as_deref(), Some("Be concise"));
     assert_eq!(create_tab.shell_mode, None);
 
     let create_pty: CreateTabRequest =
         serde_json::from_value(root["createPtyTab"].clone()).expect("createPtyTab");
-    assert_eq!(create_pty.agent.as_deref(), Some("shell"));
-    assert_eq!(create_pty.shell_mode.as_deref(), Some("pty"));
+    assert_eq!(create_pty.agent, Some(AgentKind::shell()));
+    assert_eq!(create_pty.shell_mode, Some(ShellMode::Pty));
 
     let update_tab: UpdateTabRequest =
         serde_json::from_value(root["updateTab"].clone()).expect("updateTab");
     assert_eq!(update_tab.title.as_deref(), Some("Renamed Tab"));
     assert_eq!(update_tab.cwd.as_deref(), Some("/home/dev/repo2"));
-    assert_eq!(update_tab.permission_mode.as_deref(), Some("plan"));
+    assert_eq!(update_tab.permission_mode, Some(PermissionMode::Plan));
     assert_eq!(update_tab.model, PatchOption::Value("opus".to_string()));
     assert_eq!(
         update_tab.system_prompt,
         PatchOption::Value("Updated prompt".to_string())
     );
-    assert_eq!(update_tab.status.as_deref(), Some("done"));
+    assert_eq!(update_tab.status, Some(TabStatus::Done));
     assert_eq!(update_tab.pinned, Some(true));
 
     let update_partial: UpdateTabRequest =
@@ -827,7 +829,10 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
     let send_msg: SendMessageRequest =
         serde_json::from_value(root["sendMessage"].clone()).expect("sendMessage");
     assert_eq!(send_msg.text.as_deref(), Some("Check this screenshot"));
-    assert_eq!(send_msg.override_permission_mode.as_deref(), Some("plan"));
+    assert_eq!(
+        send_msg.override_permission_mode,
+        Some(PermissionMode::Plan)
+    );
     assert_eq!(
         send_msg.attachments,
         Some(vec!["att_0123456789abcdef".to_string()])
@@ -846,8 +851,8 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some("Build a metrics dashboard")
     );
     assert_eq!(
-        send_msg_skills.override_permission_mode.as_deref(),
-        Some("plan")
+        send_msg_skills.override_permission_mode,
+        Some(PermissionMode::Plan)
     );
     assert_eq!(send_msg_skills.attachments, None);
     assert_eq!(send_msg_skills.client_mutation_id, None);
@@ -872,8 +877,8 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
     assert_eq!(interrupt.process_queue, Some(true));
     assert_eq!(interrupt.text.as_deref(), Some("Stop and run tests"));
     assert_eq!(
-        interrupt.override_permission_mode.as_deref(),
-        Some("full-access")
+        interrupt.override_permission_mode,
+        Some(PermissionMode::FullAccess)
     );
     assert_eq!(
         interrupt.attachments,
@@ -894,8 +899,8 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         Some("Switch to an interactive chart")
     );
     assert_eq!(
-        interrupt_skills.override_permission_mode.as_deref(),
-        Some("full-access")
+        interrupt_skills.override_permission_mode,
+        Some(PermissionMode::FullAccess)
     );
     assert_eq!(interrupt_skills.attachments, None);
     assert_eq!(interrupt_skills.client_mutation_id, None);
@@ -917,12 +922,12 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
         daemon_update.expected_hash.as_deref(),
         Some("0123456789abcdef0123456789abcdef01234567")
     );
-    assert_eq!(daemon_update.when_busy.as_deref(), Some("defer"));
+    assert_eq!(daemon_update.when_busy, Some(WhenBusy::Defer));
     assert!(!daemon_update.has_custom_url());
 
     let daemon_rollback: DaemonRollbackRequest =
         serde_json::from_value(root["daemonRollback"].clone()).expect("daemonRollback");
-    assert_eq!(daemon_rollback.when_busy.as_deref(), Some("force"));
+    assert_eq!(daemon_rollback.when_busy, Some(WhenBusy::Force));
 
     let publish_gist: PublishArtifactGistRequest =
         serde_json::from_value(root["publishArtifactGist"].clone()).expect("publishArtifactGist");
@@ -995,6 +1000,61 @@ fn client_request_contract_fixtures_deserialize_in_rust() {
             tab_id: Some("tab_abc123".to_string()),
         }
     );
+
+    let app_hello: WsClientMessage =
+        serde_json::from_value(root["appHello"].clone()).expect("appHello");
+    assert_eq!(
+        app_hello,
+        WsClientMessage::AppHello {
+            reporter: Some(AppHelloReporter {
+                enabled: true,
+                app_version: Some("0.3.1".to_string()),
+                device: Some("Pixel 9".to_string()),
+                commands: vec!["state".to_string(), "logs".to_string()],
+                control_enabled: true,
+                control_commands: vec!["tap".to_string(), "type".to_string()],
+                recording_enabled: false,
+            }),
+        }
+    );
+
+    let app_state_ok: WsClientMessage =
+        serde_json::from_value(root["appStateResponse"].clone()).expect("appStateResponse");
+    assert_eq!(
+        app_state_ok,
+        WsClientMessage::AppStateResponse {
+            request_id: "req_1234abcd".to_string(),
+            ok: true,
+            result: Some(json!({ "ready": true })),
+            error: None,
+            code: None,
+        }
+    );
+
+    let app_state_err: WsClientMessage =
+        serde_json::from_value(root["appStateResponseError"].clone())
+            .expect("appStateResponseError");
+    assert_eq!(
+        app_state_err,
+        WsClientMessage::AppStateResponse {
+            request_id: "req_1234abcd".to_string(),
+            ok: false,
+            result: None,
+            error: Some("Control disabled".to_string()),
+            code: Some("control_disabled".to_string()),
+        }
+    );
+
+    let ws_send_stdin: WsClientMessage =
+        serde_json::from_value(root["wsSendStdin"].clone()).expect("wsSendStdin");
+    assert_eq!(
+        ws_send_stdin,
+        WsClientMessage::SendStdin {
+            tab_id: "tab_abc123".to_string(),
+            data: Some("yes\n".to_string()),
+            eof: false,
+        }
+    );
 }
 
 #[test]
@@ -1048,4 +1108,234 @@ fn usage_and_session_baseline_handle_legacy_json_and_omit_none_new_fields() {
     let serialized_usage = serde_json::to_value(&legacy_usage).expect("serialize usage");
     assert!(serialized_usage.get("cachedInputTokens").is_none());
     assert!(serialized_usage.get("sessionCostUsd").is_none());
+}
+
+#[test]
+fn closed_wire_enums_round_trip_and_reject_unknown_values() {
+    fn check<T>(cases: &[(T, &str)])
+    where
+        T: Copy
+            + Eq
+            + std::fmt::Debug
+            + std::fmt::Display
+            + std::str::FromStr
+            + Serialize
+            + DeserializeOwned,
+        T::Err: std::fmt::Debug,
+    {
+        for &(variant, wire) in cases {
+            assert_eq!(variant.to_string(), wire);
+            assert_eq!(wire.parse::<T>().expect("parse valid wire value"), variant);
+            let encoded = serde_json::to_value(variant).expect("serialize enum");
+            assert_eq!(encoded, Value::String(wire.to_string()));
+            let decoded: T = serde_json::from_value(encoded).expect("deserialize enum");
+            assert_eq!(decoded, variant);
+        }
+        assert!("bogus_value".parse::<T>().is_err());
+        assert!(serde_json::from_value::<T>(json!("bogus_value")).is_err());
+        assert!(serde_json::from_value::<T>(json!(123)).is_err());
+    }
+
+    check(&[
+        (TabStatus::Idle, "idle"),
+        (TabStatus::Working, "working"),
+        (TabStatus::Blocked, "blocked"),
+        (TabStatus::Done, "done"),
+        (TabStatus::Error, "error"),
+    ]);
+    check(&[
+        (MessageRole::User, "user"),
+        (MessageRole::Assistant, "assistant"),
+    ]);
+    check(&[
+        (MessageStatus::Streaming, "streaming"),
+        (MessageStatus::Complete, "complete"),
+        (MessageStatus::Error, "error"),
+        (MessageStatus::Interrupted, "interrupted"),
+    ]);
+    check(&[
+        (ToolCallStatus::Running, "running"),
+        (ToolCallStatus::Done, "done"),
+        (ToolCallStatus::Error, "error"),
+        (ToolCallStatus::Denied, "denied"),
+    ]);
+    check(&[
+        (PermissionMode::FullAccess, "full-access"),
+        (PermissionMode::AcceptEdits, "accept-edits"),
+        (PermissionMode::Plan, "plan"),
+        (PermissionMode::Default, "default"),
+    ]);
+    check(&[(ShellMode::Command, "command"), (ShellMode::Pty, "pty")]);
+    check(&[
+        (TabSyncMode::UpToDate, "up_to_date"),
+        (TabSyncMode::Delta, "delta"),
+        (TabSyncMode::Reset, "reset"),
+    ]);
+    check(&[
+        (MessageSegmentType::Text, "text"),
+        (MessageSegmentType::Tool, "tool"),
+    ]);
+    check(&[
+        (WhenBusy::Defer, "defer"),
+        (WhenBusy::Reject, "reject"),
+        (WhenBusy::Force, "force"),
+    ]);
+}
+
+#[test]
+fn open_wire_types_preserve_unknown_and_custom_values_across_versions() {
+    let custom_agent = AgentKind::from("gemini");
+    assert!(!custom_agent.is_shell());
+    assert!(AgentKind::shell().is_shell());
+    assert_eq!(
+        serde_json::from_value::<AgentKind>(serde_json::to_value(&custom_agent).unwrap()).unwrap(),
+        custom_agent
+    );
+
+    let unknown_phase: DaemonUpdatePhase =
+        serde_json::from_value(json!("future_phase")).expect("unknown phase");
+    assert_eq!(
+        unknown_phase,
+        DaemonUpdatePhase::Unknown("future_phase".to_string())
+    );
+    assert_eq!(unknown_phase.as_str(), "future_phase");
+    assert_eq!(
+        serde_json::to_value(&unknown_phase).unwrap(),
+        json!("future_phase")
+    );
+
+    // Cross-version self-update tolerance: an older/newer daemon may emit an unrecognized
+    // `state` or `whenBusy` value in `DaemonUpdateStatus`.
+    let cross_version_status: DaemonUpdateStatus = serde_json::from_value(json!({
+        "state": "staging_next",
+        "currentBuildHash": "abc123",
+        "whenBusy": "future_policy",
+        "updatedAt": 42
+    }))
+    .expect("cross-version DaemonUpdateStatus must deserialize");
+    assert_eq!(
+        cross_version_status.state,
+        DaemonUpdatePhase::Unknown("staging_next".to_string())
+    );
+    assert_eq!(cross_version_status.when_busy, None);
+    assert_eq!(cross_version_status.current_build_hash, "abc123");
+    assert_eq!(cross_version_status.updated_at, 42);
+
+    // Older daemons omit `AvailableAgentInfo.label`; it defaults to empty string.
+    let legacy_agent: AvailableAgentInfo = serde_json::from_value(json!({
+        "type": "claude",
+        "name": "Claude Code",
+        "description": "Claude CLI",
+        "binary": "claude",
+        "available": true
+    }))
+    .expect("legacy AvailableAgentInfo without label");
+    assert_eq!(legacy_agent.agent_type, AgentKind::claude());
+    assert_eq!(legacy_agent.label, "");
+}
+
+#[test]
+fn request_dto_enum_fields_trim_blanks_and_reject_invalid_values() {
+    let trimmed_create: CreateTabRequest = serde_json::from_value(json!({
+        "agent": "claude",
+        "permissionMode": "  plan  ",
+        "shellMode": "   "
+    }))
+    .expect("trimmed CreateTabRequest");
+    assert_eq!(trimmed_create.permission_mode, Some(PermissionMode::Plan));
+    assert_eq!(trimmed_create.shell_mode, None);
+
+    assert!(serde_json::from_value::<CreateTabRequest>(json!({
+        "permissionMode": "bogus"
+    }))
+    .is_err());
+    assert!(serde_json::from_value::<CreateTabRequest>(json!({
+        "permissionMode": { "bad": true }
+    }))
+    .is_err());
+    assert!(serde_json::from_value::<CreateTabRequest>(json!({
+        "shellMode": "invalid"
+    }))
+    .is_err());
+
+    let trimmed_update: UpdateTabRequest = serde_json::from_value(json!({
+        "permissionMode": "",
+        "status": "  done "
+    }))
+    .expect("trimmed UpdateTabRequest");
+    assert_eq!(trimmed_update.permission_mode, None);
+    assert_eq!(trimmed_update.status, Some(TabStatus::Done));
+    assert!(serde_json::from_value::<UpdateTabRequest>(json!({
+        "status": "unknown_status"
+    }))
+    .is_err());
+
+    let trimmed_send: SendMessageRequest = serde_json::from_value(json!({
+        "text": "hi",
+        "overridePermissionMode": "  "
+    }))
+    .expect("blank overridePermissionMode");
+    assert_eq!(trimmed_send.override_permission_mode, None);
+    assert!(serde_json::from_value::<SendMessageRequest>(json!({
+        "text": "hi",
+        "overridePermissionMode": "invalid"
+    }))
+    .is_err());
+
+    let trimmed_interrupt: InterruptTabRequest = serde_json::from_value(json!({
+        "overridePermissionMode": " accept-edits "
+    }))
+    .expect("trimmed InterruptTabRequest");
+    assert_eq!(
+        trimmed_interrupt.override_permission_mode,
+        Some(PermissionMode::AcceptEdits)
+    );
+    assert!(serde_json::from_value::<InterruptTabRequest>(json!({
+        "overridePermissionMode": "invalid"
+    }))
+    .is_err());
+
+    let trimmed_update_req: DaemonUpdateRequest = serde_json::from_value(json!({
+        "whenBusy": "  "
+    }))
+    .expect("blank whenBusy");
+    assert_eq!(trimmed_update_req.when_busy, None);
+    assert!(serde_json::from_value::<DaemonUpdateRequest>(json!({
+        "whenBusy": "invalid"
+    }))
+    .is_err());
+    assert!(serde_json::from_value::<DaemonRollbackRequest>(json!({
+        "whenBusy": "invalid"
+    }))
+    .is_err());
+}
+
+#[test]
+fn persisted_tab_and_message_defaults_remain_compatible() {
+    let minimal_tab: TabRecord = serde_json::from_value(json!({
+        "id": "tab_min",
+        "title": "Tab",
+        "cwd": "/tmp"
+    }))
+    .expect("minimal persisted TabRecord");
+    assert_eq!(minimal_tab.agent, AgentKind::from(""));
+    assert_eq!(minimal_tab.permission_mode, PermissionMode::FullAccess);
+    assert_eq!(minimal_tab.status, TabStatus::Idle);
+    assert_eq!(minimal_tab.shell_mode, None);
+
+    let minimal_msg: ChatMessage = serde_json::from_value(json!({
+        "id": "msg_min",
+        "tabId": "tab_min"
+    }))
+    .expect("minimal persisted ChatMessage");
+    assert_eq!(minimal_msg.role, MessageRole::Assistant);
+    assert_eq!(minimal_msg.status, MessageStatus::Complete);
+    assert_eq!(minimal_msg.permission_mode, None);
+
+    let minimal_tool: ToolCallItem = serde_json::from_value(json!({
+        "id": "tool_min",
+        "name": "Bash"
+    }))
+    .expect("minimal persisted ToolCallItem");
+    assert_eq!(minimal_tool.status, ToolCallStatus::Running);
 }

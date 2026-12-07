@@ -13,8 +13,9 @@ use persistence::{SaveRequest, StoreFiles};
 use crate::content::attachments::normalize_attachments;
 use crate::content::skills::{normalize_persisted_skills, skill_summaries};
 use crate::protocol::{
-    ChatMessage, ClosedTabSummary, MessageAttachment, MessageSegment, MessageSkillInput,
-    ModelThroughput, QueuedMessage, SendMessageResponse, TabPatch, TabRecord, TabsResponse,
+    AgentKind, ChatMessage, ClosedTabSummary, MessageAttachment, MessageRole, MessageSegment,
+    MessageSegmentType, MessageSkillInput, MessageStatus, ModelThroughput, PermissionMode,
+    QueuedMessage, SendMessageResponse, ShellMode, TabPatch, TabRecord, TabStatus, TabsResponse,
     ToolCallItem,
 };
 use crate::sys::config::{
@@ -75,7 +76,7 @@ const PRUNE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabStatusUpdate {
     pub tab_id: String,
-    pub status: String,
+    pub status: TabStatus,
     pub status_detail: Option<String>,
     pub updated_at: i64,
 }
@@ -84,8 +85,6 @@ pub struct TabStatusUpdate {
 pub enum CreateTabError {
     #[error("{0}")]
     InvalidCwd(String),
-    #[error("{0}")]
-    InvalidShellMode(String),
     #[error("Open tab limit reached")]
     OpenTabLimitReached,
 }
@@ -111,7 +110,7 @@ pub fn default_agent_label(agent: &str) -> &str {
         return harness.label();
     }
     match agent {
-        "shell" => "Shell",
+        AgentKind::SHELL => "Shell",
         other => other,
     }
 }
@@ -164,7 +163,7 @@ impl TabMutationDedup {
     fn rebuild(msgs: &[ChatMessage], queued: &[QueuedMessage]) -> Self {
         let mut dedup = Self::default();
         for (idx, msg) in msgs.iter().enumerate() {
-            if msg.role != "user" {
+            if msg.role != MessageRole::User {
                 continue;
             }
             let mut_ids: Vec<String> = msg
@@ -179,8 +178,8 @@ impl TabMutationDedup {
             }
             if let Some(assistant) = msgs[idx + 1..]
                 .iter()
-                .take_while(|m| m.role != "user")
-                .find(|m| m.role == "assistant")
+                .take_while(|m| m.role != MessageRole::User)
+                .find(|m| m.role == MessageRole::Assistant)
             {
                 for mut_id in mut_ids {
                     dedup.record(
@@ -225,7 +224,6 @@ fn normalize_queued_messages(items: Vec<QueuedMessage>) -> Vec<QueuedMessage> {
         if item.text.is_empty() && item.attachments.is_empty() {
             continue;
         }
-        item.override_permission_mode = trim_non_empty(item.override_permission_mode.as_deref());
         item.client_mutation_id = trim_non_empty(item.client_mutation_id.as_deref());
         if item.created_at <= 0 {
             item.created_at = now_ms();
@@ -685,8 +683,8 @@ impl StateStore {
                     if is_closed {
                         tab.queued_messages.clear();
                         tab.unread = false;
-                        if tab.status == "working" {
-                            tab.status = "idle".to_string();
+                        if tab.status == TabStatus::Working {
+                            tab.status = TabStatus::Idle;
                             tab.status_detail = None;
                             recovered_any = true;
                             index_dirty = true;
@@ -704,12 +702,12 @@ impl StateStore {
                     } else {
                         tab.closed_at = None;
                         tab.queued_messages = normalize_queued_messages(tab.queued_messages);
-                        if tab.status == "working" {
+                        if tab.status == TabStatus::Working {
                             log_warn(&format!(
                                 "Startup recovery: resetting working tab {} to idle after daemon restart",
                                 tab.id
                             ));
-                            tab.status = "idle".to_string();
+                            tab.status = TabStatus::Idle;
                             tab.status_detail = None;
                             tab.updated_at = now;
                             recovered_any = true;
@@ -809,13 +807,13 @@ impl StateStore {
                 continue;
             };
             for msg in &mut msgs {
-                if msg.status == "streaming" {
+                if msg.status == MessageStatus::Streaming {
                     let has_err = msg
                         .error
                         .as_deref()
                         .map(|s| !s.trim().is_empty())
                         .unwrap_or(false);
-                    msg.status = "interrupted".to_string();
+                    msg.status = MessageStatus::Interrupted;
                     if !has_err {
                         msg.error = Some(RESTART_INTERRUPTED_REASON.to_string());
                     }
@@ -1031,12 +1029,12 @@ impl StateStore {
         agent: &str,
         title: Option<&str>,
         cwd: Option<&str>,
-        permission_mode: Option<&str>,
+        permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        shell_mode: Option<&str>,
+        shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
-        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode)?;
+        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
         let resolved_cwd = match trim_non_empty(cwd) {
             Some(raw_cwd) => validate_working_dir(&raw_cwd).map_err(CreateTabError::InvalidCwd)?,
             None => resolve_abs_path(&home_dir().to_string_lossy()),
@@ -1060,12 +1058,12 @@ impl StateStore {
         agent: &str,
         title: Option<&str>,
         cwd: Option<&str>,
-        permission_mode: Option<&str>,
+        permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        shell_mode: Option<&str>,
+        shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
-        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode)?;
+        let resolved_shell_mode = Self::resolve_shell_mode(agent, shell_mode);
         let resolved_cwd = match trim_non_empty(cwd) {
             Some(raw_cwd) => validate_working_dir_async(raw_cwd)
                 .await
@@ -1083,20 +1081,11 @@ impl StateStore {
         )
     }
 
-    fn resolve_shell_mode(
-        agent: &str,
-        shell_mode: Option<&str>,
-    ) -> Result<Option<String>, CreateTabError> {
-        if agent == "shell" {
-            match trim_non_empty(shell_mode).as_deref() {
-                None | Some("command") => Ok(Some("command".to_string())),
-                Some("pty") => Ok(Some("pty".to_string())),
-                Some(other) => Err(CreateTabError::InvalidShellMode(format!(
-                    "Unsupported shellMode: {other} (expected \"command\" or \"pty\")"
-                ))),
-            }
+    fn resolve_shell_mode(agent: &str, shell_mode: Option<ShellMode>) -> Option<ShellMode> {
+        if agent == AgentKind::SHELL {
+            Some(shell_mode.unwrap_or(ShellMode::Command))
         } else {
-            Ok(None)
+            None
         }
     }
 
@@ -1106,10 +1095,10 @@ impl StateStore {
         agent: &str,
         title: Option<&str>,
         resolved_cwd: String,
-        permission_mode: Option<&str>,
+        permission_mode: Option<PermissionMode>,
         model: Option<&str>,
         system_prompt: Option<&str>,
-        resolved_shell_mode: Option<String>,
+        resolved_shell_mode: Option<ShellMode>,
     ) -> Result<TabRecord, CreateTabError> {
         let now = now_ms();
         let tab_id = format!("tab_{}", rand_hex(6));
@@ -1119,17 +1108,16 @@ impl StateStore {
             .filter(|s| !s.is_empty())
             .unwrap_or(&resolved_cwd)
             .to_string();
-        let default_label = if resolved_shell_mode.as_deref() == Some("pty") {
+        let default_label = if resolved_shell_mode == Some(ShellMode::Pty) {
             "Terminal"
         } else {
             default_agent_label(agent)
         };
         let resolved_title =
             trim_non_empty(title).unwrap_or_else(|| format!("{default_label} · {folder}"));
-        let resolved_perm =
-            trim_non_empty(permission_mode).unwrap_or_else(|| "full-access".to_string());
+        let resolved_perm = permission_mode.unwrap_or(PermissionMode::FullAccess);
         let resolved_model = trim_non_empty(model);
-        let resolved_sp = if agent == "shell" {
+        let resolved_sp = if agent == AgentKind::SHELL {
             None
         } else {
             trim_non_empty(system_prompt)
@@ -1138,13 +1126,13 @@ impl StateStore {
         let tab = TabRecord {
             id: tab_id.clone(),
             title: resolved_title,
-            agent: agent.to_string(),
+            agent: AgentKind::from(agent),
             cwd: resolved_cwd,
             permission_mode: resolved_perm,
             model: resolved_model,
             system_prompt: resolved_sp,
             shell_mode: resolved_shell_mode,
-            status: "idle".to_string(),
+            status: TabStatus::Idle,
             status_detail: None,
             session_ref: None,
             unread: false,
@@ -1248,7 +1236,7 @@ impl StateStore {
         tab.updated_at = updated_at;
         Some(TabStatusUpdate {
             tab_id: tab.id.clone(),
-            status: tab.status.clone(),
+            status: tab.status,
             status_detail: detail,
             updated_at,
         })
@@ -1260,7 +1248,7 @@ impl StateStore {
     pub fn set_tab_status_and_detail(
         &self,
         tab_id: &str,
-        status: &str,
+        status: TabStatus,
         detail: Option<String>,
     ) -> Option<TabStatusUpdate> {
         let (update, persist) = {
@@ -1273,13 +1261,13 @@ impl StateStore {
             }
             let updated_at = now_ms();
             if status_changed {
-                tab.status = status.to_string();
+                tab.status = status;
             }
             tab.status_detail = detail.clone();
             tab.updated_at = updated_at;
             let update = TabStatusUpdate {
                 tab_id: tab.id.clone(),
-                status: tab.status.clone(),
+                status: tab.status,
                 status_detail: detail,
                 updated_at,
             };
@@ -1298,7 +1286,7 @@ impl StateStore {
         &self,
         tab_id: &str,
         text: &str,
-        override_permission_mode: Option<&str>,
+        override_permission_mode: Option<PermissionMode>,
         attachments: &[MessageAttachment],
         skills: &[MessageSkillInput],
         client_mutation_id: Option<&str>,
@@ -1306,7 +1294,7 @@ impl StateStore {
         let item = QueuedMessage {
             id: format!("q_{}", rand_hex(6)),
             text: text.to_string(),
-            override_permission_mode: trim_non_empty(override_permission_mode),
+            override_permission_mode,
             created_at: now_ms(),
             attachments: attachments.to_vec(),
             skills: skill_summaries(skills),
@@ -1582,14 +1570,14 @@ impl StateStore {
                         seqs.resize(msgs_len, tab.seq);
                     }
                     for (idx, msg_arc) in msgs.iter_mut().enumerate() {
-                        if msg_arc.status == "streaming" {
+                        if msg_arc.status == MessageStatus::Streaming {
                             let msg = Arc::make_mut(msg_arc);
                             let has_err = msg
                                 .error
                                 .as_deref()
                                 .map(|s| !s.trim().is_empty())
                                 .unwrap_or(false);
-                            msg.status = "interrupted".to_string();
+                            msg.status = MessageStatus::Interrupted;
                             if !has_err {
                                 msg.error = Some(CLOSED_INTERRUPTED_REASON.to_string());
                             }
@@ -1604,8 +1592,8 @@ impl StateStore {
             if interrupted_any {
                 inner.mark_messages_dirty(tab_id);
             }
-            if tab.status == "working" {
-                tab.status = "idle".to_string();
+            if tab.status == TabStatus::Working {
+                tab.status = TabStatus::Idle;
                 tab.status_detail = None;
             }
             tab.unread = false;
@@ -1659,8 +1647,8 @@ impl StateStore {
             }
             let mut tab = inner.closed_tabs.remove(pos);
             tab.closed_at = None;
-            if tab.status == "working" {
-                tab.status = "idle".to_string();
+            if tab.status == TabStatus::Working {
+                tab.status = TabStatus::Idle;
                 tab.status_detail = None;
             }
             tab.unread = false;
@@ -2171,10 +2159,10 @@ pub(crate) fn apply_tool_call_upsert(
     } else {
         msg.tool_calls.push(tool_call);
     }
-    let exists = msg
-        .segments
-        .iter()
-        .any(|s| s.seg_type == "tool" && s.tool_call_id.as_deref() == Some(tool_id.as_str()));
+    let exists = msg.segments.iter().any(|s| {
+        s.seg_type == MessageSegmentType::Tool
+            && s.tool_call_id.as_deref() == Some(tool_id.as_str())
+    });
     if !exists {
         msg.segments.push(MessageSegment::tool(tool_id));
     }
@@ -2190,7 +2178,7 @@ pub(crate) fn apply_message_delta(
     if let Some(td) = text_delta.filter(|s| !s.is_empty()) {
         msg.text.push_str(td);
         let appended = match msg.segments.last_mut() {
-            Some(seg) if seg.seg_type == "text" => {
+            Some(seg) if seg.seg_type == MessageSegmentType::Text => {
                 seg.text.get_or_insert_with(String::new).push_str(td);
                 true
             }

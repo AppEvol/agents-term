@@ -18,10 +18,13 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.ConnectionState
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.resolveTabTaskSummary
@@ -43,9 +46,9 @@ class TabSummaryUiTest {
         TabRecord(
             id = "tab_a",
             title = "Antigravity · agents-term",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
             lastMessagePreview = "Merged PR #23 and cleaned up worktree.",
             taskSummary = "Clean up app-state leftovers and update AGENTS.md",
         )
@@ -54,9 +57,9 @@ class TabSummaryUiTest {
         TabRecord(
             id = "tab_b",
             title = "Antigravity · agents-term",
-            agent = "agy",
+            agent = AgentKind.Agy,
             cwd = "/home/ned/projects/agents-term",
-            status = "working",
+            status = TabStatus.WORKING,
             statusDetail = "Running ./gradlew testDebugUnitTest",
             lastMessagePreview = "I meant properly",
             taskSummary = "Fix daemon restart survival over SSH",
@@ -66,9 +69,9 @@ class TabSummaryUiTest {
         TabRecord(
             id = "tab_empty",
             title = "Claude · agents-term",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/ned/projects/agents-term",
-            status = "idle",
+            status = TabStatus.IDLE,
         )
 
     @Composable
@@ -235,13 +238,13 @@ class TabSummaryUiTest {
                         ChatMessage(
                             id = "u1",
                             tabId = legacyTab.id,
-                            role = "user",
+                            role = MessageRole.USER,
                             text = "Add offline cache for models",
                         ),
                         ChatMessage(
                             id = "a1",
                             tabId = legacyTab.id,
-                            role = "assistant",
+                            role = MessageRole.ASSISTANT,
                             text = "Ok done",
                         ),
                     ),
@@ -264,7 +267,7 @@ class TabSummaryUiTest {
 
     @Test
     fun topBarDoneBadgeRemainsVisibleWhenTitleIsClickable() {
-        val doneTab = tabA.copy(status = "done")
+        val doneTab = tabA.copy(status = TabStatus.DONE)
         composeRule.setContent {
             TestWorkspaceHost(tabs = listOf(doneTab), initialSelectedId = doneTab.id)
         }
@@ -280,7 +283,7 @@ class TabSummaryUiTest {
             TabRecord(
                 id = "tab_c",
                 title = "Shell · agents-term",
-                agent = "shell",
+                agent = AgentKind.Shell,
                 cwd = "/home/ned/projects/agents-term",
                 lastMessagePreview = "git status",
             )

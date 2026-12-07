@@ -47,9 +47,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.artifacts.HtmlArtifactCard
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.agentLabel
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.skills.MessageSkillsRow
 import com.appevol.agentsterm.ui.ThinkingRobotIndicator
 import com.appevol.agentsterm.ui.WorkingPulseDots
@@ -94,11 +95,12 @@ internal fun ScrollToBottomFab(
 @Composable
 internal fun EmptyChatState(
     tab: TabRecord,
+    agentLabel: String,
     onPickPrompt: (String) -> Unit,
 ) {
     val suggestions =
         remember(tab.agent) {
-            if (tab.agent == "shell") {
+            if (tab.agent.isShell) {
                 listOf("git status", "ls -la", "git log -n 5 --oneline")
             } else {
                 listOf(
@@ -128,7 +130,7 @@ internal fun EmptyChatState(
         }
         Spacer(Modifier.height(14.dp))
         Text(
-            text = tab.agentLabel,
+            text = agentLabel,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
         )
@@ -154,7 +156,7 @@ internal fun EmptyChatState(
                             text = prompt,
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily =
-                                if (tab.agent == "shell") MonoFontFamily
+                                if (tab.agent.isShell) MonoFontFamily
                                 else MaterialTheme.typography.bodySmall.fontFamily,
                         )
                     },
@@ -443,7 +445,7 @@ internal fun ChatFeedItemContent(
 
 @Composable
 private fun AssistantMessageHeader(
-    agent: String,
+    agent: AgentKind,
     agentLabel: String,
     rate: String?,
     isStreaming: Boolean,

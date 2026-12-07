@@ -10,27 +10,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.appevol.agentsterm.data.TabStatus
 
 /**
  * The color for a tab status, from [colors] (pass a bar's `semantic` colors when drawing on that
  * bar).
  */
-fun statusColor(status: String, colors: SemanticColors): Color =
+fun statusColor(status: TabStatus, colors: SemanticColors): Color =
     when (status) {
-        "working" -> colors.info
-        "blocked" -> colors.warning
-        "done" -> colors.success
-        "error" -> colors.danger
-        else -> colors.idle
+        TabStatus.WORKING -> colors.info
+        TabStatus.BLOCKED -> colors.warning
+        TabStatus.DONE -> colors.success
+        TabStatus.ERROR -> colors.danger
+        TabStatus.IDLE -> colors.idle
     }
 
-fun statusLabel(status: String): String =
+fun statusLabel(status: TabStatus): String =
     when (status) {
-        "working" -> "Working"
-        "blocked" -> "Blocked"
-        "done" -> "Finished"
-        "error" -> "Error"
-        else -> "Idle"
+        TabStatus.WORKING -> "Working"
+        TabStatus.BLOCKED -> "Blocked"
+        TabStatus.DONE -> "Finished"
+        TabStatus.ERROR -> "Error"
+        TabStatus.IDLE -> "Idle"
     }
 
 @Composable

@@ -7,6 +7,6 @@
     "inputSummary": "cargo test",
     "name": "Bash",
     "output": "test result: ok",
-    "status": "complete"
+    "status": "done"
   }
 }

@@ -7,8 +7,8 @@ use super::*;
 use crate::harnesses;
 use crate::harnesses::turn::{GenerationSample, TurnRequest, TurnSink};
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, MessageSegment, SendMessageResponse, TabPatch, UsageStats,
-    WsServerEvent,
+    AgentSessionRef, ChatMessage, MessageRole, MessageSegment, MessageStatus, PermissionMode,
+    SendMessageResponse, ShellMode, TabPatch, TabStatus, UsageStats, WsServerEvent,
 };
 use crate::store::StateStore;
 use crate::sys::util::{rand_hex, MutexExt};
@@ -49,14 +49,14 @@ async fn finalize_turn_records_pure_generation_throughput_not_wall_time() {
     let msg = ChatMessage {
         id: "m1".to_string(),
         tab_id: tab_id.clone(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: "done".to_string(),
         thinking: Some(String::new()),
         tool_calls: Vec::new(),
         segments: vec![MessageSegment::text("done")],
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: "streaming".to_string(),
+        status: MessageStatus::Streaming,
         error: None,
         usage: None,
         created_at: 1,
@@ -118,14 +118,14 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
     let make_msg = |id: &str| ChatMessage {
         id: id.to_string(),
         tab_id: tab_id.clone(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: "ok".to_string(),
         thinking: Some(String::new()),
         tool_calls: Vec::new(),
         segments: vec![MessageSegment::text("ok")],
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: "streaming".to_string(),
+        status: MessageStatus::Streaming,
         error: None,
         usage: None,
         created_at: 1,
@@ -151,7 +151,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         tab: tab1,
         prompt: "hi".to_string(),
         cwd: "/work".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         system_prompt: "SYS".to_string(),
         system_prompt_dirty: false,
         attachments_dir: None,
@@ -199,7 +199,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         tab: tab_after_1,
         prompt: "next".to_string(),
         cwd: "/work".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         system_prompt: "SYS".to_string(),
         system_prompt_dirty: false,
         attachments_dir: None,
@@ -248,7 +248,7 @@ async fn claude_session_usage_baseline_persists_across_turns_and_invalidates_on_
         tab: tab_after_2,
         prompt: "abort".to_string(),
         cwd: "/work".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         system_prompt: "SYS".to_string(),
         system_prompt_dirty: false,
         attachments_dir: None,
@@ -282,7 +282,13 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
         .create_tab("agy", None, None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
-    let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg.clone()));
     let turn = Arc::new(Mutex::new(ActiveTurn::new(
@@ -323,11 +329,11 @@ async fn signed_out_turn_is_stopped_and_offers_the_sign_in_command() {
 
     let stored = env.store.get_messages(&tab_id);
     let last = stored.last().unwrap();
-    assert_eq!(last.status, "error");
+    assert_eq!(last.status, MessageStatus::Error);
     assert!(last.error.is_some());
     assert_eq!(last.sign_in_command.as_deref(), Some("agy"));
     let tab = env.store.get_tab(&tab_id).unwrap();
-    assert_eq!(tab.status, "blocked");
+    assert_eq!(tab.status, TabStatus::Blocked);
     assert_eq!(tab.status_detail.as_deref(), Some("Sign-in required"));
 }
 
@@ -343,7 +349,13 @@ async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
     let reported =
         "The 'gpt-retired' model is not supported when using Codex with a ChatGPT account.";
     for (parser_error, expected) in [(Some(reported), reported), (None, stderr)] {
-        let mut msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+        let mut msg = AgentRunner::new_message(
+            &tab_id,
+            MessageRole::Assistant,
+            "",
+            MessageStatus::Streaming,
+            1,
+        );
         msg.error = parser_error.map(str::to_string);
         env.store.add_message(&tab_id, msg.clone());
         let msg_arc = Arc::new(Mutex::new(msg.clone()));
@@ -365,7 +377,7 @@ async fn failed_turn_keeps_cli_reported_error_over_stderr_and_exit_code() {
             .await;
         let stored = env.store.get_messages(&tab_id);
         let last = stored.iter().find(|m| m.id == msg.id).unwrap();
-        assert_eq!(last.status, "error");
+        assert_eq!(last.status, MessageStatus::Error);
         assert_eq!(last.error.as_deref(), Some(expected));
     }
 }
@@ -533,7 +545,13 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
             },
         )
         .unwrap();
-    let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg));
     env.runner.run_harness_turn(
@@ -542,9 +560,9 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
         msg_arc.clone(),
         "hi".to_string(),
         env.root.to_string_lossy().into_owned(),
-        "plan".to_string(),
+        PermissionMode::Plan,
     );
-    assert_eq!(msg_arc.lock_recovered().status, "error");
+    assert_eq!(msg_arc.lock_recovered().status, MessageStatus::Error);
     assert!(msg_arc
         .lock_recovered()
         .error
@@ -568,7 +586,13 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
             },
         )
         .unwrap();
-    let msg2 = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 2);
+    let msg2 = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        2,
+    );
     env.store.add_message(&tab_id, msg2.clone());
     let msg2_arc = Arc::new(Mutex::new(msg2));
     env.runner.run_harness_turn(
@@ -577,9 +601,9 @@ fn run_harness_turn_rejects_invalid_persisted_model_and_session_id() {
         msg2_arc.clone(),
         "hi".to_string(),
         env.root.to_string_lossy().into_owned(),
-        "plan".to_string(),
+        PermissionMode::Plan,
     );
-    assert_eq!(msg2_arc.lock_recovered().status, "error");
+    assert_eq!(msg2_arc.lock_recovered().status, MessageStatus::Error);
     assert!(msg2_arc
         .lock_recovered()
         .error
@@ -597,7 +621,13 @@ async fn active_turn_count_tracks_active_turns() {
         .store
         .create_tab("claude", None, None, None, None, None, None)
         .unwrap();
-    let msg = AgentRunner::new_message(&tab.id, "assistant", "", "streaming", 1);
+    let msg = AgentRunner::new_message(
+        &tab.id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     let turn = Arc::new(Mutex::new(ActiveTurn::new(
         msg.id.clone(),
         Arc::new(Mutex::new(msg)),
@@ -645,7 +675,7 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
             "agy",
             Some("Busy Tab"),
             Some(&root.to_string_lossy()),
-            Some("full-access"),
+            Some(PermissionMode::FullAccess),
             Some("gemini-4-neon-high"),
             Some(&long_prompt),
             None,
@@ -654,7 +684,7 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
     let _ = store.update_tab(
         &tab.id,
         TabPatch {
-            status: Some("working".to_string()),
+            status: Some(TabStatus::Working),
             ..Default::default()
         },
     );
@@ -718,7 +748,7 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
                 ..
             } => {
                 assert_eq!(tab_id, &tab.id);
-                assert_eq!(status, "working");
+                assert_eq!(*status, TabStatus::Working);
                 assert_eq!(status_detail.as_deref(), Some("Running cargo test"));
             }
             other => panic!("expected TabStatus, got {other:?}"),
@@ -745,7 +775,7 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
         .update_tab(
             &tab.id,
             TabPatch {
-                status: Some("idle".to_string()),
+                status: Some(TabStatus::Idle),
                 status_detail: Some(None),
                 ..Default::default()
             },
@@ -763,7 +793,7 @@ async fn set_status_detail_emits_lightweight_tab_status_dedups_coalesces_and_ski
         );
         assert!(matches!(
             &captured[1],
-            WsServerEvent::TabUpdated { tab } if tab.status == "idle" && tab.status_detail.is_none()
+            WsServerEvent::TabUpdated { tab } if tab.status == TabStatus::Idle && tab.status_detail.is_none()
         ));
     }
 
@@ -782,7 +812,13 @@ async fn run_spawned_process_cancels_escalation_when_child_exits_before_stdio_eo
         .create_tab("claude", None, None, None, None, None, None)
         .unwrap();
     let tab_id = tab.id.clone();
-    let msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    let msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     env.store.add_message(&tab_id, msg.clone());
     let msg_arc = Arc::new(Mutex::new(msg.clone()));
 
@@ -924,7 +960,15 @@ async fn submit_message_deduplicates_active_turn_and_model_command() {
     // 2. Active shell turn retry returns identical Immediate response without spawning a second turn.
     let shell_tab = env
         .store
-        .create_tab("shell", None, None, None, None, None, Some("command"))
+        .create_tab(
+            "shell",
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(ShellMode::Command),
+        )
         .unwrap();
     let r1 = env
         .runner
@@ -980,7 +1024,13 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
     let tab_id = tab.id.clone();
 
     // Mark tab as having an active turn so submit_message queues.
-    let active_msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    let active_msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     env.store.add_message(&tab_id, active_msg.clone());
     let active_arc = Arc::new(Mutex::new(ActiveTurn::new(
         active_msg.id.clone(),
@@ -1080,7 +1130,13 @@ async fn submit_message_deduplicates_queued_drained_and_removed_mutations() {
         .store
         .create_tab("claude", None, None, None, Some("sonnet"), None, None)
         .unwrap();
-    let active_m2 = AgentRunner::new_message(&combine_tab.id, "assistant", "", "streaming", 1);
+    let active_m2 = AgentRunner::new_message(
+        &combine_tab.id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     env.store.add_message(&combine_tab.id, active_m2.clone());
     env.runner.active.lock_recovered().insert(
         combine_tab.id.clone(),
@@ -1143,7 +1199,13 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
     let tab_id = tab.id.clone();
 
     // Seed running turn 1.
-    let turn1_msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 1);
+    let turn1_msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        1,
+    );
     env.store.add_message(&tab_id, turn1_msg.clone());
     let turn1_arc = Arc::new(Mutex::new(ActiveTurn::new(
         turn1_msg.id.clone(),
@@ -1187,8 +1249,20 @@ async fn interrupt_with_prompt_deduplicates_queued_and_never_kills_dispatched_tu
 
     // Simulate turn 1 exiting and mut-int-1 being dispatched as running turn 2.
     let _ = env.store.pop_queued_messages(&tab_id);
-    let user2 = AgentRunner::new_message(&tab_id, "user", "urgent steer", "complete", 2);
-    let turn2_msg = AgentRunner::new_message(&tab_id, "assistant", "", "streaming", 3);
+    let user2 = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::User,
+        "urgent steer",
+        MessageStatus::Complete,
+        2,
+    );
+    let turn2_msg = AgentRunner::new_message(
+        &tab_id,
+        MessageRole::Assistant,
+        "",
+        MessageStatus::Streaming,
+        3,
+    );
     env.store.add_message(&tab_id, user2.clone());
     env.store.add_message(&tab_id, turn2_msg.clone());
     env.store.record_turn_mutations(

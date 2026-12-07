@@ -26,6 +26,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,9 +106,9 @@ class ChatAutoScrollStateTest {
                 ChatMessage(
                     id = "m-$i",
                     tabId = "tab-1",
-                    role = if (i % 2 == 0) "assistant" else "user",
+                    role = if (i % 2 == 0) MessageRole.ASSISTANT else MessageRole.USER,
                     text = "Seeded message $i",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             }
         var messages by
@@ -115,9 +117,9 @@ class ChatAutoScrollStateTest {
                     ChatMessage(
                         id = "stream-1",
                         tabId = "tab-1",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = "Delta 0",
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                     ),
             )
         var markdownCommitVersion by mutableLongStateOf(0L)
@@ -174,9 +176,9 @@ class ChatAutoScrollStateTest {
                     ChatMessage(
                         id = "stream-1",
                         tabId = "tab-1",
-                        role = "assistant",
+                        role = MessageRole.ASSISTANT,
                         text = builder.toString(),
-                        status = "streaming",
+                        status = MessageStatus.STREAMING,
                     )
             markdownCommitVersion = delta.toLong()
             composeRule.waitForIdle()
@@ -202,9 +204,9 @@ class ChatAutoScrollStateTest {
                 ChatMessage(
                     id = "m-$i",
                     tabId = "tab-2",
-                    role = if (i % 2 == 0) "assistant" else "user",
+                    role = if (i % 2 == 0) MessageRole.ASSISTANT else MessageRole.USER,
                     text = "Message $i",
-                    status = "complete",
+                    status = MessageStatus.COMPLETE,
                 )
             }
         lateinit var listState: LazyListState

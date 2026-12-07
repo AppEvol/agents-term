@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
 import com.appevol.agentsterm.ui.icons.AppIcons
@@ -272,7 +273,7 @@ private fun QuickTabItem(
                 if (finished) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = statusLabel("done"),
+                        contentDescription = statusLabel(TabStatus.DONE),
                         tint = AppTheme.colors.success,
                         modifier = Modifier.size(14.dp).testTag("quick_tab_done_icon_${tab.id}"),
                     )

@@ -85,7 +85,10 @@ Never edit `WireModels.kt` by hand. If a new type is not picked up, add it to `r
 | `i64`, `u64` | `Long` |
 | `i32`, `u32`, `u16`, `usize` | `Int` |
 | `serde_json::Value` | `Any?` |
-| An enum whose variants are JSON objects (`WsServerEvent`, `PtyServerControl`, `PtyClientCommand`, `SendMessageResponse`) | One class with every variant's fields. A field is non-null only when every variant requires it (the `type` tag) |
+| Closed string enum (`TabStatus`, `MessageStatus`, `ToolCallStatus`, `PermissionMode`, `ShellMode`, `MessageRole`, `MessageSegmentType`, `TabSyncMode`, `WhenBusy`) | Kotlin `enum class` with `@Json(name = ...)` and `wireValue` |
+| Open string enum (`AgentKind`, `DaemonUpdatePhase`) | Kotlin `sealed interface` with known singletons, fallback subtype (`Other` / `Unknown`), and custom Moshi `JsonAdapter` |
+| Internally-tagged enum (`#[serde(tag = "type")]`: `WsServerEvent`, `WsClientMessage`, `PtyServerControl`, `PtyClientCommand`) | Kotlin `sealed interface` with per-variant `@JsonClass(generateAdapter = true)` subtypes, `PolymorphicJsonAdapterFactory` registration in `addWireModelAdapters()`, and an `Unknown(type: String)` fallback on server envelopes |
+| Untagged object enum (`SendMessageResponse`) | One flat class with every variant's fields |
 | `#[cfg_attr(test, schemars(skip))]` on a field | Left out (for fields the app does not use) |
 
 Doc comments on Rust types and fields are copied to the Kotlin classes. What the app computes from a wire model (for example `TabRecord.agentLabel`) is an extension in `WireModelExtensions.kt`, because the generated classes hold only the fields.

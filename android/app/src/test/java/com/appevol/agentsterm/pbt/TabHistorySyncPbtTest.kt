@@ -1,17 +1,22 @@
 package com.appevol.agentsterm.pbt
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DeleteTabResponse
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.PendingDeltaBuffer
 import com.appevol.agentsterm.data.TabMessagesResponse
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.data.WorkspaceState
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
-import com.appevol.agentsterm.data.WsTabUnsubscribeMessage
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.applyDeltaToMessage
 import com.appevol.agentsterm.data.computeFinishedTabIdsIncremental
 import com.appevol.agentsterm.data.decodeAgentsTermJson
@@ -63,21 +68,21 @@ class TabHistorySyncPbtTest {
 
     private class FakeSocket(
         private val onOpenCb: () -> Unit,
-        private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onEventCb: (WsServerEvent) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
         private val onClientSend: (FakeSocket, String) -> Unit,
     ) : WebSocket {
         var closed = false
         var subscribedTabId: String? = null
-        val outboundFifo = ArrayDeque<WsServerEnvelope>()
+        val outboundFifo = ArrayDeque<WsServerEvent>()
 
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(ev: WsServerEnvelope) {
+        fun emitEvent(ev: WsServerEvent) {
             if (!closed) onEventCb(ev)
         }
 
-        fun enqueueOrDeliver(ev: WsServerEnvelope, hold: Boolean) {
+        fun enqueueOrDeliver(ev: WsServerEvent, hold: Boolean) {
             if (closed) return
             if (hold || outboundFifo.isNotEmpty()) {
                 outboundFifo.addLast(ev)
@@ -183,9 +188,11 @@ class TabHistorySyncPbtTest {
             return TabRecord(
                 id = tabId,
                 title = "Tab $tabId",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/work",
-                status = if (msgs.lastOrNull()?.status == "streaming") "working" else "idle",
+                status =
+                    if (msgs.lastOrNull()?.status == MessageStatus.STREAMING) TabStatus.WORKING
+                    else TabStatus.IDLE,
                 lastMessagePreview = msgs.lastOrNull()?.text?.take(40),
                 messageCount = msgs.size,
                 lastMessageId = msgs.lastOrNull()?.id,
@@ -207,9 +214,9 @@ class TabHistorySyncPbtTest {
                     ChatMessage(
                         id = id,
                         tabId = tabId,
-                        role = if (it % 2 == 0) "user" else "assistant",
+                        role = if (it % 2 == 0) MessageRole.USER else MessageRole.ASSISTANT,
                         text = "init_$id",
-                        status = "complete",
+                        status = MessageStatus.COMPLETE,
                         createdAt = ts,
                         updatedAt = ts,
                     ),
@@ -237,38 +244,39 @@ class TabHistorySyncPbtTest {
         }
 
         private fun handleClientSend(socket: FakeSocket, raw: String) {
-            when {
-                raw.contains(""""type":"tab_subscribe"""") -> {
-                    val req = decodeAgentsTermJson<WsTabSubscribeMessage>(raw)
-                    if (req.tabId !in openTabIds) {
+            val msg =
+                runCatching { decodeAgentsTermJson<WsClientMessage>(raw) }.getOrNull() ?: return
+            when (msg) {
+                is WsClientMessage.TabSubscribe -> {
+                    if (msg.tabId !in openTabIds) {
                         socket.subscribedTabId = null
                         return
                     }
-                    socket.subscribedTabId = req.tabId
-                    val sync = buildTabSyncEnvelope(req)
+                    socket.subscribedTabId = msg.tabId
+                    val sync = buildTabSyncEvent(msg)
                     socket.enqueueOrDeliver(sync, hold = holdGets)
                 }
-                raw.contains(""""type":"tab_unsubscribe"""") -> {
-                    val req = decodeAgentsTermJson<WsTabUnsubscribeMessage>(raw)
-                    if (req.tabId == null || socket.subscribedTabId == req.tabId) {
+                is WsClientMessage.TabUnsubscribe -> {
+                    if (msg.tabId == null || socket.subscribedTabId == msg.tabId) {
                         socket.subscribedTabId = null
                     }
                 }
+                else -> Unit
             }
         }
 
-        fun emitLiveTailIfSubscribed(tabId: String, ev: WsServerEnvelope) {
+        fun emitLiveTailIfSubscribed(tabId: String, ev: WsServerEvent) {
             val sock = currentSocket ?: return
             if (sock.subscribedTabId == tabId) {
                 sock.enqueueOrDeliver(ev, hold = holdGets)
             }
         }
 
-        fun emitWorkspaceEvent(ev: WsServerEnvelope) {
+        fun emitWorkspaceEvent(ev: WsServerEvent) {
             currentSocket?.enqueueOrDeliver(ev, hold = holdGets)
         }
 
-        private fun buildTabSyncEnvelope(req: WsTabSubscribeMessage): WsServerEnvelope {
+        private fun buildTabSyncEvent(req: WsClientMessage.TabSubscribe): WsServerEvent.TabSync {
             val tabId = req.tabId
             val all = messagesByTab[tabId].orEmpty().toList()
             val arts = artifactsByTab[tabId].orEmpty().toList()
@@ -278,10 +286,9 @@ class TabHistorySyncPbtTest {
             val pageSize = (req.limit ?: MESSAGES_PAGE_SIZE).coerceAtLeast(1)
             val effectiveAfter = if (req.streamEpoch == streamEpoch) req.afterSeq else null
             if (effectiveAfter == tabSeq) {
-                return WsServerEnvelope(
-                    type = "tab_sync",
+                return WsServerEvent.TabSync(
                     tabId = tabId,
-                    mode = "up_to_date",
+                    mode = TabSyncMode.UP_TO_DATE,
                     syncId = req.syncId,
                     tab = tab,
                     messages = emptyList(),
@@ -296,10 +303,9 @@ class TabHistorySyncPbtTest {
             if (effectiveAfter != null && effectiveAfter < tabSeq) {
                 val firstPos = all.indexOfFirst { (updatedSeqs[it.id] ?: 0L) > effectiveAfter }
                 if (firstPos < 0) {
-                    return WsServerEnvelope(
-                        type = "tab_sync",
+                    return WsServerEvent.TabSync(
                         tabId = tabId,
-                        mode = "up_to_date",
+                        mode = TabSyncMode.UP_TO_DATE,
                         syncId = req.syncId,
                         tab = tab,
                         messages = emptyList(),
@@ -312,10 +318,9 @@ class TabHistorySyncPbtTest {
                     )
                 }
                 if (all.size - firstPos <= pageSize) {
-                    return WsServerEnvelope(
-                        type = "tab_sync",
+                    return WsServerEvent.TabSync(
                         tabId = tabId,
-                        mode = "delta",
+                        mode = TabSyncMode.DELTA,
                         syncId = req.syncId,
                         tab = tab,
                         messages = all.subList(firstPos, all.size),
@@ -329,10 +334,9 @@ class TabHistorySyncPbtTest {
                 }
             }
             val start = (all.size - pageSize).coerceAtLeast(0)
-            return WsServerEnvelope(
-                type = "tab_sync",
+            return WsServerEvent.TabSync(
                 tabId = tabId,
-                mode = "reset",
+                mode = TabSyncMode.RESET,
                 syncId = req.syncId,
                 tab = tab,
                 messages = all.subList(start, all.size),
@@ -354,7 +358,7 @@ class TabHistorySyncPbtTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket =
             FakeSocket(onOpen, onEvent, onClosed, ::handleClientSend).also { sockets.add(it) }
@@ -549,8 +553,11 @@ class TabHistorySyncPbtTest {
             val emitWs: Boolean,
         ) : SyncAction
 
-        data class UpdateToolStatus(val tabIdx: Int, val nextStatus: String, val emitWs: Boolean) :
-            SyncAction
+        data class UpdateToolStatus(
+            val tabIdx: Int,
+            val nextStatus: ToolCallStatus,
+            val emitWs: Boolean,
+        ) : SyncAction
 
         data class FinalizeTail(val tabIdx: Int, val suffix: String, val emitWs: Boolean) :
             SyncAction
@@ -645,8 +652,7 @@ class TabHistorySyncPbtTest {
         api.sockets
             .last()
             .emitEvent(
-                WsServerEnvelope(
-                    type = "snapshot",
+                WsServerEvent.Snapshot(
                     tabs = api.allTabRecords(),
                     activeTabId = t0.id,
                     streamEpoch = api.streamEpoch,
@@ -736,14 +742,14 @@ class TabHistorySyncPbtTest {
     private fun executeCreateTab(ctx: SyncRunContext, action: SyncAction.CreateTab) {
         if (ctx.api.openTabIds.size >= 6) return
         val created = ctx.api.createServerTab(action.initialMessages)
-        ctx.api.emitWorkspaceEvent(WsServerEnvelope(type = "tab_created", tab = created))
+        ctx.api.emitWorkspaceEvent(WsServerEvent.TabCreated(tab = created))
     }
 
     private fun executeDeleteTabRemote(ctx: SyncRunContext, idx: Int) {
         val tabId = pickOpenTab(ctx.api, idx) ?: return
         if (ctx.api.openTabIds.size <= 1) return
         ctx.api.deleteServerTab(tabId)
-        ctx.api.emitWorkspaceEvent(WsServerEnvelope(type = "tab_deleted", tabId = tabId))
+        ctx.api.emitWorkspaceEvent(WsServerEvent.TabDeleted(tabId = tabId))
     }
 
     private suspend fun executeDeleteTabLocal(ctx: SyncRunContext, idx: Int) {
@@ -766,8 +772,7 @@ class TabHistorySyncPbtTest {
         val nextSock = ctx.api.sockets.last()
         nextSock.emitOpen()
         nextSock.emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs = ctx.api.allTabRecords(),
                 activeTabId = ctx.api.openTabIds.firstOrNull(),
                 streamEpoch = ctx.api.streamEpoch,
@@ -806,7 +811,8 @@ class TabHistorySyncPbtTest {
                         id = "tc_${api.nextToolSeq++}",
                         name = "Bash",
                         inputSummary = "echo $id",
-                        status = if (action.streaming) "running" else "done",
+                        status =
+                            if (action.streaming) ToolCallStatus.RUNNING else ToolCallStatus.DONE,
                     ),
                 )
             } else {
@@ -831,11 +837,11 @@ class TabHistorySyncPbtTest {
             ChatMessage(
                 id = id,
                 tabId = tabId,
-                role = if (action.streaming) "assistant" else "user",
+                role = if (action.streaming) MessageRole.ASSISTANT else MessageRole.USER,
                 text = "body_$id",
                 toolCalls = tools,
                 artifacts = artifacts,
-                status = if (action.streaming) "streaming" else "complete",
+                status = if (action.streaming) MessageStatus.STREAMING else MessageStatus.COMPLETE,
                 createdAt = ts,
                 updatedAt = ts,
             )
@@ -844,7 +850,7 @@ class TabHistorySyncPbtTest {
         if (action.emitWs) {
             api.emitLiveTailIfSubscribed(
                 tabId,
-                WsServerEnvelope(type = "message_created", tabId = tabId, seq = seq, message = msg),
+                WsServerEvent.MessageCreated(tabId = tabId, seq = seq, message = msg),
             )
         }
     }
@@ -853,15 +859,14 @@ class TabHistorySyncPbtTest {
         val tabId = pickOpenTab(api, action.tabIdx) ?: return
         val list = api.messagesByTab[tabId] ?: return
         val lastIdx = list.lastIndex
-        if (lastIdx < 0 || list[lastIdx].status != "streaming") return
+        if (lastIdx < 0 || list[lastIdx].status != MessageStatus.STREAMING) return
         val updated = applyDeltaToMessage(list[lastIdx], action.textDelta, action.thinkingDelta)
         list[lastIdx] = updated
         val seq = api.bumpSeq(tabId, updated.id)
         if (action.emitWs) {
             api.emitLiveTailIfSubscribed(
                 tabId,
-                WsServerEnvelope(
-                    type = "message_delta",
+                WsServerEvent.MessageDelta(
                     tabId = tabId,
                     seq = seq,
                     messageId = updated.id,
@@ -878,7 +883,7 @@ class TabHistorySyncPbtTest {
         val lastIdx = list.lastIndex
         if (lastIdx < 0) return
         val msg = list[lastIdx]
-        if (msg.status != "streaming" || msg.toolCalls.isEmpty()) return
+        if (msg.status != MessageStatus.STREAMING || msg.toolCalls.isEmpty()) return
         val updatedTool = msg.toolCalls.last().copy(status = action.nextStatus, output = "ok")
         val nextTools = msg.toolCalls.dropLast(1) + updatedTool
         list[lastIdx] = msg.copy(toolCalls = nextTools)
@@ -886,8 +891,7 @@ class TabHistorySyncPbtTest {
         if (action.emitWs) {
             api.emitLiveTailIfSubscribed(
                 tabId,
-                WsServerEnvelope(
-                    type = "tool_update",
+                WsServerEvent.ToolUpdate(
                     tabId = tabId,
                     seq = seq,
                     messageId = msg.id,
@@ -901,23 +905,23 @@ class TabHistorySyncPbtTest {
         val tabId = pickOpenTab(api, action.tabIdx) ?: return
         val list = api.messagesByTab[tabId] ?: return
         val lastIdx = list.lastIndex
-        if (lastIdx < 0 || list[lastIdx].status != "streaming") return
+        if (lastIdx < 0 || list[lastIdx].status != MessageStatus.STREAMING) return
         val finalized =
-            applyDeltaToMessage(list[lastIdx], action.suffix, null).copy(status = "complete")
+            applyDeltaToMessage(list[lastIdx], action.suffix, null)
+                .copy(status = MessageStatus.COMPLETE)
         list[lastIdx] = finalized
         val seq = api.bumpSeq(tabId, finalized.id)
         if (action.emitWs) {
             api.emitLiveTailIfSubscribed(
                 tabId,
-                WsServerEnvelope(
-                    type = "message_updated",
+                WsServerEvent.MessageUpdated(
                     tabId = tabId,
                     seq = seq,
                     message = finalized,
                 ),
             )
             api.emitWorkspaceEvent(
-                WsServerEnvelope(type = "tab_updated", tab = api.tabRecord(tabId)),
+                WsServerEvent.TabUpdated(tab = api.tabRecord(tabId)),
             )
         }
     }
@@ -1078,7 +1082,7 @@ class TabHistorySyncPbtTest {
         }
 
         // If all messages are finalized, reconnecting with an unchanged snapshot must issue 0 GETs.
-        if (fullServer.none { it.status == "streaming" }) {
+        if (fullServer.none { it.status == MessageStatus.STREAMING }) {
             val callsBefore = api.messageCalls.size
             val firstRef = fullLocal.firstOrNull()
             api.currentSocket?.emitClosed("idle_reconnect")
@@ -1086,8 +1090,7 @@ class TabHistorySyncPbtTest {
             val nextSock = api.sockets.last()
             nextSock.emitOpen()
             nextSock.emitEvent(
-                WsServerEnvelope(
-                    type = "snapshot",
+                WsServerEvent.Snapshot(
                     tabs = api.allTabRecords(),
                     activeTabId = tabId,
                 ),
@@ -1111,20 +1114,23 @@ class TabHistorySyncPbtTest {
                 ChatMessage(
                     id = "${tid}_m1",
                     tabId = tid,
-                    role = "assistant",
-                    status = "streaming",
+                    role = MessageRole.ASSISTANT,
+                    status = MessageStatus.STREAMING,
                 ),
                 ChatMessage(
                     id = "${tid}_m2",
                     tabId = tid,
-                    role = "assistant",
-                    status = "streaming",
+                    role = MessageRole.ASSISTANT,
+                    status = MessageStatus.STREAMING,
                 ),
             )
         }
         var bufferedState =
             WorkspaceState(
-                tabs = tabs.map { TabRecord(id = it, title = it, agent = "claude", cwd = "/w") },
+                tabs =
+                    tabs.map {
+                        TabRecord(id = it, title = it, agent = AgentKind.Claude, cwd = "/w")
+                    },
                 selectedTabId = "t1",
                 messagesByTab = initialMsgs,
             )
@@ -1145,15 +1151,14 @@ class TabHistorySyncPbtTest {
                     val tabId = tabs[op.tabIdx % tabs.size]
                     val msgId = "${tabId}_m${(op.msgIdx % 2) + 1}"
                     val env =
-                        WsServerEnvelope(
-                            type = "message_delta",
+                        WsServerEvent.MessageDelta(
                             tabId = tabId,
                             messageId = msgId,
                             textDelta = op.text,
                             thinkingDelta = op.thinking,
                         )
                     buffer.recordDelta(
-                        envelope = env,
+                        event = env,
                         activeTabId = bufferedState.selectedTabId,
                         flushNow = { id ->
                             bufferedState =
@@ -1191,13 +1196,40 @@ class TabHistorySyncPbtTest {
 
                 is DeltaOp.PrepareNonDeltaEvent -> {
                     val tabId = tabs[op.tabIdx % tabs.size]
-                    val env =
-                        WsServerEnvelope(
-                            type = op.type,
-                            tabId = tabId,
-                            tab =
-                                TabRecord(id = tabId, title = tabId, agent = "claude", cwd = "/w"),
-                        )
+                    val env: WsServerEvent =
+                        when (op.type) {
+                            "tool_update" ->
+                                WsServerEvent.ToolUpdate(
+                                    tabId = tabId,
+                                    messageId = "${tabId}_m1",
+                                    toolCall =
+                                        ToolCallItem(
+                                            id = "tc_prep",
+                                            name = "Bash",
+                                            status = ToolCallStatus.DONE,
+                                        ),
+                                )
+                            "message_updated" ->
+                                WsServerEvent.MessageUpdated(
+                                    tabId = tabId,
+                                    message =
+                                        ChatMessage(
+                                            id = "${tabId}_m1",
+                                            tabId = tabId,
+                                            role = MessageRole.ASSISTANT,
+                                        ),
+                                )
+                            else ->
+                                WsServerEvent.TabUpdated(
+                                    tab =
+                                        TabRecord(
+                                            id = tabId,
+                                            title = tabId,
+                                            agent = AgentKind.Claude,
+                                            cwd = "/w",
+                                        ),
+                                )
+                        }
                     bufferedState = buffer.prepareStateForEvent(bufferedState, env)
                 }
             }
@@ -1240,28 +1272,31 @@ class TabHistorySyncPbtTest {
             val streaming = isLast && rng.nextBoolean()
             val tools =
                 if (isLast && rng.nextBoolean()) {
-                    listOf(ToolCallItem(id = "tc1", name = "Bash", status = "running"))
+                    listOf(
+                        ToolCallItem(id = "tc1", name = "Bash", status = ToolCallStatus.RUNNING),
+                    )
                 } else {
                     emptyList()
                 }
             ChatMessage(
                 id = "m$i",
                 tabId = "t1",
-                role = if (i % 2 == 1) "user" else "assistant",
+                role = if (i % 2 == 1) MessageRole.USER else MessageRole.ASSISTANT,
                 text = "v1_$i" + if (streaming) "_long_stream" else "",
                 thinking = if (streaming && rng.nextBoolean()) "think_short" else null,
                 toolCalls = tools,
-                status = if (streaming) "streaming" else "complete",
+                status = if (streaming) MessageStatus.STREAMING else MessageStatus.COMPLETE,
                 createdAt = i.toLong() * 10L,
             )
         }
 
     private fun maybeStaleIncoming(rng: PbtRng, msg: ChatMessage): ChatMessage {
-        if (msg.status != "streaming" || !rng.nextBoolean()) return msg
+        if (msg.status != MessageStatus.STREAMING || !rng.nextBoolean()) return msg
         return msg.copy(
             text = msg.text.dropLast(rng.nextInt(0, msg.text.length.coerceAtMost(6))),
             thinking = msg.thinking.orEmpty() + "_more_thinking",
-            toolCalls = msg.toolCalls.map { it.copy(status = "done", output = "finished") },
+            toolCalls =
+                msg.toolCalls.map { it.copy(status = ToolCallStatus.DONE, output = "finished") },
         )
     }
 
@@ -1280,7 +1315,7 @@ class TabHistorySyncPbtTest {
                 ChatMessage(
                     id = "old_$k",
                     tabId = "t1",
-                    role = "user",
+                    role = MessageRole.USER,
                     text = "old $k",
                     createdAt = k.toLong(),
                 )
@@ -1298,7 +1333,13 @@ class TabHistorySyncPbtTest {
         val res =
             TabMessagesResponse(
                 tab =
-                    TabRecord(id = "t1", title = "T1", agent = "claude", cwd = "/work", seq = 10L),
+                    TabRecord(
+                        id = "t1",
+                        title = "T1",
+                        agent = AgentKind.Claude,
+                        cwd = "/work",
+                        seq = 10L,
+                    ),
                 messages = s.incoming,
                 artifacts = s.artifacts,
                 hasMore = !s.incremental && s.incoming.size < s.existing.size,
@@ -1376,7 +1417,8 @@ class TabHistorySyncPbtTest {
                         {
                             SyncAction.UpdateToolStatus(
                                 tabIdx = rng.nextInt(6),
-                                nextStatus = rng.pick(listOf("done", "error")),
+                                nextStatus =
+                                    rng.pick(listOf(ToolCallStatus.DONE, ToolCallStatus.ERROR)),
                                 emitWs = rng.chance(3, 4),
                             )
                         },

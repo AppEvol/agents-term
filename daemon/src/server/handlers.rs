@@ -24,15 +24,15 @@ use crate::harnesses::models::get_agent_models;
 use crate::harnesses::turn::parse_optional_model_name;
 use crate::harnesses::usage::get_agent_usage;
 use crate::protocol::{
-    normalize_client_mutation_id, AppCommandErrorResponse, AppCommandRequest, ArtifactsResponse,
-    ClosedTabsResponse, CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest,
-    DaemonUpdateRequest, DebugDumpUploadRequest, DebugDumpsListResponse, DeleteTabResponse,
-    ErrorResponse, FsListResponse, InterruptTabRequest, MessageAttachment, MessageSkillInput,
-    OkResponse, PatchOption, PublishArtifactGistRequest, PublishArtifactGistResponse,
-    QueueActionResponse, ReviveTabResponse, SendMessageRequest, SendStdinRequest,
-    SingleArtifactResponse, SingleTabResponse, StartTraceRequest, TabMessagesResponse, TabPatch,
-    TabRecord, ToolCallResponse, UpdateArtifactRequest, UpdateTabRequest, UploadAttachmentResponse,
-    WsServerEvent,
+    normalize_client_mutation_id, AgentKind, AppCommandErrorResponse, AppCommandRequest,
+    ArtifactsResponse, ClosedTabsResponse, CreateArtifactRequest, CreateTabRequest,
+    DaemonRollbackRequest, DaemonUpdateRequest, DebugDumpUploadRequest, DebugDumpsListResponse,
+    DeleteTabResponse, ErrorResponse, FsListResponse, InterruptTabRequest, MessageAttachment,
+    MessageSkillInput, OkResponse, PatchOption, PublishArtifactGistRequest,
+    PublishArtifactGistResponse, QueueActionResponse, ReviveTabResponse, SendMessageRequest,
+    SendStdinRequest, ShellMode, SingleArtifactResponse, SingleTabResponse, StartTraceRequest,
+    TabMessagesResponse, TabPatch, TabRecord, TabStatus, ToolCallResponse, UpdateArtifactRequest,
+    UpdateTabRequest, UploadAttachmentResponse, WsServerEvent,
 };
 use crate::store::{
     validate_working_dir_async, CreateTabError, EnqueueMessageError, MutationOutcome,
@@ -93,7 +93,7 @@ pub(super) async fn post_daemon_update(
         .start_update(
             req.version.as_deref(),
             req.expected_hash.as_deref(),
-            req.when_busy.as_deref(),
+            req.when_busy,
             req.force.unwrap_or(false),
         )
         .await
@@ -139,11 +139,7 @@ pub(super) async fn post_daemon_rollback(
         Ok(r) => r,
         Err(resp) => return *resp,
     };
-    match st
-        .update_manager
-        .start_rollback(req.when_busy.as_deref())
-        .await
-    {
+    match st.update_manager.start_rollback(req.when_busy).await {
         Ok(payload) => json_status(StatusCode::ACCEPTED, payload),
         Err(err) => {
             let status =
@@ -313,15 +309,15 @@ pub(super) async fn post_tabs(
             agent,
             req.title.as_deref(),
             req.cwd.as_deref(),
-            req.permission_mode.as_deref(),
+            req.permission_mode,
             model.as_deref(),
             req.system_prompt.as_deref(),
-            req.shell_mode.as_deref(),
+            req.shell_mode,
         )
         .await
     {
         Ok(tab) => tab,
-        Err(CreateTabError::InvalidCwd(err)) | Err(CreateTabError::InvalidShellMode(err)) => {
+        Err(CreateTabError::InvalidCwd(err)) => {
             return error_status(StatusCode::BAD_REQUEST, err);
         }
         Err(CreateTabError::OpenTabLimitReached) => {
@@ -374,13 +370,8 @@ pub(super) async fn patch_tab(
             }
         }
     }
-    if let Some(pm) = req
-        .permission_mode
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        patch.permission_mode = Some(pm.to_string());
+    if let Some(pm) = req.permission_mode {
+        patch.permission_mode = Some(pm);
     }
     match req.model {
         PatchOption::Absent => {}
@@ -408,13 +399,13 @@ pub(super) async fn patch_tab(
             patch.system_prompt = Some(new_sp);
         }
     }
-    if let Some(status_s) = req.status.as_deref() {
-        if matches!(status_s, "done" | "idle")
+    if let Some(status) = req.status {
+        if matches!(status, TabStatus::Done | TabStatus::Idle)
             && !st.runner.is_running(&tab_id)
             && !existing.is_shell()
         {
-            patch.status = Some(status_s.to_string());
-            patch.status_detail = Some(if status_s == "done" {
+            patch.status = Some(status);
+            patch.status_detail = Some(if status == TabStatus::Done {
                 Some("Task finished".to_string())
             } else {
                 None
@@ -672,7 +663,7 @@ pub(super) async fn post_tab_messages(
     match st.runner.submit_message(
         &tab,
         text,
-        req.override_permission_mode.as_deref(),
+        req.override_permission_mode,
         &attachments,
         &skills,
         client_mutation_id.as_deref(),
@@ -1188,18 +1179,18 @@ pub(super) async fn post_tab_sign_in(
     let tab = match st
         .store
         .create_tab_async(
-            "shell",
+            AgentKind::SHELL,
             Some(&title),
             Some(&agent_tab.cwd),
             None,
             None,
             None,
-            Some("pty"),
+            Some(ShellMode::Pty),
         )
         .await
     {
         Ok(tab) => tab,
-        Err(CreateTabError::InvalidCwd(err)) | Err(CreateTabError::InvalidShellMode(err)) => {
+        Err(CreateTabError::InvalidCwd(err)) => {
             return error_status(StatusCode::BAD_REQUEST, err);
         }
         Err(CreateTabError::OpenTabLimitReached) => {
@@ -1276,7 +1267,7 @@ pub(super) async fn post_tab_interrupt(
         &tab_id,
         process_queue,
         text,
-        req.override_permission_mode.as_deref(),
+        req.override_permission_mode,
         &attachments,
         &skills,
         client_mutation_id.as_deref(),

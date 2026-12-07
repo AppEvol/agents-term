@@ -27,7 +27,8 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.appevol.agentsterm.data.WsServerEnvelope
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.ui.AgentsTermApp
 import com.appevol.agentsterm.ui.MainViewModel
 import com.appevol.agentsterm.ui.applyOfflineBenchmarkDeltaBuffered
@@ -214,8 +215,8 @@ class BenchmarkActivity : ComponentActivity() {
             }
     }
 
-    private fun dispatchBenchmarkStreamEvent(event: WsServerEnvelope) {
-        if (useBufferedStreamingDeltas && event.type == "message_delta") {
+    private fun dispatchBenchmarkStreamEvent(event: WsServerEvent) {
+        if (useBufferedStreamingDeltas && event is WsServerEvent.MessageDelta) {
             viewModel.applyOfflineBenchmarkDeltaBuffered(event, flushNow = true)
         } else {
             viewModel.applyOfflineBenchmarkEvent(event)
@@ -253,7 +254,7 @@ private fun StreamingBenchmarkOverlayHost(
     val renderedComplete =
         if (dispatchedComplete) {
             val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
-            activeMessages.any { it.id == expectedMessageId && it.status == "complete" }
+            activeMessages.any { it.id == expectedMessageId && it.status == MessageStatus.COMPLETE }
         } else {
             false
         }

@@ -6,6 +6,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.ui.theme.MonoFontFamily
 
 /**
@@ -23,10 +24,13 @@ interface ComposerKeyboard {
         if (fontFamily != null) base.copy(fontFamily = fontFamily) else base
 
     companion object {
-        fun forAgent(agent: String): ComposerKeyboard =
+        fun forAgent(agent: AgentKind): ComposerKeyboard =
             when (agent) {
-                "shell" -> ShellKeyboard
-                else -> AgentKeyboard
+                AgentKind.Shell -> ShellKeyboard
+                AgentKind.Agy,
+                AgentKind.Claude,
+                AgentKind.Codex,
+                is AgentKind.Other -> AgentKeyboard
             }
     }
 }

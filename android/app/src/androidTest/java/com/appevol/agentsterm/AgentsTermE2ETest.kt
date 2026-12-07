@@ -37,13 +37,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.CreateTabRequest
-import com.appevol.agentsterm.data.DEFAULT_AGENT_SYSTEM_PROMPT
-import com.appevol.agentsterm.data.DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT
 import com.appevol.agentsterm.data.DaemonSelfUpdateInfo
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.WhenBusy
 import com.appevol.agentsterm.debug.appWindowRoots
 import com.appevol.agentsterm.storage.SettingsStore
 import com.appevol.agentsterm.sync.AgentsTermApiClient
@@ -485,10 +489,10 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_seed",
                 title = "Antigravity · app",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                permissionMode = "default",
-                status = "idle",
+                permissionMode = PermissionMode.DEFAULT,
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
 
@@ -583,14 +587,19 @@ class AgentsTermE2ETest {
             .performSemanticsAction(SemanticsActions.OnClick)
 
         waitForText("Full access granted. Command completed successfully.")
-        assertTrue(activeDaemon.receivedOverrideModes.contains("full-access"))
+        assertTrue(activeDaemon.receivedOverrideModes.contains(PermissionMode.FULL_ACCESS))
     }
 
     @Test
     fun newTabControlsTrackTheLastSlotAcrossClients() {
         val tabs =
             (1..9).map {
-                TabRecord(id = "tab_$it", title = "Tab $it", agent = "shell", cwd = "/home/ci")
+                TabRecord(
+                    id = "tab_$it",
+                    title = "Tab $it",
+                    agent = AgentKind.Shell,
+                    cwd = "/home/ci",
+                )
             }
         val activeDaemon = startDaemon(initialTabs = tabs)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -605,7 +614,7 @@ class AgentsTermE2ETest {
         val otherClient = AgentsTermApiClient()
         val config = requireNotNull(ConnectionConfig.parsePairingUri(uri))
         val tenth = runBlocking {
-            otherClient.createTab(config, CreateTabRequest(agent = "claude"))
+            otherClient.createTab(config, CreateTabRequest(agent = AgentKind.Claude))
         }
         val limitLabel = "10-tab limit reached"
         composeRule.waitUntil(10_000L) {
@@ -643,18 +652,18 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_1",
                 title = "Primary Agent",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
                 taskSummary = "Inspect CI build logs",
             )
         val msg1 =
             ChatMessage(
                 id = "m_1",
                 tabId = "tab_1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Hello from Primary Agent",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val activeDaemon =
             startDaemon(
@@ -727,9 +736,9 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_1",
                 title = "Antigravity · app",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
 
@@ -792,9 +801,9 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_1",
                 title = "Antigravity · app",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -888,9 +897,9 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_1",
                 title = "Antigravity · app",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(tab1))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -1143,10 +1152,10 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_agy_empty",
                 title = "agents-term",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects/agents-term",
-                permissionMode = "full-access",
-                status = "idle",
+                permissionMode = PermissionMode.FULL_ACCESS,
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
 
@@ -1227,10 +1236,10 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_reconnect",
                 title = "Antigravity · stable",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects/agents-term",
-                permissionMode = "full-access",
-                status = "idle",
+                permissionMode = PermissionMode.FULL_ACCESS,
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
 
@@ -1451,10 +1460,10 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_tools",
                 title = "Claude · agents-term",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects/agents-term",
-                permissionMode = "full-access",
-                status = "idle",
+                permissionMode = PermissionMode.FULL_ACCESS,
+                status = TabStatus.IDLE,
             )
         val activeDaemon = startDaemon(initialTabs = listOf(seedTab))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -1508,7 +1517,7 @@ class AgentsTermE2ETest {
         submitNewTab("Default Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_1") }
         val defaultSaved = activeDaemon.tabSystemPrompt("tab_1")
-        assertEquals(DEFAULT_FULL_ACCESS_AGENT_SYSTEM_PROMPT, defaultSaved)
+        assertEquals(FakeAgentsTermDaemon.FAKE_DEFAULT_FULL_ACCESS_SYSTEM_PROMPT, defaultSaved)
 
         // 2) Edit the tab's system prompt via overflow menu -> custom, then clear to empty
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
@@ -1556,7 +1565,7 @@ class AgentsTermE2ETest {
         submitNewTab("Plan Prompt Tab")
         composeRule.waitUntil(timeoutMillis = 10_000L) { activeDaemon.hasTab("tab_2") }
         val planSaved = activeDaemon.tabSystemPrompt("tab_2")
-        assertEquals(DEFAULT_AGENT_SYSTEM_PROMPT, planSaved)
+        assertEquals(FakeAgentsTermDaemon.FAKE_DEFAULT_SYSTEM_PROMPT, planSaved)
 
         // 4) Create a coding-agent tab with system prompt toggled OFF (empty)
         composeRule.onNodeWithTag("top_new_tab_button").performClick()
@@ -1590,17 +1599,17 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_active",
                 title = "Active Agent",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val finishedTab =
             TabRecord(
                 id = "tab_done",
                 title = "Finished Agent",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects",
-                status = "done",
+                status = TabStatus.DONE,
                 statusDetail = "Task finished",
                 lastMessagePreview = "This task is finished — you can close this tab.",
             )
@@ -1650,9 +1659,9 @@ class AgentsTermE2ETest {
             TabRecord(
                 id = "tab_busy",
                 title = "Busy Agent",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects",
-                status = "working",
+                status = TabStatus.WORKING,
                 statusDetail = "Running task...",
             )
         val activeDaemon =
@@ -1699,7 +1708,7 @@ class AgentsTermE2ETest {
     private fun verifyPendingRestartAndSettingsRollback(activeDaemon: FakeAgentsTermDaemon) {
         waitForTag("daemon_update_status_banner")
         waitForTag("banner_cancel_update_button")
-        assertEquals("defer", activeDaemon.recordedDaemonUpdateRequests.last().whenBusy)
+        assertEquals(WhenBusy.DEFER, activeDaemon.recordedDaemonUpdateRequests.last().whenBusy)
         composeRule.onNodeWithTag("banner_cancel_update_button").performClick()
         composeRule.waitUntil(timeoutMillis = 10_000L) {
             activeDaemon.daemonUpdateCancelCount.get() >= 1
@@ -1714,7 +1723,7 @@ class AgentsTermE2ETest {
         composeRule.onNodeWithTag("confirm_force_restart_button").performClick()
 
         composeRule.waitUntil(timeoutMillis = 10_000L) {
-            activeDaemon.recordedDaemonUpdateRequests.any { it.whenBusy == "force" }
+            activeDaemon.recordedDaemonUpdateRequests.any { it.whenBusy == WhenBusy.FORCE }
         }
         waitForTagGone("outdated_daemon_banner", timeoutMs = 15_000L)
         waitForTagGone("daemon_update_status_banner", timeoutMs = 15_000L)

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::{
     ChatMessage, ClosedTabSummary, DaemonUpdateStatus, HtmlArtifact, ModelThroughput, ServerInfo,
-    TabRecord, ToolCallItem,
+    TabRecord, TabStatus, TabSyncMode, ToolCallItem,
 };
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -12,13 +12,19 @@ use super::{
 pub enum WsServerEvent {
     #[serde(rename_all = "camelCase")]
     Snapshot {
+        #[serde(default)]
         server: ServerInfo,
+        #[serde(default)]
         tabs: Vec<TabRecord>,
+        #[serde(default)]
         active_tab_id: Option<String>,
+        #[serde(default)]
         closed_tabs: Vec<ClosedTabSummary>,
+        #[serde(default)]
         throughput: Vec<ModelThroughput>,
         #[serde(default)]
         stream_epoch: String,
+        #[serde(default)]
         ts: i64,
     },
     #[serde(rename_all = "camelCase")]
@@ -28,14 +34,18 @@ pub enum WsServerEvent {
     #[serde(rename_all = "camelCase")]
     TabStatus {
         tab_id: String,
-        status: String,
+        status: TabStatus,
+        #[serde(default)]
         status_detail: Option<String>,
+        #[serde(default)]
         updated_at: i64,
     },
     #[serde(rename_all = "camelCase")]
     TabDeleted {
         tab_id: String,
+        #[serde(default)]
         closed_tab: Option<ClosedTabSummary>,
+        #[serde(default)]
         pruned_tab_ids: Vec<String>,
     },
     /// Atomic response to `WsClientMessage::TabSubscribe`, enqueued on the client's WS FIFO
@@ -43,8 +53,7 @@ pub enum WsServerEvent {
     #[serde(rename_all = "camelCase")]
     TabSync {
         tab_id: String,
-        /// `"up_to_date"` | `"delta"` | `"reset"`
-        mode: String,
+        mode: TabSyncMode,
         #[serde(default)]
         sync_id: u64,
         tab: TabRecord,
@@ -113,11 +122,17 @@ pub enum WsServerEvent {
     #[serde(rename_all = "camelCase")]
     ModelThroughput { throughput: Vec<ModelThroughput> },
     #[serde(rename_all = "camelCase")]
-    DaemonUpdateStatus { update: DaemonUpdateStatus, ts: i64 },
+    DaemonUpdateStatus {
+        #[serde(default)]
+        update: DaemonUpdateStatus,
+        #[serde(default)]
+        ts: i64,
+    },
     #[serde(rename_all = "camelCase")]
     AppStateRequest {
         request_id: String,
         command: String,
+        #[serde(default)]
         args: Value,
     },
 }

@@ -5,11 +5,17 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSegment
+import com.appevol.agentsterm.data.MessageSegmentType
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.TabHistoryUiState
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.ToolCallItem
+import com.appevol.agentsterm.data.ToolCallStatus
 import com.appevol.agentsterm.sync.ToolCallDetailKey
 import com.appevol.agentsterm.sync.ToolCallDetailState
 import com.appevol.agentsterm.ui.theme.AgentsTermTheme
@@ -31,9 +37,9 @@ class ChatHistoryAndLazyToolsUiTest {
         TabRecord(
             id = "tab_hist",
             title = "Claude · repo",
-            agent = "claude",
+            agent = AgentKind.Claude,
             cwd = "/home/dev/repo",
-            status = "idle",
+            status = TabStatus.IDLE,
             lastMessagePreview = "Earlier reply",
             messageCount = 18,
             lastMessageId = "m18",
@@ -74,9 +80,9 @@ class ChatHistoryAndLazyToolsUiTest {
             ChatMessage(
                 id = "m19",
                 tabId = populatedTab.id,
-                role = "user",
+                role = MessageRole.USER,
                 text = "New follow-up prompt",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         composeRule.setContent {
             AgentsTermTheme {
@@ -110,9 +116,9 @@ class ChatHistoryAndLazyToolsUiTest {
             ChatMessage(
                 id = "m6",
                 tabId = populatedTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Latest page message",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         composeRule.setContent {
             AgentsTermTheme {
@@ -146,7 +152,7 @@ class ChatHistoryAndLazyToolsUiTest {
             ChatMessage(
                 id = "m_tool",
                 tabId = populatedTab.id,
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Checked repo.",
                 toolCalls =
                     listOf(
@@ -156,16 +162,16 @@ class ChatHistoryAndLazyToolsUiTest {
                             inputSummary = "git status",
                             inputJson = null,
                             output = null,
-                            status = "done",
+                            status = ToolCallStatus.DONE,
                             hasDetails = true,
                         ),
                     ),
                 segments =
                     listOf(
-                        MessageSegment(type = "tool", toolCallId = "tc_lazy"),
-                        MessageSegment(type = "text", text = "Checked repo."),
+                        MessageSegment(type = MessageSegmentType.TOOL, toolCallId = "tc_lazy"),
+                        MessageSegment(type = MessageSegmentType.TEXT, text = "Checked repo."),
                     ),
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
 
         composeRule.setContent {
@@ -210,7 +216,7 @@ class ChatHistoryAndLazyToolsUiTest {
                     ToolCallDetailState.Loaded(
                         inputJson = """{"command":"git status"}""",
                         output = "On branch main",
-                        status = "done",
+                        status = ToolCallStatus.DONE,
                     ),
             )
         composeRule.waitForIdle()

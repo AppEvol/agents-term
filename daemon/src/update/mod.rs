@@ -89,67 +89,7 @@ pub(super) struct LastUpdateError {
     recorded_at: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WhenBusy {
-    Defer,
-    Reject,
-    Force,
-}
-
-impl WhenBusy {
-    pub fn parse(raw: Option<&str>) -> Result<Self, String> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            None | Some("defer") => Ok(Self::Defer),
-            Some("reject") => Ok(Self::Reject),
-            Some("force") => Ok(Self::Force),
-            Some(other) => Err(format!(
-                "Invalid whenBusy value '{other}': expected 'defer', 'reject', or 'force'"
-            )),
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Defer => "defer",
-            Self::Reject => "reject",
-            Self::Force => "force",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum UpdatePhase {
-    Idle,
-    Checking,
-    Downloading,
-    Verifying,
-    PendingRestart,
-    Restarting,
-    UpToDate,
-    Error,
-}
-
-impl UpdatePhase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Checking => "checking",
-            Self::Downloading => "downloading",
-            Self::Verifying => "verifying",
-            Self::PendingRestart => "pending_restart",
-            Self::Restarting => "restarting",
-            Self::UpToDate => "up_to_date",
-            Self::Error => "error",
-        }
-    }
-
-    fn is_in_flight(self) -> bool {
-        matches!(
-            self,
-            Self::Checking | Self::Downloading | Self::Verifying | Self::Restarting
-        )
-    }
-}
+pub use crate::protocol::WhenBusy;
 
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("{message}")]

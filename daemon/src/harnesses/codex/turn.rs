@@ -8,7 +8,7 @@ use crate::harnesses::turn::{
     validate_model_name, validate_session_id, value_as_u64, GenerationSample, PreparedTurn,
     SessionUsageBaseline, TurnOutcome, TurnParser, TurnRequest, TurnSink, MAX_TOOL_OUTPUT,
 };
-use crate::protocol::{AgentSessionRef, ToolCallItem, UsageStats};
+use crate::protocol::{AgentSessionRef, PermissionMode, ToolCallItem, ToolCallStatus, UsageStats};
 use crate::sys::util::{
     json_pretty, json_scalar_string, now_ms, rand_hex, summarize_tool_input, truncate,
 };
@@ -50,10 +50,10 @@ pub(crate) fn prepare_turn(req: TurnRequest) -> PreparedTurn {
         ]
     };
 
-    if permission_mode == "full-access" {
+    if permission_mode == PermissionMode::FullAccess {
         args.push("--dangerously-bypass-approvals-and-sandbox".to_string());
     } else {
-        let sandbox_mode = if permission_mode == "plan" {
+        let sandbox_mode = if permission_mode == PermissionMode::Plan {
             "read-only"
         } else {
             "workspace-write"
@@ -208,14 +208,14 @@ impl TurnParser for CodexTurn {
                     } else {
                         None
                     };
-                    let status_str = if completed {
+                    let status = if completed {
                         if exit_code.map(|c| c != 0).unwrap_or(false) {
-                            "error"
+                            ToolCallStatus::Error
                         } else {
-                            "done"
+                            ToolCallStatus::Done
                         }
                     } else {
-                        "running"
+                        ToolCallStatus::Running
                     };
                     sink.upsert_tool_call(ToolCallItem {
                         id: item_id,
@@ -223,7 +223,7 @@ impl TurnParser for CodexTurn {
                         input_summary: cmd_summary,
                         input_json: Some(json_pretty(&json!({ "command": cmd }))),
                         output: agg,
-                        status: status_str.to_string(),
+                        status,
                         duration_ms: dur,
                         has_details: false,
                     });
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn fallback_model_runs_only_when_the_tab_has_no_model() {
         let model_arg = |tab_model: Option<&str>, fallback: Option<&str>| {
-            let mut req = test_request(test_tab(tab_model, None), "plan", false);
+            let mut req = test_request(test_tab(tab_model, None), PermissionMode::Plan, false);
             req.fallback_model = fallback.map(str::to_string);
             let args = prepare_turn(req).args;
             args.iter()
@@ -375,7 +375,11 @@ mod tests {
 
     #[test]
     fn new_session_arguments() {
-        let turn = prepare_turn(test_request(test_tab(None, None), "plan", false));
+        let turn = prepare_turn(test_request(
+            test_tab(None, None),
+            PermissionMode::Plan,
+            false,
+        ));
         assert_eq!(
             turn.args,
             [
@@ -397,7 +401,7 @@ mod tests {
     #[test]
     fn resume_arguments() {
         let tab = test_tab(Some("gpt-x"), Some(("codex", "thread-1")));
-        let turn = prepare_turn(test_request(tab, "default", false));
+        let turn = prepare_turn(test_request(tab, PermissionMode::Default, false));
         assert_eq!(
             turn.args,
             [
@@ -422,7 +426,7 @@ mod tests {
     fn resume_enforces_sandbox_for_plan_default_and_full_access_modes() {
         let tab = test_tab(Some("gpt-x"), Some(("codex", "thread-1")));
 
-        let plan_turn = prepare_turn(test_request(tab.clone(), "plan", false));
+        let plan_turn = prepare_turn(test_request(tab.clone(), PermissionMode::Plan, false));
         assert!(
             plan_turn
                 .args
@@ -436,7 +440,7 @@ mod tests {
             .iter()
             .any(|a| a == "--dangerously-bypass-approvals-and-sandbox"));
 
-        let default_turn = prepare_turn(test_request(tab.clone(), "default", false));
+        let default_turn = prepare_turn(test_request(tab.clone(), PermissionMode::Default, false));
         assert!(
             default_turn
                 .args
@@ -446,7 +450,11 @@ mod tests {
             default_turn.args
         );
 
-        let accept_edits_turn = prepare_turn(test_request(tab.clone(), "accept-edits", false));
+        let accept_edits_turn = prepare_turn(test_request(
+            tab.clone(),
+            PermissionMode::AcceptEdits,
+            false,
+        ));
         assert!(
             accept_edits_turn
                 .args
@@ -456,7 +464,7 @@ mod tests {
             accept_edits_turn.args
         );
 
-        let full_turn = prepare_turn(test_request(tab, "full-access", false));
+        let full_turn = prepare_turn(test_request(tab, PermissionMode::FullAccess, false));
         assert!(full_turn
             .args
             .iter()
@@ -470,13 +478,16 @@ mod tests {
     #[test]
     fn dash_prefixed_prompts_follow_end_of_options_marker() {
         for prompt in ["- fix bug", "--dangerously-bypass-approvals-and-sandbox"] {
-            let mut new_req = test_request(test_tab(None, None), "plan", false);
+            let mut new_req = test_request(test_tab(None, None), PermissionMode::Plan, false);
             new_req.prompt = prompt.to_string();
             let new_turn = prepare_turn(new_req);
             assert_eq!(&new_turn.args[new_turn.args.len() - 2..], ["--", prompt]);
 
-            let mut resume_req =
-                test_request(test_tab(None, Some(("codex", "thread-1"))), "plan", false);
+            let mut resume_req = test_request(
+                test_tab(None, Some(("codex", "thread-1"))),
+                PermissionMode::Plan,
+                false,
+            );
             resume_req.prompt = prompt.to_string();
             let resume_turn = prepare_turn(resume_req);
             assert_eq!(
@@ -492,7 +503,7 @@ mod tests {
             Some("--dangerously-bypass-approvals-and-sandbox"),
             Some(("codex", "--last")),
         );
-        let turn = prepare_turn(test_request(tab, "plan", false));
+        let turn = prepare_turn(test_request(tab, PermissionMode::Plan, false));
         assert!(!turn.args.iter().any(|a| a == "resume"));
         assert!(!turn.args.iter().any(|a| a == "-m"));
         assert!(!turn
@@ -622,7 +633,7 @@ mod tests {
         let env = TestTurnEnv::new("codex");
         let mut req = test_request(
             test_tab(None, Some(("codex", "thread-legacy"))),
-            "default",
+            PermissionMode::Default,
             false,
         );
         req.prior_session_usage = Some(SessionUsageBaseline {

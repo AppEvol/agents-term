@@ -168,10 +168,10 @@ fun formatToolCallSummary(toolCall: ToolCallItem): String {
 fun formatToolRunSummary(toolCalls: List<ToolCallItem>): String {
     val countLabel = if (toolCalls.size == 1) "1 tool call" else "${toolCalls.size} tool calls"
     val parts = mutableListOf(countLabel)
-    val done = toolCalls.count { it.status == "done" }
-    val running = toolCalls.count { it.status == "running" }
-    val failed = toolCalls.count { it.status == "error" }
-    val blocked = toolCalls.count { it.status == "denied" }
+    val done = toolCalls.count { it.status == ToolCallStatus.DONE }
+    val running = toolCalls.count { it.status == ToolCallStatus.RUNNING }
+    val failed = toolCalls.count { it.status == ToolCallStatus.ERROR }
+    val blocked = toolCalls.count { it.status == ToolCallStatus.DENIED }
     if (done > 0) parts.add("$done done")
     if (running > 0) parts.add("$running running")
     if (failed > 0) parts.add("$failed failed")
@@ -226,7 +226,7 @@ private fun appendDisplayTextBlock(blocks: MutableList<AssistantDisplayBlock>, r
 private fun singlePlainTextBlockOrNull(message: ChatMessage): List<AssistantDisplayBlock>? {
     if (message.toolCalls.isNotEmpty() || message.segments.size != 1) return null
     val segment = message.segments[0]
-    if (segment.type != "text") return null
+    if (segment.type != MessageSegmentType.TEXT) return null
     val singleText = cleanAssistantText(segment.text.orEmpty())
     return if (singleText.isNotBlank()) listOf(AssistantDisplayBlock.TextBlock(singleText))
     else null
@@ -270,14 +270,14 @@ fun buildAssistantDisplayBlocks(message: ChatMessage): List<AssistantDisplayBloc
 
     for (seg in message.segments) {
         when (seg.type) {
-            "tool" -> {
+            MessageSegmentType.TOOL -> {
                 val tc = seg.toolCallId?.let { toolById[it] }
                 if (tc != null && seenToolIds.add(tc.id)) {
                     pendingTools.add(tc)
                 }
             }
 
-            "text" -> {
+            MessageSegmentType.TEXT -> {
                 val text = cleanAssistantText(seg.text.orEmpty())
                 if (text.isNotBlank()) {
                     flushPendingTools(pendingTools, blocks)
@@ -380,7 +380,7 @@ private fun appendToLastTextSegment(
             nextMessageText != null &&
             matchesFullMessageText(last.text, previousMessageText)
     ) {
-        return listOf(MessageSegment(type = "text", text = nextMessageText))
+        return listOf(MessageSegment(type = MessageSegmentType.TEXT, text = nextMessageText))
     }
     val prevSegText = last.text
     val combined =
@@ -414,7 +414,7 @@ private fun appendTextSegmentAfterNonText(
         if (start == 0) textDelta.toString() else textDelta.subSequence(start, len).toString()
     val copy = ArrayList<MessageSegment>(segments.size + 1)
     copy.addAll(segments)
-    copy.add(MessageSegment(type = "text", text = chunk))
+    copy.add(MessageSegment(type = MessageSegmentType.TEXT, text = chunk))
     return copy
 }
 
@@ -427,10 +427,10 @@ private fun appendTextDeltaToSegmentsInternal(
     if (textDelta.isEmpty()) return segments
     if (segments.isEmpty()) {
         val text = nextMessageText ?: textDelta.toString()
-        return listOf(MessageSegment(type = "text", text = text))
+        return listOf(MessageSegment(type = MessageSegmentType.TEXT, text = text))
     }
     val last = segments[segments.lastIndex]
-    return if (last.type == "text") {
+    return if (last.type == MessageSegmentType.TEXT) {
         appendToLastTextSegment(segments, last, textDelta, previousMessageText, nextMessageText)
     } else {
         appendTextSegmentAfterNonText(segments, textDelta)
@@ -449,8 +449,10 @@ fun appendTextDeltaToSegments(
     )
 
 fun appendToolToSegments(segments: List<MessageSegment>, toolCallId: String): List<MessageSegment> {
-    if (segments.any { it.type == "tool" && it.toolCallId == toolCallId }) return segments
-    return segments + MessageSegment(type = "tool", toolCallId = toolCallId)
+    if (segments.any { it.type == MessageSegmentType.TOOL && it.toolCallId == toolCallId }) {
+        return segments
+    }
+    return segments + MessageSegment(type = MessageSegmentType.TOOL, toolCallId = toolCallId)
 }
 
 fun reconcileUpdatedMessageSegments(existing: ChatMessage?, incoming: ChatMessage): ChatMessage {
@@ -458,14 +460,17 @@ fun reconcileUpdatedMessageSegments(existing: ChatMessage?, incoming: ChatMessag
         return incoming
     }
     val existingToolIds =
-        existing.segments.filter { it.type == "tool" }.mapNotNull { it.toolCallId }.toSet()
+        existing.segments
+            .filter { it.type == MessageSegmentType.TOOL }
+            .mapNotNull { it.toolCallId }
+            .toSet()
     val incomingToolIds = incoming.toolCalls.map { it.id }.toSet()
     if (existingToolIds != incomingToolIds) {
         return incoming
     }
     val existingText =
         existing.segments
-            .filter { it.type == "text" }
+            .filter { it.type == MessageSegmentType.TEXT }
             .joinToString("") { it.text.orEmpty() }
             .replace(WHITESPACE_RE, "")
     val incomingText = incoming.text.replace(WHITESPACE_RE, "")
@@ -507,7 +512,7 @@ fun resolveTabTaskSummary(tab: TabRecord, messages: List<ChatMessage>): String? 
             return it
         }
     for (msg in messages) {
-        if (msg.role != "user") continue
+        if (msg.role != MessageRole.USER) continue
         val trimmed = msg.text.trim()
         if (trimmed.isEmpty() || MODEL_SLASH_RE.containsMatchIn(trimmed)) continue
         summarizeTaskPromptForDisplay(trimmed)?.let {
@@ -520,13 +525,16 @@ fun resolveTabTaskSummary(tab: TabRecord, messages: List<ChatMessage>): String? 
 fun resolveTabLatestDetail(tab: TabRecord, taskSummary: String?): String? {
     val normalizedSummary = taskSummary?.trim().orEmpty()
     return when (tab.status) {
-        "working" -> tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() }
+        TabStatus.WORKING -> tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() }
 
-        "blocked" -> tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() } ?: "Waiting for approval"
+        TabStatus.BLOCKED ->
+            tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() } ?: "Waiting for approval"
 
-        "error" -> tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() } ?: "Last turn failed"
+        TabStatus.ERROR ->
+            tab.statusDetail?.trim()?.takeIf { it.isNotEmpty() } ?: "Last turn failed"
 
-        else ->
+        TabStatus.IDLE,
+        TabStatus.DONE ->
             tab.lastMessagePreview?.let(::stripWorkDoneToken)?.trim()?.takeIf {
                 it.isNotEmpty() && !it.equals(normalizedSummary, ignoreCase = true)
             }

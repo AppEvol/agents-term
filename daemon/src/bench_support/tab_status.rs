@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::protocol::{AgentSessionRef, TabPatch};
+use crate::protocol::{AgentSessionRef, PermissionMode, TabPatch, TabStatus};
 use crate::runner::{AgentRunner, BroadcastFn};
 use crate::store::StateStore;
 
@@ -100,17 +100,21 @@ impl BenchHarness {
                     "agy",
                     Some(&format!("Workspace Tab {idx}")),
                     Some(&work_cwd),
-                    Some("full-access"),
+                    Some(PermissionMode::FullAccess),
                     Some("gemini-4-neon-high"),
                     Some(REALISTIC_SYSTEM_PROMPT),
                     None,
                 )
                 .expect("create bench tab");
-            let status = if idx < 3 { "working" } else { "idle" };
+            let status = if idx < 3 {
+                TabStatus::Working
+            } else {
+                TabStatus::Idle
+            };
             let _ = store.update_tab(
                 &tab.id,
                 TabPatch {
-                    status: Some(status.to_string()),
+                    status: Some(status),
                     status_detail: if idx < 3 {
                         Some(Some("Starting agy…".to_string()))
                     } else {
@@ -134,7 +138,7 @@ impl BenchHarness {
                 let _ = store.enqueue_message(
                     &tab.id,
                     &format!("Follow-up queued prompt #{q} for tab {idx} after current run"),
-                    Some("full-access"),
+                    Some(PermissionMode::FullAccess),
                     &[],
                     &[],
                     None,

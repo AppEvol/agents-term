@@ -8,11 +8,13 @@ import com.appevol.agentsterm.connect.buildDaemonBootstrapCommand
 import com.appevol.agentsterm.connect.extractPairingUriFromOutput
 import com.appevol.agentsterm.connect.parseSshSetupInput
 import com.appevol.agentsterm.connect.parseSshSetupUri
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ConnectionConfig
 import com.appevol.agentsterm.data.DebugDumpUploadRequest
 import com.appevol.agentsterm.data.DebugDumpUploadResponse
 import com.appevol.agentsterm.data.ServerInfo
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceState
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.data.encodeAgentsTermJson
@@ -210,9 +212,9 @@ class ModelsAndStateTest {
                         TabRecord(
                             id = "t1",
                             title = "Agy",
-                            agent = "agy",
+                            agent = AgentKind.Agy,
                             cwd = "/home/ned/app",
-                            status = "working",
+                            status = TabStatus.WORKING,
                         ),
                     ),
                 selectedTabId = "t1",

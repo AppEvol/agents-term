@@ -16,8 +16,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.HtmlArtifact
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.PublishArtifactGistResponse
 import com.appevol.agentsterm.data.TabRecord
 import com.appevol.agentsterm.ui.chat.ChatWorkspace
@@ -41,7 +43,12 @@ class HtmlArtifactUiTest {
     @get:Rule val composeRule = createComposeRule()
 
     private val tab =
-        TabRecord(id = "tab_1", title = "Claude · app", agent = "claude", cwd = "/home/ned/app")
+        TabRecord(
+            id = "tab_1",
+            title = "Claude · app",
+            agent = AgentKind.Claude,
+            cwd = "/home/ned/app",
+        )
 
     @Test
     fun chatWorkspaceDisplaysArtifactCardWithOpenAndShareActions() {
@@ -61,7 +68,7 @@ class HtmlArtifactUiTest {
                 ChatMessage(
                     id = "msg_1",
                     tabId = "tab_1",
-                    role = "assistant",
+                    role = MessageRole.ASSISTANT,
                     text = "Here is your dashboard.",
                     artifacts = listOf(artifact),
                 ),

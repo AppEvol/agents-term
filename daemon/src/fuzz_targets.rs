@@ -28,10 +28,11 @@ use crate::harnesses::usage::{
 };
 use crate::harnesses::{self, agy, claude, codex, OutputStream};
 use crate::protocol::{
-    AgentSessionRef, AgentUsageItem, AppCommandRequest, ChatMessage, CreateArtifactRequest,
-    CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest, DebugDumpUploadRequest,
-    InterruptTabRequest, PtyClientCommand, PublishArtifactGistRequest, QueuedMessage,
-    SendMessageRequest, SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord,
+    AgentKind, AgentSessionRef, AgentUsageItem, AppCommandRequest, ChatMessage,
+    CreateArtifactRequest, CreateTabRequest, DaemonRollbackRequest, DaemonUpdateRequest,
+    DebugDumpUploadRequest, InterruptTabRequest, MessageRole, MessageStatus, PermissionMode,
+    PtyClientCommand, PublishArtifactGistRequest, QueuedMessage, SendMessageRequest,
+    SendStdinRequest, SessionUsageBaseline, StartTraceRequest, TabRecord, TabStatus,
     UpdateArtifactRequest, UpdateTabRequest, WsClientMessage,
 };
 use crate::pty::shell::drain_utf8_pending;
@@ -66,10 +67,10 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
     let is_resume = (mode_byte & 1) != 0;
     let dirty = (mode_byte & 2) != 0;
     let permission_mode = match (mode_byte >> 2) & 3 {
-        0 => "full-access",
-        1 => "accept-edits",
-        2 => "plan",
-        _ => "default",
+        0 => PermissionMode::FullAccess,
+        1 => PermissionMode::AcceptEdits,
+        2 => PermissionMode::Plan,
+        _ => PermissionMode::Default,
     };
     let session_ref = is_resume.then(|| AgentSessionRef {
         kind: agent.to_string(),
@@ -87,13 +88,13 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
     let tab = TabRecord {
         id: "tab_fuzz".to_string(),
         title: "Fuzz".to_string(),
-        agent: agent.to_string(),
+        agent: AgentKind::from(agent),
         cwd: "/work".to_string(),
-        permission_mode: permission_mode.to_string(),
+        permission_mode,
         model: Some("fuzz-model".to_string()),
         system_prompt: None,
         shell_mode: None,
-        status: "working".to_string(),
+        status: TabStatus::Working,
         status_detail: None,
         session_ref,
         unread: false,
@@ -114,7 +115,7 @@ fn fuzz_turn_request(agent: &str, mode_byte: u8) -> TurnRequest {
         fallback_model: None,
         prompt: "fuzz prompt".to_string(),
         cwd: "/work".to_string(),
-        permission_mode: permission_mode.to_string(),
+        permission_mode,
         system_prompt: "SYS".to_string(),
         system_prompt_dirty: dirty,
         attachments_dir: None,
@@ -126,14 +127,14 @@ fn fuzz_assistant_message() -> Arc<Mutex<ChatMessage>> {
     Arc::new(Mutex::new(ChatMessage {
         id: "msg_fuzz".to_string(),
         tab_id: "tab_fuzz".to_string(),
-        role: "assistant".to_string(),
+        role: MessageRole::Assistant,
         text: String::new(),
         thinking: Some(String::new()),
         tool_calls: Vec::new(),
         segments: Vec::new(),
         denied_actions: Vec::new(),
         permission_mode: None,
-        status: "streaming".to_string(),
+        status: MessageStatus::Streaming,
         error: None,
         usage: None,
         created_at: 1,
@@ -398,7 +399,8 @@ pub fn fuzz_update_verify_and_http(data: &[u8]) {
     if let Ok(hash) = validate_build_hash(&text) {
         assert_eq!(hash.len(), 40);
     }
-    let _ = WhenBusy::parse(Some(&text));
+    let _ = text.trim().parse::<WhenBusy>();
+    let _ = serde_json::from_slice::<DaemonUpdateRequest>(data);
 
     const FUZZ_HTTP_BODY_CAP: usize = 64 * 1024;
     let mut cursor = Cursor::new(data);
@@ -648,7 +650,7 @@ pub(crate) fn assert_prepare_turn_security_invariants(
         .as_ref()
         .filter(|s| s.kind == agent && validate_session_id(&s.value).is_ok())
         .map(|s| s.value.as_str());
-    let is_full_access = req.permission_mode == "full-access";
+    let is_full_access = req.permission_mode == PermissionMode::FullAccess;
 
     match agent {
         "claude" => {
@@ -721,10 +723,10 @@ pub(crate) fn assert_prepare_turn_security_invariants(
                     !seen_dangerous,
                     "non-full-access claude turn emitted dangerous flag: {args:?}"
                 );
-                let expected_perm = match req.permission_mode.as_str() {
-                    "accept-edits" => "acceptEdits",
-                    "plan" => "plan",
-                    _ => "default",
+                let expected_perm = match req.permission_mode {
+                    PermissionMode::AcceptEdits => "acceptEdits",
+                    PermissionMode::Plan => "plan",
+                    PermissionMode::Default | PermissionMode::FullAccess => "default",
                 };
                 assert_eq!(seen_perm_mode, Some(expected_perm));
             }
@@ -815,7 +817,7 @@ pub(crate) fn assert_prepare_turn_security_invariants(
                     !seen_dangerous,
                     "non-full-access codex turn emitted dangerous flag: {args:?}"
                 );
-                let expected_sandbox = if req.permission_mode == "plan" {
+                let expected_sandbox = if req.permission_mode == PermissionMode::Plan {
                     "read-only"
                 } else {
                     "workspace-write"
@@ -926,10 +928,10 @@ pub(crate) fn assert_prepare_turn_security_invariants(
                     !seen_dangerous,
                     "non-full-access agy turn emitted dangerous flag: {args:?}"
                 );
-                let expected_mode = match req.permission_mode.as_str() {
-                    "accept-edits" => "accept-edits",
-                    "plan" => "plan",
-                    _ => "auto",
+                let expected_mode = match req.permission_mode {
+                    PermissionMode::AcceptEdits => "accept-edits",
+                    PermissionMode::Plan => "plan",
+                    PermissionMode::Default | PermissionMode::FullAccess => "auto",
                 };
                 assert_eq!(seen_mode, Some(expected_mode));
             }
@@ -1004,15 +1006,20 @@ pub fn fuzz_security_boundaries(data: &[u8]) {
     assert_eq!(decoded_toml, *system_prompt);
 
     // 2. Harness prepare_turn invariants across Claude, Codex, and Antigravity.
-    let permission_mode = match flags & 0x07 {
-        0 => "full-access",
-        1 => "accept-edits",
-        2 => "plan",
-        3 => "default",
-        4 => "",
-        5 => "FULL-ACCESS",
-        6 => "--dangerously-skip-permissions",
-        _ => header_val_a.as_str(),
+    // Also confirm unrecognized strings can never parse into `PermissionMode`.
+    let parsed_header_mode = header_val_a.parse::<PermissionMode>();
+    assert_eq!(
+        parsed_header_mode.is_ok(),
+        matches!(
+            header_val_a.as_str(),
+            "full-access" | "accept-edits" | "plan" | "default"
+        )
+    );
+    let permission_mode = match flags & 0x03 {
+        0 => PermissionMode::FullAccess,
+        1 => PermissionMode::AcceptEdits,
+        2 => PermissionMode::Plan,
+        _ => PermissionMode::Default,
     };
     let session_kind_idx = (flags >> 3) & 0x03;
     let dirty = (flags & 0x20) != 0;
@@ -1038,8 +1045,8 @@ pub fn fuzz_security_boundaries(data: &[u8]) {
         let mut req = fuzz_turn_request(harness.kind(), flags);
         req.tab.model = with_model.then(|| model.clone());
         req.tab.session_ref = session_ref;
-        req.tab.permission_mode = permission_mode.to_string();
-        req.permission_mode = permission_mode.to_string();
+        req.tab.permission_mode = permission_mode;
+        req.permission_mode = permission_mode;
         req.prompt = prompt.clone();
         req.system_prompt = system_prompt.clone();
         req.system_prompt_dirty = dirty;

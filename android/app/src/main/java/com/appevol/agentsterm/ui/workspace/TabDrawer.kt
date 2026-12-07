@@ -56,9 +56,11 @@ import com.appevol.agentsterm.R
 import com.appevol.agentsterm.data.ConnectionState
 import com.appevol.agentsterm.data.TabActivity
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.data.WorkspaceChromeState
 import com.appevol.agentsterm.data.agentLabel
 import com.appevol.agentsterm.data.folderName
+import com.appevol.agentsterm.data.isShell
 import com.appevol.agentsterm.data.stripWorkDoneToken
 import com.appevol.agentsterm.ui.TabStatusDot
 import com.appevol.agentsterm.ui.UnreadDot
@@ -469,6 +471,7 @@ fun TabSidebarBody(
                     items(pinnedTabs, key = { it.id }) { tab ->
                         DrawerTabRow(
                             tab = tab,
+                            agentLabel = tab.agentLabel(state.serverInfo),
                             selected = tab.id == state.activeTab?.id,
                             activity = state.activityOf(tab),
                             onClick = { onSelectTab(tab.id) },
@@ -489,6 +492,7 @@ fun TabSidebarBody(
                     items(unpinnedTabs, key = { it.id }) { tab ->
                         DrawerTabRow(
                             tab = tab,
+                            agentLabel = tab.agentLabel(state.serverInfo),
                             selected = tab.id == state.activeTab?.id,
                             activity = state.activityOf(tab),
                             onClick = { onSelectTab(tab.id) },
@@ -625,6 +629,7 @@ fun TabSidebarBody(
 @Composable
 private fun DrawerTabRow(
     tab: TabRecord,
+    agentLabel: String,
     selected: Boolean,
     activity: TabActivity,
     onClick: () -> Unit,
@@ -698,7 +703,7 @@ private fun DrawerTabRow(
             if (isFinished) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = statusLabel("done"),
+                    contentDescription = statusLabel(TabStatus.DONE),
                     tint = semantic.success,
                     modifier = Modifier.size(18.dp).testTag("drawer_tab_done_icon_${tab.id}"),
                 )
@@ -760,7 +765,7 @@ private fun DrawerTabRow(
                                     modifier = Modifier.size(11.dp),
                                 )
                                 Text(
-                                    text = statusLabel("done"),
+                                    text = statusLabel(TabStatus.DONE),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = badgeInk,
@@ -771,7 +776,7 @@ private fun DrawerTabRow(
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${tab.agentLabel} · ${tab.folderName}",
+                    text = "$agentLabel · ${tab.folderName}",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = muted,
@@ -845,7 +850,7 @@ private fun DrawerTabRow(
                     )
                 }
                 val tabModel = tab.model
-                if (tab.agent != "shell" && !tabModel.isNullOrBlank()) {
+                if (!tab.agent.isShell && !tabModel.isNullOrBlank()) {
                     Text(
                         text = tabModel,
                         style = MaterialTheme.typography.labelSmall,

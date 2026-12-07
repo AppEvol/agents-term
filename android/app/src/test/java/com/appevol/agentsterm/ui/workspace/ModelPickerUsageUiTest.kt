@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageItem
 import com.appevol.agentsterm.data.AgentUsageResponse
@@ -36,7 +37,7 @@ class ModelPickerUsageUiTest {
 
     private fun sampleUsageResponse(nowMs: Long) =
         AgentUsageResponse(
-            agent = "agy",
+            agent = AgentKind.Agy,
             fetchedAt = nowMs,
             plan = "pro",
             items =

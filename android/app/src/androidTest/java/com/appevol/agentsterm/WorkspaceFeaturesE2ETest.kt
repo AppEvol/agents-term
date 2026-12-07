@@ -26,11 +26,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.AgentModelOption
 import com.appevol.agentsterm.data.AgentUsageItem
 import com.appevol.agentsterm.data.AgentUsageResponse
 import com.appevol.agentsterm.data.ChatMessage
+import com.appevol.agentsterm.data.MessageRole
+import com.appevol.agentsterm.data.MessageStatus
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.TabRecord
+import com.appevol.agentsterm.data.TabStatus
 import com.appevol.agentsterm.debug.appWindowRoots
 import com.appevol.agentsterm.storage.SettingsStore
 import org.junit.After
@@ -298,26 +303,26 @@ class WorkspaceFeaturesE2ETest {
             TabRecord(
                 id = "tab_live",
                 title = "Active Debug Tab",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects/agents-term",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val liveMsg =
             ChatMessage(
                 id = "m_live_1",
                 tabId = "tab_live",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Transcript preserved after revive",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val olderClosed =
             (1..5).map { idx ->
                 TabRecord(
                     id = "closed_$idx",
                     title = "Archived Worker $idx",
-                    agent = "agy",
+                    agent = AgentKind.Agy,
                     cwd = "/home/ci/projects",
-                    status = "idle",
+                    status = TabStatus.IDLE,
                     closedAt = now - idx * 60_000L,
                 )
             }
@@ -375,10 +380,10 @@ class WorkspaceFeaturesE2ETest {
             TabRecord(
                 id = "tab_perm",
                 title = "Claude · repo",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects",
-                permissionMode = "default",
-                status = "idle",
+                permissionMode = PermissionMode.DEFAULT,
+                status = TabStatus.IDLE,
             )
         val activeDaemon =
             FakeAgentsTermDaemon(initialTabs = listOf(tab)).also {
@@ -396,7 +401,7 @@ class WorkspaceFeaturesE2ETest {
         waitForText("Tool Permission Mode")
         composeRule.onNodeWithText("Plan Only (read-only)").performClick()
         waitForCondition("daemon permission mode to become plan") {
-            activeDaemon.tabPermissionMode("tab_perm") == "plan"
+            activeDaemon.tabPermissionMode("tab_perm") == PermissionMode.PLAN
         }
 
         // Switch permission mode from plan -> full-access.
@@ -406,7 +411,7 @@ class WorkspaceFeaturesE2ETest {
         waitForText("Tool Permission Mode")
         composeRule.onNodeWithText("Full Access (auto-approve tools)").performClick()
         waitForCondition("daemon permission mode to become full-access") {
-            activeDaemon.tabPermissionMode("tab_perm") == "full-access"
+            activeDaemon.tabPermissionMode("tab_perm") == PermissionMode.FULL_ACCESS
         }
 
         composeRule.onNodeWithTag("overflow_menu_button").performClick()
@@ -420,9 +425,9 @@ class WorkspaceFeaturesE2ETest {
             TabRecord(
                 id = "tab_theme",
                 title = "Antigravity · theme",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val activeDaemon =
             FakeAgentsTermDaemon(initialTabs = listOf(tab)).also {
@@ -462,25 +467,25 @@ class WorkspaceFeaturesE2ETest {
             TabRecord(
                 id = "tab_alpha",
                 title = "Alpha Agent",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val beta =
             TabRecord(
                 id = "tab_beta",
                 title = "Beta Agent",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val alphaMsg =
             ChatMessage(
                 id = "m_alpha_1",
                 tabId = "tab_alpha",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Hello from Alpha",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val activeDaemon =
             FakeAgentsTermDaemon(
@@ -529,9 +534,9 @@ class WorkspaceFeaturesE2ETest {
             TabRecord(
                 id = "tab_usage",
                 title = "Claude · quota",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val extraClaudeModels =
             listOf(
@@ -542,7 +547,7 @@ class WorkspaceFeaturesE2ETest {
             )
         val claudeUsage =
             AgentUsageResponse(
-                agent = "claude",
+                agent = AgentKind.Claude,
                 fetchedAt = now,
                 plan = "Max",
                 items =
@@ -567,8 +572,8 @@ class WorkspaceFeaturesE2ETest {
             )
         return FakeAgentsTermDaemon(
                 initialTabs = listOf(tab),
-                extraModelsByAgent = mapOf("claude" to extraClaudeModels),
-                agentUsageByType = mapOf("claude" to claudeUsage),
+                extraModelsByAgent = mapOf(AgentKind.Claude to extraClaudeModels),
+                agentUsageByType = mapOf(AgentKind.Claude to claudeUsage),
             )
             .also {
                 it.start()
@@ -631,43 +636,43 @@ class WorkspaceFeaturesE2ETest {
             TabRecord(
                 id = "tab_alpha",
                 title = "Alpha Agent",
-                agent = "agy",
+                agent = AgentKind.Agy,
                 cwd = "/home/ci/projects",
-                status = "done",
+                status = TabStatus.DONE,
                 lastMessagePreview = "Hello from Alpha",
             )
         val empty =
             TabRecord(
                 id = "tab_empty",
                 title = "Empty Agent",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/home/ci/projects",
-                status = "idle",
+                status = TabStatus.IDLE,
             )
         val beta =
             TabRecord(
                 id = "tab_beta",
                 title = "Beta Agent",
-                agent = "codex",
+                agent = AgentKind.Codex,
                 cwd = "/home/ci/projects",
-                status = "done",
+                status = TabStatus.DONE,
                 lastMessagePreview = "Earlier Beta reply",
             )
         val alphaMsg =
             ChatMessage(
                 id = "m_alpha_1",
                 tabId = "tab_alpha",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Hello from Alpha",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val betaMsg =
             ChatMessage(
                 id = "m_beta_1",
                 tabId = "tab_beta",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "Earlier Beta reply",
-                status = "complete",
+                status = MessageStatus.COMPLETE,
             )
         val activeDaemon =
             FakeAgentsTermDaemon(

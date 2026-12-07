@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::harnesses::{self, BoxFuture, ModelList};
-use crate::protocol::{AgentModelOption, AgentModelsResponse};
+use crate::protocol::{AgentKind, AgentModelOption, AgentModelsResponse};
 use crate::sys::log::log_warn;
 use crate::sys::util::{now_ms, MutexExt};
 
@@ -192,7 +192,7 @@ pub async fn get_agent_models(agent: &str, force_refresh: bool) -> AgentModelsRe
         None => ModelList::default(),
     };
     AgentModelsResponse {
-        agent: agent.to_string(),
+        agent: AgentKind::from(agent),
         default_model: list.default_model,
         models: list.models,
     }

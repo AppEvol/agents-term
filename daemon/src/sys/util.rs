@@ -268,7 +268,7 @@ pub fn derive_task_summary_from_messages(
     max_len: usize,
 ) -> Option<String> {
     for msg in messages {
-        if msg.role != "user" {
+        if msg.role != crate::protocol::MessageRole::User {
             continue;
         }
         let trimmed = msg.text.trim();

@@ -1,15 +1,21 @@
 package com.appevol.agentsterm.sync
 
+import com.appevol.agentsterm.data.AgentKind
 import com.appevol.agentsterm.data.ChatMessage
 import com.appevol.agentsterm.data.ConnectionConfig
+import com.appevol.agentsterm.data.MessageRole
 import com.appevol.agentsterm.data.MessageSkillInput
+import com.appevol.agentsterm.data.MessageStatus
 import com.appevol.agentsterm.data.OutgoingDeliveryState
 import com.appevol.agentsterm.data.OutgoingTarget
+import com.appevol.agentsterm.data.PermissionMode
 import com.appevol.agentsterm.data.QueuedMessage
 import com.appevol.agentsterm.data.SendMessageResponse
 import com.appevol.agentsterm.data.TabRecord
-import com.appevol.agentsterm.data.WsServerEnvelope
-import com.appevol.agentsterm.data.WsTabSubscribeMessage
+import com.appevol.agentsterm.data.TabStatus
+import com.appevol.agentsterm.data.TabSyncMode
+import com.appevol.agentsterm.data.WsClientMessage
+import com.appevol.agentsterm.data.WsServerEvent
 import com.appevol.agentsterm.data.decodeAgentsTermJson
 import com.appevol.agentsterm.storage.ConnectionSettings
 import com.appevol.agentsterm.ui.chat.ChatFeedItem
@@ -56,7 +62,7 @@ class OptimisticSendReconciliationTest {
 
     private class FakeSocket(
         private val onOpenCb: () -> Unit,
-        private val onEventCb: (WsServerEnvelope) -> Unit,
+        private val onEventCb: (WsServerEvent) -> Unit,
         private val onClosedCb: (String?, Int?) -> Unit,
         private val onClientSend: (FakeSocket, String) -> Unit,
     ) : WebSocket {
@@ -64,7 +70,7 @@ class OptimisticSendReconciliationTest {
 
         fun emitOpen() = onOpenCb()
 
-        fun emitEvent(ev: WsServerEnvelope) {
+        fun emitEvent(ev: WsServerEvent) {
             if (!closed) onEventCb(ev)
         }
 
@@ -103,7 +109,7 @@ class OptimisticSendReconciliationTest {
         val sentCalls = mutableListOf<RecordedSend>()
         val pendingSendGates = ArrayDeque<CompletableDeferred<Result<SendMessageResponse>>>()
         val pendingInterruptGates = ArrayDeque<CompletableDeferred<Result<TabRecord?>>>()
-        val subscribeReqs = mutableListOf<WsTabSubscribeMessage>()
+        val subscribeReqs = mutableListOf<WsClientMessage.TabSubscribe>()
 
         override suspend fun markRead(config: ConnectionConfig, tabId: String) = Unit
 
@@ -111,7 +117,7 @@ class OptimisticSendReconciliationTest {
             config: ConnectionConfig,
             tabId: String,
             text: String,
-            overridePermissionMode: String?,
+            overridePermissionMode: PermissionMode?,
             attachmentIds: List<String>,
             skills: List<MessageSkillInput>,
             clientMutationId: String?,
@@ -126,7 +132,7 @@ class OptimisticSendReconciliationTest {
             tabId: String,
             processQueue: Boolean,
             text: String?,
-            overridePermissionMode: String?,
+            overridePermissionMode: PermissionMode?,
             attachmentIds: List<String>,
             skills: List<MessageSkillInput>,
             clientMutationId: String?,
@@ -139,12 +145,16 @@ class OptimisticSendReconciliationTest {
         override fun openWebSocket(
             config: ConnectionConfig,
             onOpen: () -> Unit,
-            onEvent: (WsServerEnvelope) -> Unit,
+            onEvent: (WsServerEvent) -> Unit,
             onClosed: (String?, Int?) -> Unit,
         ): WebSocket =
             FakeSocket(onOpen, onEvent, onClosed) { _, raw ->
-                    if (raw.contains(""""type":"tab_subscribe"""")) {
-                        subscribeReqs.add(decodeAgentsTermJson(raw))
+                    val parsed = runCatching {
+                        decodeAgentsTermJson<WsClientMessage>(raw)
+                    }
+                        .getOrNull()
+                    if (parsed is WsClientMessage.TabSubscribe) {
+                        subscribeReqs.add(parsed)
                     }
                 }
                 .also { sockets.add(it) }
@@ -153,7 +163,8 @@ class OptimisticSendReconciliationTest {
     private fun bootstrapRepo(
         api: ControlledApiClient,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
-        tab: TabRecord = TabRecord(id = "t1", title = "Tab", agent = "claude", cwd = "/work"),
+        tab: TabRecord =
+            TabRecord(id = "t1", title = "Tab", agent = AgentKind.Claude, cwd = "/work"),
     ): Pair<AgentsTermRepository, FakeSocket> {
         val cfg = ConnectionConfig(host = "127.0.0.1", port = 7501, token = "tok")
         val repo =
@@ -166,8 +177,7 @@ class OptimisticSendReconciliationTest {
         val sock = api.sockets.single()
         sock.emitOpen()
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "snapshot",
+            WsServerEvent.Snapshot(
                 tabs = listOf(tab),
                 activeTabId = tab.id,
                 streamEpoch = "epoch_1",
@@ -176,10 +186,9 @@ class OptimisticSendReconciliationTest {
         )
         val sub = api.subscribeReqs.last()
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = tab.id,
-                mode = "up_to_date",
+                mode = TabSyncMode.UP_TO_DATE,
                 syncId = sub.syncId,
                 tab = tab,
                 seq = 0L,
@@ -232,7 +241,7 @@ class OptimisticSendReconciliationTest {
             ChatMessage(
                 id = "msg_u1",
                 tabId = "t1",
-                role = "user",
+                role = MessageRole.USER,
                 text = "Hello optimistic",
                 clientMutationId = mutId,
             )
@@ -240,9 +249,9 @@ class OptimisticSendReconciliationTest {
             ChatMessage(
                 id = "msg_a1",
                 tabId = "t1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "",
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
         gate.complete(
             Result.success(
@@ -258,8 +267,7 @@ class OptimisticSendReconciliationTest {
 
         // WS message_created arrives -> pending item removed and feed keeps identical key!
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
+            WsServerEvent.MessageCreated(
                 tabId = "t1",
                 seq = 1L,
                 message = serverUser,
@@ -299,7 +307,7 @@ class OptimisticSendReconciliationTest {
             ChatMessage(
                 id = "msg_u2",
                 tabId = "t1",
-                role = "user",
+                role = MessageRole.USER,
                 text = "Fast WS",
                 clientMutationId = mutId,
             )
@@ -307,15 +315,14 @@ class OptimisticSendReconciliationTest {
             ChatMessage(
                 id = "msg_a2",
                 tabId = "t1",
-                role = "assistant",
+                role = MessageRole.ASSISTANT,
                 text = "",
-                status = "streaming",
+                status = MessageStatus.STREAMING,
             )
 
         // WS arrives BEFORE HTTP returns.
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "message_created",
+            WsServerEvent.MessageCreated(
                 tabId = "t1",
                 seq = 1L,
                 message = serverUser,
@@ -384,15 +391,14 @@ class OptimisticSendReconciliationTest {
             ChatMessage(
                 id = "msg_u_rec",
                 tabId = "t1",
-                role = "user",
+                role = MessageRole.USER,
                 text = "Flaky send",
                 clientMutationId = mutId,
             )
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_sync",
+            WsServerEvent.TabSync(
                 tabId = "t1",
-                mode = "delta",
+                mode = TabSyncMode.DELTA,
                 syncId = sub.syncId,
                 tab = repo.state.value.tabs.single().copy(seq = 1L, messageCount = 1),
                 messages = listOf(recoveredUser),
@@ -439,9 +445,9 @@ class OptimisticSendReconciliationTest {
             TabRecord(
                 id = "t1",
                 title = "Tab",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/work",
-                status = "working",
+                status = TabStatus.WORKING,
             )
         val (repo, sock) = bootstrapRepo(api, dispatcher, tab = workingTab)
 
@@ -458,12 +464,12 @@ class OptimisticSendReconciliationTest {
             ChatMessage(
                 id = "msg_race_a",
                 tabId = "t1",
-                role = "user",
+                role = MessageRole.USER,
                 text = "Race to message",
                 clientMutationId = pendingA.clientMutationId,
             )
         sock.emitEvent(
-            WsServerEnvelope(type = "message_created", tabId = "t1", seq = 1L, message = msgA),
+            WsServerEvent.MessageCreated(tabId = "t1", seq = 1L, message = msgA),
         )
         assertTrue(repo.activePendingOutgoing.value.isEmpty())
         gateA.complete(
@@ -471,7 +477,11 @@ class OptimisticSendReconciliationTest {
                 SendMessageResponse(
                     userMessage = msgA,
                     assistantMessage =
-                        ChatMessage(id = "msg_race_a_asst", tabId = "t1", role = "assistant"),
+                        ChatMessage(
+                            id = "msg_race_a_asst",
+                            tabId = "t1",
+                            role = MessageRole.ASSISTANT,
+                        ),
                 ),
             ),
         )
@@ -482,9 +492,8 @@ class OptimisticSendReconciliationTest {
         // Case B: Tab now looks idle, sent with target = MESSAGE, but daemon queued it ->
         // tab_updated with matching QueuedMessage.clientMutationId reconciles it cleanly!
         sock.emitEvent(
-            WsServerEnvelope(
-                type = "tab_updated",
-                tab = workingTab.copy(status = "idle"),
+            WsServerEvent.TabUpdated(
+                tab = workingTab.copy(status = TabStatus.IDLE),
             ),
         )
         val gateB = CompletableDeferred<Result<SendMessageResponse>>()
@@ -500,8 +509,9 @@ class OptimisticSendReconciliationTest {
                 text = "Race to queue",
                 clientMutationId = pendingB.clientMutationId,
             )
-        val updatedTab = workingTab.copy(status = "working", queuedMessages = listOf(queuedItem))
-        sock.emitEvent(WsServerEnvelope(type = "tab_updated", tab = updatedTab))
+        val updatedTab =
+            workingTab.copy(status = TabStatus.WORKING, queuedMessages = listOf(queuedItem))
+        sock.emitEvent(WsServerEvent.TabUpdated(tab = updatedTab))
         assertTrue(repo.activePendingOutgoing.value.isEmpty())
 
         gateB.complete(
@@ -522,9 +532,9 @@ class OptimisticSendReconciliationTest {
             TabRecord(
                 id = "t1",
                 title = "Tab",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/work",
-                status = "working",
+                status = TabStatus.WORKING,
             )
         val (repo, _) = bootstrapRepo(api, dispatcher, tab = workingTab)
 
@@ -589,9 +599,9 @@ class OptimisticSendReconciliationTest {
                 TabRecord(
                     id = "t1",
                     title = "Tab",
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/work",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     queuedMessages = listOf(queuedFirst),
                 )
             val (repo, sock) = bootstrapRepo(api, dispatcher, tab = workingTab)
@@ -618,15 +628,14 @@ class OptimisticSendReconciliationTest {
             // queue.
             val drainedTab = workingTab.copy(queuedMessages = emptyList())
             sock.emitEvent(
-                WsServerEnvelope(
-                    type = "message_created",
+                WsServerEvent.MessageCreated(
                     tabId = "t1",
                     seq = 1L,
                     message =
                         ChatMessage(
                             id = "m_combined",
                             tabId = "t1",
-                            role = "user",
+                            role = MessageRole.USER,
                             text = "First queued follow-up\n\nFinal urgent follow-up",
                             clientMutationId = "mut-q-1",
                             mergedClientMutationIds = listOf(mut2),
@@ -659,9 +668,9 @@ class OptimisticSendReconciliationTest {
             TabRecord(
                 id = "t1",
                 title = "Tab",
-                agent = "claude",
+                agent = AgentKind.Claude,
                 cwd = "/work",
-                status = "working",
+                status = TabStatus.WORKING,
                 queuedMessages = listOf(queuedFirst),
             )
         val (repo, _) = bootstrapRepo(api, dispatcher, tab = workingTab)
@@ -697,9 +706,9 @@ class OptimisticSendReconciliationTest {
                 TabRecord(
                     id = "t1",
                     title = "Tab",
-                    agent = "claude",
+                    agent = AgentKind.Claude,
                     cwd = "/work",
-                    status = "working",
+                    status = TabStatus.WORKING,
                     queuedMessages =
                         listOf(
                             QueuedMessage(
@@ -728,17 +737,16 @@ class OptimisticSendReconciliationTest {
 
             // Reconnect tab_sync delivers combined message with mergedClientMutationIds = [mut2].
             sock.emitEvent(
-                WsServerEnvelope(
-                    type = "tab_sync",
+                WsServerEvent.TabSync(
                     tabId = "t1",
-                    mode = "full",
-                    tab = workingTab.copy(status = "idle", queuedMessages = emptyList()),
+                    mode = TabSyncMode.RESET,
+                    tab = workingTab.copy(status = TabStatus.IDLE, queuedMessages = emptyList()),
                     messages =
                         listOf(
                             ChatMessage(
                                 id = "m_combined",
                                 tabId = "t1",
-                                role = "user",
+                                role = MessageRole.USER,
                                 text = "First queued\n\nSecond queued",
                                 clientMutationId = "mut-q-1",
                                 mergedClientMutationIds = listOf(mut2),

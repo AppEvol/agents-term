@@ -103,7 +103,7 @@
           "id": "tool_1",
           "inputSummary": "cargo test",
           "name": "Bash",
-          "status": "complete"
+          "status": "done"
         }
       ],
       "updatedAt": 1700000006550,

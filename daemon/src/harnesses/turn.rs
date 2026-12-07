@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub(crate) use crate::protocol::SessionUsageBaseline;
 use crate::protocol::{
-    AgentSessionRef, ChatMessage, DeniedAction, TabRecord, ToolCallItem, UsageStats,
+    AgentSessionRef, ChatMessage, DeniedAction, PermissionMode, TabRecord, ToolCallItem,
+    ToolCallStatus, UsageStats,
 };
 use crate::runner::AgentRunner as Runner;
 use crate::store::{apply_message_delta, apply_tool_call_upsert};
@@ -110,8 +111,7 @@ pub(crate) struct TurnRequest {
     /// The prompt to send, with attachments and any summary request already added.
     pub prompt: String,
     pub cwd: String,
-    /// `"full-access"`, `"accept-edits"`, `"plan"` or the default mode.
-    pub permission_mode: String,
+    pub permission_mode: PermissionMode,
     /// The tab's system prompt, including the daemon's standing instructions.
     pub system_prompt: String,
     /// True once after the tab's system prompt changed, for harnesses that only send it on new sessions.
@@ -291,7 +291,7 @@ impl TurnSink {
                     input_summary: summary,
                     input_json: input.filter(|v| !v.is_null()).map(json_pretty),
                     output: None,
-                    status: "running".to_string(),
+                    status: ToolCallStatus::Running,
                     duration_ms: None,
                     has_details: false,
                 });
@@ -536,16 +536,18 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -> TabRecord {
+    use crate::protocol::{AgentKind, TabStatus};
+
     TabRecord {
         id: "tab_test".to_string(),
         title: "Test".to_string(),
-        agent: "test".to_string(),
+        agent: AgentKind::from("test"),
         cwd: "/work".to_string(),
-        permission_mode: "full-access".to_string(),
+        permission_mode: PermissionMode::FullAccess,
         model: model.map(str::to_string),
         system_prompt: None,
         shell_mode: None,
-        status: "idle".to_string(),
+        status: TabStatus::Idle,
         status_detail: None,
         session_ref: session_ref.map(|(k, v)| AgentSessionRef {
             kind: k.to_string(),
@@ -568,13 +570,17 @@ pub(crate) fn test_tab(model: Option<&str>, session_ref: Option<(&str, &str)>) -
 
 /// A turn request for argument tests: tab `tab_test`, cwd `/work`, system prompt `SYS`.
 #[cfg(test)]
-pub(crate) fn test_request(tab: TabRecord, permission_mode: &str, dirty: bool) -> TurnRequest {
+pub(crate) fn test_request(
+    tab: TabRecord,
+    permission_mode: PermissionMode,
+    dirty: bool,
+) -> TurnRequest {
     TurnRequest {
         tab,
         fallback_model: None,
         prompt: "hello".to_string(),
         cwd: "/work".to_string(),
-        permission_mode: permission_mode.to_string(),
+        permission_mode,
         system_prompt: "SYS".to_string(),
         system_prompt_dirty: dirty,
         attachments_dir: None,
@@ -591,6 +597,7 @@ pub(crate) struct TestTurnEnv {
 #[cfg(test)]
 impl TestTurnEnv {
     pub(crate) fn new(agent: &str) -> Self {
+        use crate::protocol::{MessageRole, MessageStatus};
         use crate::store::StateStore;
         use crate::sys::util::rand_hex;
 
@@ -603,14 +610,14 @@ impl TestTurnEnv {
         let msg = ChatMessage {
             id: "msg_test".to_string(),
             tab_id: tab_id.clone(),
-            role: "assistant".to_string(),
+            role: MessageRole::Assistant,
             text: String::new(),
             thinking: Some(String::new()),
             tool_calls: Vec::new(),
             segments: Vec::new(),
             denied_actions: Vec::new(),
             permission_mode: None,
-            status: "streaming".to_string(),
+            status: MessageStatus::Streaming,
             error: None,
             usage: None,
             created_at: 1,
